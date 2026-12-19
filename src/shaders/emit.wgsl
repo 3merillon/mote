@@ -4,7 +4,7 @@
 // spot: a new splat starts out as a piece of its parent and slides from there to itself.
 
 @group(0) @binding(0) var<storage, read> lists : array<List>;          // each brick's job, and the stones that touch it
-@group(0) @binding(1) var<storage, read> field : array<f16>;
+@group(0) @binding(1) var<storage, read> field : array<Density>;
 @group(0) @binding(2) var<storage, read_write> pages : array<Page>;
 @group(0) @binding(3) var<storage, read_write> place : array<u32>;     // and the parent's look, from elder_from(F)
 @group(0) @binding(4) var<storage, read_write> look : array<vec2u>;

@@ -4,7 +4,7 @@
 
 @group(0) @binding(3) var picture : texture_storage_2d<rgba16float, write>;
 @group(0) @binding(4) var<storage, read> slots : array<u32>;
-@group(0) @binding(5) var<storage, read> fresh : array<f16>;        // fields of the bricks on screen
+@group(0) @binding(5) var<storage, read> fresh : array<Density>;        // fields of the bricks on screen
 @group(0) @binding(6) var<storage, read> lists : array<List>;
 @group(0) @binding(7) var<uniform> top : vec4u;     // first row of this strip of the picture
 

@@ -76,7 +76,7 @@ const DRAG = 0.008;                         // hours for each pixel of mouse tra
 async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Stage> {
     const { look } = renderer;
     // The store's size is a setting: more room on the card, more ground held at full detail. A buffer may be 2 GB at most.
-    const share = Math.min(number('room', ROOM_SHARE), largestRoom(gpu.device.limits));
+    const share = Math.min(number('room', ROOM_SHARE), largestRoom(gpu));
     const scene: Ground = await buildGround(gpu, roomOf(share));
     await renderer.setScene(scene);
     camera.round = true;
@@ -162,7 +162,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             room: (times?: number) => {
                 if (times !== undefined && times > 0 && times !== share) {
                     const address = new URL(location.href);
-                    address.searchParams.set('room', String(Math.min(times, largestRoom(gpu.device.limits))));
+                    address.searchParams.set('room', String(Math.min(times, largestRoom(gpu))));
                     location.href = address.href;
                 }
                 return share;
