@@ -8,7 +8,8 @@ first. Read both before changing anything, and add to the log when a step ends.
 
 - **Its own project.** Nothing is imported from the author's other projects. A file adapted from one says so at its top, and
   a file derived from someone else's work keeps their licence notice beside it (`src/gpu/LICENSE-pmndrs-upscaler.txt`).
-- **The owner commits** and pushes. Leave the tree ready: checks green, log written, and say what changed.
+- **The owner commits** and pushes. Leave the tree ready: checks green, log written, and say what changed. A commit made
+  for the owner carries no co-author line and no tool's name or branding: the message says what changed, nothing else.
 - **Each step ends with a test the owner does by hand.** Their eyes decide, not a number. Say where to fly, what to press, and
   what failure looks like.
 - **No slower second path** for browsers without 64-bit atomics. They get a plain message.

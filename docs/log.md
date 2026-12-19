@@ -3,6 +3,18 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-19: a card with too few storage buffers is told so
+
+Someone's browser showed only "mote could not start: [Invalid PipelineLayout (unlabeled)] is invalid due to a previous
+error". The device asked for as many storage buffers per shader as the card offered and never checked that it was
+enough: the layout of the choosing passes binds 11, `emit.wgsl` 13, and WebGPU promises 8. On a card that offers fewer
+the layout fails, and the page showed the knock-on error, not the one with the numbers.
+
+Now `src/gpu/device.ts` checks the two limits mote needs beyond the defaults before it starts, 13 storage buffers and 25 KB
+of workgroup memory (`emit.wgsl`'s shared arrays come to 24.6 KB), and says in plain words which falls short. The device
+is asked for exactly those, not all the card has, so a pass that needs more fails here first: raise the number in
+`NEEDED` when one does. The trees' `tree-make.wgsl` binds 14. The choosing layout has a label.
+
 ## 2026-12-19: ready to open the source
 
 The name is mote.gs everywhere a person reads it, the licence MIT, the history one fresh commit. Before that, every file was

@@ -110,7 +110,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(ROOM_SHARE)): Pr
             binding, visibility: GPUShaderStage.COMPUTE, buffer: { type: binding === 0 ? 'uniform' as const : 'storage' as const },
         })),
     });
-    const layout = device.createPipelineLayout({ bindGroupLayouts: [shared] });
+    const layout = device.createPipelineLayout({ label: 'choose', bindGroupLayouts: [shared] });
     const step = (entry: string): Promise<GPUComputePipeline> => computeProgram(gpu, 'choose', { entry, constants, layout });
     const half = { enable: ['f16'], constants };
     const [init, raise, skyline, choose, govern, retire, accept, order, commit, gather, gatherSplits, refine, emit, show] = await Promise.all([
