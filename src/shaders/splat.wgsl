@@ -4,29 +4,25 @@
 // The atomics have no load and return nothing, so nothing here can wait for, or depend on, another
 // splat. The buffer is cleared to zero, which is infinitely far away.
 
-struct WorkRead { x : u32, y : u32, z : u32, batches : u32 }
 struct Wide { corners : u32, count : atomic<u32>, first : u32, base : u32, ids : array<u32> }     // an indirect draw, and its list
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
-@group(0) @binding(2) var<storage, read> draws : array<vec2u>;
-@group(0) @binding(3) var<storage, read> batches : array<vec2u>;
-@group(0) @binding(4) var<storage, read> work : WorkRead;
-@group(0) @binding(5) var<storage, read> place : array<u32>;
-@group(0) @binding(6) var<storage, read> look : array<vec2u>;
-@group(0) @binding(7) var<storage, read_write> seen : array<atomic<vec2u>>;
-@group(0) @binding(8) var hull : texture_depth_2d;      // near / depth of the hidden solid
-@group(0) @binding(9) var<storage, read_write> wide : Wide;             // splats left to wide.wgsl
-@group(0) @binding(10) var<storage, read> elder : array<u32>;
+@group(0) @binding(2) var<storage, read> drawing : DrawingRead;      // also the dispatch of this pass
+@group(0) @binding(3) var<storage, read> place : array<u32>;          // and the parent's look, from elder_from(F)
+@group(0) @binding(4) var<storage, read> look : array<vec2u>;
+@group(0) @binding(5) var<storage, read_write> seen : array<atomic<vec2u>>;
+@group(0) @binding(6) var hull : texture_depth_2d;      // near / depth of the hidden solid
+@group(0) @binding(7) var<storage, read_write> wide : Wide;             // splats left to wide.wgsl
 
 @compute @workgroup_size(64)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i: u32) {
     let batch = group.y * 256u + group.x;
-    if (batch >= work.batches) { return; }
-    let entry = batches[batch];
+    if (batch >= drawing.work.batches) { return; }
+    let entry = drawing.list[F.pages + batch];
     if (i > (entry.y >> 24u)) { return; }
     let index = entry.x;
-    let draw = draws[index];
+    let draw = drawing.list[index];
     let id = (entry.y & 0xffffffu) * CHUNK + i;
     let word = place[id];
     var rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(word);
@@ -35,7 +31,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     var normal = unpack_normal(look[id].x);
     if (slide < 1.0) {
         // It turns as it goes. Discs that already lean like the new stone stand on the ground like little walls.
-        let way = elder_normal(elder[id], normal);
+        let way = elder_normal(place[elder_from(F) + id], normal);
         rel += way * (unpack_slide(word) * pages[index].spacing * (1.0 - slide));
         normal = normalize(mix(way, normal, slide));
     }

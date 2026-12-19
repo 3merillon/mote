@@ -6,14 +6,13 @@ struct Wide { corners : u32, count : u32, first : u32, base : u32, ids : array<u
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
-@group(0) @binding(2) var<storage, read> draws : array<vec2u>;
-@group(0) @binding(3) var<storage, read> owners : array<u32>;
-@group(0) @binding(4) var<storage, read> place : array<u32>;
+@group(0) @binding(2) var<storage, read> drawing : DrawingRead;
+@group(0) @binding(3) var<storage, read> owners : array<u32>;         // the page of each chunk, from 0
+@group(0) @binding(4) var<storage, read> place : array<u32>;          // and the parent's look, from elder_from(F)
 @group(0) @binding(5) var<storage, read> look : array<vec2u>;
 @group(0) @binding(6) var<storage, read> wide : Wide;
 @group(0) @binding(7) var<storage, read_write> seen : array<atomic<vec2u>>;
 @group(0) @binding(8) var hull : texture_depth_2d;
-@group(0) @binding(9) var<storage, read> elder : array<u32>;
 
 struct Disc {
     @builtin(position) at : vec4f,
@@ -30,12 +29,12 @@ fn corner(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Dis
     let index = owners[id / CHUNK];
     let page = pages[index];
     let word = place[id];
-    let slide = bitcast<f32>(draws[index].y);
+    let slide = bitcast<f32>(drawing.list[index].y);
     let own = unpack_normal(look[id].x);
-    let way = elder_normal(elder[id], own);
+    let way = elder_normal(place[elder_from(F) + id], own);
     let normal = normalize(mix(way, own, slide));
     let rel = from_eye(F, page.origin) + page.size * unpack_place(word) + way * (unpack_slide(word) * page.spacing * (1.0 - slide));
-    let radius = bitcast<f32>(draws[index].x);
+    let radius = bitcast<f32>(drawing.list[index].x);
     let q = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0))[v];
 
     var low = vec2f(-1.0);

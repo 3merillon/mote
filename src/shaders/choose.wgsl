@@ -1,4 +1,4 @@
-//! uses field forest
+//! uses field forest stones
 // WHY: decides what ground exists and what is drawn, for every brick at once, with nothing asked of the
 // processor. In order: choose, control, retire, accept, orders; then the bricks are made; then commit.
 //
@@ -7,22 +7,22 @@
 // before both. It is measured from where the eye is and from where it is about to be.
 
 struct Plan { wish : u32, next : u32 }      // bucket + 1, or 0; then flags
+// The bricks are made by dispatches whose sizes are written here by `order` and read straight from here. Nothing that
+// makes bricks binds this store: a dispatch may not be read from a store that the same dispatch writes to.
+struct Plans { orders : array<u32, 12>, each : array<Plan> }
 const PLAN_OPEN = 1u;
 const PLAN_DROP = 2u;
 const PLAN_HIDDEN = 4u;
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read_write> nodes : array<Node>;
-@group(0) @binding(2) var<storage, read_write> plans : array<Plan>;
-@group(0) @binding(3) var<storage, read_write> control : Control;
-@group(0) @binding(4) var<storage, read_write> stacks : array<u32>;     // families, fields, chunks
-@group(0) @binding(5) var<storage, read_write> pages : array<Page>;
-@group(0) @binding(6) var<storage, read_write> chunk_of : array<u32>;   // 8 for each node
-@group(0) @binding(7) var<storage, read_write> splits : array<Job>;
-@group(0) @binding(8) var<storage, read_write> kid_jobs : array<Job>;
-@group(0) @binding(9) var<storage, read_write> orders : array<u32>;     // indirect dispatches
-@group(0) @binding(10) var<storage, read_write> skyline : array<atomic<i32>>;
-@group(0) @binding(11) var<storage, read_write> sight : array<atomic<u32>>;     // when each brick was last on screen, by F.clock
+@group(0) @binding(2) var<storage, read_write> plans : Plans;          // indirect dispatches, then a plan for each brick
+@group(0) @binding(3) var<storage, read_write> control : Control;      // and the stacks of free places
+@group(0) @binding(4) var<storage, read_write> pages : array<Page>;
+@group(0) @binding(5) var<storage, read_write> table : array<u32>;     // the chunks of each page, 8 for each, from chunks_from(F)
+@group(0) @binding(6) var<storage, read_write> lists : array<List>;    // the jobs of the bricks made, then of those split
+@group(0) @binding(7) var<storage, read_write> skyline : array<atomic<i32>>;
+@group(0) @binding(8) var<storage, read_write> sight : array<atomic<u32>>;     // when each brick was last on screen, by F.clock
 
 const AHEAD      = 1.05;        // ground is made this much before it is needed, beside what motion asks for
 const OUT        = 0.55;        // far ground out of sight may be this much coarser; close round the eye it stays whole
@@ -42,12 +42,12 @@ fn roots_first(e: u32) -> vec3i {
 fn init(@builtin(global_invocation_id) id: vec3u) {
     let i = id.x;
     let root_families = ROOT_COUNT / 8u;
-    if (i < FAMILIES - root_families) { stacks[i] = FAMILIES - 1u - i; }
-    if (i < FIELDS) { stacks[FAMILIES + i] = FIELDS - 1u - i; }
-    if (i < CHUNKS) { stacks[FAMILIES + FIELDS + i] = CHUNKS - 1u - i; }
+    if (i < FAMILIES - root_families) { control.stacks[i] = FAMILIES - 1u - i; }
+    if (i < FIELDS) { control.stacks[FAMILIES + i] = FIELDS - 1u - i; }
+    if (i < CHUNKS) { control.stacks[FAMILIES + FIELDS + i] = CHUNKS - 1u - i; }
     if (i < ROOT_COUNT) {
         nodes[i] = Node(roots_first(i), 0u, NONE, NONE, NONE, 0u, -10.0, 1.0, 0u, 0u);
-        kid_jobs[i] = Job(FIELDS + i, NONE, 0u, 0u, roots_first(i), i);
+        lists[i].job = Job(FIELDS + i, NONE, 0u, 0u, roots_first(i), i);
     }
     if (i == 0u) {
         atomicStore(&control.families, i32(FAMILIES - root_families));
@@ -148,7 +148,7 @@ fn in_the_open(rel: vec3f, reach: f32, top: f32) -> f32 {
 fn choose(@builtin(global_invocation_id) id: vec3u) {
     let e = id.x;
     let n = nodes[e];
-    plans[e] = Plan(0u, 0u);
+    plans.each[e] = Plan(0u, 0u);
     if ((n.state & BUILT) == 0u) { return; }
 
     let page = pages[e];
@@ -229,7 +229,7 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
         atomicAdd(&control.wish[bucket], 1u);
         wish = bucket + 1u;
     }
-    plans[e] = Plan(wish, flags);
+    plans.each[e] = Plan(wish, flags);
 }
 
 @compute @workgroup_size(1)
@@ -287,27 +287,29 @@ fn govern() {
     atomicStore(&control.kids, 0u);
 }
 
-fn give_back(at: ptr<storage, atomic<i32>, read_write>, base: u32, value: u32) {
-    stacks[base + u32(atomicAdd(at, 1))] = value;
+// The stacks lie in Control beside their counts, so a count comes in as the place it gave: a pointer into Control
+// would alias the stacks.
+fn give_back(at: i32, base: u32, value: u32) {
+    control.stacks[base + u32(at)] = value;
 }
 
 @compute @workgroup_size(64)
 fn retire(@builtin(global_invocation_id) id: vec3u) {
     let e = id.x;
-    if ((plans[e].next & PLAN_DROP) == 0u) { return; }
+    if ((plans.each[e].next & PLAN_DROP) == 0u) { return; }
     let family = nodes[e].kids;
     // Not while one of them asks for children of its own, which it may where its parent counts as hidden and it
     // does not. Its place would be given away and filled in the same frame.
-    for (var o = 0u; o < 8u; o++) { if (plans[family * 8u + o].wish != 0u) { return; } }
+    for (var o = 0u; o < 8u; o++) { if (plans.each[family * 8u + o].wish != 0u) { return; } }
     for (var o = 0u; o < 8u; o++) {
         let kid = family * 8u + o;
         let chunks = (pages[kid].count + CHUNK - 1u) / CHUNK;
-        for (var k = 0u; k < chunks; k++) { give_back(&control.chunks, FAMILIES + FIELDS, chunk_of[kid * 8u + k]); }
+        for (var k = 0u; k < chunks; k++) { give_back(atomicAdd(&control.chunks, 1), FAMILIES + FIELDS, table[chunks_from(F) + kid * 8u + k]); }
         pages[kid].count = 0u;
         nodes[kid].state = 0u;
     }
-    give_back(&control.fields, FAMILIES, nodes[e].field);
-    give_back(&control.families, 0u, family);
+    give_back(atomicAdd(&control.fields, 1), FAMILIES, nodes[e].field);
+    give_back(atomicAdd(&control.families, 1), 0u, family);
     nodes[e].kids = NONE;
     nodes[e].field = NONE;
 }
@@ -315,17 +317,17 @@ fn retire(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(64)
 fn accept(@builtin(global_invocation_id) id: vec3u) {
     let e = id.x;
-    let wish = plans[e].wish;
+    let wish = plans.each[e].wish;
     if (wish == 0u || wish - 1u < control.bar) { return; }
     if (wish - 1u == control.bar && atomicSub(&control.left, 1) <= 0) { return; }
     let n = nodes[e];
-    let family = stacks[u32(atomicSub(&control.families, 1) - 1)];
-    let field = stacks[FAMILIES + u32(atomicSub(&control.fields, 1) - 1)];
+    let family = control.stacks[u32(atomicSub(&control.families, 1) - 1)];
+    let field = control.stacks[FAMILIES + u32(atomicSub(&control.fields, 1) - 1)];
     nodes[e].kids = family;
     nodes[e].field = field;
     let source = select(NONE, nodes[n.parent].field, n.parent != NONE);
     let octant = u32(n.at.x & 1) | (u32(n.at.y & 1) << 1u) | (u32(n.at.z & 1) << 2u);
-    splits[atomicAdd(&control.splits, 1u)] = Job(field, source, octant, n.level, n.at, e);
+    lists[MOST_KIDS + atomicAdd(&control.splits, 1u)].job = Job(field, source, octant, n.level, n.at, e);
     for (var o = 0u; o < 8u; o++) {
         let kid = family * 8u + o;
         let at = n.at * 2 + vec3i(vec3u(o & 1u, (o >> 1u) & 1u, o >> 2u));
@@ -335,7 +337,7 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
         nodes[kid] = Node(at, n.level + 1u, e, NONE, NONE, select(BUILT, 0u, worth), F.time, 0.0, 0u, 0u);
         if (worth) {
             let i = atomicAdd(&control.kids, 1u);
-            kid_jobs[i] = Job(FIELDS + i, field, o, n.level + 1u, at, kid);
+            lists[i].job = Job(FIELDS + i, field, o, n.level + 1u, at, kid);
         }
     }
 }
@@ -344,10 +346,10 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
 fn order() {
     let splits_now = atomicLoad(&control.splits);
     let kids_now = atomicLoad(&control.kids);
-    orders[0] = 27u; orders[1] = splits_now; orders[2] = 1u;
-    orders[3] = 27u; orders[4] = kids_now; orders[5] = 1u;
-    orders[6] = kids_now; orders[7] = 1u; orders[8] = 1u;
-    orders[9] = splits_now; orders[10] = 1u; orders[11] = 1u;
+    plans.orders[0] = 27u; plans.orders[1] = splits_now; plans.orders[2] = 1u;
+    plans.orders[3] = 27u; plans.orders[4] = kids_now; plans.orders[5] = 1u;
+    plans.orders[6] = kids_now; plans.orders[7] = 1u; plans.orders[8] = 1u;
+    plans.orders[9] = splits_now; plans.orders[10] = 1u; plans.orders[11] = 1u;
     control.made += splits_now;
     atomicStore(&control.dropping, 0u);
     for (var b = 0u; b < 64u; b++) { atomicStore(&control.wish[b], 0u); }
@@ -360,17 +362,17 @@ fn commit(@builtin(global_invocation_id) id: vec3u) {
     let e = id.x;
     let n = nodes[e];
     if ((n.state & BUILT) == 0u) { return; }
-    var open = (plans[e].next & PLAN_OPEN) != 0u;
+    var open = (plans.each[e].next & PLAN_OPEN) != 0u;
     // Given its family in this frame (`accept` runs after `choose`), it opens now if `choose` would open it in the next:
     // waiting a frame, a brick that came into view late was drawn at its old coarseness once more, while its children
     // were ready. They come in looking like it, and slide. Its parent's plan, not its state, which this pass writes.
     // Not below the skyline: kept coarse on purpose, it waits, and its children are judged by the skyline before they show.
-    if (!open && plans[e].wish != 0u && (plans[e].next & PLAN_HIDDEN) == 0u && n.kids != NONE && n.slide >= 0.999) {
-        let held = n.parent == NONE || (plans[n.parent].next & PLAN_OPEN) != 0u;
+    if (!open && plans.each[e].wish != 0u && (plans.each[e].next & PLAN_HIDDEN) == 0u && n.kids != NONE && n.slide >= 0.999) {
+        let held = n.parent == NONE || (plans.each[n.parent].next & PLAN_OPEN) != 0u;
         open = held && too_large(n.at, n.level, vec3f(0.0), control.strain) * slope_allows(pages[e], vec3f(0.0)) > 1.0;
     }
     nodes[e].state = (n.state & ~(OPEN | HIDDEN)) | select(0u, OPEN, open)
-        | select(0u, HIDDEN, (plans[e].next & PLAN_HIDDEN) != 0u);
+        | select(0u, HIDDEN, (plans.each[e].next & PLAN_HIDDEN) != 0u);
     var slide = 1.0;
     if (n.parent != NONE && (F.flags & NO_SLIDING) == 0u) {
         let parent = too_large(n.at >> vec3u(1u), n.level - 1u, vec3f(0.0), control.strain) * slope_allows(pages[n.parent], vec3f(0.0));

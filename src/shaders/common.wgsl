@@ -43,6 +43,7 @@ struct Frame {
     sky_charts : u32,   // 0: so far away that the skyline does not matter
     bounce  : f32,      // light thrown back by the ground, times what is true
     shift   : vec2f,    // the picture is moved by under a pixel each frame, for the upscaler: pixels
+    chunks  : u32,      // the scene's chunks of 64 splats: where the second part of a shared store begins
 }
 
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift
@@ -62,6 +63,16 @@ const NO_SHADOWS       = 512u;
 
 // Splats are stored in chunks of 64. A splat's number is its chunk times 64 plus its place there.
 const CHUNK = 64u;
+
+// No pass binds more than eight storage buffers, which every card offers, so things that are read together share a
+// store, each in a part of its own that starts at a fixed place. Where it lies by splat or chunk comes first, so the
+// passes that read only that part read it as before.
+// The place store: where each splat lies (`pack_place`), from 0, then how its parent looked (`pack_elder`).
+fn elder_from(f: Frame) -> u32 { return f.chunks * CHUNK; }
+// The chunk table: the page of each chunk, from 0. The ground keeps two more parts after it: the chunks of each page,
+// eight a page, and its solid blocks, a bit for each, two words a page.
+fn chunks_from(f: Frame) -> u32 { return f.chunks; }
+fn hull_from(f: Frame) -> u32 { return f.chunks + 8u * f.pages; }
 
 // A page is a patch of up to 512 splats in up to 8 chunks. The first part of any length covers it evenly.
 struct Page {
@@ -109,6 +120,15 @@ struct Work {
     late    : atomic<u32>,      // pages on screen whose cells are too large by more than a tenth
     worst   : atomic<u32>,      // how many times too large the worst one is, in hundredths
 }
+// The same, for the passes after the cut, which only read it.
+struct WorkRead {
+    x : u32, y : u32, z : u32, batches : u32, splats : u32, pages : u32,
+    hull_corners : u32, hull_blocks : u32, hull_first : u32, hull_base : u32, late : u32, worst : u32,
+}
+// What the cut decides, in one store: `Work`, then in `list` the footprint and slide of each page, from 0, and the
+// batches to draw, from F.pages. The splat pass and the hull are dispatched and drawn from `Work` itself.
+struct Drawing { work : Work, list : array<vec2u> }
+struct DrawingRead { work : WorkRead, list : array<vec2u> }
 
 // A batch is a page, and a chunk with the number of its splats to draw (less one) above it.
 fn pack_batch(page: u32, chunk: u32, live: u32) -> vec2u { return vec2u(page, chunk | ((live - 1u) << 24u)); }

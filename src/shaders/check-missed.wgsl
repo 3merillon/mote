@@ -3,10 +3,9 @@
 // wrong, the top of a stone is missing for good, with ground right behind it, so it looks like no hole. Here
 // every brick on screen that gave no splats is searched for a surface.
 
-@group(0) @binding(0) var<storage, read> jobs : array<Job>;
+@group(0) @binding(0) var<storage, read> lists : array<List>;          // each with its job
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
 @group(0) @binding(2) var<storage, read> fresh : array<f16>;
-@group(0) @binding(3) var<storage, read> lists : array<List>;
 @group(0) @binding(4) var<storage, read_write> tally : array<atomic<u32>, 4>;      // empty bricks, with a surface, deepest cut, lists overrun
 @group(0) @binding(5) var<uniform> F : Frame;
 
@@ -15,7 +14,7 @@ var<workgroup> high : atomic<i32>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
-    let job = jobs[group.x];
+    let job = lists[group.x].job;
     if (l == 0u) { atomicStore(&low, 1 << 20u); atomicStore(&high, -(1 << 20u)); }
     workgroupBarrier();
     if (pages[job.node].count == 0u) {
@@ -70,7 +69,7 @@ fn ground_in(slot: u32, q: vec3f) -> f32 {
 }
 @compute @workgroup_size(64)
 fn hanging(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
-    let job = jobs[group.x];
+    let job = lists[group.x].job;
     let n = lists[group.x].near;
     for (var k = l; k < n; k += 64u) {
         var s = lists[group.x].stones[k];

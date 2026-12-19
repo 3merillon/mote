@@ -18,12 +18,12 @@ const AS_LARGE = ['maxBufferSize', 'maxStorageBufferBindingSize'] as const satis
 /**
  * What mote needs beyond the WebGPU defaults, which every card offers; everything else it uses is within them.
  * The device is asked for exactly these, never more, so a pass that needs more fails on the card it is made on
- * and not only on someone else's: raise the number here when one does. Asking for all the card had hid this, and
- * a card with too few storage buffers showed only "Invalid PipelineLayout".
+ * and not only on someone else's. Asking for all the card had hid this, and a card with too few storage buffers
+ * showed only "Invalid PipelineLayout". Storage buffers are not here: no pass binds more than the default eight in
+ * one shader stage (emit.wgsl and choose.wgsl bind eight each), because stores read together share one buffer in
+ * parts. A pass that needs a ninth shares a store too, rather than raising a limit here.
  */
-const NEEDED: readonly { limit: 'maxStorageBuffersPerShaderStage' | 'maxComputeWorkgroupStorageSize'; least: number; words: (n: number) => string }[] = [
-    // emit.wgsl binds 13: a brick's jobs, field and stones, the stores of its splats, and the page tables. The default is 8.
-    { limit: 'maxStorageBuffersPerShaderStage', least: 13, words: (n) => `${n} storage buffers in one shader` },
+const NEEDED: readonly { limit: 'maxComputeWorkgroupStorageSize'; least: number; words: (n: number) => string }[] = [
     // emit.wgsl's shared arrays come to 24.6 KB; the 17 x 17 x 17 points of a brick's field alone are 19.2. The default is 16.
     { limit: 'maxComputeWorkgroupStorageSize', least: 25 * 1024, words: (n) => `${Math.floor(n / 1024)} KB shared by one workgroup` },
 ];

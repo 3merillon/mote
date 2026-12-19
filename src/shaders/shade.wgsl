@@ -10,25 +10,24 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 @group(0) @binding(3) var picture : texture_storage_2d<rgba16float, write>;      // light, and nearness
 @group(0) @binding(4) var offsets : texture_storage_2d<rg32uint, write>;         // where the splat's middle is, and which way it faces
 @group(0) @binding(5) var<storage, read> pages : array<Page>;
-@group(0) @binding(6) var<storage, read> place : array<u32>;
+@group(0) @binding(6) var<storage, read> place : array<u32>;          // and the parent's look, from elder_from(F)
 @group(0) @binding(7) var hull : texture_depth_2d;
 @group(0) @binding(8) var<storage, read_write> meter : Meter;
-@group(0) @binding(9) var<storage, read> draws : array<vec2u>;
-@group(0) @binding(10) var<storage, read> elder : array<u32>;
-@group(0) @binding(11) var<storage, read> owners : array<u32>;
-@group(0) @binding(12) var<storage, read_write> sight : array<atomic<u32>>;     // for choose.wgsl
-@group(0) @binding(13) var<uniform> charts : array<Chart, ON_HAND>;          // from here on: what sun.wgsl, dome.wgsl and sky.wgsl read
-@group(0) @binding(14) var depths : texture_depth_2d_array;
-@group(0) @binding(15) var tiles : texture_2d_array<f32>;
-@group(0) @binding(16) var tops : texture_2d_array<f32>;
-@group(0) @binding(17) var skylines : texture_2d_array<f32>;
-@group(0) @binding(18) var level_ : sampler;
-@group(0) @binding(19) var nearer : sampler_comparison;
-@group(0) @binding(20) var through : texture_2d<f32>;
-@group(0) @binding(21) var many : texture_2d<f32>;
-@group(0) @binding(22) var whole : texture_2d_array<f32>;       // the light of the whole sky: air-tables.wgsl
-@group(0) @binding(23) var added : texture_3d<f32>;             // haze.wgsl
-@group(0) @binding(24) var left_ : texture_3d<f32>;
+@group(0) @binding(9) var<storage, read> drawing : DrawingRead;
+@group(0) @binding(10) var<storage, read> owners : array<u32>;        // the page of each chunk, from 0
+@group(0) @binding(11) var<storage, read_write> sight : array<atomic<u32>>;     // for choose.wgsl
+@group(0) @binding(12) var<uniform> charts : array<Chart, ON_HAND>;          // from here on: what sun.wgsl, dome.wgsl and sky.wgsl read
+@group(0) @binding(13) var depths : texture_depth_2d_array;
+@group(0) @binding(14) var tiles : texture_2d_array<f32>;
+@group(0) @binding(15) var tops : texture_2d_array<f32>;
+@group(0) @binding(16) var skylines : texture_2d_array<f32>;
+@group(0) @binding(17) var level_ : sampler;
+@group(0) @binding(18) var nearer : sampler_comparison;
+@group(0) @binding(19) var through : texture_2d<f32>;
+@group(0) @binding(20) var many : texture_2d<f32>;
+@group(0) @binding(21) var whole : texture_2d_array<f32>;       // the light of the whole sky: air-tables.wgsl
+@group(0) @binding(22) var added : texture_3d<f32>;             // haze.wgsl
+@group(0) @binding(23) var left_ : texture_3d<f32>;
 
 fn near_at(p: vec2i) -> f32 { return bitcast<f32>(seen[u32(p.y) * u32(F.width) + u32(p.x)].y); }
 
@@ -163,14 +162,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     let words = look[hit.x];
     let index = owners[hit.x / CHUNK];
-    let slide = bitcast<f32>(draws[index].y);
+    let slide = bitcast<f32>(drawing.list[index].y);
     // One pixel in sixteen says what it shows. A brick is some twenty pixels wide.
     if (((id.x + 4u * id.y) & 15u) == (F.turn & 15u)) { atomicStore(&sight[index], F.clock); }
     var colour = unpack_colour(words.y);
     let own = unpack_normal(words.x);
     var n = own;
     if (slide < 1.0) {
-        let old = elder[hit.x];
+        let old = place[elder_from(F) + hit.x];
         n = normalize(mix(elder_normal(old, own), own, slide));
         colour = mix(elder_colour(old, colour), colour, slide);
     }
@@ -180,7 +179,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     // The splat's true middle, as seen from this pixel's middle, in pixels: 12 bits an axis over +-8.
     let rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(place[hit.x])
-            + elder_normal(elder[hit.x], own) * (unpack_slide(place[hit.x]) * pages[index].spacing * (1.0 - slide));
+            + elder_normal(place[elder_from(F) + hit.x], own) * (unpack_slide(place[hit.x]) * pages[index].spacing * (1.0 - slide));
     let rough = unpack_rough(words.x, slide);
     var light = vec3f(0.0);
     if ((F.flags & PLAIN_LIGHT) != 0u) {

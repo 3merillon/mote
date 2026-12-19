@@ -161,16 +161,16 @@ export class Charts {
             this.batches = gpu.device.createBuffer({ label: 'chart batches', size: wanted, usage: GPUBufferUsage.STORAGE });
         }
         const { batches } = this;
-        const { nodes, chunkOf } = scene.ground;
+        const { nodes } = scene.ground;
         const [depths, tiles, tops, skylines] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture];
         // The new ones only: those before them lie in the second half of the layers.
         const layer = (t: GPUTexture, k: number, of: number): GPUTextureView => t.createView({ dimension: '2d', baseArrayLayer: k % of, arrayLayerCount: 1 });
         const pair = (k: number): GPUTextureView => skylines.createView({ dimension: '2d-array', baseArrayLayer: (k % TOP) * 2, arrayLayerCount: 2 });
         const tilesAll = tiles.createView({ dimension: '2d-array' });
         this.groups = {
-            cut: bind(gpu, p.cut, frame, scene.pages, nodes, chunkOf, uniform, batches, work),
+            cut: bind(gpu, p.cut, frame, scene.pages, nodes, scene.table, uniform, batches, work),
             finish: bind(gpu, p.finish, null, null, null, null, null, batches, work),
-            splat: bind(gpu, p.splat, frame, scene.pages, nodes, batches, work, scene.place, scene.look, scene.elder, uniform, heights),
+            splat: bind(gpu, p.splat, frame, scene.pages, nodes, batches, work, scene.place, scene.look, uniform, heights),
             depth: bind(gpu, p.depth, uniform, heights),
             each: bind(gpu, p.each, uniform, heights, rough, null, dueList),
             spread: bind(gpu, p.spread, null, null, rough, tilesAll, dueList),

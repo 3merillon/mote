@@ -80,9 +80,10 @@ export async function buildMarbles(gpu: Gpu, specs: readonly MarbleSpec[]): Prom
     const marbleBuffer = filled('marbles', marbles.bytes);
     const patchBuffer = filled('patches', new Uint32Array(patches));
     const pages = own('pages', pageCount * structLayout(COMMON, 'Page').size);
+    // Marbles never slide from a parent, so nothing lies behind the places. Shade still reads there once a pixel,
+    // scaled by zero: past the end that reads some word of the buffer (WebGPU's bounds rule), and any word is safe.
     const place = own('place', splatCount * 4);
     const look = own('look', splatCount * 8);
-    const none = own('none', 16);       // marbles have no hull, and no parents to slide from
     // The four chunks of each page lie side by side.
     const owners = filled('owners', Uint32Array.from({ length: pageCount * 4 }, (_, chunk) => chunk >> 2));
 
@@ -99,9 +100,9 @@ export async function buildMarbles(gpu: Gpu, specs: readonly MarbleSpec[]): Prom
     patchBuffer.destroy();
 
     return {
-        pageCount, unit: 1 / 65536, splatCount, pages, place, look, hull: none, elder: none, owners, chunkCount: pageCount * 4,
+        pageCount, unit: 1 / 65536, splatCount, pages, place, look, table: owners, chunkCount: pageCount * 4,
         extent: Math.max(...specs.map((m) => Math.hypot(m.centre[0], m.centre[2]) + m.radius)),
         spheres: specs.map((m) => [...m.centre, m.radius] as const),
-        destroy: () => { for (const b of [pages, place, look, none, owners]) b.destroy(); },
+        destroy: () => { for (const b of [pages, place, look, owners]) b.destroy(); },
     };
 }

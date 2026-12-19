@@ -1,17 +1,17 @@
-//! uses field forest
+//! uses field forest stones
 // WHY: for `npm run check` only. The finest bricks keep no field, so before the rays are sent, the field of
 // every brick on screen is made again by the passes that made its splats. This lists those bricks.
 
 struct Found { families : u32, fields : u32, chunks : u32, splits : u32, kids : atomic<u32>, spare0 : u32, spare1 : u32, spare2 : u32 }
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> nodes : array<Node>;
-@group(0) @binding(2) var<storage, read_write> jobs : array<Job>;
+@group(0) @binding(2) var<storage, read_write> lists : array<List>;    // the jobs are written here; gather.wgsl fills in the stones
 @group(0) @binding(3) var<storage, read_write> found : Found;
 @group(0) @binding(4) var<storage, read_write> slots : array<u32>;      // of each node: its place in the list, from 1
 @group(0) @binding(5) var<storage, read_write> orders : array<u32>;
 @group(0) @binding(6) var<storage, read> pages : array<Page>;
 
-// Bricks in the first part. The second is bound PART jobs and lists further on, which keeps both offsets on a 256-byte line.
+// Bricks in the first part. The second is bound PART lists further on, which keeps its offset on a 256-byte line.
 const PART = 65520u;
 
 @compute @workgroup_size(64)
@@ -31,9 +31,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Empty ones are only searched in small pictures: in large ones they would not fit.
     if (F.width > 1000.0 && pages[e].count == 0u) { return; }
     let i = atomicAdd(&found.kids, 1u);
-    if (i >= arrayLength(&jobs)) { return; }
+    if (i >= arrayLength(&lists)) { return; }
     let octant = u32(n.at.x & 1) | (u32(n.at.y & 1) << 1u) | (u32(n.at.z & 1) << 2u);
-    jobs[i] = Job(i, source, octant, n.level, n.at, e);
+    lists[i].job = Job(i, source, octant, n.level, n.at, e);
     slots[e] = i + 1u;
 }
 
@@ -41,7 +41,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 fn order() {
     // In two parts: a dispatch stops at 65535 groups, and beyond that it was left out without a word. With the whole
     // picture at full detail, more bricks than that are on screen at 1440 lines, and the exact picture lost its stones.
-    let n = min(atomicLoad(&found.kids), arrayLength(&jobs));
+    let n = min(atomicLoad(&found.kids), arrayLength(&lists));
     let first = min(n, PART);
     orders[0] = first; orders[1] = 1u; orders[2] = 1u;
     orders[3] = 27u; orders[4] = first; orders[5] = 1u;

@@ -63,8 +63,8 @@ Not built yet: crisp solids such as houses, trees, water, digging, and character
 - **Browser:** Chrome or Edge 157 or newer, on a desktop computer. No slower path is built for others.
 - **WebGPU features:** `atomic-vec2u-min-max` (64-bit atomics), `subgroups`, `shader-f16`, `texture-formats-tier1` and
   `float32-filterable`. `timestamp-query` is used when it is there, to time the passes on the panel.
-- **WebGPU limits:** 13 storage buffers in one shader (`maxStorageBuffersPerShaderStage`) and 25 KB of workgroup memory
-  (`maxComputeWorkgroupStorageSize`), above the defaults of 8 and 16 KB. To see what your browser offers, paste
+- **WebGPU limits:** 25 KB of workgroup memory (`maxComputeWorkgroupStorageSize`), above the default of 16 KB. No shader
+  binds more than the default 8 storage buffers. To see what your browser offers, paste
   `(await navigator.gpu.requestAdapter()).limits` into its console.
 - **Graphics card:** a strong desktop card. mote was made and measured on an RTX 3080 (10 GB). The ground store takes
   3.8 GB of it; `?room=1` halves that.

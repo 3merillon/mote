@@ -157,7 +157,6 @@ export class Renderer {
     private readonly format: GPUTextureFormat;
     private readonly record = new Records(structLayout(COMMON, 'Frame'));
     readonly uniform: GPUBuffer;
-    private readonly work: GPUBuffer;
     private readonly meterBuffer: GPUBuffer;
     private readonly heights: GPUBuffer;
     private readonly steps: GPUBuffer;
@@ -171,8 +170,9 @@ export class Renderer {
     private readonly sampler: GPUSampler;
     private programs: Programs | null = null;
     private scene: Scene | null = null;
-    private draws: GPUBuffer | null = null;
-    private batches: GPUBuffer | null = null;
+    /** The Work of the frame, then the pages drawn, then the batches of chunks: `Drawing`, common.wgsl. One store, so that
+     * no pass binds more than eight; the dispatches and draws it sizes read their numbers from its head. */
+    private drawing: GPUBuffer | null = null;
     private sight: GPUBuffer | null = null;
     /** Ticks while the eye moves; each brick on screen notes it (shade.wgsl), and one unseen for 40 ticks may be hidden.
      * It starts well past 40: started at 1, beside notes of 0, no brick had been out of sight long enough, the skyline
@@ -199,7 +199,6 @@ export class Renderer {
         const own = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
         const { STORAGE, COPY_DST, COPY_SRC, INDIRECT, UNIFORM, MAP_READ } = GPUBufferUsage;
         this.uniform = own('frame', this.record.layout.size, UNIFORM | COPY_DST);
-        this.work = own('work', WORK_BYTES, STORAGE | INDIRECT | COPY_DST | COPY_SRC);
         this.meterBuffer = own('meter', METER_BYTES, STORAGE | COPY_DST | COPY_SRC);
         this.heights = own('heights', HEIGHTS * 4, STORAGE | COPY_SRC);
         this.steps = own('steps', STEPS_BYTES, STORAGE | COPY_DST | COPY_SRC);
@@ -231,13 +230,14 @@ export class Renderer {
         this.charts.forget();
         if (scene.ground) this.charts.attach(scene, this.uniform);
         this.scene = scene;
-        this.draws?.destroy();
-        this.batches?.destroy();
+        this.drawing?.destroy();
         this.sight?.destroy();
         this.sight = device.createBuffer({ label: 'sight', size: scene.pageCount * 4, usage: GPUBufferUsage.STORAGE });
         this.clock = SIGHT_START;
-        this.draws = device.createBuffer({ label: 'draws', size: scene.pageCount * 8, usage: GPUBufferUsage.STORAGE });
-        this.batches = device.createBuffer({ label: 'batches', size: scene.chunkCount * 8, usage: GPUBufferUsage.STORAGE });
+        const { STORAGE, INDIRECT, COPY_DST, COPY_SRC } = GPUBufferUsage;
+        this.drawing = device.createBuffer({
+            label: 'drawing', size: WORK_BYTES + (scene.pageCount + scene.chunkCount) * 8, usage: STORAGE | INDIRECT | COPY_DST | COPY_SRC,
+        });
         this.groups = null;
         this.shown = null;
     }
@@ -268,18 +268,18 @@ export class Renderer {
     }
 
     private bindScene(p: Programs, scene: Scene): Groups {
-        const { gpu, uniform, work, draws, batches, sight, blocks, wide, seen, picture, smoothed, offsets, hullDepth, meterBuffer: meter, heights } = this;
-        if (!draws || !batches || !sight || !seen || !picture || !smoothed || !offsets || !hullDepth) throw new Error('set a size before drawing');
+        const { gpu, uniform, drawing, sight, blocks, wide, seen, picture, smoothed, offsets, hullDepth, meterBuffer: meter, heights } = this;
+        if (!drawing || !sight || !seen || !picture || !smoothed || !offsets || !hullDepth) throw new Error('set a size before drawing');
         const solid = hullDepth.createView();
         const groups: Groups = {
-            show: scene.attach?.({ uniform, draws, batches, work, blocks, sight }) ?? null,
-            cut: bind(gpu, p.cut, uniform, scene.pages, draws, batches, work),
-            finish: bind(gpu, p.finish, null, null, null, null, work),
+            show: scene.attach?.({ uniform, drawing, blocks, sight }) ?? null,
+            cut: bind(gpu, p.cut, uniform, scene.pages, drawing),
+            finish: bind(gpu, p.finish, null, null, drawing),
             hull: bind(gpu, p.hull, uniform, scene.pages, blocks),
-            splat: bind(gpu, p.splat, uniform, scene.pages, draws, batches, work, scene.place, scene.look, seen, solid, wide, scene.elder),
-            wide: bind(gpu, p.wide, uniform, scene.pages, draws, scene.owners, scene.place, scene.look, wide, seen, solid, scene.elder),
+            splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide),
+            wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid),
             shade: bind(gpu, p.shade, uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
-                draws, scene.elder, scene.owners, sight, ...this.charts.looks, ...this.air.looks),
+                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), smoothed.createView()),
         };
         if (scene.ground) {
@@ -333,6 +333,7 @@ export class Renderer {
         r.set('widest', look.widest);
         r.set('blend', look.blend);
         r.set('pages', scene.pageCount);
+        r.set('chunks', scene.chunkCount);
         r.set('flags', (look.everything ? 3 : 0) | (look.showPages ? 4 : 0) | (look.magenta ? 8 : 0)
             | (look.closing ? 0 : 16) | (look.filter ? 0 : 32) | (look.slide ? 0 : 64)
             | (real ? 0 : 256) | (look.shadows ? 0 : 512));
@@ -394,7 +395,7 @@ export class Renderer {
                 pass.end();
             };
             encoder.clearBuffer(this.meterBuffer);
-            encoder.clearBuffer(this.work);
+            encoder.clearBuffer(this.drawing!, 0, WORK_BYTES);
             encoder.clearBuffer(this.seen!);
             encoder.copyBufferToBuffer(this.noneWide, 0, this.wide, 0, WIDE_BYTES);
             const cut = encoder.beginComputePass(says('cut'));
@@ -412,13 +413,13 @@ export class Renderer {
             });
             hull.setPipeline(p.hull);
             hull.setBindGroup(0, groups.hull);
-            hull.drawIndirect(this.work, 24);
+            hull.drawIndirect(this.drawing!, 24);
             hull.end();
 
             const splat = encoder.beginComputePass(says('splat'));
             splat.setPipeline(p.splat);
             splat.setBindGroup(0, groups.splat);
-            splat.dispatchWorkgroupsIndirect(this.work, 0);
+            splat.dispatchWorkgroupsIndirect(this.drawing!, 0);
             splat.end();
 
             const wide = encoder.beginRenderPass({
@@ -475,7 +476,7 @@ export class Renderer {
 
         timer.end(encoder);
         if (back) {
-            encoder.copyBufferToBuffer(this.work, 0, back.buffer, 0, WORK_BYTES);
+            encoder.copyBufferToBuffer(this.drawing!, 0, back.buffer, 0, WORK_BYTES);
             encoder.copyBufferToBuffer(this.meterBuffer, 0, back.buffer, WORK_BYTES, METER_BYTES);
             encoder.copyBufferToBuffer(this.heights, 0, back.buffer, WORK_BYTES + METER_BYTES, HEIGHTS * 4);
             if (pops) encoder.copyBufferToBuffer(this.steps, 0, back.buffer, WORK_BYTES + METER_BYTES + HEIGHTS * 4, STEPS_BYTES);

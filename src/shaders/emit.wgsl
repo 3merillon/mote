@@ -3,20 +3,15 @@
 // onto the surface. Normal and colour are worked out here, once, and so is the look of the parent at the same
 // spot: a new splat starts out as a piece of its parent and slides from there to itself.
 
-@group(0) @binding(0) var<storage, read> jobs : array<Job>;
+@group(0) @binding(0) var<storage, read> lists : array<List>;          // each brick's job, and the stones that touch it
 @group(0) @binding(1) var<storage, read> field : array<f16>;
 @group(0) @binding(2) var<storage, read_write> pages : array<Page>;
-@group(0) @binding(3) var<storage, read_write> place : array<u32>;
+@group(0) @binding(3) var<storage, read_write> place : array<u32>;     // and the parent's look, from elder_from(F)
 @group(0) @binding(4) var<storage, read_write> look : array<vec2u>;
-@group(0) @binding(5) var<storage, read_write> hull : array<vec2u>;    // a bit for each solid block of 4 cells
-@group(0) @binding(6) var<storage, read_write> elder : array<u32>;     // the parent's look
-@group(0) @binding(7) var<storage, read_write> nodes : array<Node>;
-@group(0) @binding(8) var<storage, read_write> control : Control;
-@group(0) @binding(9) var<storage, read> stacks : array<u32>;
-@group(0) @binding(10) var<storage, read_write> chunk_of : array<u32>;
-@group(0) @binding(11) var<storage, read_write> owners : array<u32>;   // the page of each chunk
-@group(0) @binding(12) var<uniform> F : Frame;
-@group(0) @binding(13) var<storage, read> lists : array<List>;         // the stones that touch each brick
+@group(0) @binding(5) var<storage, read_write> table : array<u32>;     // the page of each chunk, the chunks of each page, its solid blocks
+@group(0) @binding(6) var<storage, read_write> nodes : array<Node>;
+@group(0) @binding(7) var<storage, read_write> control : Control;
+@group(0) @binding(8) var<uniform> F : Frame;
 
 const POINTS = 17u;
 const MOST   = 512u;
@@ -114,7 +109,7 @@ fn rank_of(c: vec3u, seed: u32) -> u32 {
 
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
-    let job = jobs[group.x];
+    let job = lists[group.x].job;
     let base = job.target_ * STRIDE;
     let h = cell_size(job.level);
     let seed = corner_hash(job.at, job.level);
@@ -178,10 +173,10 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         let got = clamp(top, 0, want);
         if (got < want) { atomicAdd(&control.chunks, want - got); }
         for (var k = 0; k < got; k++) {
-            let chunk = stacks[FAMILIES + FIELDS + u32(top - 1 - k)];
+            let chunk = control.stacks[FAMILIES + FIELDS + u32(top - 1 - k)];
             chunks[k] = chunk;
-            chunk_of[job.node * 8u + u32(k)] = chunk;
-            owners[chunk] = job.node;
+            table[chunks_from(F) + job.node * 8u + u32(k)] = chunk;
+            table[chunk] = job.node;
         }
         total = min(sum, u32(got) * CHUNK);
         atomicStore(&least, 1 << 20u);
@@ -252,7 +247,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         let splat = chunks[i / CHUNK] * CHUNK + i % CHUNK;
         place[splat] = pack_place(p / 16.0, slide);
         look[splat] = vec2u(packed.x, packed.y | pack_bend(bend, elder_bend));
-        elder[splat] = old;
+        place[elder_from(F) + splat] = old;
         normals[i] = packed.x;
         for (var k = 0u; k < 3u; k++) {
             atomicAdd(&lean[k], i32(n[k] * 4096.0));
@@ -280,7 +275,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             axis, select(sqrt(max(0.0, 1.0 - close * close)), 2.0, close <= 0.05 || count == 0u),
             h, count, job.level, sqrt(max(0.0, 1.0 - dot(sum, sum) / pow(4096.0 * f32(max(count, 1u)), 2.0))),
         );
-        hull[job.node] = vec2u(atomicLoad(&solid[0]), atomicLoad(&solid[1]));
+        table[hull_from(F) + 2u * job.node] = atomicLoad(&solid[0]);     // a bit for each solid block of 4 cells
+        table[hull_from(F) + 2u * job.node + 1u] = atomicLoad(&solid[1]);
         nodes[job.node].state = BUILT | (atomicLoad(&octants) << 8u);
     }
 }

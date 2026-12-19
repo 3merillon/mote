@@ -9,11 +9,10 @@
 
 override FOR_SPLITS : bool = false;
 
-@group(0) @binding(0) var<storage, read> jobs : array<Job>;
+@group(0) @binding(0) var<storage, read_write> lists : array<List>;    // each with its job
 @group(0) @binding(1) var<storage, read> nodes : array<Node>;
 @group(0) @binding(2) var<storage, read> field : array<f16>;
-@group(0) @binding(3) var<storage, read_write> lists : array<List>;
-@group(0) @binding(4) var<uniform> F : Frame;
+@group(0) @binding(3) var<uniform> F : Frame;
 
 var<workgroup> near_ : atomic<u32>;
 var<workgroup> far_ : atomic<u32>;
@@ -23,8 +22,8 @@ fn floor_div(a: vec3i, b: i32) -> vec3i { return vec3i(floor(vec3f(a) / f32(b)))
 
 @compute @workgroup_size(64)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
-    let job = jobs[group.x];
     let slot = select(group.x, MOST_KIDS + group.x, FOR_SPLITS);
+    let job = lists[slot].job;
     // A brick that is only split needs the stones its ground swallows, and all larger ones: whether a stone is
     // left out must be judged the same here. Once it was not, and rocks on rocks appeared three levels late.
     let first = BIGGEST;

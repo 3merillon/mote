@@ -2,10 +2,11 @@
 // WHY: makes a brick's field from its parent's. Cubic B-spline refinement is exact: without the detail
 // the child holds the very same surface, which is why no seam or step can open between two levels.
 
-@group(0) @binding(0) var<storage, read> jobs : array<Job>;
+override FOR_SPLITS : bool = false;
+
+@group(0) @binding(0) var<storage, read> lists : array<List>;          // each with its job
 @group(0) @binding(1) var<storage, read_write> field : array<f16>;
 @group(0) @binding(2) var<uniform> F : Frame;
-@group(0) @binding(3) var<storage, read> lists : array<List>;
 
 // Mountains, and how rocky it is, at the corners of the brick. Where the brick is small beside their waves that
 // is enough for all points between: asking at each of them took twice as long as all the rest.
@@ -18,7 +19,9 @@ const ROCK_SMOOTH = 22u;        // a brick is a metre wide, the shortest wave 8
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
     let index = group.x * 256u + l;
-    let job = jobs[group.y];
+    // The bricks' jobs and lists come first, then those of the bricks that are split.
+    let list = select(group.y, MOST_KIDS + group.y, FOR_SPLITS);
+    let job = lists[list].job;
     if (job.level >= RELIEF_SMOOTH && l < 8u) {
         let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
         let relief = relief_at(spot);
@@ -77,7 +80,6 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
                 mix(mix(kinds[4], kinds[5], f.x), mix(kinds[6], kinds[7], f.x), f.y), f.z);
             // Stones came from elsewhere: the beds of the hill do not go on in them. Those the ground has swallowed are
             // ground by now, so they must be asked for.
-            let list = select(MOST_KIDS + group.y, group.y, job.target_ >= FIELDS);
             var apart = 1.0;
             for (var j = 0u; j < lists[list].near + lists[list].far; j++) {
                 let s = lists[list].stones[select(ROOM_ - 1u - (j - lists[list].near), j, j < lists[list].near)];
@@ -95,7 +97,6 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         }
         if (job.level == LIFTED) { value -= lift(land.x) / cell_size(LIFTED); }
         // The stones that have grown large enough become ground.
-        let list = select(MOST_KIDS + group.y, group.y, job.target_ >= FIELDS);
         for (var k = 0u; k < lists[list].near; k++) {
             let s = lists[list].stones[k];
             if (s.size + SWALLOWED == job.level) { value = min(value, stone_at(s, vec3f(i)).w); }

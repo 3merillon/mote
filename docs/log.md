@@ -3,6 +3,58 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-19: every pass fits in eight storage buffers
+
+No pass binds more than 8 storage buffers in one shader stage now, the WebGPU default that every card offers, so the
+storage-buffer entry is gone from `NEEDED` in `src/gpu/device.ts`; only the 25 KB of workgroup memory is asked for. The
+device asks for no more than 8, so a pass that binds a ninth fails on the card it is made on. No second path was built.
+
+Stores that the same passes read together share one buffer, each in a part that starts at a fixed place. `Frame` gained
+`chunks` (the scene's chunks of 64 splats) so every pass can find the parts: `elder_from`, `chunks_from` and `hull_from` in
+`common.wgsl`. Every store holds the same bytes as before, in fewer buffers.
+
+- `place`: where each splat lies, then from `chunks` x 64 how its parent looked (was `elder`). Marbles never slide and keep
+  only the first part.
+- The chunk table (`table`): the page of each chunk from 0 (was `owners`), the chunks of each page from `chunks` (was
+  `chunk of`), and the solid blocks of each page from `chunks` + 8 x `pages`, two words a page (was `hull`).
+- `Control` keeps the free stacks after its counts (was `stacks`).
+- Each `List` starts with the `Job` of its brick (was `kid jobs` and `splits`): kids from 0, splits from `MOST_KIDS`. Gather and
+  refine each have a program with `FOR_SPLITS`, so a ground start makes 73 programs, not 71.
+- `plans` starts with the 12 numbers the build passes are dispatched from (was `orders`).
+- The renderer's `drawing`: the frame's `Work`, then the footprint and slide of each page, then the batches from `pages` (was
+  `work`, `draws` and `batches`). The splat, wide and shade passes read it as `DrawingRead`.
+
+Two parts of the first plan did not hold. The orders could not go into `Control`: emit writes `Control`, and WebGPU refuses a
+buffer that a dispatch both writes and takes its size from. They head `plans`, which no build pass binds. And a fixed array
+of jobs in front of the lists, sized by a WGSL constant, would have broken the exact picture of the checks, which runs gather
+and refine on up to 98,280 bricks in two parts bound at offsets; one record per brick, job first, keeps that working.
+`give_back` in `choose.wgsl` now takes the place a count gave: a pointer into `Control` beside the stacks is an aliased pointer.
+
+| Pass | Storage buffers before | After |
+| --- | ---: | ---: |
+| `emit` | 13 | 8 |
+| `choose` (one layout for all its steps) | 11 | 8 |
+| `shade` | 9 | 8 |
+| `show` (the ground's cut) | 9 | 6 |
+| `splat` | 9 | 6 |
+| `wide` | 8 | 7 |
+| `chart-splat` | 8 | 7 |
+| `cut`, `gather`, `refine`, `check-missed` | 4, 4, 3, 6 | 2, 3, 2, 5 |
+
+`npm run check`: 74 of 74 in 545 s, as before; the numbers that moved are those that follow the clock (bricks made by a
+given frame, holes in flight), which move between runs on main as well. `npm run bench`, twice on each side, card idle:
+
+- Marbles: every cell within 0.01 ms.
+- Ground at 1440: choose, cut, hull, shade and filter within the spread between runs. Splat 0.01 to 0.02 ms slower (1.47 to
+  1.49 standing at the start), at the edge of that spread. Charts while the sun is dragged 0.06 to 0.19 ms faster (4.79 to
+  4.61 standing at the start), steady over both runs; why is not known. Most to make is a maximum and moves by up to 0.5 ms
+  between runs on either side.
+- 4K, every pixel, standing at the start: 18.08 to 17.85 ms for the whole frame, shade 5.37 to 5.24; the other 4K rows within
+  0.07 ms, inside their spread.
+
+The `trees` branch binds more in three passes (`tree-make` 14, `tree-store` 12, `tree-show` 9). With the device at 8 they
+fail at once: they need the same sharing before that branch is merged.
+
 ## 2026-12-19: a card with too few storage buffers is told so
 
 Someone's browser showed only "mote could not start: [Invalid PipelineLayout (unlabeled)] is invalid due to a previous

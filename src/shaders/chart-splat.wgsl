@@ -7,11 +7,10 @@
 @group(0) @binding(2) var<storage, read> nodes : array<Node>;
 @group(0) @binding(3) var<storage, read> batches : array<vec2u>;
 @group(0) @binding(4) var<storage, read> work : ChartWork;
-@group(0) @binding(5) var<storage, read> place : array<u32>;
+@group(0) @binding(5) var<storage, read> place : array<u32>;          // and the parent's look, from elder_from(F)
 @group(0) @binding(6) var<storage, read> look : array<vec2u>;
-@group(0) @binding(7) var<storage, read> elder : array<u32>;
-@group(0) @binding(8) var<uniform> charts : array<Chart, ON_HAND>;
-@group(0) @binding(9) var<storage, read_write> heights : array<atomic<u32>>;
+@group(0) @binding(7) var<uniform> charts : array<Chart, ON_HAND>;
+@group(0) @binding(8) var<storage, read_write> heights : array<atomic<u32>>;
 struct ChartWork { x : u32, y : u32, z : u32, batches : u32 }
 
 const WIDEST = 48.0;        // texels: ground still coarser than this gets its shadow when it is finer
@@ -33,7 +32,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     let slide = nodes[index].slide;
     var rel = from_eye(F, page.origin) + page.size * unpack_place(word);
     if (slide < 1.0) {
-        let way = elder_normal(elder[id], normal);
+        let way = elder_normal(place[elder_from(F) + id], normal);
         rel += way * (unpack_slide(word) * page.spacing * (1.0 - slide));
         normal = normalize(mix(way, normal, slide));
     }

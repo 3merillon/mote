@@ -545,7 +545,7 @@ function tonesOf(s: Seen): Tones {
 interface Rays {
     collect: GPUComputePipeline; order: GPUComputePipeline; gather: GPUComputePipeline; refine: GPUComputePipeline; rays: GPUComputePipeline; missed: GPUComputePipeline;
     points: GPUComputePipeline; hanging: GPUComputePipeline; lifted: GPUComputePipeline;
-    jobs: GPUBuffer; found: GPUBuffer; orders: GPUBuffer; fresh: GPUBuffer; lists: GPUBuffer;
+    found: GPUBuffer; orders: GPUBuffer; fresh: GPUBuffer; lists: GPUBuffer;
 }
 let byRay: Rays | null = null;
 /** Of the last exact picture: bricks without splats, those of them that a surface crosses after all, by how many cells, and lists of stones that ran over. */
@@ -556,8 +556,7 @@ let hung = { stones: 0, hanging: 0, widest: 0 };
 let liftStones = false;
 const PART = 65520;                         // as in check-collect.wgsl
 const MOST_ON_SCREEN = PART * 3 / 2;
-const JOB_BYTES = 32;
-const LIST_BYTES = 5136;
+const LIST_BYTES = 5168;                    // List, stones.wgsl: the job, then the stones
 
 async function openRays(gpu: Gpu): Promise<Rays> {
     const own = (label: string, size: number, usage = 0): GPUBuffer => gpu.device.createBuffer({ label, size, usage: GPUBufferUsage.STORAGE | usage });
@@ -571,14 +570,14 @@ async function openRays(gpu: Gpu): Promise<Rays> {
     };
     const [collect, order, gather, refine, rays, missed, points, hanging, lifted] = await Promise.all([
         computeProgram(gpu, 'check-collect'), computeProgram(gpu, 'check-collect', { entry: 'order' }), computeProgram(gpu, 'gather', { enable: f16 }),
-        computeProgram(gpu, 'refine', { enable: f16, change, constants: { FIELDS: 0 } }), computeProgram(gpu, 'check-exact', { enable: f16 }),
+        computeProgram(gpu, 'refine', { enable: f16, change }), computeProgram(gpu, 'check-exact', { enable: f16 }),
         computeProgram(gpu, 'check-missed', { enable: f16 }), computeProgram(gpu, 'check-exact', { enable: f16, entry: 'points' }),
         computeProgram(gpu, 'check-missed', { enable: f16, entry: 'hanging' }),
         computeProgram(gpu, 'check-missed', { enable: f16, entry: 'hanging', constants: { LIFT: 1 } }),
     ]);
     return {
         collect, order, gather, refine, rays, missed, points, hanging, lifted,
-        jobs: own('check jobs', MOST_ON_SCREEN * JOB_BYTES), found: own('check found', 32, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC),
+        found: own('check found', 32, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC),
         orders: own('check orders', 48, GPUBufferUsage.INDIRECT), fresh: own('check fields', MOST_ON_SCREEN * 13720), lists: own('check lists', MOST_ON_SCREEN * LIST_BYTES),
     };
 }
@@ -600,19 +599,18 @@ async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<GPU
         make.setBindGroup(0, group);
         if (size === null) make.dispatchWorkgroupsIndirect(r.orders, offset); else make.dispatchWorkgroups(size);
     };
-    run(r.collect, bind(gpu, r.collect, renderer.uniform, nodes, r.jobs, r.found, slots, null, ground.pages), Math.ceil(ground.pageCount / 64));
-    run(r.order, bind(gpu, r.order, null, null, r.jobs, r.found, null, r.orders), 1);
-    // Each part sees its own jobs and lists from 0; the fields go where each job's own number says.
+    run(r.collect, bind(gpu, r.collect, renderer.uniform, nodes, r.lists, r.found, slots, null, ground.pages), Math.ceil(ground.pageCount / 64));
+    run(r.order, bind(gpu, r.order, null, null, r.lists, r.found, null, r.orders), 1);
+    // Each part sees its own lists from 0, each with its job; the fields go where each job's own number says.
     const tally = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const hanging = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     for (const part of [0, 1]) {
-        const jobs = { buffer: r.jobs, offset: part * PART * JOB_BYTES };
         const lists = { buffer: r.lists, offset: part * PART * LIST_BYTES };
-        run(r.gather, bind(gpu, r.gather, jobs, nodes, field, lists, renderer.uniform), null, part * 24);
-        run(r.refine, bind(gpu, r.refine, jobs, field, null, lists, r.fresh), null, part * 24 + 12);
-        run(r.missed, bind(gpu, r.missed, jobs, ground.pages, r.fresh, lists, tally), null, part * 24);
+        run(r.gather, bind(gpu, r.gather, lists, nodes, field, renderer.uniform), null, part * 24);
+        run(r.refine, bind(gpu, r.refine, lists, field, null, null, r.fresh), null, part * 24 + 12);
+        run(r.missed, bind(gpu, r.missed, lists, ground.pages, r.fresh, null, tally), null, part * 24);
         const count_ = liftStones ? r.lifted : r.hanging;
-        run(count_, bind(gpu, count_, jobs, null, r.fresh, lists, null, null, hanging), null, part * 24);
+        run(count_, bind(gpu, count_, lists, null, r.fresh, null, null, null, hanging), null, part * 24);
     }
     make.end();
     device.queue.submit([encoder.finish()]);
@@ -890,7 +888,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         const encoder = gpu.device.createCommandEncoder();
         const pass = encoder.beginComputePass();
         pass.setPipeline(program);
-        pass.setBindGroup(0, bind(gpu, program, renderer.uniform, ground.ground!.nodes, ground.pages, renderer.seen!, ground.owners, tally));
+        pass.setBindGroup(0, bind(gpu, program, renderer.uniform, ground.ground!.nodes, ground.pages, renderer.seen!, ground.table, tally));
         pass.dispatchWorkgroups(Math.ceil(renderer.width / 8), Math.ceil(renderer.height / 8));
         pass.end();
         gpu.device.queue.submit([encoder.finish()]);

@@ -29,7 +29,8 @@ struct Stone {                  // lengths in cells of the brick, measured from 
     z     : vec3f,
     size  : u32,                // its class
 }
-struct List {                   // of one brick being made
+struct List {                   // of one brick being made: the job that makes it, and the stones that touch it
+    job   : Job,
     near  : u32,                // from the front: stones that still have a shape of their own
     far   : u32,                // from the back: larger ones, long part of the ground, kept for their colour
     lost  : u32,

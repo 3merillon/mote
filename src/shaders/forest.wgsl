@@ -51,6 +51,7 @@ struct Control {
     made     : u32,             // families since the start
     dropping : atomic<u32>,     // families already unwanted and on their way out
     wish     : array<atomic<u32>, 64>,      // families wanted, by how badly
+    stacks   : array<u32>,      // the free places: families, then fields from FAMILIES, then chunks from FAMILIES + FIELDS
 }
 
 // Ground seen at a shallow angle is pressed flat: its cells are far thinner on screen than wide. They may

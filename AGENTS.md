@@ -64,7 +64,7 @@ first. Read both before changing anything, and add to the log when a step ends.
 - `src/gpu/layout.ts` reads record layouts out of the WGSL text. Never count a byte offset by hand.
 - `src/scene/` and `src/world/` make things out of splats. `src/check/` proves the passes, `src/bench/` prices them.
 - **The page** (`index.html`, `src/loading.ts`, `src/panel.ts`). A loading screen covers the start in three steps: the card, the
-  shaders (counted as they are made, `compiling` in `programs.ts`, out of `PROGRAMS`, 71 at a ground start: change it when a
+  shaders (counted as they are made, `compiling` in `programs.ts`, out of `PROGRAMS`, 73 at a ground start: change it when a
   start makes more), and the first ground, done once no more than 0.2 % of the pages in view are late (`Stage.settled`) or after
   `LONGEST_START`. Only then is the panel shown and `dataset.ready` set, which the checks wait for. A browser or card that
   cannot run mote throws `NoGpu`, and the page shows the about card with its words instead of the canvas; that card also stands
@@ -84,9 +84,13 @@ first. Read both before changing anything, and add to the log when a step ends.
 ## Conventions
 
 - Small files, each with a header that says WHY it exists. British spelling, plain words, no em dashes.
-- A splat's number is `chunk * 64 + index`; `owners` says which page a chunk belongs to. Nearness (1 / depth) sits in the high word, the number in the low word, and the
+- A splat's number is `chunk * 64 + index`; the start of the chunk table (`table`) says which page a chunk belongs to. Nearness (1 / depth) sits in the high word, the number in the low word, and the
   buffer is cleared to zero, so a missing splat is infinitely far away.
 - The 64-bit atomics have no load and return nothing, so a splat can never react to another splat in the same pass.
+- No shader binds more than 8 storage buffers, the WebGPU default, and the device asks for no more, so a ninth fails on the
+  owner's card first. Stores read together share one buffer in parts, found from `F.chunks` and `F.pages` (`elder_from`,
+  `chunks_from`, `hull_from` in `common.wgsl`). A dispatch or draw is never sized from a store the same pass writes: WebGPU
+  refuses a buffer that is both, so the build passes take their sizes from the head of `plans`, which none of them binds.
 - In one pass nothing has an order. A node may only write what nobody else writes, and reads others as the last pass left
   them. Taking from a stack and giving back to it never share a pass.
 - The eight children of a brick are made together and switch on together. Half a family cracks along the middle.

@@ -4,21 +4,18 @@
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
-@group(0) @binding(2) var<storage, read_write> draws : array<vec2u>;    // footprint in metres, slide
-@group(0) @binding(3) var<storage, read_write> batches : array<vec2u>;
-@group(0) @binding(4) var<storage, read_write> work : Work;
-@group(0) @binding(5) var<storage, read> hull : array<vec2u>;           // solid blocks of each page
-@group(0) @binding(6) var<storage, read_write> blocks : array<u32>;     // page | block << 24
-@group(0) @binding(7) var<storage, read> nodes : array<Node>;
-@group(0) @binding(8) var<storage, read> chunk_of : array<u32>;
-@group(0) @binding(9) var<storage, read_write> control : Control;
+@group(0) @binding(2) var<storage, read_write> drawing : Drawing;      // footprint in metres and slide of each page, then the batches
+@group(0) @binding(3) var<storage, read_write> blocks : array<u32>;     // page | block << 24
+@group(0) @binding(4) var<storage, read> nodes : array<Node>;
+@group(0) @binding(5) var<storage, read> table : array<u32>;            // the chunks of each page, and its solid blocks
+@group(0) @binding(6) var<storage, read_write> control : Control;
 
 // A brick's solid blocks go on a list of their own. They are drawn first, as depth nobody sees.
 fn hang_hull(index: u32, page: Page) {
-    let solid = hull[index];
+    let solid = vec2u(table[hull_from(F) + 2u * index], table[hull_from(F) + 2u * index + 1u]);
     let count = countOneBits(solid.x) + countOneBits(solid.y);
     if (count == 0u || !in_view(F, from_eye(F, page.origin) + page.size * 0.5, page.size * 0.8661)) { return; }
-    var at = atomicAdd(&work.hull_blocks, count);
+    var at = atomicAdd(&drawing.work.hull_blocks, count);
     for (var half_ = 0u; half_ < 2u; half_++) {
         for (var bits = solid[half_]; bits != 0u; bits &= bits - 1u) {
             if (at < arrayLength(&blocks)) { blocks[at] = index | ((firstTrailingBit(bits) + 32u * half_) << 24u); }
@@ -58,8 +55,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Not late while it still slides in for its distance: then its children are not due yet.
     let due = n.slide >= 1.0 || F.time - n.born < 0.2;
     if (large > 1.1 && due && (n.state & HIDDEN) == 0u && in_sight(rel, page.reach, F.ahead) && n.level < DEEPEST && (n.state >> 8u) != 0u) {
-        atomicAdd(&work.late, 1u);
-        atomicMax(&work.worst, u32(large * 100.0));
+        atomicAdd(&drawing.work.late, 1u);
+        atomicMax(&drawing.work.worst, u32(large * 100.0));
     }
 
     var share = 1.0;
@@ -69,13 +66,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     let count = clamp(u32(ceil(share * f32(page.count))), 1u, page.count);
     let footprint = F.radius * page.spacing * sqrt(f32(page.count) / f32(count));
-    draws[index] = vec2u(bitcast<u32>(footprint), bitcast<u32>(n.slide));
+    drawing.list[index] = vec2u(bitcast<u32>(footprint), bitcast<u32>(n.slide));
 
     let groups = (count + CHUNK - 1u) / CHUNK;
-    let first = atomicAdd(&work.batches, groups);
+    let first = F.pages + atomicAdd(&drawing.work.batches, groups);
     for (var k = 0u; k < groups; k++) {
-        batches[first + k] = pack_batch(index, chunk_of[index * 8u + k], min(CHUNK, count - k * CHUNK));
+        drawing.list[first + k] = pack_batch(index, table[chunks_from(F) + index * 8u + k], min(CHUNK, count - k * CHUNK));
     }
-    atomicAdd(&work.splats, count);
-    atomicAdd(&work.pages, 1u);
+    atomicAdd(&drawing.work.splats, count);
+    atomicAdd(&drawing.work.pages, 1u);
 }
