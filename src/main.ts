@@ -5,7 +5,7 @@
  *
  * Address options: ?scene=marbles (step 1), ?splats=20 (millions, marbles only), ?height=1440 (lines drawn
  * inside; the upscaler makes up the window's own, or with smoothing off a stretch; without it every pixel of the window is
- * drawn), ?room=2 (times 1.9 GB the ground may use: 2 unless asked, at most about 2.6 where a buffer stops at 2 GB).
+ * drawn), ?room=2 (ground cache multiplier, capped to fit the adapter), ?field=f32 (force FP32 density storage).
  */
 import { Camera, type Vec3 } from './camera.ts';
 import { NoGpu, openGpu, type Gpu } from './gpu/device.ts';
