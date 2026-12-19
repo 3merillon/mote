@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mote.gs: whole worlds drawn as splats, in WebGPU</title>
+<meta name="description" content="mote.gs is a WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training, from orbit down to a pebble. Open source, in TypeScript and hand-written WGSL.">
+<link rel="canonical" href="https://mote.gs/">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#06070a">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="mote.gs">
+<meta property="og:url" content="https://mote.gs/">
+<meta property="og:title" content="mote.gs: whole worlds drawn as splats">
+<meta property="og:description" content="A WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training, from orbit down to a pebble.">
+<meta property="og:image" content="https://mote.gs/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A hillside of stones from pebbles to boulders under snowy mountains, drawn by mote.gs from millions of splats">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:creator" content="@3merillon">
+<script type="application/ld+json">
+{
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "mote.gs",
+    "url": "https://mote.gs/",
+    "description": "A WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training, from orbit down to a pebble.",
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "Windows, macOS, Linux, ChromeOS",
+    "browserRequirements": "Chrome or Edge 157 or newer with WebGPU (64-bit atomics, subgroups, 16-bit floats) on a desktop computer with a strong graphics card",
+    "image": "https://mote.gs/og.jpg",
+    "screenshot": "https://mote.gs/og.jpg",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "license": "https://opensource.org/license/mit",
+    "author": { "@type": "Person", "name": "3merillon", "url": "https://x.com/3merillon" },
+    "sameAs": ["https://github.com/3merillon/mote"]
+}
+</script>
+<script>
+    // WHY: with scripts on, the start-up screen shows at once and the page about mote waits until it is needed. Without
+    // them (crawlers, previews, visitors who turned them off) that page is all there is. An engine this browser cannot
+    // even read fails before it can say so (src/main.ts marks the page once it runs): then this says it.
+    document.documentElement.classList.add('js');
+    addEventListener('error', function () {
+        var root = document.documentElement;
+        if (root.dataset.running || root.dataset.ready) return;
+        root.dataset.ready = 'failed';
+        root.classList.add('cannot');
+        var why = document.getElementById('why');
+        if (why) { why.textContent = 'This browser could not run mote.gs.'; why.hidden = false; }
+    });
+</script>
+<style>
+:root {
+    color-scheme: dark;
+    --ink: #e8ebf2;
+    --quiet: #a6aebf;
+    --faint: #6f7889;
+    --line: rgb(255 255 255 / 0.12);
+    --glass: rgb(12 15 22 / 0.72);
+    --mark: #f0c27a;
+    --sky: #bedaf8;
+    --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    --sans: Bahnschrift, 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    font: 13px/1.45 var(--mono);
+}
+html, body { block-size: 100%; margin: 0; background: #06070a; color: var(--ink); }
+body { overflow: hidden; }
+a { color: var(--sky); }
+.visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+[hidden] { display: none !important; }
+.mark { display: block; inline-size: 56px; block-size: 56px; overflow: visible; }
+
+#view { position: fixed; inset: 0; inline-size: 100%; block-size: 100%; display: block; touch-action: none; cursor: grab; }
+
+/* Start-up: what is happening and how far it has come. */
+#loading {
+    position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px;
+    background: radial-gradient(ellipse at 50% 42%, #0f1522 0%, #06070a 62%); font-family: var(--sans);
+    transition: opacity 0.5s ease;
+}
+#loading.leaving { opacity: 0; pointer-events: none; }
+/* The wordmark, as on the launch video's end card: mote in white to silver, .gs in ice blue, a hairline beneath. */
+.word {
+    margin: 0; font: 300 40px/1.1 var(--sans); letter-spacing: 0.3em; margin-inline-end: -0.3em; padding-block-end: 14px;
+    position: relative; filter: drop-shadow(0 0 9px rgb(170 212 255 / 0.32));
+}
+.word > span { -webkit-background-clip: text; background-clip: text; color: transparent; }
+.word .mote { background-image: linear-gradient(#ffffff, #c4daf0); }
+.word .gs { background-image: linear-gradient(#c3e4ff, #84b9f5); }
+.word::after {
+    content: ''; position: absolute; inset-inline: 22%; inset-block-end: 0; block-size: 1px;
+    background: linear-gradient(90deg, transparent, #bedcfa 50%, transparent);
+}
+#steps { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 7px; inline-size: min(340px, 80vw); color: var(--faint); font-size: 14px; }
+#steps li { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 8px; }
+#steps li::before { content: ''; inline-size: 7px; block-size: 7px; border-radius: 50%; border: 1px solid currentColor; justify-self: center; }
+#steps li[data-state="now"] { color: var(--ink); }
+#steps li[data-state="now"]::before { background: var(--sky); border-color: var(--sky); box-shadow: 0 0 8px var(--sky); }
+#steps li[data-state="done"] { color: var(--quiet); }
+#steps li[data-state="done"]::before { background: var(--quiet); }
+#steps output { font: 12px var(--mono); color: var(--quiet); font-variant-numeric: tabular-nums; }
+#bar {
+    appearance: none; border: 0 solid; overflow: clip; inline-size: min(340px, 80vw); block-size: 3px;
+    border-radius: 2px; background: rgb(255 255 255 / 0.1);
+}
+#bar::-webkit-progress-bar { background: transparent; }
+#bar::-webkit-progress-value { background: var(--sky); border-radius: 2px; transition: inline-size 0.25s; }
+#bar::-moz-progress-bar { background: var(--sky); border-radius: 2px; }
+.note { margin: 0; max-inline-size: 34em; text-align: center; color: var(--faint); font: 12px/1.5 var(--sans); }
+#loading .note { position: absolute; inset-inline: 20px; inset-block-end: 22px; margin-inline: auto; }
+
+/* The panel: readouts and switches. Its title bar is one button: a click there (or H) shuts the panel down to a circle
+   that holds only the mark, and a click on the circle opens it out again. The mark never moves. Every part keeps the
+   width of the open panel, so nothing reflows while it grows or shrinks: the panel only uncovers it. Its corners are
+   rounded by half the circle's width in both, so it shuts into a circle without their changing. */
+#panel {
+    position: fixed; inset-block-start: 14px; inset-inline-start: 14px; z-index: 1; box-sizing: border-box;
+    inline-size: 328px; block-size: auto; max-block-size: calc(100% - 28px); overflow: hidden;
+    display: flex; flex-direction: column; interpolate-size: allow-keywords;
+    background: var(--glass); border: 1px solid var(--line); border-radius: 20px;
+    backdrop-filter: blur(14px) saturate(1.2); box-shadow: 0 8px 30px rgb(0 0 0 / 0.35);
+    transition: inline-size 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), block-size 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.15s, box-shadow 0.15s, opacity 0.3s;
+}
+@starting-style { #panel { opacity: 0; } }
+#panel > * { flex: none; inline-size: 326px; box-sizing: border-box; }
+#panel.shut { inline-size: 40px; block-size: 40px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.35); }
+#panel.shut:hover { border-color: rgb(190 218 248 / 0.55); box-shadow: 0 0 0 3px rgb(190 218 248 / 0.08), 0 6px 20px rgb(0 0 0 / 0.35); }
+/* 38 high inside the border, the mark 26 across and 6 in from the edge: its middle is 20 from the corner, as in the circle. */
+.bar { display: flex; align-items: center; block-size: 38px; }
+#toggle {
+    flex: 1; align-self: stretch; min-inline-size: 0; display: flex; align-items: center; gap: 11px; padding: 0 0 0 6px;
+    border: 0; border-radius: 19px 0 0 0; background: transparent; cursor: pointer; text-align: start; white-space: nowrap;
+    font: 300 15px var(--sans); letter-spacing: 0.16em; color: #f4f8ff;
+}
+#toggle .mark { flex: none; inline-size: 26px; block-size: 26px; }
+#toggle .gs { color: #a9cff8; }
+#panel:not(.shut) #toggle:hover { background: linear-gradient(90deg, rgb(255 255 255 / 0.06), transparent); }
+#toggle:focus-visible { outline-offset: -2px; }
+/* The X sits on the middle of the top right corner's curve, 20 from either edge as the mark is on the left: 1 + 4 + 15. */
+#links { display: flex; gap: 2px; padding-inline-end: 4px; }
+.icon {
+    inline-size: 30px; block-size: 30px; padding: 0; display: grid; place-items: center; border-radius: 50%;
+    border: 1px solid transparent; background: transparent; color: var(--quiet); cursor: pointer;
+}
+.icon:hover { color: var(--ink); background: rgb(255 255 255 / 0.08); }
+.icon svg { inline-size: 15px; block-size: 15px; }
+#panel-body { flex: 0 1 auto; min-block-size: 0; overflow: auto; scrollbar-width: thin; padding: 4px 14px 12px; border-block-start: 1px solid var(--line); }
+table { border-collapse: collapse; inline-size: 100%; margin-block-start: 6px; }
+th, td { white-space: nowrap; }
+th { font-weight: 400; text-align: start; color: var(--quiet); padding-block: 1px; }
+td { text-align: end; font-variant-numeric: tabular-nums; }
+tr.apart > * { border-block-start: 1px solid var(--line); padding-block-start: 6px; }
+tr.apart + tr > * { padding-block-start: 1px; }
+.controls { display: grid; gap: 6px; margin-block-start: 12px; }
+.controls button {
+    font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 6px;
+    min-block-size: 28px; padding: 4px 8px; text-align: start; display: flex; justify-content: space-between; cursor: pointer;
+}
+.controls label { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.controls label input { inline-size: 100%; margin: 4px 0 2px; accent-color: var(--mark); }
+.controls label:focus-within { border-color: var(--mark); }
+.controls button:hover { border-color: var(--quiet); }
+.controls button[aria-pressed="true"] { border-color: var(--mark); color: var(--mark); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+kbd { font: inherit; color: var(--quiet); }
+#help { margin: 12px 0 0; color: var(--quiet); }
+/* Frames a second, as plain text in a corner. A switch on the panel (V) shows or hides it. */
+#rate {
+    position: fixed; inset-block-end: 12px; inset-inline-end: 14px; pointer-events: none;
+    font: 12px var(--mono); color: rgb(232 235 242 / 0.82); font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 3px rgb(0 0 0 / 0.85);
+}
+
+/* What mote is and what it needs: the whole page without scripts, and the page when this browser or card cannot run it. */
+#about {
+    position: fixed; inset: 0; overflow: auto; display: grid; place-items: center; padding: 24px; box-sizing: border-box;
+    background: radial-gradient(ellipse at 50% 30%, #0f1522 0%, #06070a 65%); font: 16px/1.6 var(--sans);
+}
+.js #about { display: none; }
+.js.cannot #about { display: grid; }
+.js.cannot #loading, .js.cannot #panel, .js.cannot #rate { display: none; }
+#about > div { max-inline-size: 36em; display: grid; justify-items: center; gap: 14px; text-align: center; }
+#about h2 { margin: 0; }
+#about .lede { margin: 0; color: var(--ink); }
+#about .why { margin: 0; padding: 10px 14px; border: 1px solid #ff8d8d66; border-radius: 8px; background: #2a0d1066; color: #ffe3e3; }
+#about .note { font-size: 14px; color: var(--quiet); }
+#about .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 6px 0 0; }
+#about .links a {
+    padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; color: var(--ink);
+    background: rgb(255 255 255 / 0.04);
+}
+#about .links a:hover { border-color: var(--sky); }
+html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #view { display: none; }
+
+#trouble {
+    position: fixed; inset-inline: 14px; inset-block-end: 14px; margin-inline: auto; max-inline-size: 900px;
+    padding: 12px 16px; background: #2a0d10; border: 1px solid #ff8d8d; border-radius: 8px; color: #ffe3e3;
+    white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 40%; overflow: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+    #loading, #panel, #bar::-webkit-progress-value { transition: none; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="mote-mark" viewBox="-50 -50 100 100">
+        <circle r="28" fill="none" stroke="#bedaf8" stroke-opacity="0.8" stroke-width="3"/>
+        <path d="M 44.63 3.99 A 46.2 15.4 0 0 1 -44.63 -3.99" fill="none" stroke="#a5cdf8" stroke-opacity="0.65" stroke-width="2.4"/>
+        <circle r="7" fill="#f8fcff"/>
+        <circle cx="22.36" cy="-16.94" r="3.6" fill="#d7ebff"/>
+    </symbol>
+</svg>
+<main>
+    <h1 class="visually-hidden">mote.gs, whole worlds drawn as splats</h1>
+    <canvas id="view" role="img" aria-label="A world in the sun, drawn with millions of splats"></canvas>
+
+    <section id="loading" aria-label="Starting mote.gs">
+        <svg class="mark" aria-hidden="true"><use href="#mote-mark"/></svg>
+        <p class="word" aria-hidden="true"><span class="mote">mote</span><span class="gs">.gs</span></p>
+        <progress id="bar" max="1" value="0" aria-label="Starting"></progress>
+        <ol id="steps">
+            <li data-step="card" data-state="now">Checking the graphics card<output></output></li>
+            <li data-step="shaders">Compiling shaders<output></output></li>
+            <li data-step="ground">Building the first ground<output></output></li>
+        </ol>
+        <p id="said" class="visually-hidden" role="status">Checking the graphics card</p>
+        <p class="note">Needs Chrome or Edge 157 or newer on a desktop computer with a strong graphics card (made on an RTX 3080). Firefox, Safari and phones cannot run it yet.</p>
+    </section>
+
+    <aside id="panel" aria-label="Readouts and controls" hidden>
+        <div class="bar">
+            <button id="toggle" type="button" aria-expanded="true" aria-controls="panel-body" title="Hide the panel (H)">
+                <svg class="mark" aria-hidden="true"><use href="#mote-mark"/></svg><span>mote<span class="gs">.gs</span></span>
+            </button>
+            <div id="links">
+                <a class="icon" href="https://github.com/3merillon/mote" target="_blank" rel="noopener" aria-label="Source on GitHub" title="Source on GitHub">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
+                </a>
+                <a class="icon" href="https://x.com/3merillon" target="_blank" rel="noopener" aria-label="3merillon on X" title="@3merillon on X">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+                </a>
+            </div>
+        </div>
+        <div id="panel-body">
+            <table>
+                <caption class="visually-hidden">Readouts</caption>
+                <tbody id="rows"></tbody>
+            </table>
+            <div class="controls" id="controls"></div>
+            <p id="help">Click the picture to look around, Esc to let go. W A S D to move, Shift faster, wheel sets the speed. Flying: Space up, C down. Walking: C kneels. Hold L and move the mouse to drag the sun.</p>
+        </div>
+    </aside>
+    <output id="rate" title="Frames a second" hidden></output>
+
+    <section id="about" aria-labelledby="about-title">
+        <div>
+            <svg class="mark" aria-hidden="true"><use href="#mote-mark"/></svg>
+            <h2 id="about-title" class="word"><span class="mote">mote</span><span class="gs">.gs</span></h2>
+            <p class="lede">A WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training, from orbit down to a pebble. Open source, in TypeScript and hand-written WGSL.</p>
+            <noscript><p class="why">mote.gs runs in the browser and needs JavaScript. Turn it on to see the world.</p></noscript>
+            <p id="why" class="why" hidden></p>
+            <p class="note">Needs Chrome or Edge 157 or newer on a desktop computer with a strong graphics card (made on an RTX 3080). Firefox, Safari and phones cannot run it yet.</p>
+            <p class="links">
+                <a href="https://x.com/3merillon/status/2134029486584901721">Watch it on X</a>
+                <a href="https://github.com/3merillon/mote">Source on GitHub</a>
+                <a href="https://x.com/3merillon">@3merillon on X</a>
+                <a id="smaller" href="?room=1" hidden>Try a smaller ground store</a>
+            </p>
+        </div>
+    </section>
+
+    <div id="trouble" role="alert" hidden></div>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

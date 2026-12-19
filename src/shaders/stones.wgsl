@@ -1,0 +1,76 @@
+// WHY: stones of every size, from boulders to grit, by one rule. Stones come in classes, one for each level
+// of bricks, and a class is scattered on a grid of its own: a place, a size, a lean and a tint for each grid
+// cell, worked out from the cell's numbers alone. So every brick that meets a stone finds the same stone.
+//
+// A class first shows at its own level, where its stones are about two cells in radius, half sunk. For three
+// levels it is a true shape beside the ground. Then the ground swallows it (refine.wgsl), and from there on it
+// gets finer detail like any other ground. Classes too small to show are still seen as a tint: see `skin`.
+
+const BIGGEST  = 17u;           // radius up to 5 m
+const SMALLEST = 28u;           // radius from 1.3 mm
+const SWALLOWED = 3u;           // levels after its own at which the ground takes a class in
+const APART    = 8;             // grid, in cells of the class's own level: four places along a brick of the level before
+const LEAST_R  = 1.4;           // radius, in the same cells
+const MOST_R   = 3.0;
+const STAND    = 1.9;           // cells a new stone may stand out of the ground at most
+const HIGHEST  = 8.0 * STAND;   // and one just before the ground swallows it, three levels later
+const ROOM_    = 80u;           // stones in a list
+const ROOM_FAR = 36u;           // of these, for large ones
+const PERCHED  = 0.15;          // of the stones that would lie on a larger one, this share does
+const COVERS   = 0.16;          // of the ground, if every place of one class is taken
+
+struct Stone {                  // lengths in cells of the brick, measured from its corner
+    at    : vec3f,
+    bound : f32,                // no part is further from `at`
+    x     : vec3f,              // three rows that turn the stone into a ball of radius 1
+    power : f32,                // 2: round. 4: a block with rounded edges
+    y     : vec3f,
+    tint  : f32,
+    z     : vec3f,
+    size  : u32,                // its class
+}
+struct List {                   // of one brick being made
+    near  : u32,                // from the front: stones that still have a shape of their own
+    far   : u32,                // from the back: larger ones, long part of the ground, kept for their colour
+    lost  : u32,
+    spare : u32,
+    stones : array<Stone, ROOM_>,
+}
+
+// Distance to a stone in cells, and the way out.
+fn stone_at(s: Stone, p: vec3f) -> vec4f {
+    let d = p - s.at;
+    let q = vec3f(dot(s.x, d), dot(s.y, d), dot(s.z, d));
+    let a = max(abs(q), vec3f(1e-3));
+    let w = pow(a, vec3f(s.power - 1.0));
+    let sum = dot(w, a);
+    let k = pow(sum, 1.0 / s.power);
+    let g = w * select(vec3f(-1.0), vec3f(1.0), q >= vec3f(0.0)) * (k / sum);
+    let out = s.x * g.x + s.y * g.y + s.z * g.z;
+    let l = length(out);
+    return vec4f(out / l, (k - 1.0) / l);
+}
+
+// How sharply a stone bends at a point of its surface, 1 / radius in cells: the sharper of its two ways.
+fn stone_bend(s: Stone, p: vec3f) -> f32 {
+    let n = stone_at(s, p).xyz;
+    let side = beside(n);
+    let step = 0.12 * s.bound;
+    let a = dot(stone_at(s, p + side[0] * step).xyz - n, side[0]);
+    let b = dot(stone_at(s, p + side[1] * step).xyz - n, side[1]);
+    return clamp(max(a, b) / step, 0.0, 1.0);
+}
+
+// How many of the places of a class are taken, by the kind of ground. Moss hides small ones, snow all but the largest.
+fn stone_share(size: u32, rock: f32, sand: f32, snow: f32) -> f32 {
+    let i = f32(size);
+    let common_ = smoothstep(14.5, 24.0, i);
+    let white = smoothstep(0.80, 1.05, snow);
+    let green = mix(0.30 * (1.0 - smoothstep(24.5, 27.5, i)), 0.75, rock);
+    return common_ * mix(mix(green, 0.22, sand), 0.35 * (1.0 - smoothstep(19.5, 22.5, i)), white);
+}
+// Stones lie in patches.
+const PATCH_BITS = ROOT_BITS + 2u;
+fn stone_patch(s: Spot, size: u32) -> f32 {        // in waves of 64 of its cells
+    return clamp(1.0 + 1.6 * noise_in(s, PATCH_BITS - size, 400u + size), 0.0, 2.0);
+}

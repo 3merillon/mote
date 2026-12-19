@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400">
+  <!-- mote.gs: the orbit emblem over the wordmark, after the launch video's end card. For dark backgrounds (#06070A).
+       The wordmark is Bahnschrift Light; mote-gs-logo.png is the same logo drawn with it, for places without the font. -->
+  <defs>
+    <linearGradient id="mote" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C4DAF0"/>
+    </linearGradient>
+    <linearGradient id="gs" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#C3E4FF"/>
+      <stop offset="1" stop-color="#84B9F5"/>
+    </linearGradient>
+    <linearGradient id="hairline" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#BEDCFA" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#BEDCFA" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#BEDCFA" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glint" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#A5D2FF" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#A5D2FF" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#A5D2FF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur stdDeviation="8" result="soft"/>
+      <feMerge><feMergeNode in="soft"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="150" y="212" width="900" height="4" rx="2" fill="url(#glint)"/>
+  <g transform="translate(600 72)" filter="url(#glow)">
+    <circle r="28" fill="none" stroke="#BEDAF8" stroke-opacity="0.7" stroke-width="2.2"/>
+    <path d="M 44.63 3.99 A 46.2 15.4 0 0 1 -44.63 -3.99" fill="none" stroke="#A5CDF8" stroke-opacity="0.53" stroke-width="1.6"/>
+    <circle r="6.5" fill="#F8FCFF"/>
+    <circle cx="22.36" cy="-16.94" r="3" fill="#D7EBFF"/>
+  </g>
+  <text x="612" y="240" text-anchor="middle" filter="url(#glow)"
+        font-family="Bahnschrift, 'Segoe UI Light', 'Inter Light', 'Helvetica Neue', Arial, sans-serif"
+        font-weight="300" font-size="112" letter-spacing="24"><tspan fill="url(#mote)">mote</tspan><tspan fill="url(#gs)">.gs</tspan></text>
+  <rect x="425" y="279" width="350" height="1.6" fill="url(#hairline)"/>
+</svg>

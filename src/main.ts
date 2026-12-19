@@ -1,0 +1,346 @@
+/**
+ * WHY: the page. It opens the card, builds the scene, and runs the loop, behind a start-up screen until the first
+ * ground is in (loading.ts). `window.mote` holds the levers: every constant that shapes the look can be changed there
+ * while the picture runs.
+ *
+ * Address options: ?scene=marbles (step 1), ?splats=20 (millions, marbles only), ?height=1440 (lines drawn
+ * inside; the upscaler makes up the window's own, or with smoothing off a stretch; without it every pixel of the window is
+ * drawn), ?room=2 (times 1.9 GB the ground may use: 2 unless asked, at most about 2.6 where a buffer stops at 2 GB).
+ */
+import { Camera, type Vec3 } from './camera.ts';
+import { NoGpu, openGpu, type Gpu } from './gpu/device.ts';
+import { Renderer } from './gpu/frame.ts';
+import { Governor } from './gpu/governor.ts';
+import { Loading } from './loading.ts';
+import { Panel, showTrouble, type Control, type Slide } from './panel.ts';
+import { buildMarbles, marbleField, type Marbles } from './scene/marbles.ts';
+import { Day, sunHeight } from './world/day.ts';
+import { MOST_FAMILIES, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf, type Ground } from './world/ground.ts';
+import { Steady } from './steady.ts';
+import { Walker } from './world/walker.ts';
+
+// The engine's code has been read and runs: from here on it says itself what went wrong (index.html).
+document.documentElement.dataset.running = 'true';
+
+const options = new URLSearchParams(location.search);
+const number = (name: string, fallback: number): number => {
+    const value = Number(options.get(name) ?? fallback);
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+const millions = (n: number): string => `${(n / 1e6).toFixed(2)} M`;
+const count = (n: number): string => n.toLocaleString('en-GB');
+
+/** What a scene adds to the page. */
+interface Stage {
+    readonly controls: readonly Control[];
+    readonly slides?: readonly Slide[];
+    readonly levers: Readonly<Record<string, unknown>>;
+    home(): void;
+    /** How much of the first ground is in, 0 to 1, a few frames late. 1: the start-up screen may go. */
+    settled(): number;
+    /** Before each frame. */
+    step(seconds: number, gap: number): void;
+    rows(panel: Panel): void;
+}
+
+async function marbles(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Stage> {
+    let scene: Marbles | null = null;
+    const home = (): void => {
+        const away = scene!.extent;
+        camera.look([away * 0.18, away * 0.34, -away * 1.06], [0, 0.6, away * 0.04]);
+    };
+    const build = async (wanted: number): Promise<string> => {
+        const next = await buildMarbles(gpu, marbleField(wanted * 1e6));
+        await renderer.setScene(next);
+        scene?.destroy();
+        scene = next;
+        home();
+        return `${(next.splatCount / 1e6).toFixed(1)} million splats in ${next.spheres.length} marbles`;
+    };
+    await build(number('splats', 10.5));
+    return {
+        controls: [], levers: { splats: build }, home, step: () => undefined, settled: () => 1,
+        rows: (panel) => {
+            panel.row('Splats in scene', millions(scene!.splatCount), true);
+            panel.row('Splats drawn', millions(renderer.drawn.splats));
+            panel.row('Pages drawn', `${count(renderer.drawn.pages)} of ${count(scene!.pageCount)}`);
+        },
+    };
+}
+
+const PLACE: Vec3 = [0.2, 0.6, -0.8];       // where the walk begins, as a direction from the middle
+const HOURS = 15.5;                         // and when
+const STAND = 8;                            // seconds on the ground before taking off, at most
+const DRAG = 0.008;                         // hours for each pixel of mouse travel, with L held
+
+async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Stage> {
+    const { look } = renderer;
+    // The store's size is a setting: more room on the card, more ground held at full detail. A buffer may be 2 GB at most.
+    const share = Math.min(number('room', ROOM_SHARE), largestRoom(gpu.device.limits));
+    const scene: Ground = await buildGround(gpu, roomOf(share));
+    await renderer.setScene(scene);
+    camera.round = true;
+    renderer.round = true;
+    const walker = new Walker();
+    const day = new Day(PLACE, HOURS);
+    look.sun = day.sun;
+    const at_ = (hours: number): void => { day.set(hours); look.sun = day.sun; };
+    let dragging = false;
+    window.addEventListener('keydown', (event) => { if (event.code === 'KeyL') dragging = true; });
+    window.addEventListener('keyup', (event) => { if (event.code === 'KeyL') dragging = false; });
+    window.addEventListener('blur', () => { dragging = false; });
+    camera.grab = (x) => { if (dragging) at_(day.hours + x * DRAG); return dragging; };
+    renderer.onFeet = (from, heights, probes) => walker.hear(from, heights, probes);
+    camera.guide = (_, wish) => walker.guide(camera, wish);
+    camera.halt = () => walker.halt(camera);
+    // The ground on screen is fine enough once no more than 0.2 % of its bricks are too coarse: the mark the log
+    // measured cold starts by (2026-12-18, "Ground that settles").
+    const settled = (): number => {
+        const { pages, late } = renderer.drawn;
+        return pages === 0 ? 0 : late <= pages * 0.002 ? 1 : Math.min(0.99, 1 - late / pages);
+    };
+    // Visitors expect to fly. The eye is set down on the ground first, by walking, and takes off once the screen has
+    // settled and the ground under it has held it still for a second: taken off at the first touch, it hung 9.5 m up once
+    // the coarse ground below grew fine, and with the screen settled alone, 3 m (the ground underfoot is out of view).
+    // A card that never settles takes off after `STAND` seconds on the ground all the same.
+    let landing = false;
+    let stood = 0;
+    let still = 0;
+    let height = 0;
+    const walk = (on: boolean): void => {
+        landing = false;
+        camera.walking = on;
+        camera.speed = on ? 3 : 40;
+    };
+    const length = Math.hypot(...PLACE);
+    const at = (away: number): Vec3 => [PLACE[0] / length * away, PLACE[1] / length * away, PLACE[2] / length * away];
+    const home = (): void => {
+        const eye = at(RADIUS + 15000);
+        camera.look(eye, [eye[0] + 30, eye[1] + 8, eye[2] + 20]);
+        walk(true);
+        landing = true;
+        stood = still = height = 0;
+        walker.forget();
+    };
+    const orbit = (): void => {
+        walk(false);
+        walker.forget();
+        camera.look(at(RADIUS * 2.9), [0, 0, 0]);
+    };
+    home();
+    // Paces the making of ground: see governor.ts. `mote.govern(false)` lets it rest, to see what it does.
+    const governor = new Governor(MOST_FAMILIES);
+    let governed = true;
+    renderer.timer.onWhole = (ms) => {
+        if (governed) governor.hear(ms, MOST_FAMILIES, scene.stats.waiting > 0, renderer.drawn.late / Math.max(1, renderer.drawn.pages), renderer.timer.mean.get('build'));
+        renderer.share = governed ? governor.families / MOST_FAMILIES : 1;
+        whole = Math.max(whole, ms);
+    };
+    let whole = 0;
+    let lastMade = 0;
+    let lastAt = performance.now();
+    let worst = 0;
+    return {
+        slides: [{ label: 'Time of day', least: 0, most: 24, step: 0.02, value: () => day.hours, said: () => day.clock, set: at_ }],
+        controls: [
+            { label: 'Let the day run', key: 'T', state: () => day.running, act: () => { day.running = !day.running; } },
+            { label: 'Shadows', key: 'X', state: () => look.shadows, act: () => { look.shadows = !look.shadows; } },
+            { label: 'Magenta sky', key: 'M', state: () => look.magenta, act: () => { look.magenta = !look.magenta; } },
+            { label: 'Slide detail', key: 'N', state: () => look.slide, act: () => { look.slide = !look.slide; } },
+            { label: 'Pop meter', key: 'K', state: () => look.pops, act: () => { look.pops = !look.pops; } },
+            { label: 'Close gaps', key: 'G', state: () => look.closing, act: () => { look.closing = !look.closing; } },
+            { label: 'Blend splats', key: 'J', state: () => look.filter, act: () => { look.filter = !look.filter; } },
+            { label: 'Walk', key: 'F', state: () => camera.walking, act: () => walk(!camera.walking) },
+            { label: 'Go to orbit', key: 'O', act: orbit },
+        ],
+        levers: {
+            time: (hours?: number) => { if (hours !== undefined) at_(hours); return day.hours; },
+            ground: scene, walker, governor,
+            govern: (on?: boolean) => { governed = on ?? governed; return governed; },
+            making: (ms?: number) => { if (ms !== undefined && ms >= 0) governor.seenMs = ms; return governor.seenMs; },
+            // A new size of store means a new store: the page starts again with it.
+            room: (times?: number) => {
+                if (times !== undefined && times > 0 && times !== share) {
+                    const address = new URL(location.href);
+                    address.searchParams.set('room', String(Math.min(times, largestRoom(gpu.device.limits))));
+                    location.href = address.href;
+                }
+                return share;
+            },
+        },
+        home,
+        settled,
+        step: (seconds, gap) => {
+            governor.tick(gap * 1000);
+            walker.step(camera, renderer, seconds);
+            if (landing && walker.clearance < 3) {
+                const r = Math.hypot(...camera.eye);
+                still = Math.abs(r - height) < 0.01 ? still + seconds : 0;
+                height = r;
+                stood += seconds;
+                if (stood > STAND || (still > 1 && settled() === 1)) walk(false);
+            }
+            if (day.running) { day.step(seconds); look.sun = day.sun; }
+            worst = Math.max(worst, renderer.drawn.worst);
+        },
+        rows: (panel) => {
+            const now = performance.now();
+            const { drawn, meter, popped } = renderer;
+            const { stats } = scene;
+            const rate = (stats.made - lastMade) / Math.max(1, now - lastAt) * 1000;
+            lastMade = stats.made;
+            lastAt = now;
+            panel.row('Splats drawn', millions(drawn.splats), true);
+            panel.row('Bricks drawn', count(drawn.pages));
+            panel.row('Store in use', `${(100 * stats.full).toFixed(0)} % of ${(scene.bytes / 2 ** 30).toFixed(1)} GB`);
+            panel.row('Families made a second', count(Math.round(rate)));
+            panel.row('Families waiting', count(stats.waiting));
+            panel.row('Too coarse on screen', drawn.late === 0 ? 'none' : `${count(drawn.late)}, worst ${worst.toFixed(1)} x`);
+            worst = 0;
+            panel.row('Cells at most', `${(look.detail * stats.strain).toFixed(1)} px`);
+            panel.row('Longest on the card', `${whole.toFixed(1)} ms`);
+            whole = 0;
+            panel.row('Gaps closed, left', `${count(meter.gaps - meter.open)}, ${count(meter.open)}`);
+            panel.row('Pops, limit 3', look.pops ? `${popped.patch} of 255, single pixels ${popped.p999}` : 'off');
+            panel.refresh();
+            panel.row('Sun above the horizon', `${sunHeight(look.sun, camera.eye).toFixed(1)}\u00b0`);
+            panel.row('Above the ground', Number.isFinite(walker.clearance) ? `${walker.clearance < 10 ? walker.clearance.toFixed(1) : count(Math.round(walker.clearance))} m` : '');
+        },
+    };
+}
+
+/** Longest the start-up screen waits for the first ground, ms. A slow card gets the world as it comes. */
+const LONGEST_START = 30000;
+
+async function start(loading: Loading): Promise<void> {
+    const canvas = document.getElementById('view') as HTMLCanvasElement;
+    const context = canvas.getContext('webgpu');
+    const gpu = await openGpu(showTrouble);
+    if (!context) throw new NoGpu('The browser would not draw WebGPU on this page.');
+    loading.detail('card', gpu.card);
+    loading.begin('shaders');
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({ device: gpu.device, format, alphaMode: 'opaque' });
+
+    const renderer = new Renderer(gpu, format);
+    const { look } = renderer;
+    const camera = new Camera();
+    camera.attach(canvas);
+    const stage = await (options.get('scene') === 'marbles' ? marbles : ground)(gpu, renderer, camera);
+    loading.begin('ground');
+
+    // Every pixel of the window is drawn unless fewer lines are asked for: the owner times the real 4K picture, and a
+    // picture drawn smaller and stretched hid what 4K costs. 0 means the window's own lines.
+    let lines = options.has('height') ? Math.round(number('height', 0)) : 0;
+    const fit = (): void => {
+        const ratio = window.devicePixelRatio || 1;
+        canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
+        canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+        const drawn = lines > 0 ? Math.min(lines, canvas.height) : canvas.height;
+        renderer.resize(Math.max(8, Math.round(drawn * canvas.width / canvas.height)), drawn, canvas.width, canvas.height);
+    };
+    new ResizeObserver(fit).observe(canvas);
+    fit();
+
+    const panel = new Panel([
+        ...stage.controls,
+        { label: 'Draw every splat', key: 'B', state: () => look.everything, act: () => { look.everything = !look.everything; } },
+        { label: 'Show pages', key: 'P', state: () => look.showPages, act: () => { look.showPages = !look.showPages; } },
+        { label: 'Smooth over time', key: 'U', state: () => look.upscale, act: () => { look.upscale = !look.upscale; } },
+        { label: 'Draw two thirds of the lines', key: 'I', state: () => lines > 0, act: () => { lines = lines > 0 ? 0 : Math.round(canvas.height * 2 / 3); fit(); } },
+        { label: 'Back to the start', key: 'R', act: stage.home },
+    ], stage.slides);
+
+    const lever = <K extends 'radius' | 'spacing' | 'widest' | 'blend' | 'detail' | 'build' | 'bounce' | 'exposure'>(name: K) => (value?: number): number => {
+        if (value !== undefined && value > 0) look[name] = value;
+        return look[name];
+    };
+    window.mote = {
+        radius: lever('radius'),
+        spacing: lever('spacing'),
+        widest: lever('widest'),
+        blend: lever('blend'),
+        detail: lever('detail'),
+        build: lever('build'),
+        bounce: lever('bounce'),
+        exposure: lever('exposure'),
+        haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
+        skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },
+        upscale: (on?: boolean) => { look.upscale = on ?? look.upscale; return look.upscale; },
+        sharpen: (value?: number) => { if (value !== undefined && value >= 0 && value <= 1) renderer.upscaler.sharpness = value; return renderer.upscaler.sharpness; },
+        history: (frames?: number) => { if (frames !== undefined && frames >= 1) renderer.upscaler.most = frames; return renderer.upscaler.most; },
+        ages: (on?: boolean) => { renderer.upscaler.showAge = on ?? renderer.upscaler.showAge; return renderer.upscaler.showAge; },
+        shownDetail: (share?: number) => { if (share !== undefined && share >= 0 && share <= 1) look.shownDetail = share; return look.shownDetail; },
+        height: (value?: number) => { if (value === 0 || (value && value >= 90)) { lines = Math.round(value); fit(); } return lines || canvas.height; },
+        sun: (x?: number, y?: number, z?: number) => {
+            if (x !== undefined && y !== undefined && z !== undefined) look.sun = [x, y, z];
+            return look.sun;
+        },
+        ...stage.levers,
+        errors: gpu.errors,
+        camera, renderer, gpu,
+    };
+
+    const steady = new Steady();
+    let last = performance.now();
+    let frames = 0;
+    let counted = last;
+    const began = last;
+    let started = false;
+    let settled = 0;
+    const loop = (now: number): void => {
+        const gap = Math.min(0.1, Math.max(0, (now - last) / 1000));
+        const seconds = steady.next(gap);
+        last = now;
+        camera.step(seconds);
+        stage.step(seconds, gap);
+        renderer.watch = panel.visible;
+        renderer.frame(camera.view(), context.getCurrentTexture().createView());
+
+        frames++;
+        if (!started) {
+            // Readbacks come a few frames late and may go back a little as finer bricks are asked for: show the best yet.
+            settled = Math.max(settled, stage.settled());
+            loading.share(settled);
+            loading.detail('ground', `${Math.floor(100 * settled)} %`);
+            if (settled >= 1 || now - began > LONGEST_START) {
+                started = true;
+                void loading.finish().then(() => {
+                    panel.show();
+                    document.documentElement.dataset.ready = 'true';
+                });
+            }
+        }
+        if (now - counted >= 250) {
+            const rate = (frames * 1000 / (now - counted)).toFixed(0);
+            panel.rate(`${rate} fps`);
+            if (panel.visible) {
+                panel.row('Drawn inside', `${renderer.width} x ${renderer.height}`);
+                panel.row('Shown at', `${canvas.width} x ${canvas.height}`);
+                stage.rows(panel);
+                const names = ['choose', 'build', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter', 'upscale', 'present'];
+                names.forEach((name, i) => {
+                    const t = renderer.timer.mean.get(name);
+                    if (t !== undefined) panel.row(name[0]!.toUpperCase() + name.slice(1), `${t.toFixed(2)} ms`, i === 0);
+                });
+                const moving = Math.hypot(...camera.motion);
+                panel.row('Speed', `${count(Number((moving > 0.05 ? moving : 0).toPrecision(2)))} m/s`, true);
+                panel.row('Wheel set to', `${count(Number(camera.speed.toPrecision(2)))} m/s`);
+            }
+            frames = 0;
+            counted = now;
+        }
+        requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+}
+
+declare global {
+    interface Window { mote: Record<string, unknown> }
+}
+
+const loading = new Loading();
+start(loading).catch((error: unknown) => {
+    loading.fail(error);
+    document.documentElement.dataset.ready = 'failed';
+});
