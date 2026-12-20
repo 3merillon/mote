@@ -10,10 +10,8 @@ import type { Scene } from '../scene/scene.ts';
 /** Of the world, metres. The shaders say it once. */
 export const RADIUS = Number(/const RADIUS\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
 const STEP = Number(/const STEP\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
-const STRIDE = Number(/const STRIDE\s*=\s*(\d+)/.exec(shaderText('field'))![1]);
-export function fieldBytes(gpu: Gpu): number {
-    return STRIDE * (gpu.density === 'f16' ? 2 : 4);
-}
+/** A brick's weights: 16-bit floats, two to a word, on every card (field.wgsl). */
+export const FIELD_BYTES = Number(/const WORDS\s*=\s*(\d+)/.exec(shaderText('field'))![1]) * 4;
 const CHUNK = 64;
 export const MOST_FAMILIES = 384;   // made in one frame, at most
 const ROOT_COUNT = 64;
@@ -35,15 +33,11 @@ export function roomOf(share: number): Room {
 }
 
 /** The largest share of `ROOM` this card's buffers hold. The kept fields are the largest buffer by far. */
-export function largestRoom(gpu: Gpu): number {
-    const { limits } = gpu.device;
+export function largestRoom(limits: GPUSupportedLimits): number {
     const most = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
-    const byFields = (most / fieldBytes(gpu) - MOST_FAMILIES * 8) / ROOM.fields;
+    const byFields = (most / FIELD_BYTES - MOST_FAMILIES * 8) / ROOM.fields;
     const bySplats = most / (CHUNK * 8) / ROOM.chunks;
-    const share = Math.min(byFields, bySplats);
-    // Even a 128 MiB binding can hold a small FP32 cache.
-    const steps = share < 0.1 ? 100 : 10;
-    return Math.floor(share * steps) / steps;
+    return Math.floor(Math.min(byFields, bySplats) * 10) / 10;
 }
 
 export interface Stats {
@@ -65,7 +59,7 @@ export interface Ground extends Scene {
     readonly room: Room;
 }
 
-export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SHARE, largestRoom(gpu)))): Promise<Ground> {
+export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SHARE, largestRoom(gpu.device.limits)))): Promise<Ground> {
     const { device } = gpu;
     const { families, fields, chunks } = room;
     const nodeCount = families * 8;
@@ -97,7 +91,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
         place: own('place', splats * 8),
         look: own('look', splats * 8),
         // Behind the kept fields lies room for those of the bricks being made.
-        field: own('field', (fields + MOST_FAMILIES * 8) * fieldBytes(gpu)),
+        field: own('field', (fields + MOST_FAMILIES * 8) * FIELD_BYTES),
     };
     if (await device.popErrorScope()) {
         for (const buffer of Object.values(b)) buffer.destroy();

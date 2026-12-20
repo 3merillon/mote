@@ -9,7 +9,6 @@ the ground and no sorting.
 **Live demo: [mote.gs](https://mote.gs)** · [Video on X](https://x.com/3merillon/status/2134029486584901721) · [Source on GitHub](https://github.com/3merillon/mote) · By [@3merillon](https://x.com/3merillon)
 
 > Needs desktop Chrome or Edge 157 or newer and a GPU that meets the [WebGPU requirements](#requirements).
-> The FP32 fallback has been tested on a GTX 1080 Ti with Chrome 159 on Linux.
 > Firefox, Safari and phones cannot run it yet.
 
 <p align="center"><img src="assets/media/orbit-to-pebble.webp" width="960" alt="One flight from far out in space, past the curve of the planet and through the air, down to boulders and stones on a meadow at sunset"></p>
@@ -64,15 +63,13 @@ Not built yet: crisp solids such as houses, trees, water, digging, and character
 - **Browser:** Chrome or Edge 157 or newer, on a desktop computer. No slower path is built for others.
 - **WebGPU features:** `atomic-vec2u-min-max` (64-bit atomics), `subgroups`, `texture-formats-tier1` and
   `float32-filterable`. `timestamp-query` is used when it is there, to time the passes on the panel.
-- **Terrain storage:** With `shader-f16`, each density sample takes two bytes. Without it, mote uses four bytes
-  and reduces the cache size if needed to fit the adapter's buffer limits. With a 2 GiB storage binding limit,
-  the maximum `?room=` setting drops from 2.6 to 1.3. Use `?field=f32` to try this path on either kind of card.
-  Rounding during refinement can change small terrain details.
+- **No `shader-f16` needed.** The ground's fields are 16-bit floats kept two to a 32-bit word, so every card gets the
+  same world and the same store. Gerry ([@gerrywastaken](https://github.com/gerrywastaken)) made half precision optional
+  in [#1](https://github.com/3merillon/mote/pull/1) and ran mote on a GTX 1080 Ti.
 - **WebGPU limits:** 25 KB of workgroup memory (`maxComputeWorkgroupStorageSize`), above the default of 16 KB. No shader
   binds more than the default 8 storage buffers. To see what your browser offers, paste
   `(await navigator.gpu.requestAdapter()).limits` into its console.
-- **GPU memory:** The default FP16 ground store takes about 3.8 GB. Use `?room=1` to request a smaller cache.
-  The FP32 path uses more memory for the same number of terrain samples.
+- **GPU memory:** the ground store takes about 3.8 GB; `?room=1` halves that.
 - **To build it:** Node 24.
 
 ## Run it
@@ -115,7 +112,7 @@ splats of marbles. `npm run build` puts a static site in `dist/`, ready for any 
 The switches have buttons on the panel too.
 
 By default mote draws every pixel of the window. Use `?height=1440` to draw fewer lines on a taller screen and upscale.
-The `?room=2.5` option requests a larger ground cache, subject to the [buffer limits](#requirements).
+`?room=2.5` gives the ground 2.5 times 1.9 GB (2 unless asked, at most about 2.6 on a card whose buffers stop at 2 GB).
 Use `?scene=marbles&splats=20` to make 20 million splats of marbles.
 
 ## Levers
@@ -132,7 +129,7 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.widest(96)` | Splats with a larger radius, in pixels, are drawn by the triangle hardware instead of a loop | 96 |
 | `mote.govern(false)` | Lets the governor rest, which otherwise paces the making of ground to the time a frame has left | true |
 | `mote.making(6)` | Milliseconds a frame spent making ground, at least, while ground on screen is too coarse. Less: smoother frames while moving, ground that comes later | 6 |
-| `mote.room(2)` | Ground cache multiplier, capped to fit the GPU buffers. Changing it restarts the page | 2 or the device limit, whichever is lower |
+| `mote.room(2)` | Size of the ground store, times 1.9 GB, at most what the card's buffers hold. The page starts again with it | 2 |
 | `mote.height(1440)` | Lines drawn inside; the upscaler makes up the rest of the window's. 0 draws every pixel of the window | the window's |
 | `mote.upscale(true)` | Smoothing over time and the upscaler. Off: one frame, stretched | true |
 | `mote.sharpen(0.5)` | How far the shown picture is sharpened, 0 to 1. 0 is off | 0.5 |

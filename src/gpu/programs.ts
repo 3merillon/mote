@@ -25,12 +25,8 @@ function counted<T>(making: Promise<T>): Promise<T> {
 export async function shaderModule(gpu: Gpu, file: string, enable: readonly string[] = [], change = (text: string): string => text): Promise<GPUShaderModule> {
     const own = change(shaderText(file));
     const uses = /^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? [];
-    // Keep every field reader and writer, including the checks, on the same element type.
-    const field = uses.includes('field');
-    if (field && gpu.density === 'f16') enable = [...enable, 'f16'];
     const parts = [
         { name: 'enable', text: enable.map((name) => `enable ${name};\n`).join('') },
-        ...(field ? [{ name: 'density', text: `alias Density = ${gpu.density};\n` }] : []),
         ...['common', ...uses, file].map((name) => ({ name: `${name}.wgsl`, text: name === file ? own : shaderText(name) })),
     ];
     const module = gpu.device.createShaderModule({ label: file, code: parts.map((p) => p.text).join('') });

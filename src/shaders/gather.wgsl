@@ -11,7 +11,7 @@ override FOR_SPLITS : bool = false;
 
 @group(0) @binding(0) var<storage, read_write> lists : array<List>;    // each with its job
 @group(0) @binding(1) var<storage, read> nodes : array<Node>;
-@group(0) @binding(2) var<storage, read> field : array<Density>;
+@group(0) @binding(2) var<storage, read> field : array<u32>;      // halves, two to a word
 @group(0) @binding(3) var<uniform> F : Frame;
 
 var<workgroup> near_ : atomic<u32>;
@@ -134,7 +134,8 @@ fn ground_at(b: Below, c: vec3i, size: u32, q: vec3f, relief: f32, rock: f32) ->
     for (var w = 0u; w < 4u; w++) {
         for (var v = 0u; v < 4u; v++) {
             let o = b.field * STRIDE + k.x + SIDE * (k.y + v + SIDE * (k.z + w));
-            let row = vec4f(f32(field[o]), f32(field[o + 1u]), f32(field[o + 2u]), f32(field[o + 3u]));
+            let word = o >> 1u;
+            let row = four_at(field[word], field[word + 1u], field[word + 2u], o);
             let s = dot(row, x);
             r += vec4f(dot(row, dx) * y[v] * z[w], s * dy[v] * z[w], s * y[v] * dz[w], s * y[v] * z[w]);
         }

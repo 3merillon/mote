@@ -5,13 +5,14 @@
 override FOR_SPLITS : bool = false;
 
 @group(0) @binding(0) var<storage, read> lists : array<List>;          // each with its job
-@group(0) @binding(1) var<storage, read_write> field : array<Density>;
+@group(0) @binding(1) var<storage, read_write> field : array<u32>;      // halves, two to a word
 @group(0) @binding(2) var<uniform> F : Frame;
 
 // Mountains, and how rocky it is, at the corners of the brick. Where the brick is small beside their waves that
 // is enough for all points between: asking at each of them took twice as long as all the rest.
 var<workgroup> corners : array<vec2f, 8>;
 var<workgroup> kinds : array<vec4f, 8>;        // of the rock, and its long folds: only where ledges are cut
+var<workgroup> made : array<f32, 256>;         // the weights, for the even points to write in pairs
 const RELIEF_SMOOTH = 10u;      // a brick is 4 km wide, the shortest wave 33
 const FOLD_BITS = ROOT_BITS + 6u;       // as in emit.wgsl
 const ROCK_SMOOTH = 22u;        // a brick is a metre wide, the shortest wave 8
@@ -30,7 +31,18 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         if (ledge_level(job.level) >= 0) { kinds[l] = vec4f(rock_kind(spot), folds(spot, FOLD_BITS - job.level, 99u)); }
     }
     workgroupBarrier();
-    if (index >= WEIGHTS) { return; }
+    var value = 0.0;
+    if (index < WEIGHTS) { value = weight(index, list, job); }
+    made[l] = value;
+    workgroupBarrier();
+    // Two weights to a word, which is all a card without 16-bit floats can write: each even point writes its own
+    // and the next one's. The second half of a brick's last word is padding.
+    if ((l & 1u) == 0u && index < STRIDE) {
+        field[job.target_ * WORDS + (index >> 1u)] = pack2x16float(vec2f(nearest_half(made[l]), nearest_half(made[l + 1u])));
+    }
+}
+
+fn weight(index: u32, list: u32, job: Job) -> f32 {
     let i = vec3i(vec3u(index % SIDE, (index / SIDE) % SIDE, index / (SIDE * SIDE))) - 1;
 
     var value : f32;
@@ -54,7 +66,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
                 for (var x = 0; x < 3 - odd.x; x++) {
                     let wx = select(select(1.0, 6.0, x == 1) / 8.0, 0.5, odd.x == 1);
                     let tap = vec3u(j + vec3i(x, y, z));
-                    sum += wx * wy * wz * f32(field[job.source * STRIDE + tap.x + SIDE * (tap.y + SIDE * tap.z)]);
+                    let o = job.source * STRIDE + tap.x + SIDE * (tap.y + SIDE * tap.z);
+                    sum += wx * wy * wz * half_at(field[o >> 1u], o);
                 }
             }
         }
@@ -102,5 +115,5 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             if (s.size + SWALLOWED == job.level) { value = min(value, stone_at(s, vec3f(i)).w); }
         }
     }
-    field[job.target_ * STRIDE + index] = Density(clamp(value, -60.0, 60.0));
+    return clamp(value, -60.0, 60.0);
 }

@@ -11,7 +11,7 @@ import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { lightChecks } from './light.ts';
 import { upscaleChecks } from './upscale.ts';
 import { PAGE_SPLATS, buildMarbles, marbleField, type MarbleSpec, type Marbles } from '../scene/marbles.ts';
-import { RADIUS, buildGround, fieldBytes, type Ground } from '../world/ground.ts';
+import { FIELD_BYTES, RADIUS, buildGround, type Ground } from '../world/ground.ts';
 import { Walker, lookingSoon } from '../world/walker.ts';
 
 interface Outcome { name: string; pass: boolean; detail: string }
@@ -100,6 +100,64 @@ async function recordArrives(gpu: Gpu, name: string): Promise<string> {
     const wrong = expected.findIndex((v, i) => got[i] !== v);
     must(wrong < 0, `number ${wrong} of ${name} arrived as ${got[wrong]}, not ${expected[wrong]}`);
     return `${Object.keys(layout.fields).length} fields, ${layout.size} bytes`;
+}
+
+/**
+ * The fields are halves, two to a word, on every card, rounded by `nearest_half` (field.wgsl) before they are packed. They
+ * must round as a cast to f16 does, to the nearest and ties to even, or the world is not the one made with f16: it was not,
+ * with the card's own packing alone. Against Math.f16round, for every half up to the largest weight, the points halfway
+ * between two and the floats just either side of those.
+ */
+async function halvesRound(gpu: Gpu): Promise<string> {
+    const own = (Math as unknown as { f16round?: (x: number) => number }).f16round;
+    must(typeof own === 'function', 'this browser has no Math.f16round to check against');
+    const f16round = own!;
+    const half = (bits: number): number => {
+        const e = (bits >> 10) & 31, f = bits & 1023;
+        return e === 0 ? f * 2 ** -24 : (1 + f / 1024) * 2 ** (e - 15);
+    };
+    const asked: number[] = [];
+    for (let bits = 0; half(bits + 1) <= 64; bits++) {
+        const a = half(bits), b = half(bits + 1), mid = (a + b) / 2;
+        for (const v of [a, mid, Math.fround(mid * (1 - 2 ** -20)), Math.fround(mid * (1 + 2 ** -20))]) asked.push(v, -v);
+    }
+    const count_ = asked.length;
+    const values = new Float32Array(asked);
+    const { device } = gpu;
+    const input = device.createBuffer({ size: values.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(input, 0, values);
+    const out = device.createBuffer({ size: values.byteLength * 2, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    const module = device.createShaderModule({
+        code: `${COMMON}\n${shaderText('field')}\n@group(0) @binding(0) var<storage, read> asked : array<f32>;\n`
+            + '@group(0) @binding(1) var<storage, read_write> got : array<vec2f>;\n'
+            + '@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) id: vec3u) {\n'
+            + '    if (id.x >= arrayLength(&asked)) { return; }\n'
+            + '    let v = asked[id.x];\n'
+            + '    got[id.x] = vec2f(unpack2x16float(pack2x16float(vec2f(nearest_half(v), 0.0))).x, unpack2x16float(pack2x16float(vec2f(v, 0.0))).x);\n'
+            + '}',
+    });
+    const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: input } }, { binding: 1, resource: { buffer: out } }],
+    }));
+    pass.dispatchWorkgroups(Math.ceil(count_ / 256));
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    const got = new Float32Array(await read(gpu, out));
+    input.destroy();
+    out.destroy();
+    let wrong = -1, alone = 0;
+    for (let i = 0; i < count_; i++) {
+        const want = f16round(values[i]!);
+        if (got[2 * i] !== want && wrong < 0) wrong = i;
+        if (got[2 * i + 1] !== want) alone++;
+    }
+    must(wrong < 0, `${values[wrong]} was kept as ${got[2 * wrong]}, not ${f16round(values[wrong]!)}`);
+    return `${count_} values round as f16 does; the card's packing alone rounds ${alone} of them otherwise`;
 }
 
 /** Places, and heights above the sea, at the true distance from the world's middle, against sums in 64 bits. */
@@ -561,12 +619,12 @@ const LIST_BYTES = 5168;                    // List, stones.wgsl: the job, then 
 async function openRays(gpu: Gpu): Promise<Rays> {
     const own = (label: string, size: number, usage = 0): GPUBuffer => gpu.device.createBuffer({ label, size, usage: GPUBufferUsage.STORAGE | usage });
     const { maxBufferSize, maxStorageBufferBindingSize } = gpu.device.limits;
-    const bytes = fieldBytes(gpu);
+    const bytes = FIELD_BYTES;
     const capacity = Math.min(MOST_ON_SCREEN, Math.floor(Math.min(maxBufferSize, maxStorageBufferBindingSize) / bytes));
     // The pass that refines, but the fields go to a store of their own.
     const change = (text: string): string => {
         const changed = text.replace('field[job.target_', 'fresh[job.target_')
-            .replace('\n@compute', '\n@group(0) @binding(4) var<storage, read_write> fresh : array<Density>;\n@compute');
+            .replace('\n@compute', '\n@group(0) @binding(4) var<storage, read_write> fresh : array<u32>;\n@compute');
         must(changed.includes('fresh[job.target_') && changed.includes('> fresh :'), 'refine.wgsl changed: the exact picture cannot use it');
         return changed;
     };
@@ -1552,6 +1610,7 @@ async function main(): Promise<void> {
 
     await check('Frame record reaches the shader', () => recordArrives(gpu, 'Frame'));
     await check('Page record reaches the shader', () => recordArrives(gpu, 'Page'));
+    await check('The ground is kept in halves that round as f16 does', () => halvesRound(gpu));
 
     await check('Places hold on a world as large as the Earth', () => placesHold(gpu));
     await check('The governor keeps frames short on every card', governorHolds);

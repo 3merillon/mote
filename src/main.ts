@@ -5,7 +5,7 @@
  *
  * Address options: ?scene=marbles (step 1), ?splats=20 (millions, marbles only), ?height=1440 (lines drawn
  * inside; the upscaler makes up the window's own, or with smoothing off a stretch; without it every pixel of the window is
- * drawn), ?room=2 (ground cache multiplier, capped to fit the adapter), ?field=f32 (force FP32 density storage).
+ * drawn), ?room=2 (times 1.9 GB the ground may use: 2 unless asked, at most about 2.6 where a buffer stops at 2 GB).
  */
 import { Camera, type Vec3 } from './camera.ts';
 import { NoGpu, openGpu, type Gpu } from './gpu/device.ts';
@@ -76,7 +76,7 @@ const DRAG = 0.008;                         // hours for each pixel of mouse tra
 async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Stage> {
     const { look } = renderer;
     // The store's size is a setting: more room on the card, more ground held at full detail. A buffer may be 2 GB at most.
-    const share = Math.min(number('room', ROOM_SHARE), largestRoom(gpu));
+    const share = Math.min(number('room', ROOM_SHARE), largestRoom(gpu.device.limits));
     const scene: Ground = await buildGround(gpu, roomOf(share));
     await renderer.setScene(scene);
     camera.round = true;
@@ -162,7 +162,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             room: (times?: number) => {
                 if (times !== undefined && times > 0 && times !== share) {
                     const address = new URL(location.href);
-                    address.searchParams.set('room', String(Math.min(times, largestRoom(gpu))));
+                    address.searchParams.set('room', String(Math.min(times, largestRoom(gpu.device.limits))));
                     location.href = address.href;
                 }
                 return share;

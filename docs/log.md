@@ -3,6 +3,27 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-20: the ground is kept in halves on every card, two to a word
+
+Gerry's pull request ([#1](https://github.com/3merillon/mote/pull/1), below) let cards without `shader-f16` in, with fields of
+4 bytes a weight. Forced onto the RTX 3080 with `?field=f32`, 60 of the 74 checks passed. Eleven failures came from the store:
+the fields must fit in one buffer of 2 GB, so it shrank from 2 to 1.3, and the same eleven fail with f16 and the store held to
+1.3 (the ground never settles at 1440p; at 4K 103,000 bricks were held, against 159,500). The other three came from the rounding:
+the world is partly made by the rounding of halves, so stones and the face of a cliff came out a little different, and checks
+that stand at a fixed place saw another one (where the beds cut holes, the eye was inside the rock).
+
+Now a field is 16-bit floats two to a `u32` on every card, written by `pack2x16float` and read by `unpack2x16float`, which every
+card has. `shader-f16` is not asked for at all. Packed as it came, the ground changed: standing on sand, 198,732 ground pixels
+against 202,229. The card's own packing rounds toward zero under D3D12: of 172,032 values it put 64,512 elsewhere than a cast
+to f16 does, half the points exactly between two halves and every one just above. `nearest_half` rounds first, to the nearest
+and ties to even, and the packing is then exact. A new check holds it to `Math.f16round`: all 172,032 alike.
+
+All 74 checks pass, and the new one. Every figure of the ground against the exact picture, of shade and of sky light is as on
+main; the rest stay within main's own spread from run to run. Bench, two runs each: the frame as before (4K, every pixel: 18.03
+and 18.03 ms, main 17.99 and 18.02). The most a frame spent making ground came out 0.1 to 0.27 ms above main's in four of five
+views (2 km up: 4.78 and 4.56 against 4.51 and 4.51), where main's two runs differ by up to 0.5 ms; a cost of the wider reads
+is not proven either way. Not tried on a card without `shader-f16`: Gerry's GTX 1080 Ti is the test.
+
 ## 2026-12-19: terrain fields on adapters without shader-f16
 
 The browser can offer 64-bit atomics without half precision. This was observed on a GTX 1080 Ti

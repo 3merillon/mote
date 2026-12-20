@@ -38,7 +38,6 @@ export class NoGpu extends Error {
 
 export interface Gpu {
     readonly device: GPUDevice;
-    readonly density: 'f16' | 'f32';
     readonly card: string;
     /** Whether passes can be timed on the card. */
     readonly timed: boolean;
@@ -65,11 +64,9 @@ export async function openGpu(onError: (message: string) => void): Promise<Gpu> 
         throw new NoGpu(`This browser lets the graphics card use ${offered}; mote needs ${short.map(({ least, words }) => words(least)).join(' and ')}.`);
     }
 
-    // A capable device may also exercise the fallback with ?field=f32.
-    const half = adapter.features.has('shader-f16') && new URLSearchParams(location.search).get('field') !== 'f32';
     const timed = adapter.features.has('timestamp-query');
     const device = await adapter.requestDevice({
-        requiredFeatures: [...Object.keys(REQUIRED), ...(half ? ['shader-f16'] : []), ...(timed ? ['timestamp-query'] : [])] as GPUFeatureName[],
+        requiredFeatures: [...Object.keys(REQUIRED), ...(timed ? ['timestamp-query'] : [])] as GPUFeatureName[],
         requiredLimits: {
             ...Object.fromEntries(AS_LARGE.map((name) => [name, adapter.limits[name]])),
             ...Object.fromEntries(NEEDED.map(({ limit, least }) => [limit, least])),
@@ -88,5 +85,5 @@ export async function openGpu(onError: (message: string) => void): Promise<Gpu> 
         if (info.reason !== 'destroyed') report(`The graphics card stopped drawing (${info.message || 'no reason given'}). Reload the page to start again.`);
     });
     const { vendor, architecture } = adapter.info;
-    return { device, density: half ? 'f16' : 'f32', card: [vendor, architecture].filter(Boolean).join(' ') || 'unknown', timed, errors };
+    return { device, card: [vendor, architecture].filter(Boolean).join(' ') || 'unknown', timed, errors };
 }

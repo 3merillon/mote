@@ -36,6 +36,10 @@ first. Read both before changing anything, and add to the log when a step ends.
 - `src/gpu/governor.ts` paces the making of ground and nothing else: what a frame has left within a beat of the screen, and at
   least `seenMs` (6 ms, `mote.making`) while ground on screen is too coarse. It never changes how fine the ground is: it once did,
   and the owner saw ground sharpen, blur while walking and sharpen again; at 4K it stayed three times too coarse after a walk.
+- **A brick's field is 16-bit floats, two to a 32-bit word, on every card** (`array<u32>`; `half_at`, `three_at` and `four_at`
+  in `field.wgsl` read them). Only `refine` writes them, in pairs, each rounded first by `nearest_half`: packed without it the
+  ground came out different from the one f16 made. Never declare `array<f16>` or ask for `shader-f16`: cards without it (a GTX
+  1080 Ti) run mote, and 4 bytes a weight halved the store, since the fields must fit in one 2 GB buffer.
 - The store is `ROOM_SHARE` (2) times `ROOM`, 3.8 GB, a setting (`?room=`, `mote.room`); `largestRoom` caps it where a buffer
   stops (2 GB: about 2.6). When it is nearly full (under 3 % free), ground out of view gives way first (`keep` up to
   `KEEP_MOST`, 2, choose.wgsl) and ground in view only below `KEEP_SEEN`; `control.strain`, which makes all of it coarser,
