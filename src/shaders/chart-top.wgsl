@@ -161,8 +161,10 @@ fn skyline(@builtin(global_invocation_id) id: vec3u) {
                 let a = textureSampleLevel(coarser, level_, q.xy, 0, 0.0);
                 let b = textureSampleLevel(coarser, level_, q.xy, 1, 0.0);
                 let there = textureSampleLevel(above_, level_, q.xy, 0.0);
-                // That was seen from the mean height there. From higher up less is in the way.
-                let lift = select(0.0, (q.z - 0.5 - there.x / max(there.y, 0.01)) * f32(TOP_SIZE) / 4.0, there.y > 0.5);
+                // That was seen from the height kept there. From higher up less is in the way; where the coarser
+                // chart kept a boulder's top or a mote overhead instead, `there` stands above `q.z` and must not
+                // raise every horizon into a wall.
+                let lift = select(0.0, max(0.0, q.z - 0.5 - there.x / max(there.y, 0.01)) * f32(TOP_SIZE) / 4.0, there.y > 0.5);
                 for (var i = 0u; i < 8u; i++) {
                     let s = select(b[i >> 1u], a[i >> 1u], (i & 1u) == 0u);
                     if (s > 0.0) { rise[i] = max(0.0, tan(min(s, 0.99) * 0.25 * TAU) - lift); }
