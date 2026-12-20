@@ -3,6 +3,18 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-20: a hint for laptops with two graphics cards
+
+Someone with a laptop and an RTX 2060 was told "This browser or graphics card lacks 64-bit atomics" in the latest Chrome. The
+2060 has them (a GTX 1080 Ti runs mote), so the browser was most likely drawing on the laptop's built-in graphics: mote cannot
+ask for the faster card, because Chrome on Windows ignores the wish. Not confirmed on that laptop.
+
+When the card offered is Intel's or AMD's, the message about missing features or limits now adds that the browser may be using
+the built-in card and, on Windows, where to set it to High performance (`builtInHint` in `src/gpu/device.ts`). The maker is read
+before those checks, and a browser without `adapter.info` still gets the plain message. Seen in the app's own browser, which
+lacks 64-bit atomics: on the RTX 3080 the message is as before; with the adapter made to say `intel`, the page shows the hint
+after it. No check runs this path, as every check needs a card that has what mote asks for.
+
 ## 2026-12-20: clouds, from a thin planetary layer into full volumetric clouds
 
 Two volumetric cloud layers, drawn wholly on the card from one unified procedural field, with no external assets: a main
