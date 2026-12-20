@@ -3,6 +3,48 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-20: square steps in the shade beside a boulder
+
+The owner found the shade of a boulder on snow ending, close to the rock, in a lighter band whose edge went in square steps.
+Two things made it.
+
+A chart from above took a roof where there was none. When a chart is filled from the next smaller one it keeps the upper
+surface, so a boulder's top covers every texel the boulder touches. `fill` in `chart-top.wgsl` passed that top down to the next
+smaller chart as a roof over the open snow beside the rock, in the larger chart's squares, and each smaller chart took the
+squares on again. Under a roof the sky light takes the place for buried and looks up to a chart in which the rock is no more
+than a bump. Now a chart takes a roof from the larger one only where it cannot have seen it itself: over a texel where it has
+no ground, or outside `SEEN` (0.75) of its half from its middle. Within that ball it surely drew every brick, since `holds` in
+`chart-cut.wgsl` takes a brick only if all of it lies within one half. A high arch over a place still comes down through every
+chart too small to hold it.
+
+The light thrown back came from the larger chart. There the rock is a bump and casts no shade, so the ground under the bulge
+shone with the sunny snow beyond. `glow_around` is now asked at the chart the place was in before it looked up for a roof.
+
+A first try judged each of the four texels by its own height before blending them, in `dome.wgsl`. It made no difference to the
+picture or the checks, so it was taken out again: the steps were the roof, not the blending.
+
+The new check, "The shade of a boulder has no steps", stands at the owner's view, draws every chart afresh, and asks for each
+point how buried the sky light took it to be (`buried`, a fourth number of `Sky` that only the check reads) and whether the
+chart from above sees anything standing over it. No point may be buried with nothing over it. With the fix, 264 of 21,383 points
+are taken for buried and none is open above; with roofs passed down as before, 471, of which 44 are open above, and it fails.
+
+`npm run check`: 75 of 75 in 548 s. Against the same run on main, only the sky under the leaning rock moved: looking down from
+under it the charts give 59.7 % of sky (was 59.1 %, rays 57.2 %), the middle point off by 5.9 % (was 5.5 %) and all but a tenth
+by 20.9 % (was 17.4 %); from under it 15.5 % (was 15.3 %, rays 18.0 %). Places at the rim of that overhang lost a roof they had
+been given wrongly. Among stones and over the valley every number is as it was. Main's two earlier full runs agree to the last
+digit on all four, so the change is real, and it is well inside the limits.
+
+`npm run bench`, two runs against two on main: the charts pass 0.01 to 0.02 ms either way, within the noise between runs,
+in every view; whole frames likewise.
+
+Photographed against main at the owner's view at 09:00, 16:56 and 18:24, from behind the boulder, from 40 m up and under the
+leaning rock: the steps are gone at all three hours, and the only other change is a crescent at the foot of each stone.
+
+Left as it was: under the bulge itself, where the rock does roof the snow, the place still takes the skyline of a chart in
+which the rock is a bump, less 15 %. That shows as a narrow strip of clear sky blue under the rock, smooth, whose edge has teeth
+one smallest-chart texel apart (1 to 2 cm). Rays would make it darker than the shade beside it; that needs to know how far the
+rock reaches out over the place.
+
 ## 2026-12-20: a hint for laptops with two graphics cards
 
 Someone with a laptop and an RTX 2060 was told "This browser or graphics card lacks 64-bit atomics" in the latest Chrome. The

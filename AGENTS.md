@@ -157,7 +157,12 @@ first. Read both before changing anything, and add to the log when a step ends.
   the sky from a place lies close to it, and is in the same shadow. "Close by" is read at the place's own level, never one raised for a
   roof; ground seen from above that stands over the place is passed over (its sunny top faces away); where none is left, a sun test just
   out from the place stands in. Read from coarser charts, shaded walls under a ledge took the light of the sunny top and showed brown
-  patches with straight edges.
+  patches with straight edges. The far part too is read from the chart the place was in before it looked up for a roof: in the raised
+  one the rock is a bump that casts no shade, and the ground under a boulder's bulge shone with the sunny snow beyond.
+- A chart from above takes a roof from the next larger one only where it cannot have seen it itself (`SEEN` in `chart-top.wgsl`): over
+  a texel where it has no ground, or outside the ball within which it surely drew every brick. The larger chart keeps a boulder's top
+  across every texel the boulder touches. Taken as a roof over the snow beside the rock, each smaller chart took the larger one's squares
+  on, the sky light took the snow for buried, and a boulder's shade had a band that ended in steps.
 - Whatever picks a chart for a place by its distance must be smooth in that distance: blend two levels, and measure in texels of the level
   in between (`FIRST_HALF * exp2(want + 1) / TOP_SIZE`), never of the whole level below. A jump of a whole level is a line that sweeps
   through the shade as the eye comes closer.

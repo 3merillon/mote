@@ -30,7 +30,7 @@ class Followed {
     private readonly t: Tools;
     private readonly points: GPUBuffer;
     private readonly answers: GPUBuffer;
-    private readonly programs: Record<'remember' | 'ask' | 'march_there' | 'march_all', GPUComputePipeline>;
+    private readonly programs: Record<'remember' | 'ask' | 'march_there' | 'march_all' | 'buried', GPUComputePipeline>;
 
     private constructor(t: Tools, programs: Followed['programs']) {
         this.t = t;
@@ -43,8 +43,8 @@ class Followed {
 
     static async here(t: Tools): Promise<Followed> {
         const make = (entry: string): Promise<GPUComputePipeline> => computeProgram(t.gpu, 'check-shade', { entry });
-        const [remember, ask, march_there, march_all] = await Promise.all([make('remember'), make('ask'), make('march_there'), make('march_all')]);
-        const f = new Followed(t, { remember, ask, march_there, march_all });
+        const [remember, ask, march_there, march_all, buried] = await Promise.all([make('remember'), make('ask'), make('march_there'), make('march_all'), make('buried')]);
+        const f = new Followed(t, { remember, ask, march_there, march_all, buried });
         const { renderer } = t;
         f.run('remember', [renderer.uniform, ...Array<null>(9).fill(null), renderer.smoothed!.createView(), renderer.offsets!.createView(), f.points],
             Math.ceil(renderer.width / APART / 8), Math.ceil(renderer.height / APART / 8));
@@ -86,6 +86,14 @@ class Followed {
         const pairs: [number, number][] = [];
         for (let i = 0; i < a.length; i += 32) if (a[i]! >= 0) pairs.push([a[i + 2]!, a[i + 3]!]);
         return pairs;
+    }
+
+    /** Four numbers a point: how buried the sky light took it to be, how many texels the chart's own top round it stands
+     *  over it, that chart's level, the share of sky. -1: no ground. */
+    async buried(): Promise<Float32Array> {
+        const { renderer, read } = this.t;
+        this.run('buried', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers], Math.ceil(this.points.size / 48 / 64));
+        return new Float32Array(await read(this.answers));
     }
 
     destroy(): void { this.points.destroy(); this.answers.destroy(); }
@@ -169,6 +177,38 @@ export async function lightChecks(t: Tools): Promise<void> {
             return report;
         });
     }
+
+    // The owner's view of 2026-12-19: a boulder on snow in the afternoon, a few metres off. Each chart from above keeps a
+    // boulder's top across every texel the boulder touches. Passed down to the next smaller chart as a roof, that roofed the
+    // open snow beside it in the larger chart's squares, the sky light took the place for buried under the rock, and its
+    // shade had a band of other light that ended in steps.
+    await check('The shade of a boulder has no steps', async () => {
+        renderer.resize(1600, 900);
+        const eye: Vec3 = [3351607.084441035, 3249949.6645677104, -4341352.98141288];
+        const heading: Vec3 = [0.7886880880841857, 0.007829883252727547, 0.6147436804411741];
+        const up = Math.hypot(...eye), pitch = -0.5135;
+        camera.look(eye, eye.map((v, k) => v + heading[k]! * Math.cos(pitch) + eye[k]! / up * Math.sin(pitch)) as Vec3);
+        renderer.deep = 0.8;
+        look.sun = [0.984286778758981, 0.17364817766693033, -0.0320288550095511];
+        await settle();
+        // A roof comes down one chart a frame. Drawn at the page's pace, how far it had come depended on the check before.
+        await afresh();
+        await frames(10);
+        const f = await Followed.here(t);
+        const a = await f.buried();
+        f.destroy();
+        let all = 0, buried = 0, open = 0;
+        for (let i = 0; i < a.length; i += 4) {
+            if (a[i]! < 0) continue;
+            all++;
+            if (a[i]! < 0.5) continue;
+            buried++;
+            if (a[i + 1]! < 3) open++;
+        }
+        const report = `${all} points, ${buried} taken for buried under a rock, ${open} of them with nothing over them in the chart from above`;
+        must(all > 5000 && buried > 20 && open <= 0.02 * buried, report);
+        return report;
+    });
 
     const cases = [['walking', 1.7, 1.5, 16.5, 0.5], ['walking into the sun', 1.7, 1.5, 16.5, 3.5], ['flying low', 40, 40, 17, 0.5], ['flying high', 1500, 400, 17.5, 0.5]] as const;
     for (const [name, above, speed, hours, side] of cases) {

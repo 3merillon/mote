@@ -196,14 +196,15 @@ fn glow_out(level: u32, rel: vec3f) -> vec2f {
     return mix(vec2f(0.5, 1.0), now, c0.shown);
 }
 
-struct Sky { light : vec3f, share : f32, bounce : f32 }
+// `buried`: how deeply buried under a rock the place looked from above, 0 to 1, for check-shade.wgsl.
+struct Sky { light : vec3f, share : f32, bounce : f32, buried : f32 }
 
 // The light of the sky on ground that faces `n`, and the share of all it faces that is sky. `base`, `rise` and
 // `side`: the sky's light is base + rise * (how high) + side * (how far towards the sun's side).
 fn sky_on(rel: vec3f, n: vec3f, sunward: vec3f, base: vec3f, rise: vec3f, side: vec3f) -> Sky {
     let up_open = normalize(rel - F.middle);
     let share_open = dot(n, up_open) * 0.5 + 0.5;
-    let open_sky = Sky((base + rise * 0.6 + side * dot(n, sunward) * 0.5) * share_open * 0.5 * TAU, share_open, 0.5);
+    let open_sky = Sky((base + rise * 0.6 + side * dot(n, sunward) * 0.5) * share_open * 0.5 * TAU, share_open, 0.5, 0.0);
     let far_fade = smoothstep(30000.0, 75000.0, max(length(rel), F.deep));
     // The smallest chart that surely holds the place, and the next one when it lies near the edge.
     let size = log2(max(max(length(rel) * 1.3, F.deep * 1.5) / FIRST_HALF, 1.0));
@@ -229,9 +230,11 @@ fn sky_on(rel: vec3f, n: vec3f, sunward: vec3f, base: vec3f, rise: vec3f, side: 
     // chart between levels, as `want` lies: in those of the one below, the test went another way wherever a place
     // passed into the next chart.
     let over = around.over / (FIRST_HALF * exp2(want + 1.0) / f32(TOP_SIZE));
+    let unburied = want;
+    var deep = 0.0;
     var open = 1.0;
     if (over > 1.5) {
-        let deep = smoothstep(1.5, 6.0, over);
+        deep = smoothstep(1.5, 6.0, over);
         want += deep * (log2(over) + 2.0);
         around = look_between(want, rel, n);
         open = 1.0 - 0.15 * deep;
@@ -255,6 +258,9 @@ fn sky_on(rel: vec3f, n: vec3f, sunward: vec3f, base: vec3f, rise: vec3f, side: 
         light += max(base + rise * sin(mid) + side * (dot(dir, sunward) * cos(mid)), vec3f(0.0)) * form;
         seen_ += form;
     }
-    let near_sky = Sky(light * open, seen_ * open * 2.0 / TAU, glow_around(max(want, wide), own_level, rel, n));
-    return Sky(mix(near_sky.light, open_sky.light, far_fade), mix(near_sky.share, open_sky.share, far_fade), mix(near_sky.bounce, open_sky.bounce, far_fade));
+    // The light thrown back is that of the ground around as it is, the rock and its shade with it. Taken from the larger
+    // chart, where the rock is no more than a bump and casts no shade, the ground under a boulder's bulge, in its shade,
+    // shone with the sunny snow beyond.
+    let near_sky = Sky(light * open, seen_ * open * 2.0 / TAU, glow_around(max(unburied, wide), own_level, rel, n), deep);
+    return Sky(mix(near_sky.light, open_sky.light, far_fade), mix(near_sky.share, open_sky.share, far_fade), mix(near_sky.bounce, open_sky.bounce, far_fade), near_sky.buried * (1.0 - far_fade));
 }

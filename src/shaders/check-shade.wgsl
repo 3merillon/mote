@@ -54,6 +54,33 @@ fn ask(@builtin(global_invocation_id) id: vec3u) {
     answers[id.x] = vec4f(free, answers[id.x].y, sky.share, answers[id.x].w);
 }
 
+// How buried the sky light took each place to be, and how far the highest top of the four texels round it stands over
+// it, in texels of the smallest chart from above that holds it, as sky_on finds that chart. Buried with nothing standing
+// over it, the roof was only a larger chart's own top come down again.
+@compute @workgroup_size(64)
+fn buried(@builtin(global_invocation_id) id: vec3u) {
+    if (id.x >= arrayLength(&points)) { return; }
+    let p = points[id.x];
+    if (p.there == 0u) { answers[id.x] = vec4f(-1.0); return; }
+    let rel = from_eye(F, p.at) + p.rest;
+    let sky = sky_on(rel, p.n, vec3f(1.0, 0.0, 0.0), vec3f(1.0), vec3f(0.0), vec3f(0.0));
+    let size = log2(max(max(length(rel) * 1.3, F.deep * 1.5) / FIRST_HALF, 1.0));
+    var l = max(u32(floor(size)) + 1u, F.charts_from);
+    let end = min(F.charts_from + TOP_CHARTS, 27u);
+    while (l < end && out_of_top(l, rel)) { l++; }
+    var over = -99.0;
+    if (l < end) {
+        let c = chart_from_above(l, 0u);
+        let q = on_chart(c, rel);
+        let base = vec2i(floor(q.xy * f32(TOP_SIZE) - 0.5));
+        for (var i = 0; i < 4; i++) {
+            let t = textureLoad(tops, clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(i32(TOP_SIZE) - 1)), layer_from_above(l, 0u), 0);
+            if (t.y > 0.5) { over = max(over, (t.x / t.y + 0.5 - q.z) * f32(TOP_SIZE)); }
+        }
+    }
+    answers[id.x] = vec4f(sky.buried, over, f32(l), sky.share);
+}
+
 // The share of all a place faces that is sky, by 48 rays, for one point in eight.
 @group(0) @binding(14) var<uniform> part : vec4u;
 @compute @workgroup_size(64)
