@@ -3,6 +3,76 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-20: shade under rocks, and smoother shadows
+
+With the square steps gone (below), these still showed: a bright strip with teeth on the snow under a boulder, which jumped as the
+eye moved; shade that grew lighter towards the rock; dark gashes and lips on rock that came and went as the eye drew back; dark
+bands under flying motes; specks of sun inside shadows; squares along the edges of far ones. "Before" is the engine without this
+entry and the next.
+
+**Under a rock** (`dome.wgsl`). Snow there took the skyline of a chart in which the rock is no more than a bump, and which chart
+that was hung on the distance to the eye. Now the edge of the rock is traced in eight directions and the valley is read beyond it,
+both in charts picked by the height of the roof, so nothing changes as the eye moves. Only ground that faces up is asked for a
+roof: steep walls took their own bumps for one. From just outside its edge a high rock is a wall, from just inside a roof with sky
+below it. That drew a hard line across the snow under the leaning rock, so the far side now opens up over 0.15 of the height.
+
+**Beside a rock.** A rock that shades a place shows it its shaded back, so it throws back sky light and no sun. Less sky light
+comes back than before too: 0.45 of it instead of 0.7, and from ground no paler than 0.45. Over twenty views that makes the darkest
+third of the picture up to 10 % darker.
+
+**Rock faces.** How far a place stands above the ground around it was counted in texels, so a dark lip climbed up every boulder one
+step per chart. It is in metres now, and steep faces read no chart finer than level 6.5.
+
+**Flying motes, fast flight.** Over a place where the larger chart held a mote or a boulder's top, `skyline` raised every horizon
+to a wall. The lift is never below zero now. What a chart knows fades out near the edge of the bricks it drew, so that one that
+lags hands over to the next. In fast flight the sky light is right now, but which part does it is not known: with this one taken
+out, or any other one tried, the check still passes.
+
+**Shadows** (`sun.wgsl`). They are looked up over 4 x 4 texels with smooth weights and in a ring around those. Near the hole in a
+chart the next smaller one decides. A sun that turns gently brings new charts in over 3 frames. The specks were holes one texel
+wide between steep splats: those reach a texel inward now, and craggy bricks near the eye are thinned less.
+
+| Check | Before | Now |
+| --- | ---: | ---: |
+| Tiles with a speck, at the boulder and at the cliff, 12 looks each | 81 and 10 | 0 and 0 |
+| Shaded snow beside the boulder, and further out | 0.235, 0.108 | 0.059, 0.079 |
+| Sky light in one frame: under the boulder, under a mote | 17.3 %, 24.6 % | 0.5 %, 0.1 % |
+| Sky light at 330 m/s, off settled charts | 3.57 % | 0.17 % |
+| Rock wall as the eye draws back, 99 % under | 16.1 % | 0.9 % |
+| Open ground falsely shaded, where two charts meet | 15.2 % | 9.6 % |
+| Points whose shadow goes back and forth in flight | 1.57 % | 0.61 % |
+| Sky among stones, the middle point off rays by | 3.0 % | 1.9 % |
+| Sky from under the leaning rock, the same | 3.5 % | 1.8 % |
+| Sky looking down from under it, the same | 5.5 % | 7.1 % |
+| Sun off after six hours dragged by in a second | 1.31 % | 0.06 % |
+
+Four new checks in `src/check/light.ts` hold this, and all four fail on the engine before. A check that hung on single texels gave
+another answer after other checks, because the sun's charts keep the way they lie while the sun moves. Those checks now lay the
+charts themselves, several ways (`asChartsTurn`), and judge specks and false shade by rays, not by brightness. Taken out one by
+one, these are each noticed: the reach of steep splats, the hand-over at the hole, the lift in `skyline`, the shaded backs, the
+floor for steep faces and the charts picked without steps. These are not: the metres, the fade near the edge of the bricks, the
+craggy bricks thinned less, the colour of the sky seen from a place, the smooth look-up, the gentle sun and the fade under a high
+rock. Those are for the eye to judge.
+
+**What it costs**, two runs each, alternating:
+
+| | Before | Now |
+| --- | ---: | ---: |
+| Shade, standing at the start | 2.63 ms | 3.17 ms |
+| Shade, looking at your feet | 3.46 ms | 4.68 ms |
+| Shade, looking down from under the leaning rock | 3.85 ms | 6.46 ms |
+| The sun's and the other charts, sun dragged | 4.62 ms | 4.18 ms |
+| Whole frame, 4K, standing at the start | 18.0 ms | 19.1 ms |
+| Whole frame, 4K, 60 m up | 21.5 ms | 24.1 ms |
+| The same with 1440 lines drawn | 12.6 ms | 13.7 ms |
+
+Most of it is tracing the edge of a rock: eight ways, up to eight steps each, in two charts. The card's memory is 5.1 GB at
+1920 x 1080, 0.1 less than before, because 16 layers keep the charts going out instead of 24.
+
+**Left as it is.** Flying low, near shadows tremble a little more: 99 % of points under 4.9 % in two seconds, 4.1 % before.
+Looking down from under the leaning rock the charts give 62.5 % of sky, rays 57.2 %. `npm run check`: all 80 pass, also the light
+checks alone.
+
 ## 2026-12-20: square steps in the shade beside a boulder
 
 The owner found the shade of a boulder on snow ending, close to the rock, in a lighter band whose edge went in square steps.

@@ -52,8 +52,8 @@ made on the graphics card, from the field that defines the world, at the moment 
 - **Checked against the truth.** `npm run check` compiles every shader in real Chrome on the real card and compares the
   picture, pixel by pixel, with exact spheres and with rays marched through the same ground.
 
-On an RTX 3080 (10 GB) in Chrome 159 a frame standing at the start takes about 10 ms at 2560 x 1440. At 4K it takes 18 to 21 ms with
-every pixel drawn, or 11 to 12.5 ms with 1440 lines drawn and the upscaler making up the rest (key I).
+On an RTX 3080 (10 GB) in Chrome 159 a frame standing at the start takes about 10 ms at 2560 x 1440. At 4K it takes 19 to 24 ms with
+every pixel drawn, or 11 to 14 ms with 1440 lines drawn and the upscaler making up the rest (key I).
 
 The plan behind it is in [docs/plan.md](docs/plan.md), and every measurement and decision, dated, in [docs/log.md](docs/log.md).
 Not built yet: crisp solids such as houses, trees, water, digging, and characters.
@@ -69,7 +69,7 @@ Not built yet: crisp solids such as houses, trees, water, digging, and character
 - **WebGPU limits:** 25 KB of workgroup memory (`maxComputeWorkgroupStorageSize`), above the default of 16 KB. No shader
   binds more than the default 8 storage buffers. To see what your browser offers, paste
   `(await navigator.gpu.requestAdapter()).limits` into its console.
-- **GPU memory:** the ground store takes about 3.8 GB; `?room=1` halves that.
+- **GPU memory:** about 5 GB at 1920 x 1080, of which the ground store takes 3.8; `?room=1` halves the store.
 - **To build it:** Node 24.
 
 ## Run it
