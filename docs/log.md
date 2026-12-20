@@ -3,6 +3,15 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-19: terrain fields on adapters without shader-f16
+
+The browser can offer 64-bit atomics without half precision. This was observed on a GTX 1080 Ti
+with Chrome 159 on Linux. The field then uses four bytes per weight, with the same stride in weights.
+The largest store and the scratch space for the ray checks both respect the storage binding limit.
+Use `?field=f32` to exercise this on a card with half precision. Compare a low flight, orbit and
+the return to the ground. Watch for holes and failed allocations. The different rounding of coarse
+weights can change the positions of finer features.
+
 ## 2026-12-19: every pass fits in eight storage buffers
 
 No pass binds more than 8 storage buffers in one shader stage now, the WebGPU default that every card offers, so the

@@ -10,7 +10,10 @@ import type { Scene } from '../scene/scene.ts';
 /** Of the world, metres. The shaders say it once. */
 export const RADIUS = Number(/const RADIUS\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
 const STEP = Number(/const STEP\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
-const FIELD_BYTES = 6860 * 2;       // STRIDE halves, field.wgsl
+const STRIDE = Number(/const STRIDE\s*=\s*(\d+)/.exec(shaderText('field'))![1]);
+export function fieldBytes(gpu: Gpu): number {
+    return STRIDE * (gpu.density === 'f16' ? 2 : 4);
+}
 const CHUNK = 64;
 export const MOST_FAMILIES = 384;   // made in one frame, at most
 const ROOT_COUNT = 64;
@@ -32,11 +35,15 @@ export function roomOf(share: number): Room {
 }
 
 /** The largest share of `ROOM` this card's buffers hold. The kept fields are the largest buffer by far. */
-export function largestRoom(limits: GPUSupportedLimits): number {
+export function largestRoom(gpu: Gpu): number {
+    const { limits } = gpu.device;
     const most = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
-    const byFields = (most / FIELD_BYTES - MOST_FAMILIES * 8) / ROOM.fields;
+    const byFields = (most / fieldBytes(gpu) - MOST_FAMILIES * 8) / ROOM.fields;
     const bySplats = most / (CHUNK * 8) / ROOM.chunks;
-    return Math.floor(Math.min(byFields, bySplats) * 10) / 10;
+    const share = Math.min(byFields, bySplats);
+    // Even a 128 MiB binding can hold a small FP32 cache.
+    const steps = share < 0.1 ? 100 : 10;
+    return Math.floor(share * steps) / steps;
 }
 
 export interface Stats {
@@ -58,7 +65,7 @@ export interface Ground extends Scene {
     readonly room: Room;
 }
 
-export async function buildGround(gpu: Gpu, room: Room = roomOf(ROOM_SHARE)): Promise<Ground> {
+export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SHARE, largestRoom(gpu)))): Promise<Ground> {
     const { device } = gpu;
     const { families, fields, chunks } = room;
     const nodeCount = families * 8;
@@ -90,7 +97,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(ROOM_SHARE)): Pr
         place: own('place', splats * 8),
         look: own('look', splats * 8),
         // Behind the kept fields lies room for those of the bricks being made.
-        field: own('field', (fields + MOST_FAMILIES * 8) * FIELD_BYTES),
+        field: own('field', (fields + MOST_FAMILIES * 8) * fieldBytes(gpu)),
     };
     if (await device.popErrorScope()) {
         for (const buffer of Object.values(b)) buffer.destroy();
@@ -110,12 +117,11 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(ROOM_SHARE)): Pr
     });
     const layout = device.createPipelineLayout({ label: 'choose', bindGroupLayouts: [shared] });
     const step = (entry: string): Promise<GPUComputePipeline> => computeProgram(gpu, 'choose', { entry, constants, layout });
-    const half = { enable: ['f16'], constants };
-    const splitting = { enable: ['f16'], constants: { ...constants, FOR_SPLITS: 1 } };
+    const splitting = { constants: { ...constants, FOR_SPLITS: 1 } };
     const [init, raise, skyline, choose, govern, retire, accept, order, commit, gather, gatherSplits, refine, refineSplits, emit, show] = await Promise.all([
         step('init'), step('raise'), step('skyline_out'), step('choose'), step('govern'), step('retire'), step('accept'), step('order'), step('commit'),
-        computeProgram(gpu, 'gather', half), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'refine', half), computeProgram(gpu, 'refine', splitting),
-        computeProgram(gpu, 'emit', half), computeProgram(gpu, 'show', { constants }),
+        computeProgram(gpu, 'gather', { constants }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'refine', { constants }), computeProgram(gpu, 'refine', splitting),
+        computeProgram(gpu, 'emit', { constants }), computeProgram(gpu, 'show', { constants }),
     ]);
 
     let groups: { choose: GPUBindGroup; gather: GPUBindGroup; gatherSplits: GPUBindGroup; splits: GPUBindGroup; kids: GPUBindGroup; emit: GPUBindGroup } | null = null;

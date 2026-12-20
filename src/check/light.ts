@@ -42,7 +42,7 @@ class Followed {
     }
 
     static async here(t: Tools): Promise<Followed> {
-        const make = (entry: string): Promise<GPUComputePipeline> => computeProgram(t.gpu, 'check-shade', { entry, enable: ['f16'] });
+        const make = (entry: string): Promise<GPUComputePipeline> => computeProgram(t.gpu, 'check-shade', { entry });
         const [remember, ask, march_there, march_all] = await Promise.all([make('remember'), make('ask'), make('march_there'), make('march_all')]);
         const f = new Followed(t, { remember, ask, march_there, march_all });
         const { renderer } = t;

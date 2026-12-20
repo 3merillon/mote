@@ -5,7 +5,7 @@
 
 @group(0) @binding(0) var<storage, read> lists : array<List>;          // each with its job
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
-@group(0) @binding(2) var<storage, read> fresh : array<f16>;
+@group(0) @binding(2) var<storage, read> fresh : array<Density>;
 @group(0) @binding(4) var<storage, read_write> tally : array<atomic<u32>, 4>;      // empty bricks, with a surface, deepest cut, lists overrun
 @group(0) @binding(5) var<uniform> F : Frame;
 

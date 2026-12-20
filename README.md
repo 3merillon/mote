@@ -8,7 +8,8 @@ the ground and no sorting.
 
 **Live demo: [mote.gs](https://mote.gs)** · [Video on X](https://x.com/3merillon/status/2134029486584901721) · [Source on GitHub](https://github.com/3merillon/mote) · By [@3merillon](https://x.com/3merillon)
 
-> Needs Chrome or Edge 157 or newer on a desktop computer with a strong graphics card (made on an RTX 3080).
+> Needs desktop Chrome or Edge 157 or newer and a GPU that meets the [WebGPU requirements](#requirements).
+> The FP32 fallback has been tested on a GTX 1080 Ti with Chrome 159 on Linux.
 > Firefox, Safari and phones cannot run it yet.
 
 <p align="center"><img src="assets/media/orbit-to-pebble.webp" width="960" alt="One flight from far out in space, past the curve of the planet and through the air, down to boulders and stones on a meadow at sunset"></p>
@@ -52,7 +53,7 @@ made on the graphics card, from the field that defines the world, at the moment 
 - **Checked against the truth.** `npm run check` compiles every shader in real Chrome on the real card and compares the
   picture, pixel by pixel, with exact spheres and with rays marched through the same ground.
 
-On an RTX 3080 in Chrome 159 a frame standing at the start takes about 10 ms at 2560 x 1440. At 4K it takes 18 to 21 ms with
+On an RTX 3080 (10 GB) in Chrome 159 a frame standing at the start takes about 10 ms at 2560 x 1440. At 4K it takes 18 to 21 ms with
 every pixel drawn, or 11 to 12.5 ms with 1440 lines drawn and the upscaler making up the rest (key I).
 
 The plan behind it is in [docs/plan.md](docs/plan.md), and every measurement and decision, dated, in [docs/log.md](docs/log.md).
@@ -61,13 +62,17 @@ Not built yet: crisp solids such as houses, trees, water, digging, and character
 ## Requirements
 
 - **Browser:** Chrome or Edge 157 or newer, on a desktop computer. No slower path is built for others.
-- **WebGPU features:** `atomic-vec2u-min-max` (64-bit atomics), `subgroups`, `shader-f16`, `texture-formats-tier1` and
+- **WebGPU features:** `atomic-vec2u-min-max` (64-bit atomics), `subgroups`, `texture-formats-tier1` and
   `float32-filterable`. `timestamp-query` is used when it is there, to time the passes on the panel.
+- **Terrain storage:** With `shader-f16`, each density sample takes two bytes. Without it, mote uses four bytes
+  and reduces the cache size if needed to fit the adapter's buffer limits. With a 2 GiB storage binding limit,
+  the maximum `?room=` setting drops from 2.6 to 1.3. Use `?field=f32` to try this path on either kind of card.
+  Rounding during refinement can change small terrain details.
 - **WebGPU limits:** 25 KB of workgroup memory (`maxComputeWorkgroupStorageSize`), above the default of 16 KB. No shader
   binds more than the default 8 storage buffers. To see what your browser offers, paste
   `(await navigator.gpu.requestAdapter()).limits` into its console.
-- **Graphics card:** a strong desktop card. mote was made and measured on an RTX 3080 (10 GB). The ground store takes
-  3.8 GB of it; `?room=1` halves that.
+- **GPU memory:** The default FP16 ground store takes about 3.8 GB. Use `?room=1` to request a smaller cache.
+  The FP32 path uses more memory for the same number of terrain samples.
 - **To build it:** Node 24.
 
 ## Run it
@@ -109,9 +114,9 @@ splats of marbles. `npm run build` puts a static site in `dist/`, ready for any 
 
 The switches have buttons on the panel too.
 
-Address options: `?height=1440` draws fewer lines and the upscaler makes up the window's own (by default every pixel of the
-window is drawn), `?room=2.5` gives the ground 2.5 times 1.9 GB (2 unless asked, at most about 2.6 on a card whose buffers stop at 2 GB),
-`?scene=marbles&splats=20` makes 20 million splats of marbles.
+By default mote draws every pixel of the window. Use `?height=1440` to draw fewer lines on a taller screen and upscale.
+The `?room=2.5` option requests a larger ground cache, subject to the [buffer limits](#requirements).
+Use `?scene=marbles&splats=20` to make 20 million splats of marbles.
 
 ## Levers
 
@@ -127,7 +132,7 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.widest(96)` | Splats with a larger radius, in pixels, are drawn by the triangle hardware instead of a loop | 96 |
 | `mote.govern(false)` | Lets the governor rest, which otherwise paces the making of ground to the time a frame has left | true |
 | `mote.making(6)` | Milliseconds a frame spent making ground, at least, while ground on screen is too coarse. Less: smoother frames while moving, ground that comes later | 6 |
-| `mote.room(2)` | Size of the ground store, times 1.9 GB. The page starts again with it | 2 |
+| `mote.room(2)` | Ground cache multiplier, capped to fit the GPU buffers. Changing it restarts the page | 2 or the device limit, whichever is lower |
 | `mote.height(1440)` | Lines drawn inside; the upscaler makes up the rest of the window's. 0 draws every pixel of the window | the window's |
 | `mote.upscale(true)` | Smoothing over time and the upscaler. Off: one frame, stretched | true |
 | `mote.sharpen(0.5)` | How far the shown picture is sharpened, 0 to 1. 0 is off | 0.5 |

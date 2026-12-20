@@ -5,7 +5,7 @@
 override FOR_SPLITS : bool = false;
 
 @group(0) @binding(0) var<storage, read> lists : array<List>;          // each with its job
-@group(0) @binding(1) var<storage, read_write> field : array<f16>;
+@group(0) @binding(1) var<storage, read_write> field : array<Density>;
 @group(0) @binding(2) var<uniform> F : Frame;
 
 // Mountains, and how rocky it is, at the corners of the brick. Where the brick is small beside their waves that
@@ -102,5 +102,5 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             if (s.size + SWALLOWED == job.level) { value = min(value, stone_at(s, vec3f(i)).w); }
         }
     }
-    field[job.target_ * STRIDE + index] = f16(clamp(value, -60.0, 60.0));
+    field[job.target_ * STRIDE + index] = Density(clamp(value, -60.0, 60.0));
 }

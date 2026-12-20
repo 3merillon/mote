@@ -4,7 +4,7 @@
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> nodes : array<Node>;
-@group(0) @binding(2) var<storage, read> field : array<f16>;
+@group(0) @binding(2) var<storage, read> field : array<Density>;
 
 struct Leaf { source : u32, level : u32, slide : f32, at : vec3i, low : vec3f, edge : f32, node : u32 }
 

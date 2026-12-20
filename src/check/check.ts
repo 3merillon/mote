@@ -11,7 +11,7 @@ import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { lightChecks } from './light.ts';
 import { upscaleChecks } from './upscale.ts';
 import { PAGE_SPLATS, buildMarbles, marbleField, type MarbleSpec, type Marbles } from '../scene/marbles.ts';
-import { RADIUS, buildGround, type Ground } from '../world/ground.ts';
+import { RADIUS, buildGround, fieldBytes, type Ground } from '../world/ground.ts';
 import { Walker, lookingSoon } from '../world/walker.ts';
 
 interface Outcome { name: string; pass: boolean; detail: string }
@@ -560,25 +560,27 @@ const LIST_BYTES = 5168;                    // List, stones.wgsl: the job, then 
 
 async function openRays(gpu: Gpu): Promise<Rays> {
     const own = (label: string, size: number, usage = 0): GPUBuffer => gpu.device.createBuffer({ label, size, usage: GPUBufferUsage.STORAGE | usage });
-    const f16 = ['f16'];
+    const { maxBufferSize, maxStorageBufferBindingSize } = gpu.device.limits;
+    const bytes = fieldBytes(gpu);
+    const capacity = Math.min(MOST_ON_SCREEN, Math.floor(Math.min(maxBufferSize, maxStorageBufferBindingSize) / bytes));
     // The pass that refines, but the fields go to a store of their own.
     const change = (text: string): string => {
         const changed = text.replace('field[job.target_', 'fresh[job.target_')
-            .replace('\n@compute', '\n@group(0) @binding(4) var<storage, read_write> fresh : array<f16>;\n@compute');
+            .replace('\n@compute', '\n@group(0) @binding(4) var<storage, read_write> fresh : array<Density>;\n@compute');
         must(changed.includes('fresh[job.target_') && changed.includes('> fresh :'), 'refine.wgsl changed: the exact picture cannot use it');
         return changed;
     };
     const [collect, order, gather, refine, rays, missed, points, hanging, lifted] = await Promise.all([
-        computeProgram(gpu, 'check-collect'), computeProgram(gpu, 'check-collect', { entry: 'order' }), computeProgram(gpu, 'gather', { enable: f16 }),
-        computeProgram(gpu, 'refine', { enable: f16, change }), computeProgram(gpu, 'check-exact', { enable: f16 }),
-        computeProgram(gpu, 'check-missed', { enable: f16 }), computeProgram(gpu, 'check-exact', { enable: f16, entry: 'points' }),
-        computeProgram(gpu, 'check-missed', { enable: f16, entry: 'hanging' }),
-        computeProgram(gpu, 'check-missed', { enable: f16, entry: 'hanging', constants: { LIFT: 1 } }),
+        computeProgram(gpu, 'check-collect'), computeProgram(gpu, 'check-collect', { entry: 'order' }), computeProgram(gpu, 'gather'),
+        computeProgram(gpu, 'refine', { change }), computeProgram(gpu, 'check-exact'),
+        computeProgram(gpu, 'check-missed'), computeProgram(gpu, 'check-exact', { entry: 'points' }),
+        computeProgram(gpu, 'check-missed', { entry: 'hanging' }),
+        computeProgram(gpu, 'check-missed', { entry: 'hanging', constants: { LIFT: 1 } }),
     ]);
     return {
         collect, order, gather, refine, rays, missed, points, hanging, lifted,
         found: own('check found', 32, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC),
-        orders: own('check orders', 48, GPUBufferUsage.INDIRECT), fresh: own('check fields', MOST_ON_SCREEN * 13720), lists: own('check lists', MOST_ON_SCREEN * LIST_BYTES),
+        orders: own('check orders', 48, GPUBufferUsage.INDIRECT), fresh: own('check fields', capacity * bytes), lists: own('check lists', capacity * LIST_BYTES),
     };
 }
 
@@ -604,7 +606,7 @@ async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<GPU
     // Each part sees its own lists from 0, each with its job; the fields go where each job's own number says.
     const tally = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const hanging = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    for (const part of [0, 1]) {
+    for (let part = 0; part * PART * LIST_BYTES < r.lists.size; part++) {
         const lists = { buffer: r.lists, offset: part * PART * LIST_BYTES };
         run(r.gather, bind(gpu, r.gather, lists, nodes, field, renderer.uniform), null, part * 24);
         run(r.refine, bind(gpu, r.refine, lists, field, null, null, r.fresh), null, part * 24 + 12);
@@ -621,7 +623,7 @@ async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<GPU
     hanging.destroy();
     hung = { stones: stones!, hanging: hangs!, widest: widest! / 1000 };
     const [found] = new Uint32Array(await read(gpu, r.found)).subarray(4);
-    must(found! <= MOST_ON_SCREEN, `${found} bricks on screen are too many for the exact picture`);
+    must(found! <= r.lists.size / LIST_BYTES, `${found} bricks on screen are too many for the exact picture`);
     return slots;
 }
 
