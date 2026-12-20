@@ -140,11 +140,21 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     let lastMade = 0;
     let lastAt = performance.now();
     let worst = 0;
+    let keptCover = look.clouds || 0.45;
+    const setClouds = (cover: number): void => {
+        const c = Math.min(1, Math.max(0, cover));
+        if (c > 0) keptCover = c;
+        look.clouds = c;
+    };
     return {
-        slides: [{ label: 'Time of day', least: 0, most: 24, step: 0.02, value: () => day.hours, said: () => day.clock, set: at_ }],
+        slides: [
+            { label: 'Time of day', least: 0, most: 24, step: 0.02, value: () => day.hours, said: () => day.clock, set: at_ },
+            { label: 'Cloud cover', least: 0, most: 1, step: 0.02, value: () => look.clouds, said: () => (look.clouds > 0.001 ? `${Math.round(look.clouds * 100)} %` : 'off'), set: setClouds },
+        ],
         controls: [
             { label: 'Let the day run', key: 'T', state: () => day.running, act: () => { day.running = !day.running; } },
             { label: 'Shadows', key: 'X', state: () => look.shadows, act: () => { look.shadows = !look.shadows; } },
+            { label: 'Clouds', key: 'Y', state: () => look.clouds > 0.001, act: () => { look.clouds = look.clouds > 0.001 ? 0 : keptCover; } },
             { label: 'Magenta sky', key: 'M', state: () => look.magenta, act: () => { look.magenta = !look.magenta; } },
             { label: 'Slide detail', key: 'N', state: () => look.slide, act: () => { look.slide = !look.slide; } },
             { label: 'Pop meter', key: 'K', state: () => look.pops, act: () => { look.pops = !look.pops; } },
@@ -265,6 +275,14 @@ async function start(loading: Loading): Promise<void> {
         bounce: lever('bounce'),
         exposure: lever('exposure'),
         haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
+        clouds: (value?: number) => { if (value !== undefined && value >= 0) look.clouds = Math.min(1, value); return look.clouds; },
+        cloudBase: (km?: number) => { if (km !== undefined && km >= 0.2 && km <= 14) look.cloudBase = km; return look.cloudBase; },
+        cloudThick: (km?: number) => { if (km !== undefined && km >= 0.4 && km <= 10) look.cloudThick = km; return look.cloudThick; },
+        cloudDensity: (value?: number) => { if (value !== undefined && value > 0) look.cloudDensity = value; return look.cloudDensity; },
+        cloudErosion: (value?: number) => { if (value !== undefined && value >= 0) look.cloudErosion = Math.min(2.5, value); return look.cloudErosion; },
+        wind: (mps?: number) => { if (mps !== undefined && mps >= 0) look.wind = mps; return look.wind; },
+        shafts: (value?: number) => { if (value !== undefined && value >= 0) look.shafts = Math.min(3, value); return look.shafts; },
+        cirrus: (value?: number) => { if (value !== undefined && value >= 0) look.cirrus = Math.min(1, value); return look.cirrus; },
         skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },
         upscale: (on?: boolean) => { look.upscale = on ?? look.upscale; return look.upscale; },
         sharpen: (value?: number) => { if (value !== undefined && value >= 0 && value <= 1) renderer.upscaler.sharpness = value; return renderer.upscaler.sharpness; },
@@ -318,7 +336,7 @@ async function start(loading: Loading): Promise<void> {
                 panel.row('Drawn inside', `${renderer.width} x ${renderer.height}`);
                 panel.row('Shown at', `${canvas.width} x ${canvas.height}`);
                 stage.rows(panel);
-                const names = ['choose', 'build', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter', 'upscale', 'present'];
+                const names = ['choose', 'build', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter', 'clouds', 'upscale', 'present'];
                 names.forEach((name, i) => {
                     const t = renderer.timer.mean.get(name);
                     if (t !== undefined) panel.row(name[0]!.toUpperCase() + name.slice(1), `${t.toFixed(2)} ms`, i === 0);

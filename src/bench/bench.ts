@@ -159,7 +159,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<{ r
             rows.push({
                 name: `${name}${dragged ? ', sun dragged' : ''}, ${(100 * scene.stats.full).toFixed(0)} % full`, splats: renderer.drawn.splats, bricks: renderer.drawn.pages,
                 ms: {
-                    ...Object.fromEntries(['choose', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter'].map((k) => [k, t.get(k) ?? NaN])),
+                    ...Object.fromEntries(['choose', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter', 'clouds'].map((k) => [k, t.get(k) ?? NaN])),
                     'most to make': Math.max(...making),
                 },
             });
@@ -185,7 +185,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<{ r
             const t = await shownFrames(gpu, renderer, camera, screen, 80);
             upscale.push({
                 name: `${name}, ${how}`, drawn: `${renderer.width} x ${renderer.height}`, bricks: renderer.drawn.pages, splats: renderer.drawn.splats, whole: t.whole,
-                ms: Object.fromEntries(['choose', 'build', 'charts', 'splat', 'wide', 'shade', 'filter', 'upscale', 'present'].map((k) => [k, t.ms.get(k) ?? NaN])),
+                ms: Object.fromEntries(['choose', 'build', 'charts', 'splat', 'wide', 'shade', 'filter', 'clouds', 'upscale', 'present'].map((k) => [k, t.ms.get(k) ?? NaN])),
             });
         }
     }

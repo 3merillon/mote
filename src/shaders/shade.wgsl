@@ -1,4 +1,4 @@
-//! uses light chart sun dome air sky
+//! uses light chart sun dome air sky cloud-record clouds cloud-shadow
 // WHY: closes gaps, then turns the winning splat of each pixel into light. One look-up a pixel: the
 // material was worked out when the splat was made, so this costs the same whatever the world is made of.
 
@@ -28,6 +28,11 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 @group(0) @binding(21) var whole : texture_2d_array<f32>;       // the light of the whole sky: air-tables.wgsl
 @group(0) @binding(22) var added : texture_3d<f32>;             // haze.wgsl
 @group(0) @binding(23) var left_ : texture_3d<f32>;
+@group(0) @binding(24) var<uniform> C : CloudFrame;             // cloud-shadow.wgsl
+@group(0) @binding(25) var cloud_cells : texture_3d<f32>;
+@group(0) @binding(26) var cloud_light0 : texture_3d<f32>;
+@group(0) @binding(27) var cloud_light1 : texture_3d<f32>;
+@group(0) @binding(28) var cloud_repeat : sampler;
 
 fn near_at(p: vec2i) -> f32 { return bitcast<f32>(seen[u32(p.y) * u32(F.width) + u32(p.x)].y); }
 
@@ -94,7 +99,11 @@ fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cel
     let sun_mu = dot(F.sun, up);
     var sun = SUN_POWER * sun_through(high, sun_mu);
     let open = sun;
-    if (dot(n, F.sun) > 0.0 && sun.x > 0.0 && (F.flags & NO_SHADOWS) == 0u) { sun *= sun_free(rel, n, cell, 12u); }
+    var cs = 1.0;
+    if (sun.x > 0.0 && (F.flags & NO_SHADOWS) == 0u) {
+        cs = cloud_shadow(rel);
+        if (dot(n, F.sun) > 0.0) { sun *= sun_free(rel, n, cell, 12u) * cs; }
+    }
 
     let at = inset(vec2f((sun_mu + 0.3) / 1.3, sqrt(clamp(high / AIR, 0.0, 1.0))), vec2f(128.0, 16.0));
     let base = textureSampleLevel(whole, level_, at, 0, 0.0).rgb + NIGHT;
@@ -104,7 +113,7 @@ fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cel
     let sky = sky_on(rel, n, sunward, base, rise, side);
     // What the ground around throws back, from where the sun falls on it and from under the sky. Its colour is not
     // known here: half as this place, half as ground is on the whole.
-    let ground = mix(colour, vec3f(0.27, 0.24, 0.20), 0.5) * (open * sky.bounce + (base + rise * 0.6) * PI * 0.7) * F.bounce;
+    let ground = mix(colour, vec3f(0.27, 0.24, 0.20), 0.5) * (open * mix(0.45, 1.0, cs) * sky.bounce + (base + rise * 0.6) * PI * 0.7) * F.bounce;
     let around = (sky.light + ground * (1.0 - sky.share)) / PI;
 
     let m = reflect(view, n);

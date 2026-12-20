@@ -8,6 +8,7 @@ import { Governor } from '../gpu/governor.ts';
 import { DEFAULT_LOOK, Renderer, type Pops } from '../gpu/frame.ts';
 import { Records, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
+import { cloudChecks } from './clouds.ts';
 import { lightChecks } from './light.ts';
 import { upscaleChecks } from './upscale.ts';
 import { PAGE_SPLATS, buildMarbles, marbleField, type MarbleSpec, type Marbles } from '../scene/marbles.ts';
@@ -1565,6 +1566,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         settle: () => settle(gpu, renderer, ground, camera), idle: () => idle(gpu),
     };
     await lightChecks(tools);
+    await cloudChecks(tools);
     await upscaleChecks(tools);
     ground.destroy();
 

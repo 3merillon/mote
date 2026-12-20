@@ -97,6 +97,7 @@ splats of marbles. `npm run build` puts a static site in `dist/`, ready for any 
 | O | Go to orbit. R brings you back to the ground |
 | R | Back to the start |
 | X | Shadows, on or off |
+| Y | Clouds, on or off. The slider on the panel sets how much of the sky they cover |
 | N | Slide detail in, or switch it at once |
 | K | Pop meter: how much the picture jumps when detail changes, in patches of 4 x 4 pixels and in single ones. Draws everything twice |
 | M | Magenta sky, so that a hole in the ground cannot hide |
@@ -139,6 +140,14 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.time(15.5)` | Time of day where the walk begins, in hours | 15.5 |
 | `mote.sun(-0.52, 0.66, -0.54)` | Direction of the sun, for a sun the clock does not put anywhere | |
 | `mote.haze(1)` | Dust in the air, times what is usual. 0 is the clearest air there is | 1 |
+| `mote.clouds(0.45)` | How much of the sky is covered by clouds, 0 to 1. 0 switches them off | 0.45 |
+| `mote.cloudBase(2.6)` | Height of the main cloud base above the sea, kilometres | 2.6 |
+| `mote.cloudThick(3.2)` | Thickness of the main cloud layer, kilometres | 3.2 |
+| `mote.cloudDensity(1)` | Optical thickness of the clouds, times what is usual | 1 |
+| `mote.cloudErosion(1)` | Strength of the fine curls on nearby clouds, 0 to 2.5. At 0 only the large shapes remain | 1 |
+| `mote.wind(0)` | Cloud drift speed, metres a second. 0 holds the sky still | 0 |
+| `mote.shafts(1)` | Sun shafts through cloud openings, 0 to 3 | 1 |
+| `mote.cirrus(0.55)` | High thin volumetric ice clouds at 9.2 to 10.4 km, 0 to 1 | 0.55 |
 | `mote.bounce(1)` | Light thrown back by the ground, times what is true | 1 |
 | `mote.exposure(1)` | Brightness, on top of what the eye gets used to | 1 |
 | `mote.skyline(false)` | Lets every place see the whole sky, to see what the skyline does | true |
@@ -167,4 +176,6 @@ is derived from [@pmndrs/upscaler](https://github.com/pmndrs/upscaler) and AMD F
 notices are in [src/gpu/LICENSE-pmndrs-upscaler.txt](src/gpu/LICENSE-pmndrs-upscaler.txt).
 
 Ideas borrowed, with thanks: thinning pages of splats to the density of pixels (Dreams, Media Molecule, 2015), sliding
-between a parent and its children (Hierarchical 3D Gaussians, 2024), and nearest-wins 64-bit writes (Nanite).
+between a parent and its children (Hierarchical 3D Gaussians, 2024), nearest-wins 64-bit writes (Nanite), and the
+volumetric cloud lighting cache and multi-scattering ideas of Bouthors et al. (2008), Wrenninge (2015) and Lovis Odin's
+[Cloud Lab](https://github.com/lovisdotio/cloud-lab) ([MIT notice](src/shaders/LICENSE-cloud-lab.txt)).

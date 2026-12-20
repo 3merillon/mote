@@ -3,6 +3,59 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-20: clouds, from a thin planetary layer into full volumetric clouds
+
+Two volumetric cloud layers, drawn wholly on the card from one unified procedural field, with no external assets: a main
+cumulus and stratocumulus deck (2.6 to 5.8 km above the sea) and a thin volumetric ice cirrus layer (9.2 to 10.4 km) with
+wind-sheared fallstreaks that can be flown straight through.
+
+- **Noise made once on the card** (`cloud-noise.wgsl`): a 96-cubed tile of value and Worley noise for weather and
+  billowing towers, and a 48-cubed tile for the finer curls. The host wraps the eye's part of each coordinate before
+  sending it to the card (`src/gpu/clouds.ts`). The axes of the ice streaks used to turn with the eye's longitude:
+  a place seen from two directions could be clear in one and cloudy in the other. Now the wind axis is fixed to the world.
+- **Thin layer feeding full volumetrics** (`clouds.wgsl`, `cloud-march.wgsl`): one weather function spans synoptic
+  4,200 km fronts, 240 km mesoscale fields and 30 km cumulus clusters (an exact eighth harmonic of the 240 km period).
+  A ray takes longer steps further away. An empty sample is no reason to skip further: doing that moved every sample
+  beyond it as a wisp came into view. Four samples between each pair of large shapes give the light a place within the
+  step. Close by, smaller curls break up the skin, and a short look towards the sun shades them before the light volume
+  takes over. Neither layer thins just because the eye is inside it.
+- **Nested light caches and ground shadows** (`cloud-cache.wgsl`, `cloud-shadow.wgsl`, `shade.wgsl`): two
+  world-snapped 64 x 24 x 64 cascades (inner +-12 km, outer +-56 km) with 3D mipmaps store compressed sun optical depth,
+  upper sky aperture, illuminated mass (whose mip 2 and mip 3 levels give cheap 3D indirect bounce from neighbouring
+  towers, inspired by Cloud Lab) and lower visibility. Both cascades rebuild only when the sun, wind, cloud settings or
+  snapped grid cell move. Their light fades into the distant estimate from 22 to 30 km up. `shade.wgsl` stays
+  within the default WebGPU limits (8 storage buffers, 13 sampled textures, no `shader-f16`) and reads the cloud cache's
+  base slice (or matching altitude for high peaks) to cast soft volumetric cloud shadows onto the ground.
+- **Flight and ridges** (`cloud-depth.wgsl`, `cloud-resolve.wgsl`, `cloud-compose.wgsl`): the upscaler's shift and a
+  fresh offset along each ray made the cloud edges shake. Now the cloud grid stays still at half size. Neighbouring rays
+  start with different lengths of step, the same each frame, so the tops do not show slices. The ground's shift is taken
+  into account when reading this grid. Distant rays share light and opacity, with distance weighted by opacity. A ray
+  stopped by a hill must not count as clear sky in either the history bounds or the final blend. It once drew a bright
+  line above the ridge. Only shown, smoothed frames advance the cloud history.
+- **Controls and levers:** key Y switches clouds on or off; a "Cloud cover" slider sits under "Time of day"; console
+  levers `mote.clouds`, `mote.cloudBase`, `mote.cloudThick`, `mote.cloudDensity`, `mote.cloudErosion`, `mote.wind`,
+  `mote.shafts` and `mote.cirrus`. `PROGRAMS` in `src/loading.ts` rose from 73 to 89.
+
+**Checks** (`npm run check -- cloud`, RTX 5090, Chrome). Still pictures missed the shake. The flight now follows
+26 frames, two metres apart, at 4.4 km above the sea with the wind off.
+
+- How far opacity went one way and straight back the next frame, before the ground was mixed in: mean 0.302 to
+  0.003 percentage points. Of 2,132,496 comparisons, 5,890 reversed by over ten points before, 36 after.
+- The same 4,096 places in each layer, seen from two eyes about 25 km apart: the sum of absolute differences as
+  a share of total density fell from 164 % to 0.003 % for the ice, below 0.001 % for the lower deck.
+- At 1440 x 842, a bright rim above the hill under dark cloud in 555 of 608 columns before, 7 of 607 after.
+- Against 64-step sun rays: mean error 0.010 at 14:30, 0.013 after one frame at 17:12. The pop meter read 0 at rest
+  and the change in dark space at 70 km was 0.00 of 255.
+- `npm run bench` now lists the cloud passes. It refused at 55 % background load. The cost of the finer march is
+  not measured yet.
+
+**Hand test.** Start at 1.7 m, look up at the sky and drag the sun with L held (or the Time of day slider) from noon to
+dusk: cloud shadows on the meadow and distant hills should follow with zero lag and sunlit rims should shift from silver
+to gold and crimson; drag Cloud cover from 0 % to 100 % and press Y to toggle clouds cleanly. Climb with Space through
+2.6 to 5.8 km: clouds should turn into billowing 3D towers with no horizontal seam at the horizon and wrap smoothly
+around high snowy peaks. Press O for orbit and fly back down: planetary cloud bands and the terminator should hand off
+smoothly into local volumetric clouds with no pop, flicker or dark ridge halo.
+
 ## 2026-12-20: the ground is kept in halves on every card, two to a word
 
 Gerry's pull request ([#1](https://github.com/3merillon/mote/pull/1), below) let cards without `shader-f16` in, with fields of

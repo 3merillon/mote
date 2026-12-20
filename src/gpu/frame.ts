@@ -6,6 +6,7 @@ import type { Vec3, View } from '../camera.ts';
 import type { Scene } from '../scene/scene.ts';
 import { Air, exposureFor, hazeRange } from './air.ts';
 import { Charts } from './charts.ts';
+import { Clouds } from './clouds.ts';
 import type { Gpu } from './device.ts';
 import { Records, structLayout } from './layout.ts';
 import { COMMON, bind, computeProgram, shaderModule } from './programs.ts';
@@ -32,6 +33,22 @@ export interface Look {
     skyline: boolean;
     /** Dust in the air, times what is usual. */
     haze: number;
+    /** 0 to 1: how much of the sky is covered by clouds. 0 switches clouds off. */
+    clouds: number;
+    /** Height of the main cloud base above the sea, kilometres. */
+    cloudBase: number;
+    /** Thickness of the main cloud layer, kilometres. */
+    cloudThick: number;
+    /** Optical thickness of the clouds, times what is usual. */
+    cloudDensity: number;
+    /** Edge breakup of nearby volumetric clouds. */
+    cloudErosion: number;
+    /** Cloud drift speed, metres a second. 0 holds the sky still. */
+    wind: number;
+    /** Sun shafts through openings in the clouds. */
+    shafts: number;
+    /** High thin ice clouds at 9.2 to 10.4 km, 0 to 1. */
+    cirrus: number;
     /** Light thrown back by the ground, times what is true. */
     bounce: number;
     /** Brightness of the picture, on top of what the eye gets used to. */
@@ -64,6 +81,7 @@ export const DEFAULT_LOOK: Readonly<Look> = {
     everything: false, showPages: false, magenta: false, closing: true, filter: true,
     slide: true, detail: 1.5, build: 384, pops: false, upscale: true, shownDetail: 1,
     plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, exposure: 1,
+    clouds: 0.45, cloudBase: 2.6, cloudThick: 3.2, cloudDensity: 1, cloudErosion: 1, wind: 0, shafts: 1, cirrus: 0.55,
 };
 
 /** Where rays look for the ground: down from `at`, and down along the way. */
@@ -105,7 +123,8 @@ const MOST_WIDE = 1 << 16;
 
 interface Back { readonly buffer: GPUBuffer; busy: boolean }
 interface Groups {
-    cut: GPUBindGroup; finish: GPUBindGroup; hull: GPUBindGroup; splat: GPUBindGroup; wide: GPUBindGroup; shade: GPUBindGroup; filter: GPUBindGroup;
+    cut: GPUBindGroup; finish: GPUBindGroup; hull: GPUBindGroup; splat: GPUBindGroup; wide: GPUBindGroup; shade: GPUBindGroup;
+    filter: GPUBindGroup; filterClouds: GPUBindGroup;
     /** The scene's own cut, if it has one. */
     show: { program: GPUComputePipeline; group: GPUBindGroup } | null;
     feet?: GPUBindGroup;
@@ -149,9 +168,10 @@ export class Renderer {
 
     /** Nearness and splat number for each pixel. */
     seen: GPUBuffer | null = null;
-    /** Light, and nearness in the fourth channel: as shaded, and after the filter. */
+    /** Light, and nearness in the fourth channel: as shaded, filtered, and composited with clouds. */
     picture: GPUTexture | null = null;
     smoothed: GPUTexture | null = null;
+    private filtered: GPUTexture | null = null;
 
     private readonly gpu: Gpu;
     private readonly format: GPUTextureFormat;
@@ -187,6 +207,7 @@ export class Renderer {
     /** The last frame shown was smoothed over time: if not, the next starts a new history. */
     private upscaling = false;
     readonly air: Air;
+    readonly clouds: Clouds;
     /** Made when a scene first stands in real light. Until then, empty ones. */
     charts: Charts;
     private charted = false;
@@ -209,6 +230,7 @@ export class Renderer {
         this.backs = Array.from({ length: READBACKS }, () => ({ buffer: own('back', BACK_BYTES, MAP_READ | COPY_DST), busy: false }));
         this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
         this.air = new Air(gpu);
+        this.clouds = new Clouds(gpu);
         this.charts = new Charts(gpu, false);
         this.upscaler = new Upscaler(gpu, format);
     }
@@ -218,9 +240,11 @@ export class Renderer {
         if (!this.programs) {
             this.programs = await loadPrograms(this.gpu, this.format);
             await this.air.load(this.uniform);
+            await this.clouds.load(this.uniform, this.air.looks);
             await this.upscaler.load();
         }
         this.upscaler.forget();
+        this.clouds.forget();
         if (scene.ground && !this.charted) {
             this.charted = true;
             this.charts.destroy();
@@ -250,7 +274,7 @@ export class Renderer {
         const { device } = this.gpu;
         this.width = width;
         this.height = height;
-        for (const old of [this.seen, this.picture, this.smoothed, this.offsets, this.hullDepth, this.before]) old?.destroy();
+        for (const old of [this.seen, this.picture, this.filtered, this.smoothed, this.offsets, this.hullDepth, this.before]) old?.destroy();
         this.seen = device.createBuffer({
             label: 'seen', size: width * height * 8,
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
@@ -258,9 +282,11 @@ export class Renderer {
         const { STORAGE_BINDING, TEXTURE_BINDING, COPY_SRC, RENDER_ATTACHMENT } = GPUTextureUsage;
         const own = (label: string, format: GPUTextureFormat, usage: number): GPUTexture => device.createTexture({ label, size: [width, height], format, usage });
         this.picture = own('picture', 'rgba16float', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC);
+        this.filtered = own('filtered', 'rgba16float', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC);
         this.smoothed = own('smoothed', 'rgba16float', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC);
         this.offsets = own('offsets', 'rg32uint', STORAGE_BINDING | TEXTURE_BINDING);
         this.hullDepth = own('hull', 'depth32float', RENDER_ATTACHMENT | TEXTURE_BINDING);
+        this.clouds.resize(width, height);
         this.before = null;
         this.popGroup = null;
         this.groups = null;
@@ -268,8 +294,8 @@ export class Renderer {
     }
 
     private bindScene(p: Programs, scene: Scene): Groups {
-        const { gpu, uniform, drawing, sight, blocks, wide, seen, picture, smoothed, offsets, hullDepth, meterBuffer: meter, heights } = this;
-        if (!drawing || !sight || !seen || !picture || !smoothed || !offsets || !hullDepth) throw new Error('set a size before drawing');
+        const { gpu, uniform, drawing, sight, blocks, wide, seen, picture, filtered, smoothed, offsets, hullDepth, meterBuffer: meter, heights } = this;
+        if (!drawing || !sight || !seen || !picture || !filtered || !smoothed || !offsets || !hullDepth) throw new Error('set a size before drawing');
         const solid = hullDepth.createView();
         const groups: Groups = {
             show: scene.attach?.({ uniform, drawing, blocks, sight }) ?? null,
@@ -279,8 +305,9 @@ export class Renderer {
             splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide),
             wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid),
             shade: bind(gpu, p.shade, uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
-                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks),
+                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, ...this.clouds.looks),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), smoothed.createView()),
+            filterClouds: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), filtered.createView()),
         };
         if (scene.ground) {
             const { nodes, field } = scene.ground;
@@ -291,7 +318,7 @@ export class Renderer {
     }
 
     /** `finer`: how many times smaller cells and splat spacings are asked for than the pixels drawn would want. */
-    private write(view: View, scene: Scene, shift: readonly [number, number], finer: number): void {
+    private write(view: View, scene: Scene, shift: readonly [number, number], finer: number, temporal: boolean): void {
         const { look, record: r } = this;
         const real = !!scene.ground && !look.plain;
         // The eye in whole steps and a rest. Further out than whole numbers reach, the rest takes it all: from there
@@ -319,6 +346,10 @@ export class Renderer {
         const high = Math.max(0.001, (away - RADIUS) / 1000);
         const [hazeNear, hazeFar] = hazeRange(high);
         if (real) this.charts.plan(view.eye, sun, this.deep, (this.scene as { stats?: { made: number } } | null)?.stats?.made ?? 0);
+        this.clouds.plan(view, sun, high, {
+            cover: look.clouds, base: look.cloudBase, thick: look.cloudThick, density: look.cloudDensity,
+            erosion: look.cloudErosion, wind: look.wind, shafts: look.shafts, cirrus: look.cirrus,
+        }, temporal, real && !look.magenta);
         r.set('high', high);
         r.set('haze', look.haze);
         r.set('haze_near', hazeNear);
@@ -364,7 +395,10 @@ export class Renderer {
         // Only a frame that is shown is shifted and kept: the checks' frames are drawn as they are.
         const upscale = !!target && this.look.upscale;
         if (upscale) {
-            if (!this.upscaling) this.upscaler.forget();
+            if (!this.upscaling) {
+                this.upscaler.forget();
+                this.clouds.forgetHistory();
+            }
             this.upscaler.size(width, height, this.shownWidth, this.shownHeight);
         }
         if (target) this.upscaling = upscale;
@@ -372,7 +406,9 @@ export class Renderer {
         // never made. So it is made for the pixels shown, and each frame samples it at other places. Frames that are not
         // shown ask for the same, or the ground would change between them.
         const finer = this.look.upscale ? Math.max(1, this.shownHeight / height) ** Math.min(1, Math.max(0, this.look.shownDetail)) : 1;
-        this.write(view, scene, upscale ? this.upscaler.shift() : [0, 0], finer);
+        const shift: readonly [number, number] = upscale ? this.upscaler.shift() : [0, 0];
+        const cloudy = !!scene.ground && !this.look.plain && this.look.clouds > 0.001 && !this.look.magenta;
+        this.write(view, scene, shift, finer, upscale);
 
         const encoder = device.createCommandEncoder({ label: 'frame' });
         timer.begin(this.watch);
@@ -431,13 +467,15 @@ export class Renderer {
             wide.drawIndirect(this.wide, 0);
             wide.end();
             one('shade', p.shade, groups.shade, ...tiles);
-            one('filter', p.filter, groups.filter, ...tiles);
+            one('filter', p.filter, cloudy ? groups.filterClouds : groups.filter, ...tiles);
+            if (cloudy) this.clouds.draw(encoder, this.filtered!, this.smoothed!, view, timed && upscale, says);
         };
 
         // Light first, from the ground as it was drawn last. The pop meter then sees changes of detail only.
         if (scene.ground && !this.look.plain) {
             this.charts.draw(encoder, scene.pageCount, named);
             this.air.draw(encoder, this.look.haze, named);
+            if (cloudy) this.clouds.prepare(encoder, named);
         }
         // For the pop meter: the same camera, but still with the bricks and slides of the last frame.
         const pops = this.look.pops && !!scene.prepare && this.turn > 2;
