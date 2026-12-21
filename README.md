@@ -3,8 +3,8 @@
 # mote.gs
 
 mote.gs is a WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training,
-from orbit down to a pebble. It is written in TypeScript and hand-written WGSL, with no engine framework, no triangles for
-the ground and no sorting.
+from orbit down to a pebble. It is written in TypeScript and WGSL, with no engine framework, no triangles for the ground and
+no sorting.
 
 **Live demo: [mote.gs](https://mote.gs)** · [Video on X](https://x.com/3merillon/status/2134029486584901721) · [Source on GitHub](https://github.com/3merillon/mote) · By [@3merillon](https://x.com/3merillon)
 
@@ -52,8 +52,10 @@ made on the graphics card, from the field that defines the world, at the moment 
 - **Checked against the truth.** `npm run check` compiles every shader in real Chrome on the real card and compares the
   picture, pixel by pixel, with exact spheres and with rays marched through the same ground.
 
-On an RTX 3080 (10 GB) in Chrome 159 a frame standing at the start takes about 10 ms at 2560 x 1440. At 4K it takes 19 to 24 ms with
-every pixel drawn, or 11 to 14 ms with 1440 lines drawn and the upscaler making up the rest (key I).
+On an RTX 3080 (10 GB) in Chrome 159 a frame standing at the start takes about 10 ms at 2560 x 1440. At 4K it takes 16 to 21 ms with
+every pixel drawn, or 9 to 12 ms with 1440 lines drawn and the upscaler making up the rest (key I). Yowshi
+([@HYowshi](https://github.com/HYowshi)) took about 3 ms off that 4K frame in [#5](https://github.com/3merillon/mote/pull/5), by
+drawing the hull in merged cubes and making each brick's field in one workgroup.
 
 The plan behind it is in [docs/plan.md](docs/plan.md), and every measurement and decision, dated, in [docs/log.md](docs/log.md).
 Not built yet: crisp solids such as houses, trees, water, digging, and characters.

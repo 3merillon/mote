@@ -3,6 +3,46 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-21: the hull in merged cubes, and a brick refined in one workgroup
+
+Two of the five parts of Yowshi's pull request ([#5](https://github.com/3merillon/mote/pull/5)), merged as `811ea49`. Figures
+are main's two runs of `npm run bench` against three after the merge.
+
+The hull draws a whole brick as one cube of 4 x 4 x 4 cells and a full eighth as one of 2 x 2 x 2, and leaves the eighths
+under an open child to that child's own hull. The same cells are covered. The scale rides in bits 30 and 31 of each entry
+(`hang_hull` in `show.wgsl`, read in `hull.wgsl`). The hull pass runs 2.3 to 2.4 times faster: 3.56 against 1.47 ms standing
+at the start, 3.27 against 1.39 at 60 m up, 1.93 against 0.82 at 2 km.
+
+`refine.wgsl` makes a brick in one workgroup: the parent's weights go into workgroup memory, are subdivided along x, then along
+y and z, and the noise at the corners is worked out once a brick instead of in each of 27 workgroups. It takes about 15.4 KB of
+workgroup memory, inside the 25 the device asks for. The sums run in another order, so a weight may now and then round to the
+next half; every brick is made by the same code, so siblings still agree. The most a frame spends making ground: 6.97 against
+5.79 to 5.99 ms at 60 m up, 5.23 against 3.60 to 3.65 at 2 km, 3.53 against 2.64 to 2.67 from orbit. Its dispatches are
+(count, 1, 1) in `choose.wgsl` and `check-collect.wgsl`, and the splitting program reads its list from `LIST_BASE`.
+
+Whole frames at 4K: with every pixel 19.1 against 15.8 to 15.9 ms standing, 24.1 against 20.7 to 20.9 at 60 m up; with 1440
+lines 11.2 to 11.7 against 9.2 to 9.4 standing, 11.9 to 13.7 against 10.3 to 11.6 at 60 m up. The shade pass is not touched.
+
+Two checks came with it, "Separable B-spline subdivision matches 3D bit for bit" and "Merged hull blocks cover the exact same
+64 cells". Both test a copy of the shader's loop; reading back what `refine.wgsl` and `show.wgsl` write would make them
+stronger. `npm run check`: 82 of 82. Holes, alternated twice with main: low at 60 m/s 87 and 83 (main 81 and 67), at full
+speed 111 and 132 (114 and 135), running 21 and 20 (20 and 20). Coarse ground at your feet and every exact picture as on main.
+
+Held back, each for a pull request of its own:
+
+- **Fields kept on every fourth level only**, a quarter of the field store. Holes: coarse ground at your feet 269, 106 of them
+  to the sky (main 57, none to the sky); low at 60 m/s 8,322 (61); running 2,139 (13). An ancestor rebuilt when a brick splits
+  gathers its stones against the tree as it stands now, not as it stood when the original was made, so a child made today can
+  come from a slightly different parent than its siblings; and the walker reads ground up to four levels coarser. Worth another
+  design: an ancestor rebuilt bit for bit, the walker on the parent's field, room to spare in the store, no new hole anywhere.
+- **Shadow tiles with four bounds.** Every shadow as before against rays, but the shade 0.1 to 0.5 ms slower and the charts 0.1
+  to 0.2 ms with the sun dragged: four loads where one filtered sample was. The tile's own bounds are sound, and may pay with
+  one sample for the spread.
+- **Coloured light from the ground, and a sky that bounces more than once.** Shade near rock takes the colour of the ground
+  around it: closer to life, and a change of look for the eye to judge, not the checks, which were tuned to the old look
+  (shaded snow near rock 0.0588 to 0.0772). It wants tint levels blended as `sky_on` blends, a footprint fixed to the ground,
+  no light counted twice with the ground term, a check that values colour, and a switch to compare the two in the game.
+
 ## 2026-12-20: shade under rocks, and smoother shadows
 
 With the square steps gone (below), these still showed: a bright strip with teeth on the snow under a boulder, which jumped as the
