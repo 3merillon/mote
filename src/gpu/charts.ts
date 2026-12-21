@@ -45,6 +45,8 @@ interface Programs {
 export class Charts {
     /** What shade.wgsl binds, in its order. */
     readonly looks: (GPUBuffer | GPUTextureView | GPUSampler)[];
+    /** Low-res ground albedo array (256x256) for real colored bounce in shade.wgsl. */
+    readonly tintsView: GPUTextureView;
     /** Level of the smallest chart. */
     from = 0;
     /** Whether the charts from above are of any use from here. */
@@ -121,14 +123,16 @@ export class Charts {
         this.buffers = [this.uniform, this.before, this.heights, this.rough, this.work, this.dueList, ...this.which];
         // A few more layers than charts: they keep the ones going out, while new ones come in.
         const depths = picture('sun charts', SUN_SIZE, SUN + KEPT.sun, 'depth16unorm', RENDER_ATTACHMENT | FROM | INTO);
-        const tiles = picture('sun tiles', SUN_SIZE / TILE, SUN + KEPT.sun, 'rg32float', STORAGE_BINDING | FROM | INTO);
+        const tiles = picture('sun tiles', SUN_SIZE / TILE, SUN + KEPT.sun, 'rgba16unorm', STORAGE_BINDING | FROM | INTO);
         const tops = picture('mean heights', TOP_SIZE, TOP + KEPT.top, 'rgba16float', STORAGE_BINDING | FROM | INTO);
         const skylines = picture('skylines', TOP_SIZE, 2 * (TOP + KEPT.top), 'rgba8unorm', STORAGE_BINDING | FROM | INTO);
-        this.textures = [depths, tiles, tops, skylines];
+        const tints = picture('ground tints', TOP_SIZE / 4, TOP + KEPT.top, 'rgba8unorm', STORAGE_BINDING | FROM | INTO);
+        this.textures = [depths, tiles, tops, skylines, tints];
         this.smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
         this.nearer = device.createSampler({ magFilter: 'linear', minFilter: 'linear', compare: 'less' });
         const all = (t: GPUTexture): GPUTextureView => t.createView({ dimension: '2d-array' });
         this.looks = [this.uniform, all(depths), all(tiles), all(tops), all(skylines), this.smooth, this.nearer];
+        this.tintsView = all(tints);
     }
 
     async load(): Promise<void> {
@@ -162,7 +166,7 @@ export class Charts {
         }
         const { batches } = this;
         const { nodes } = scene.ground;
-        const [depths, tiles, tops, skylines] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture];
+        const [depths, tiles, tops, skylines, tints] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture];
         // The new ones only: those before them lie in the second half of the layers.
         const layer = (t: GPUTexture, k: number, of: number): GPUTextureView => t.createView({ dimension: '2d', baseArrayLayer: k % of, arrayLayerCount: 1 });
         const pair = (k: number): GPUTextureView => skylines.createView({ dimension: '2d-array', baseArrayLayer: (k % TOP) * 2, arrayLayerCount: 2 });
@@ -175,7 +179,8 @@ export class Charts {
             each: bind(gpu, p.each, uniform, heights, rough, null, dueList),
             spread: bind(gpu, p.spread, null, null, rough, tilesAll, dueList),
             fill: Array.from({ length: TOP }, (_, k) => bind(gpu, p.fill, frame, uniform, heights, this.which[k]!, layer(tops, k + TOP - 1, TOP), layer(tops, k, TOP),
-                null, null, layer(tops, k + 1, TOP), null, this.smooth, depths.createView({ dimension: '2d-array' }), tilesAll, this.nearer, this.before)),
+                null, null, layer(tops, k + 1, TOP), null, this.smooth, depths.createView({ dimension: '2d-array' }), tilesAll, this.nearer, this.before,
+                layer(tints, k + TOP - 1, TOP), layer(tints, k, TOP))),
             skyline: Array.from({ length: TOP }, (_, k) => bind(gpu, p.skyline, frame, uniform, null, this.which[k]!, null, null,
                 layer(tops, k, TOP), pair(k + 1), layer(tops, k + 1, TOP), pair(k), this.smooth)),
             rooms: Array.from({ length: SUN }, (_, k) => layer(depths, k, SUN)),
@@ -397,7 +402,7 @@ export class Charts {
         const { programs: p, groups: g, dueNow: due } = this;
         if (!p || !g || due.sun.length + due.top.length + this.retiringSun.length === 0) return;
         // What a chart held before it is drawn anew: it is shown a little longer, from the second half of the layers.
-        const [depths, tiles, tops, skylines] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture];
+        const [depths, tiles, tops, skylines, tints] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture];
         const keep = (t: GPUTexture, size: number, from: number, to: number, layers = 1): void => {
             encoder.copyTextureToTexture({ texture: t, origin: [0, 0, from] }, { texture: t, origin: [0, 0, to] }, [size, size, layers]);
         };
@@ -412,6 +417,7 @@ export class Charts {
             const k = i - SUN;
             keep(tops, TOP_SIZE, k, this.slot[i]!);
             keep(skylines, TOP_SIZE, 2 * k, 2 * this.slot[i]!, 2);
+            keep(tints, TOP_SIZE / 4, k, this.slot[i]!);
         }
         encoder.clearBuffer(this.work);
         if (due.sun.length > 0) encoder.clearBuffer(this.heights, 0, due.sun.length * SUN_SIZE ** 2 * 4);

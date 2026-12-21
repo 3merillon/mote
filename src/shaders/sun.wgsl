@@ -3,6 +3,28 @@
 
 const TAU = 6.2831853;
 
+const VOGEL_3 = array<vec2f, 3>(
+    vec2f(0.4082483, 0.0000000),
+    vec2f(-0.5213970, 0.4776455),
+    vec2f(0.0798025, -0.9093761),
+);
+const VOGEL_4 = array<vec2f, 4>(
+    vec2f(0.3535534, 0.0000000),
+    vec2f(-0.4515430, 0.4136531),
+    vec2f(0.0691110, -0.7875428),
+    vec2f(0.5691496, 0.7423400),
+);
+const RING_8 = array<vec2f, 8>(
+    vec2f(0.3429972, 0.0000000),
+    vec2f(-0.3576754, 0.3276621),
+    vec2f(0.0519348, -0.5918141),
+    vec2f(0.4173909, 0.5444016),
+    vec2f(-0.7552425, -0.1335817),
+    vec2f(0.7088890, -0.4509532),
+    vec2f(-0.2355701, 0.8763767),
+    vec2f(-0.4471650, -0.8609413),
+);
+
 // How much of the sun's disc is free, 0 to 1. `rel` is seen from the eye, `n` is the way the ground faces there, `cell` how
 // large the ground's own cells are there, metres. A chart may be a few frames older than the ground: whatever has become
 // finer or coarser since lies up to a cell or two off what the chart holds, and must not shade itself.
@@ -16,10 +38,9 @@ fn sun_free(rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 {
     let graze = sqrt(max(0.0, 1.0 - dot(n, F.sun) * dot(n, F.sun)));
     let lift = SUN_BIAS * (1.0 + GRAZE * graze);
     let fit = u32(max(0, i32(ceil(log2(max(F.radius * cell * f32(SUN_SIZE) / (96.0 * FIRST_HALF), 1.0))))));
-    // The old and new charts are combined before blending between them: blending each chart first flashed 50 % sun
-    // midway through every handoff where a stone or hill moved from one chart into the next while zooming. One call site
-    // to `free_in` keeps the inlined shade program small enough for full warp occupancy.
-    for (var k = 0u; k < SUN_CHARTS; k++) {
+    // Coarse-to-fine order with one call site to `free_in` (keeps warp occupancy high and lets large mountain shadows exit early).
+    for (var i = 0u; i < SUN_CHARTS; i++) {
+        let k = (F.charts_from + SUN_CHARTS - 1u - i) % SUN_CHARTS;
         let c = charts[k];
         let was = charts[ALL_CHARTS + k];
         let retiring = was.half_ > 0.0 && (c.half_ == 0.0 || was.level != c.level);
@@ -69,10 +90,6 @@ fn sun_free(rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 {
 fn free_in(c: Chart, layer: u32, rel: vec3f, n: vec3f, cell: f32, lift: f32, fit: u32, taps: u32) -> f32 {
     let p_base = on_chart(c, rel);
     if (any(p_base.xy < vec2f(-0.04)) || any(p_base.xy > vec2f(1.04)) || p_base.z >= 1.01) { return 1.0; }
-    // A little off the ground, or it would shade itself: by a texel or so, in the charts that hold the ground here. A chart
-    // holds the bricks of its own ring only, and the ring of a larger one starts further out: from there this place is far
-    // inside, and only throws back what lies further out. Lifted by that chart's texels, a stone rose out of the thin end
-    // of a hill's shadow and shone.
     let inner = OVERLAP * 0.5 * c.half_;
     let handoff = c.hole > 0.5 && c.level > fit;
     let own = select(1.0, smoothstep(0.35 * inner, 0.95 * inner, length(rel + c.offset)), handoff);
@@ -91,14 +108,12 @@ fn free_in(c: Chart, layer: u32, rel: vec3f, n: vec3f, cell: f32, lift: f32, fit
         let p = select(p_lifted, vec3f(p_base.xy, p_base.z + along_z), ask == 1u);
         let s = shut_at(c, layer, p, lean, drift, taps, handoff);
         worst = max(worst, select(1.0, asked, ask == 1u) * s);
-        if (worst >= 1.0 || asked <= 0.0) { break; }
+        if (worst >= 1.0 || asked <= worst) { break; }
     }
     return 1.0 - worst;
 }
 
 // A shadow looked up over 4 x 4 texels with the weights of a cubic B-spline, from four of the card's own bilinear compares.
-// Two texels alone left a kink at every texel's edge, and far shadows showed the squares. One compare in a small loop,
-// so the program stays small in registers.
 fn cubic_shut(uv: vec2f, layer: u32, z_tap: f32, lean: vec2f, z_cut: f32) -> f32 {
     let tc = uv * f32(SUN_SIZE) - 0.5;
     let base = floor(tc);
@@ -129,47 +144,85 @@ const TRI_DIRS = array<vec2f, 3>(
     vec2f(0.9460423, 0.3240430), vec2f(-0.7536502, 0.6572757), vec2f(-0.1923921, -0.9813187)
 );
 
+fn tile_high(uv: vec2f, layer: u32) -> f32 {
+    let tiles_f = f32(SUN_SIZE / TILE);
+    let last_ = vec2i(i32(SUN_SIZE / TILE) - 1);
+    let ft = uv * tiles_f - 0.5;
+    let base = vec2i(floor(ft));
+    let f = ft - vec2f(base);
+    let h00 = textureLoad(tiles, clamp(base, vec2i(0), last_), layer, 0).x;
+    let h10 = textureLoad(tiles, clamp(base + vec2i(1, 0), vec2i(0), last_), layer, 0).x;
+    let h01 = textureLoad(tiles, clamp(base + vec2i(0, 1), vec2i(0), last_), layer, 0).x;
+    let h11 = textureLoad(tiles, clamp(base + vec2i(1, 1), vec2i(0), last_), layer, 0).x;
+    return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
+
 // How much of the sun is shut out at `p` on a chart, 0 to 1.
 fn shut_at(c: Chart, layer: u32, p: vec3f, lean: vec2f, drift: vec2f, taps: u32, handoff: bool) -> f32 {
     if (any(p.xy < vec2f(0.0)) || any(p.xy > vec2f(1.0)) || p.z >= 1.0) { return 0.0; }
     let z = max(p.z, 0.00005);
-    let near_ = textureLoad(tiles, vec2i(p.xy * f32(SUN_SIZE / TILE)), layer, 0);
+    let tc = vec2i(p.xy * f32(SUN_SIZE / TILE));
+    let near_ = textureLoad(tiles, tc, layer, 0);
     if (near_.x <= z) { return 0.0; }
-    // Near or inside the hole in this chart the next smaller one holds every brick, at twice the detail, while bricks that
-    // split across the edge of the hole tear the surface this one has. So inside `LEFT_TO_NEXT` only what stands beyond
-    // `HELD_BY_NEXT` may shut the light out (`z_exit`), and between the two what stands close fades in.
+    // Near or inside the hole in this chart the next smaller one holds every brick, at twice the detail.
     let q = (vec3f(p.xy, z) - 0.5) * 2.0;
     let r_here = length(q);
     let in_hole = handoff && r_here < HELD_BY_NEXT;
     let z_exit = select(z, max(z, 0.5 + 0.5 * sqrt(max(0.0, HELD_BY_NEXT * HELD_BY_NEXT - dot(q.xy, q.xy)))), in_hole);
     if (in_hole && r_here <= LEFT_TO_NEXT && near_.x <= z_exit) { return 0.0; }
     if (near_.y > z_exit + 0.001) { return 1.0; }
-    let high = textureSampleLevel(tiles, level_, p.xy, layer, 0.0).x;
+    let high = tile_high(p.xy, layer);
     let cap = 3.0 / f32(SUN_SIZE);
     let gentle = 1.0 - smoothstep(0.005, 0.009, length(drift));
     let shift = clamp(drift * (gentle * max(0.0, high - z)), vec2f(-cap), vec2f(cap));
     let dz = max(0.0, high - z) * f32(SUN_SIZE);
     let solar_r = clamp(SUN_WIDTH * dz, 0.0, 9.6);
-    let reach = max(solar_r, 1.58) / f32(SUN_SIZE);
+    let reach_px = max(solar_r, 1.58);
+    let reach = reach_px / f32(SUN_SIZE);
     let max_lean_r = mix(1.5, 9.0, smoothstep(512.0, 1024.0, c.half_)) / f32(SUN_SIZE);
+
+    // When the full 4x4 cubic + ring footprint stays inside this 8x8 tile, its own tighter bounds (near_.zw) early-out slopes.
+    let middle = p.xy + shift;
+    let in_tile = middle * f32(SUN_SIZE) - vec2f(tc * i32(TILE));
+    let pad = max(reach_px + 1.0, 2.5);
+    if (all(in_tile >= vec2f(pad)) && all(in_tile <= vec2f(f32(TILE) - pad))) {
+        let lean_pad = min(reach, max_lean_r) * length(lean);
+        let z_lo = select(z, z_exit, in_hole && r_here <= LEFT_TO_NEXT);
+        if (near_.z <= max(z - lean_pad, z_lo)) { return 0.0; }
+        if (near_.w > max(z + lean_pad, z_exit) + 0.001) { return 1.0; }
+    }
 
     if (taps < 12u) {
         var s_fast = 0.0;
         let z_base = select(z, z_exit, in_hole && r_here <= LEFT_TO_NEXT);
+        if (taps == 3u) {
+            for (var i = 0u; i < 3u; i++) {
+                let off = VOGEL_3[i] * reach;
+                let b_off = off / max(1.0, length(off) / max_lean_r);
+                s_fast += textureSampleCompareLevel(depths, nearer, middle + off, layer, max(z + dot(b_off, lean), z_base));
+            }
+            return s_fast * (1.0 / 3.0);
+        }
+        if (taps == 4u) {
+            for (var i = 0u; i < 4u; i++) {
+                let off = VOGEL_4[i] * reach;
+                let b_off = off / max(1.0, length(off) / max_lean_r);
+                s_fast += textureSampleCompareLevel(depths, nearer, middle + off, layer, max(z + dot(b_off, lean), z_base));
+            }
+            return s_fast * 0.25;
+        }
         for (var i = 0u; i < taps; i++) {
             let turn = f32(i) * 2.39996;
             let off = vec2f(cos(turn), sin(turn)) * (reach * sqrt((f32(i) + 0.5) / f32(taps)));
             let b_off = off / max(1.0, length(off) / max_lean_r);
-            s_fast += textureSampleCompareLevel(depths, nearer, p.xy + shift + off, layer, max(z + dot(b_off, lean), z_base));
+            s_fast += textureSampleCompareLevel(depths, nearer, middle + off, layer, max(z + dot(b_off, lean), z_base));
         }
         return s_fast / f32(taps);
     }
 
     let blend_hole = in_hole && r_here > LEFT_TO_NEXT;
     let z_cut = select(z, z_exit, in_hole && !blend_hole);
-    let middle = p.xy + shift;
-    // A smooth look-up over 4 x 4 texels (four compares) for sharp edges, and a ring of eight round it for wide ones. Where
-    // nothing shuts the light out that ends after 7 compares; else it takes 12 to 15, or 18 where two charts hand over.
+    // A smooth look-up over 4 x 4 texels (four compares) for sharp edges, and a ring of eight round it for wide ones.
     let c0 = cubic_shut(middle, layer, z, lean, z_cut);
     let w_ring = mix(0.74, 0.90, smoothstep(0.8, 2.2, solar_r));
     if (!blend_hole && solar_r <= 2.4 && c0 <= 0.0) {
@@ -185,8 +238,7 @@ fn shut_at(c: Chart, layer: u32, p: vec3f, lean: vec2f, drift: vec2f, taps: u32,
     var far_sum = 0.0;
     if (blend_hole) { far_sum = cubic_shut(middle, layer, z, lean, z_exit); }
     for (var i = 0u; i < 8u; i++) {
-        let turn = f32(i) * 2.39996;
-        let off = vec2f(cos(turn), sin(turn)) * (reach * sqrt((f32(i) + 1.0) / 8.5));
+        let off = RING_8[i] * reach;
         let b_off = off / max(1.0, length(off) / max_lean_r);
         let z_tap = z + dot(b_off, lean);
         ring += textureSampleCompareLevel(depths, nearer, middle + off, layer, max(z_tap, z_cut));

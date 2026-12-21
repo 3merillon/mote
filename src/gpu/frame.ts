@@ -279,7 +279,7 @@ export class Renderer {
             splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide),
             wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid),
             shade: bind(gpu, p.shade, uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
-                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks),
+                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, this.charts.tintsView),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), smoothed.createView()),
         };
         if (scene.ground) {

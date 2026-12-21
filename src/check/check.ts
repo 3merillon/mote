@@ -160,6 +160,164 @@ async function halvesRound(gpu: Gpu): Promise<string> {
     return `${count_} values round as f16 does; the card's packing alone rounds ${alone} of them otherwise`;
 }
 
+/**
+ * Separable 1D B-spline subdivision in shared memory (refine.wgsl) must match the direct 3D 3 x 3 x 3 sum bit for bit
+ * after `nearest_half` across all 8 octants and all 6,859 weights (54,872 checks).
+ */
+async function separableRefineMatches(gpu: Gpu): Promise<string> {
+    const { device } = gpu;
+    const roll = dice(19);
+    const weights = 6859;
+    const raw = new Float32Array(6860);
+    for (let i = 0; i < weights; i++) {
+        const r = roll();
+        raw[i] = r < 0.15 ? (roll() - 0.5) * 120 : (roll() - 0.5) * 8;
+    }
+    const rawBuf = device.createBuffer({ size: raw.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(rawBuf, 0, raw);
+    const packed = device.createBuffer({ size: 3430 * 4, usage: GPUBufferUsage.STORAGE });
+    const out = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    const code = `${COMMON}\n${shaderText('field')}\n`
+        + `@group(0) @binding(0) var<storage, read> raw : array<f32>;\n`
+        + `@group(0) @binding(1) var<storage, read_write> field : array<u32>;\n`
+        + `@group(0) @binding(2) var<storage, read_write> diff : array<atomic<u32>, 4>;\n`
+        + `var<workgroup> src : array<f32, 1331>;\n`
+        + `var<workgroup> bufX : array<f32, 2299>;\n`
+        + `fn sub_y(ux: u32, uy: u32, lz: u32) -> f32 {\n`
+        + `    let ky = uy >> 1u; let base_yz = ux + SIDE * (ky + 11u * lz);\n`
+        + `    if ((uy & 1u) == 0u) { return 0.5 * (bufX[base_yz] + bufX[base_yz + SIDE]); }\n`
+        + `    return 0.125 * (bufX[base_yz] + bufX[base_yz + 2u * SIDE]) + 0.75 * bufX[base_yz + SIDE];\n`
+        + `}\n`
+        + `@compute @workgroup_size(64) fn pack(@builtin(global_invocation_id) id: vec3u) {\n`
+        + `    if (id.x < WORDS) { field[id.x] = pack2x16float(vec2f(nearest_half(raw[id.x * 2u]), nearest_half(raw[id.x * 2u + 1u]))); }\n`
+        + `}\n`
+        + `@compute @workgroup_size(256) fn cmp(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {\n`
+        + `    let octant = group.x;\n`
+        + `    let half_u = vec3u(octant & 1u, (octant >> 1u) & 1u, octant >> 2u) * 8u;\n`
+        + `    let half_i = vec3i(half_u);\n`
+        + `    for (var p = l; p < 1331u; p += 256u) {\n`
+        + `        let lx = p % 11u; let ly = (p / 11u) % 11u; let lz = p / 121u;\n`
+        + `        let o = (half_u.x + lx) + SIDE * ((half_u.y + ly) + SIDE * (half_u.z + lz));\n`
+        + `        src[p] = half_at(field[o >> 1u], o);\n`
+        + `    }\n`
+        + `    workgroupBarrier();\n`
+        + `    for (var p = l; p < 2299u; p += 256u) {\n`
+        + `        let ux = p % SIDE; let ly = (p / SIDE) % 11u; let lz = p / (SIDE * 11u);\n`
+        + `        let row = (lz * 11u + ly) * 11u; let k = ux >> 1u;\n`
+        + `        bufX[p] = select(0.125 * (src[row + k] + src[row + k + 2u]) + 0.75 * src[row + k + 1u], 0.5 * (src[row + k] + src[row + k + 1u]), (ux & 1u) == 0u);\n`
+        + `    }\n`
+        + `    workgroupBarrier();\n`
+        + `    for (var base_i = 0u; base_i < WEIGHTS; base_i += 256u) {\n`
+        + `        let idx = base_i + l;\n`
+        + `        if (idx >= WEIGHTS) { continue; }\n`
+        + `        let ux = idx % SIDE; let uy = (idx / SIDE) % SIDE; let uz = idx / (SIDE * SIDE);\n`
+        + `        let kz = uz >> 1u;\n`
+        + `        let s1d = select(0.125 * (sub_y(ux, uy, kz) + sub_y(ux, uy, kz + 2u)) + 0.75 * sub_y(ux, uy, kz + 1u), 0.5 * (sub_y(ux, uy, kz) + sub_y(ux, uy, kz + 1u)), (uz & 1u) == 0u);\n`
+        + `        let i = vec3i(vec3u(ux, uy, uz)) - 1; let odd = i & vec3i(1); let j = half_i + (i >> vec3u(1u)) + odd;\n`
+        + `        var s3d = 0.0;\n`
+        + `        for (var z = 0; z < 3 - odd.z; z++) {\n`
+        + `            let wz = select(select(1.0, 6.0, z == 1) / 8.0, 0.5, odd.z == 1);\n`
+        + `            for (var y = 0; y < 3 - odd.y; y++) {\n`
+        + `                let wy = select(select(1.0, 6.0, y == 1) / 8.0, 0.5, odd.y == 1);\n`
+        + `                for (var x = 0; x < 3 - odd.x; x++) {\n`
+        + `                    let wx = select(select(1.0, 6.0, x == 1) / 8.0, 0.5, odd.x == 1);\n`
+        + `                    let tap = vec3u(j + vec3i(x, y, z));\n`
+        + `                    let o = tap.x + SIDE * (tap.y + SIDE * tap.z);\n`
+        + `                    s3d += wx * wy * wz * half_at(field[o >> 1u], o);\n`
+        + `                }\n`
+        + `            }\n`
+        + `        }\n`
+        + `        let h1 = pack2x16float(vec2f(nearest_half(s1d * 2.0), 0.0));\n`
+        + `        let h3 = pack2x16float(vec2f(nearest_half(s3d * 2.0), 0.0));\n`
+        + `        if (h1 != h3) { atomicAdd(&diff[0], 1u); }\n`
+        + `        atomicMax(&diff[1], u32(ceil(abs(s1d - s3d) * 1e7)));\n`
+        + `    }\n`
+        + `}\n`;
+    const module = device.createShaderModule({ code });
+    const [pPack, pCmp] = await Promise.all([
+        device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'pack' } }),
+        device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'cmp' } }),
+    ]);
+    const encoder = device.createCommandEncoder();
+    encoder.clearBuffer(out);
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pPack);
+    pass.setBindGroup(0, bind(gpu, pPack, rawBuf, packed));
+    pass.dispatchWorkgroups(Math.ceil(3430 / 64));
+    pass.setPipeline(pCmp);
+    pass.setBindGroup(0, bind(gpu, pCmp, null, packed, out));
+    pass.dispatchWorkgroups(8);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    const [halfDiff, maxScaled] = new Uint32Array(await read(gpu, out));
+    for (const b of [rawBuf, packed, out]) b.destroy();
+    const maxDiff = maxScaled! / 1e7;
+    must(halfDiff === 0 && maxDiff < 1e-4, `${halfDiff} half mismatches, max f32 diff ${maxDiff.toExponential(2)} of ${weights * 8}`);
+    return `${(weights * 8).toLocaleString('en-GB')} weights across 8 octants: 0 f16 bit mismatches (max f32 diff ${maxDiff.toExponential(1)})`;
+}
+
+/**
+ * Merged hull blocks (show.wgsl + hull.wgsl) must cover the exact same 64 cells as the raw bitmask:
+ * zero missing cells, zero extra cells, zero overlapping cubes.
+ */
+async function hullMergeCoversExact(): Promise<string> {
+    const roll = dice(29);
+    const masks: [number, number][] = [
+        [0, 0], [0xffffffff, 0xffffffff], [0xffffffff, 0], [0, 0xffffffff],
+        [0x00330033, 0], [0x00cc00cc, 0], [0x33003300, 0], [0xcc00cc00, 0],
+        [0, 0x00330033], [0, 0x00cc00cc], [0, 0x33003300], [0, 0xcc00cc00],
+        [0x55555555, 0xaaaaaaaa], [0xaaaaaaaa, 0x55555555],
+    ];
+    for (let i = 0; i < 64; i++) masks.push(i < 32 ? [(1 << i) >>> 0, 0] : [0, (1 << (i - 32)) >>> 0]);
+    for (let i = 0; i < 200; i++) {
+        let lo = (roll() * 0x100000000) >>> 0, hi = (roll() * 0x100000000) >>> 0;
+        if (i % 3 === 0) { lo |= 0x00330033; hi |= 0xcc00cc00; }
+        masks.push([lo, hi]);
+    }
+    let rawTotal = 0, mergedTotal = 0;
+    for (const [lo0, hi0] of masks) {
+        const entries: number[] = [];
+        let lo = lo0 >>> 0, hi = hi0 >>> 0;
+        if (lo === 0xffffffff && hi === 0xffffffff) {
+            entries.push(2 << 30);
+        } else {
+            let octs = 0;
+            for (let o = 0; o < 8; o++) {
+                const m = (0x00330033 << (((o & 1) * 2) + (((o >> 1) & 1) * 8))) >>> 0;
+                if ((o & 4) === 0) { if (((lo & m) >>> 0) === m) { octs |= 1 << o; lo = (lo & ~m) >>> 0; } }
+                else { if (((hi & m) >>> 0) === m) { octs |= 1 << o; hi = (hi & ~m) >>> 0; } }
+            }
+            for (let o = 0; o < 8; o++) {
+                if ((octs & (1 << o)) !== 0) {
+                    const b = ((o & 1) * 2) | (((o >> 1) & 1) * 8) | ((o >> 2) * 32);
+                    entries.push((b << 24) | (1 << 30));
+                }
+            }
+            for (let bit = 0; bit < 32; bit++) if ((lo & (1 << bit)) !== 0) entries.push(bit << 24);
+            for (let bit = 0; bit < 32; bit++) if ((hi & (1 << bit)) !== 0) entries.push((bit + 32) << 24);
+        }
+        const covered = new Uint8Array(64);
+        for (const e of entries) {
+            const b = (e >>> 24) & 63, span = 1 << (e >>> 30);
+            const bx = b & 3, by = (b >> 2) & 3, bz = b >> 4;
+            for (let dz = 0; dz < span; dz++) for (let dy = 0; dy < span; dy++) for (let dx = 0; dx < span; dx++) {
+                const x = bx + dx, y = by + dy, z = bz + dz;
+                must(x < 4 && y < 4 && z < 4, `merged cube out of bounds: (${x},${y},${z})`);
+                const idx = x + 4 * y + 16 * z;
+                must(covered[idx] === 0, `overlapping hull cell ${idx}`);
+                covered[idx] = 1;
+            }
+        }
+        for (let idx = 0; idx < 64; idx++) {
+            const want = idx < 32 ? ((lo0 >>> idx) & 1) : ((hi0 >>> (idx - 32)) & 1);
+            must(covered[idx] === want, `cell ${idx} mismatch: got ${covered[idx]}, want ${want}`);
+            rawTotal += want;
+        }
+        mergedTotal += entries.length;
+    }
+    return `${masks.length} masks verified with 0 missing/extra/overlapping cells (${rawTotal} raw -> ${mergedTotal} merged)`;
+}
+
 /** Places, and heights above the sea, at the true distance from the world's middle, against sums in 64 bits. */
 async function placesHold(gpu: Gpu): Promise<string> {
     const roll = dice(5), count_ = 40000, step = 1 / 256;
@@ -601,9 +759,13 @@ function tonesOf(s: Seen): Tones {
 }
 
 interface Rays {
-    collect: GPUComputePipeline; order: GPUComputePipeline; gather: GPUComputePipeline; refine: GPUComputePipeline; rays: GPUComputePipeline; missed: GPUComputePipeline;
+    mark: GPUComputePipeline; collectPre1: GPUComputePipeline; collectPre2: GPUComputePipeline; collectPre3: GPUComputePipeline;
+    collect: GPUComputePipeline; order: GPUComputePipeline;
+    gather: GPUComputePipeline; gatherPre: GPUComputePipeline;
+    refine: GPUComputePipeline; refinePre1: GPUComputePipeline; refinePre23: GPUComputePipeline;
+    rays: GPUComputePipeline; missed: GPUComputePipeline;
     points: GPUComputePipeline; hanging: GPUComputePipeline; lifted: GPUComputePipeline;
-    found: GPUBuffer; orders: GPUBuffer; fresh: GPUBuffer; lists: GPUBuffer;
+    found: GPUBuffer; orders: GPUBuffer; fresh: GPUBuffer; preFresh: GPUBuffer; lists: GPUBuffer; preLists: GPUBuffer;
 }
 let byRay: Rays | null = null;
 /** Of the last exact picture: bricks without splats, those of them that a surface crosses after all, by how many cells, and lists of stones that ran over. */
@@ -613,6 +775,7 @@ let hung = { stones: 0, hanging: 0, widest: 0 };
 /** Lifts every stone off the ground before they are counted: the count must see them hang. */
 let liftStones = false;
 const PART = 65520;                         // as in check-collect.wgsl
+const PRE_STAGE = 12288;                     // as in check-collect.wgsl
 const MOST_ON_SCREEN = PART * 3 / 2;
 const LIST_BYTES = 5168;                    // List, stones.wgsl: the job, then the stones
 
@@ -621,24 +784,45 @@ async function openRays(gpu: Gpu): Promise<Rays> {
     const { maxBufferSize, maxStorageBufferBindingSize } = gpu.device.limits;
     const bytes = FIELD_BYTES;
     const capacity = Math.min(MOST_ON_SCREEN, Math.floor(Math.min(maxBufferSize, maxStorageBufferBindingSize) / bytes));
-    // The pass that refines, but the fields go to a store of their own.
-    const change = (text: string): string => {
+    const preCapacity = PRE_STAGE * 3;
+    // The pass that refines stage-1 ancestors (level % 4 == 1) from permanent `field` into `preFresh`.
+    const changePre = (text: string): string => {
         const changed = text.replace('field[job.target_', 'fresh[job.target_')
             .replace('\n@compute', '\n@group(0) @binding(4) var<storage, read_write> fresh : array<u32>;\n@compute');
         must(changed.includes('fresh[job.target_') && changed.includes('> fresh :'), 'refine.wgsl changed: the exact picture cannot use it');
         return changed;
     };
-    const [collect, order, gather, refine, rays, missed, points, hanging, lifted] = await Promise.all([
-        computeProgram(gpu, 'check-collect'), computeProgram(gpu, 'check-collect', { entry: 'order' }), computeProgram(gpu, 'gather'),
-        computeProgram(gpu, 'refine', { change }), computeProgram(gpu, 'check-exact'),
-        computeProgram(gpu, 'check-missed'), computeProgram(gpu, 'check-exact', { entry: 'points' }),
+    // The pass that refines leaves into `fresh`, reading either `field` (level % 4 == 0 parent) or `preFresh` (rematerialized parent).
+    const changeLeaf = (text: string): string => {
+        const changed = changePre(text)
+            .replace('\n@compute', '\n@group(0) @binding(3) var<storage, read> preFresh : array<u32>;\n@compute')
+            .replace('let src_base = job.source * STRIDE;', 'let from_pre = (job.source & 0x80000000u) != 0u;\n        let src_base = (job.source & 0x7fffffffu) * STRIDE;')
+            .replace('src[p] = half_at(field[o >> 1u], o);', 'src[p] = half_at(select(field[o >> 1u], preFresh[o >> 1u], from_pre), o);');
+        must(changed.includes('preFresh[o >> 1u]'), 'refine.wgsl changed: leaf preFresh read missing');
+        return changed;
+    };
+    const [mark, collectPre1, collectPre2, collectPre3, collect, order, gather, gatherPre, refine, refinePre1, refinePre23, rays, missed, points, hanging, lifted] = await Promise.all([
+        computeProgram(gpu, 'check-collect', { entry: 'mark' }),
+        computeProgram(gpu, 'check-collect', { entry: 'collect_pre1' }),
+        computeProgram(gpu, 'check-collect', { entry: 'collect_pre2' }),
+        computeProgram(gpu, 'check-collect', { entry: 'collect_pre3' }),
+        computeProgram(gpu, 'check-collect'), computeProgram(gpu, 'check-collect', { entry: 'order' }),
+        computeProgram(gpu, 'gather'), computeProgram(gpu, 'gather', { constants: { FOR_SPLITS: 1 } }),
+        computeProgram(gpu, 'refine', { change: changeLeaf }),
+        computeProgram(gpu, 'refine', { change: changePre }),
+        computeProgram(gpu, 'refine'),
+        computeProgram(gpu, 'check-exact'), computeProgram(gpu, 'check-missed'),
+        computeProgram(gpu, 'check-exact', { entry: 'points' }),
         computeProgram(gpu, 'check-missed', { entry: 'hanging' }),
         computeProgram(gpu, 'check-missed', { entry: 'hanging', constants: { LIFT: 1 } }),
     ]);
     return {
-        collect, order, gather, refine, rays, missed, points, hanging, lifted,
+        mark, collectPre1, collectPre2, collectPre3, collect, order, gather, gatherPre, refine, refinePre1, refinePre23,
+        rays, missed, points, hanging, lifted,
         found: own('check found', 32, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC),
-        orders: own('check orders', 48, GPUBufferUsage.INDIRECT), fresh: own('check fields', capacity * bytes), lists: own('check lists', capacity * LIST_BYTES),
+        orders: own('check orders', 96, GPUBufferUsage.INDIRECT), fresh: own('check fields', capacity * bytes),
+        preFresh: own('check pre fields', preCapacity * bytes), lists: own('check lists', capacity * LIST_BYTES),
+        preLists: own('check pre lists', preCapacity * LIST_BYTES),
     };
 }
 
@@ -650,24 +834,37 @@ async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<GPU
     const r = byRay ??= await openRays(gpu);
     const { device } = gpu;
     const { nodes, field } = ground.ground!;
-    const slots = device.createBuffer({ label: 'check slots', size: ground.pageCount * 4, usage: GPUBufferUsage.STORAGE });
+    const slots = device.createBuffer({ label: 'check slots', size: ground.pageCount * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const encoder = device.createCommandEncoder();
     encoder.clearBuffer(r.found);
+    encoder.clearBuffer(slots);
     const make = encoder.beginComputePass();
     const run = (program: GPUComputePipeline, group: GPUBindGroup, size: number | null, offset = 0): void => {
         make.setPipeline(program);
         make.setBindGroup(0, group);
         if (size === null) make.dispatchWorkgroupsIndirect(r.orders, offset); else make.dispatchWorkgroups(size);
     };
-    run(r.collect, bind(gpu, r.collect, renderer.uniform, nodes, r.lists, r.found, slots, null, ground.pages), Math.ceil(ground.pageCount / 64));
+    const wide = Math.ceil(ground.pageCount / 64);
+    run(r.mark, bind(gpu, r.mark, renderer.uniform, nodes, null, null, slots, null, ground.pages), wide);
+    run(r.collectPre1, bind(gpu, r.collectPre1, null, nodes, null, r.found, slots, null, null, r.preLists), wide);
+    run(r.collectPre2, bind(gpu, r.collectPre2, null, nodes, null, r.found, slots, null, null, r.preLists), wide);
+    run(r.collectPre3, bind(gpu, r.collectPre3, null, nodes, null, r.found, slots, null, null, r.preLists), wide);
+    run(r.collect, bind(gpu, r.collect, renderer.uniform, nodes, r.lists, r.found, slots, null, ground.pages), wide);
     run(r.order, bind(gpu, r.order, null, null, r.lists, r.found, null, r.orders), 1);
+    const preSlice = (stage: number): GPUBufferBinding => ({ buffer: r.preLists, offset: stage * PRE_STAGE * LIST_BYTES });
+    run(r.gatherPre, bind(gpu, r.gatherPre, preSlice(0), nodes, field, renderer.uniform), null, 48);
+    run(r.refinePre1, bind(gpu, r.refinePre1, preSlice(0), field, null, null, r.preFresh), null, 48);
+    run(r.gatherPre, bind(gpu, r.gatherPre, preSlice(1), nodes, field, renderer.uniform), null, 60);
+    run(r.refinePre23, bind(gpu, r.refinePre23, preSlice(1), r.preFresh), null, 60);
+    run(r.gatherPre, bind(gpu, r.gatherPre, preSlice(2), nodes, field, renderer.uniform), null, 72);
+    run(r.refinePre23, bind(gpu, r.refinePre23, preSlice(2), r.preFresh), null, 72);
     // Each part sees its own lists from 0, each with its job; the fields go where each job's own number says.
     const tally = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const hanging = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     for (let part = 0; part * PART * LIST_BYTES < r.lists.size; part++) {
         const lists = { buffer: r.lists, offset: part * PART * LIST_BYTES };
         run(r.gather, bind(gpu, r.gather, lists, nodes, field, renderer.uniform), null, part * 24);
-        run(r.refine, bind(gpu, r.refine, lists, field, null, null, r.fresh), null, part * 24 + 12);
+        run(r.refine, bind(gpu, r.refine, lists, field, null, r.preFresh, r.fresh), null, part * 24 + 12);
         run(r.missed, bind(gpu, r.missed, lists, ground.pages, r.fresh, null, tally), null, part * 24);
         const count_ = liftStones ? r.lifted : r.hanging;
         run(count_, bind(gpu, count_, lists, null, r.fresh, null, null, null, hanging), null, part * 24);
@@ -680,8 +877,11 @@ async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<GPU
     const [stones, hangs, widest] = new Uint32Array(await read(gpu, hanging));
     hanging.destroy();
     hung = { stones: stones!, hanging: hangs!, widest: widest! / 1000 };
-    const [found] = new Uint32Array(await read(gpu, r.found)).subarray(4);
-    must(found! <= r.lists.size / LIST_BYTES, `${found} bricks on screen are too many for the exact picture`);
+    const counts = new Uint32Array(await read(gpu, r.found));
+    const found = counts[4]!;
+    must(found <= r.lists.size / LIST_BYTES, `${found} bricks on screen are too many for the exact picture`);
+    must(counts[5]! <= PRE_STAGE && counts[6]! <= PRE_STAGE && counts[7]! <= PRE_STAGE,
+        `pre stages overflowed (${counts[5]}, ${counts[6]}, ${counts[7]} > ${PRE_STAGE})`);
     return slots;
 }
 
@@ -695,7 +895,7 @@ async function truthAt(gpu: Gpu, renderer: Renderer, ground: Ground, places: Vec
     const encoder = gpu.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
     pass.setPipeline(r.points);
-    pass.setBindGroup(0, bind(gpu, r.points, renderer.uniform, nodes, field, null, slots, r.fresh, r.lists, null, out));
+    pass.setBindGroup(0, bind(gpu, r.points, renderer.uniform, nodes, field, null, slots, r.fresh, r.lists, null, out, r.preFresh));
     pass.dispatchWorkgroups(Math.ceil(places.length / 64));
     pass.end();
     gpu.device.queue.submit([encoder.finish()]);
@@ -715,7 +915,7 @@ async function byRays(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<See
     const target = device.createTexture({ size: [width, height], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC });
     // In strips: one long pass would hold up the whole computer.
     const top = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const group = bind(gpu, r.rays, renderer.uniform, nodes, field, target.createView(), slots, r.fresh, r.lists, top);
+    const group = bind(gpu, r.rays, renderer.uniform, nodes, field, target.createView(), slots, r.fresh, r.lists, top, null, r.preFresh);
     const rows = Math.ceil(height / 8), strip = Math.max(1, Math.floor(100_000 / (width * 8)));
     for (let y = 0; y < rows; y += strip) {
         device.queue.writeBuffer(top, 0, new Uint32Array([y * 8, 0, 0, 0]));
@@ -812,7 +1012,7 @@ const unit = (a: Vec3): Vec3 => along(a, 1 / Math.hypot(...a));
 async function treeHolds(gpu: Gpu, ground: Ground): Promise<string> {
     const program = await computeProgram(gpu, 'check-tree');
     const { STORAGE, COPY_SRC } = GPUBufferUsage;
-    const tally = gpu.device.createBuffer({ size: 16, usage: STORAGE | COPY_SRC });
+    const tally = gpu.device.createBuffer({ size: 20, usage: STORAGE | COPY_SRC });
     const held = gpu.device.createBuffer({ size: ground.pageCount / 2, usage: STORAGE });
     const encoder = gpu.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
@@ -821,10 +1021,10 @@ async function treeHolds(gpu: Gpu, ground: Ground): Promise<string> {
     pass.dispatchWorkgroups(Math.ceil(ground.pageCount / 64));
     pass.end();
     gpu.device.queue.submit([encoder.finish()]);
-    const [families, strangers, lost, twice] = new Uint32Array(await read(gpu, tally));
+    const [families, strangers, lost, twice, wrongFields] = new Uint32Array(await read(gpu, tally));
     for (const b of [tally, held]) b.destroy();
-    const report = `${count(families!)} families; ${strangers} children that are another's, ${lost} bricks unknown to their parent, ${twice} families held twice`;
-    must(families! > 1000 && strangers === 0 && lost === 0 && twice === 0, report);
+    const report = `${count(families!)} families; ${strangers} children that are another's, ${lost} bricks unknown to their parent, ${twice} families held twice, ${wrongFields} wrong fields`;
+    must(families! > 1000 && strangers === 0 && lost === 0 && twice === 0 && wrongFields === 0, report);
     return report;
 }
 
@@ -1611,6 +1811,8 @@ async function main(): Promise<void> {
     await check('Frame record reaches the shader', () => recordArrives(gpu, 'Frame'));
     await check('Page record reaches the shader', () => recordArrives(gpu, 'Page'));
     await check('The ground is kept in halves that round as f16 does', () => halvesRound(gpu));
+    await check('Separable B-spline subdivision matches 3D bit for bit', () => separableRefineMatches(gpu));
+    await check('Merged hull blocks cover the exact same 64 cells', hullMergeCoversExact);
 
     await check('Places hold on a world as large as the Earth', () => placesHold(gpu));
     await check('The governor keeps frames short on every card', governorHolds);

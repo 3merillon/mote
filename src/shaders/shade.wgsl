@@ -28,6 +28,7 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 @group(0) @binding(21) var whole : texture_2d_array<f32>;       // the light of the whole sky: air-tables.wgsl
 @group(0) @binding(22) var added : texture_3d<f32>;             // haze.wgsl
 @group(0) @binding(23) var left_ : texture_3d<f32>;
+@group(0) @binding(24) var tints : texture_2d_array<f32>;             // ground albedo charts for real colored bounce
 
 fn near_at(p: vec2i) -> f32 { return bitcast<f32>(seen[u32(p.y) * u32(F.width) + u32(p.x)].y); }
 
@@ -86,6 +87,29 @@ fn settle(p: vec2i) -> vec2u {
 
 const NIGHT = vec3f(0.0013, 0.0019, 0.0034);        // it is never quite dark
 
+// Mean albedo of the ground around `rel` from the top tint charts (falls back to neutral earth when unavailable).
+fn tint_around(rel: vec3f) -> vec3f {
+    let fallback = vec3f(0.27, 0.24, 0.20);
+    if (F.sky_charts == 0u) { return fallback; }
+    let size = log2(max(max(length(rel) * 1.3, F.deep * 1.5) / FIRST_HALF, 1.0));
+    var l = u32(max(floor(size) + 3.0, f32(F.charts_from)));
+    let end = min(F.charts_from + TOP_CHARTS, 27u);
+    while (l < end && out_of_top(l, rel)) { l++; }
+    if (l >= end) { return fallback; }
+    let c0 = chart_from_above(l, 0u);
+    let p0 = on_chart(c0, rel);
+    var tc = textureSampleLevel(tints, level_, p0.xy, layer_from_above(l, 0u), 0.0);
+    if (c0.shown < 1.0 && looks_of(l) == 2u) {
+        let c1 = chart_from_above(l, 1u);
+        let p1 = on_chart(c1, rel);
+        if (all(p1.xy >= vec2f(0.02)) && all(p1.xy <= vec2f(0.98))) {
+            let was = textureSampleLevel(tints, level_, p1.xy, layer_from_above(l, 1u), 0.0);
+            tc = mix(was, tc, c0.shown);
+        }
+    }
+    return select(fallback, tc.rgb / tc.a, tc.a > 0.05);
+}
+
 // Light on a place in the open air. `rel` is seen from the eye, metres.
 fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cell: f32) -> vec3f {
     let from_middle = rel - F.middle;
@@ -102,18 +126,18 @@ fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cel
     let side = textureSampleLevel(whole, level_, at, 2, 0.0).rgb;
     let sunward = normalize(F.sun - up * sun_mu + up * 1e-5);
     let sky = sky_on(rel, n, sunward, base, rise, side);
-    // What the ground around throws back, from where the sun falls on it and from under the sky. Its colour is not
-    // known here: half as this place, half as ground is on the whole. Obstacles whose shaded backs face this place
-    // have already been left out of `sky.bounce`, and shaded obstacles reflect the local sky dome rather than the
-    // sunset horizon hidden behind the hill, so they never glow warmer than the sky they block. Of that light little comes
-    // back (0.45 of it, and from ground no paler than 0.45), so that shade deepens towards the rock that casts it.
-    let tint = mix(colour, vec3f(0.27, 0.24, 0.20), 0.5) * F.bounce;
+    // Real colored bounce from surrounding terrain albedo + local_sky (prevents sunset glow behind rocks)
+    // + Jimenez multi-bounce AO (prevents wet/plastic snow in shade).
+    let tint = mix(colour, tint_around(rel), 0.65) * F.bounce;
     let local_sky = mix(max(base + rise * 0.6, NIGHT), sky.light / max(sky.share * PI, 1e-3), smoothstep(0.02, 0.18, sky.share));
     let ground = tint * open * sky.bounce + min(tint, vec3f(0.45)) * local_sky * (PI * 0.45 * sky.ambient);
-    let around = (sky.light + ground) / PI;
+    let v = clamp(sky.share, 0.0, 1.0);
+    let mb = max(vec3f(1.0), (v * (2.0404 * colour - 0.3324) + (-4.7951 * colour + 0.6417)) * v + (2.7552 * colour + 0.6903));
+    let around = (sky.light * mb + ground) / PI;
 
     let m = reflect(view, n);
-    let mirrored = max(base + rise * max(dot(m, up), 0.0) + side * dot(m, sunward), vec3f(0.0)) * sky.share;
+    let mirrored = max(base + rise * max(dot(m, up), 0.0) + side * dot(m, sunward), vec3f(0.0)) * sky.share
+                 + ground * ((1.0 - sky.share) / PI);
     let light = lit_by(colour, n, rough, view, sun, around, mirrored);
 
     // The air between. From far out all of it lies in a thin layer before the ground, too thin for the solid picture:

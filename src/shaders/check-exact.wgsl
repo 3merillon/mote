@@ -7,6 +7,7 @@
 @group(0) @binding(5) var<storage, read> fresh : array<u32>;        // fields of the bricks on screen, halves two to a word
 @group(0) @binding(6) var<storage, read> lists : array<List>;
 @group(0) @binding(7) var<uniform> top : vec4u;     // first row of this strip of the picture
+@group(0) @binding(9) var<storage, read> preFresh : array<u32>;     // rematerialized odd parents of visible even leaves
 
 const TALLEST = HIGHEST;
 const PATIENCE = 6000u;         // a ray that passes low over kilometres of ground needs thousands
@@ -39,14 +40,39 @@ fn own_field(slot: u32, q: vec3f) -> vec4f {
     return r;
 }
 
+fn pre_parent(leaf: Leaf, p: vec3f) -> vec4f {
+    let parent = nodes[leaf.node].parent;
+    let p_slot = slots[parent];
+    if (p_slot == 0u) { return coarse(leaf, p); }
+    let h = leaf.edge / 16.0;
+    let half_ = vec3f(leaf.at & vec3i(1)) * 8.0;
+    let q = clamp(half_ + (p - leaf.low) / (2.0 * h), vec3f(0.0), vec3f(16.0));
+    let c = min(vec3u(q), vec3u(15u));
+    let t = q - vec3f(c);
+    let x = spline(t.x); let y = spline(t.y); let z = spline(t.z);
+    let dx = spline_slope(t.x); let dy = spline_slope(t.y); let dz = spline_slope(t.z);
+    let base = (p_slot - 1u) * STRIDE;
+    var r = vec4f(0.0);
+    for (var k = 0u; k < 4u; k++) {
+        for (var j = 0u; j < 4u; j++) {
+            let o = base + c.x + SIDE * (c.y + j + SIDE * (c.z + k));
+            let word = o >> 1u;
+            let row = four_at(preFresh[word], preFresh[word + 1u], preFresh[word + 2u], o);
+            let s = dot(row, x);
+            r += vec4f(dot(row, dx) * y[j] * z[k], s * dy[j] * z[k], s * y[j] * dz[k], s * y[j] * z[k]);
+        }
+    }
+    return vec4f(r.xyz, r.w * 2.0);
+}
+
 // Half way through a slide the surface is half way between the parent's and the brick's own.
 fn exact(leaf: Leaf, p: vec3f) -> vec4f {
-    let old = coarse(leaf, p);
     let slot = slots[leaf.node];
-    if (slot == 0u) { return old; }
+    if (slot == 0u) { return coarse(leaf, p); }
     let q = clamp((p - leaf.low) / (leaf.edge / 16.0), vec3f(0.0), vec3f(16.0));
     let own = stones_on(slot - 1u, own_field(slot - 1u, q), q, leaf.level);
     if (leaf.slide >= 1.0 || leaf.level == 0u) { return own; }
+    let old = select(coarse(leaf, p), pre_parent(leaf, p), leaf.level - leaf.source_level > 1u);
     return mix(stones_on(slot - 1u, old, q, leaf.level - 1u), own, leaf.slide);
 }
 

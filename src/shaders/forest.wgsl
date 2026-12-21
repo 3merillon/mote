@@ -50,6 +50,9 @@ struct Control {
     strain   : f32,             // above 1 when even that is not enough
     made     : u32,             // families since the start
     dropping : atomic<u32>,     // families already unwanted and on their way out
+    pre0     : atomic<u32>,     // level%4==1 ancestors rematerialized this frame
+    pre1     : atomic<u32>,     // level%4==2 ancestors rematerialized this frame
+    pre2     : atomic<u32>,     // level%4==3 ancestors rematerialized this frame
     wish     : array<atomic<u32>, 64>,      // families wanted, by how badly
     stacks   : array<u32>,      // the free places: families, then fields from FAMILIES, then chunks from FAMILIES + FIELDS
 }

@@ -8,6 +8,7 @@
 // of the ground was tried: its small errors at every level came to a metre, and pebbles hung in the air.)
 
 override FOR_SPLITS : bool = false;
+override LIST_BASE  : u32 = 0u;
 
 @group(0) @binding(0) var<storage, read_write> lists : array<List>;    // each with its job
 @group(0) @binding(1) var<storage, read> nodes : array<Node>;
@@ -22,7 +23,7 @@ fn floor_div(a: vec3i, b: i32) -> vec3i { return vec3i(floor(vec3f(a) / f32(b)))
 
 @compute @workgroup_size(64)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
-    let slot = select(group.x, MOST_KIDS + group.x, FOR_SPLITS);
+    let slot = LIST_BASE + group.x;
     let job = lists[slot].job;
     // A brick that is only split needs the stones its ground swallows, and all larger ones: whether a stone is
     // left out must be judged the same here. Once it was not, and rocks on rocks appeared three levels late.
@@ -114,7 +115,7 @@ fn below(c: vec3i, size: u32) -> Below {
         if (n.kids == NONE) { break; }
         // Split in this very frame: its field is not made yet when the splits look for their stones.
         if (FOR_SPLITS && nodes[n.kids * 8u].born >= F.time) { break; }
-        found = Below(n.field, level, at);
+        if (n.field != NONE) { found = Below(n.field, level, at); }
         let o = (c >> vec3u(size - level)) & vec3i(1);
         node = n.kids * 8u + u32(o.x | (o.y << 1u) | (o.z << 2u));
         at = at * 2 + o;
@@ -148,6 +149,15 @@ fn ground_at(b: Below, c: vec3i, size: u32, q: vec3f, relief: f32, rock: f32) ->
         let g = (vec3f((c & vec3i((1 << finer) - 1)) * APART) + q) / (8.0 * h);
         let f = floor(g);
         r.w += h * octave(0.9 * noise((c >> vec3u(finer)) + vec3i(f), g - f, 200u + level), steepness(level, relief, rock, 0.0));
+        let k = ledge_level(level);
+        if (k >= 0 && abs(r.w) < 4.0 * h) {
+            let spot = Spot(c << vec3u(ROOT_BITS - 1u - size), q * cell_size(size));
+            let kind = rock_kind(spot);
+            if (kind.x > 0.0) {
+                let bent = folds(spot, 0u, 99u);
+                r.w -= h * ledge(spot, altitude(spot) - r.w * cell_size(size), bent, kind, u32(k)) * mix(0.15, 1.0, relief);
+            }
+        }
     }
     return r;
 }

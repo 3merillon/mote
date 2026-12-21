@@ -22,6 +22,10 @@
 @group(0) @binding(12) var tiles : texture_2d_array<f32>;
 @group(0) @binding(13) var nearer : sampler_comparison;
 @group(0) @binding(14) var<uniform> before : array<Chart, ON_HAND>;    // as they stood before this frame drew any
+@group(0) @binding(15) var finer_tint : texture_2d<f32>;                // ground albedo one level down
+@group(0) @binding(16) var made_tint : texture_storage_2d<rgba8unorm, write>;
+
+var<workgroup> col_tile : array<vec4f, 64>;
 
 // The same place on another chart, its height as well.
 fn across(from_: Chart, to: Chart, p: vec3f) -> vec3f {
@@ -34,11 +38,13 @@ fn inside(p: vec3f) -> bool { return all(p.xy > vec2f(0.002)) && all(p.xy < vec2
 const SEEN = 0.75;
 
 @compute @workgroup_size(8, 8)
-fn fill(@builtin(global_invocation_id) id: vec3u) {
+fn fill(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_id) lid: vec3u) {
     let c = charts[SUN_CHARTS + which.x % TOP_CHARTS];
     let h = heights[c.room + id.y * TOP_SIZE + id.x];
     let uv = (vec2f(id.xy) + 0.5) / f32(TOP_SIZE);
     var r = vec4f(0.0);
+    var albedo = vec3f(0.0);
+    var has_col = 0.0;
     if (which.x > F.charts_from) {
         let f = charts[SUN_CHARTS + (which.x - 1u) % TOP_CHARTS];
         if (f.half_ > 0.0 && f.level == which.x - 1u) {
@@ -72,6 +78,8 @@ fn fill(@builtin(global_invocation_id) id: vec3u) {
                     if (w_all > 0.25) {
                         let z = (sum_z / w_all + 0.5 - q.z) * f.half_ / c.half_;
                         r = vec4f(z, 1.0, sum_g / w_all, 0.0);
+                        let tc = textureSampleLevel(finer_tint, level_, q.xy, 0.0);
+                        if (tc.a > 0.01) { albedo = tc.rgb / tc.a; has_col = 1.0; }
                     }
                 }
             }
@@ -79,17 +87,19 @@ fn fill(@builtin(global_invocation_id) id: vec3u) {
     }
     // What this chart saw itself may stand over what the finer one saw: then its own light belongs to that top, not to
     // the ground below it.
-    let z = f32(h) / 4294967040.0;
+    let z = top_height(h);
     if (h != 0u && (r.y == 0.0 || z - 0.5 > r.x + 6.0 / f32(TOP_SIZE))) {
         // How much sun falls here, for the light the ground throws back. The way it faces is read from its neighbours.
-        let a = around(c.room, vec2i(id.xy), vec2i(1, 0), h) / 4294967040.0 * f32(TOP_SIZE);
-        let b = around(c.room, vec2i(id.xy), vec2i(0, 1), h) / 4294967040.0 * f32(TOP_SIZE);
+        let a = around(c.room, vec2i(id.xy), vec2i(1, 0), h) * f32(TOP_SIZE);
+        let b = around(c.room, vec2i(id.xy), vec2i(0, 1), h) * f32(TOP_SIZE);
         let n = normalize(c.towards - c.right * a - c.up * b);
         let q = (vec3f(uv, z) - 0.5) * 2.0 * c.half_;
         let rel = c.right * q.x + c.up * q.y + c.towards * q.z - c.offset;
         var glow = max(dot(n, F.sun), 0.0);
         if (glow > 0.0) { glow *= sun_free(rel + n * c.texel, n, c.texel, 3u); }
         r = vec4f(z - 0.5, 1.0, glow, 0.0);
+        albedo = top_colour(h);
+        has_col = 1.0;
     }
     r.w = NO_ROOF;
     // The next coarser is filled after this one: it still holds what it held before this frame. A high arch may leave an
@@ -134,6 +144,20 @@ fn fill(@builtin(global_invocation_id) id: vec3u) {
         }
     }
     textureStore(made, id.xy, r);
+    // Downsample 4x4 texels into the 256x256 ground tint chart (premultiplied albedo for clean linear filtering).
+    col_tile[lid.y * 8u + lid.x] = vec4f(albedo * has_col, has_col);
+    workgroupBarrier();
+    if ((lid.x & 3u) == 0u && (lid.y & 3u) == 0u) {
+        var sum = vec4f(0.0);
+        for (var dy = 0u; dy < 4u; dy++) {
+            for (var dx = 0u; dx < 4u; dx++) {
+                sum += col_tile[(lid.y + dy) * 8u + (lid.x + dx)];
+            }
+        }
+        let known = select(0.0, 1.0, sum.a > 0.0);
+        let mean_col = select(vec3f(0.0), sum.rgb / sum.a, sum.a > 0.0);
+        textureStore(made_tint, id.xy >> vec2u(2u), vec4f(mean_col * known, known));
+    }
 }
 // Half the difference between the two neighbours along an axis, as far as there are any.
 fn around(room: u32, p: vec2i, step: vec2i, own_: u32) -> f32 {
@@ -142,7 +166,7 @@ fn around(room: u32, p: vec2i, step: vec2i, own_: u32) -> f32 {
     let b = clamp(p + step, vec2i(0), last);
     let ha = heights[room + u32(a.y) * TOP_SIZE + u32(a.x)];
     let hb = heights[room + u32(b.y) * TOP_SIZE + u32(b.x)];
-    return 0.5 * (f32(select(hb, own_, hb == 0u)) - f32(select(ha, own_, ha == 0u)));
+    return 0.5 * (top_height(select(hb, own_, hb == 0u)) - top_height(select(ha, own_, ha == 0u)));
 }
 
 @compute @workgroup_size(8, 8)
