@@ -6,7 +6,7 @@
 @group(0) @binding(0) var<uniform> charts : array<Chart, ON_HAND>;
 @group(0) @binding(1) var<storage, read> heights : array<u32>;
 @group(0) @binding(2) var<storage, read_write> rough : array<u32>;          // highest and lowest of a tile alone
-@group(0) @binding(3) var tiles : texture_storage_2d_array<rgba16unorm, write>;
+@group(0) @binding(3) var tiles : texture_storage_2d_array<rg32float, write>;
 @group(0) @binding(4) var<storage, read> due : array<u32, 8>;               // which charts
 
 const TILES = SUN_SIZE / TILE;
@@ -46,7 +46,5 @@ fn spread(@builtin(global_invocation_id) id: vec3u) {
         high = max(high, w >> 16u);
         low = min(low, w & 0xffffu);
     }
-    let own = rough[(id.z * TILES + id.y) * TILES + id.x];
-    // Exact 16-bit unorm bounds matching depth16unorm 1:1 (zero padding, zero precision loss).
-    textureStore(tiles, id.xy, due[id.z], vec4f(f32(high), f32(low), f32(own >> 16u), f32(own & 0xffffu)) / 65535.0);
+    textureStore(tiles, id.xy, due[id.z], vec4f(f32(high), f32(low), 0.0, 0.0) / 65535.0);
 }

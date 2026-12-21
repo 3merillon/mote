@@ -9,7 +9,7 @@
 struct Plan { wish : u32, next : u32 }      // bucket + 1, or 0; then flags
 // The bricks are made by dispatches whose sizes are written here by `order` and read straight from here. Nothing that
 // makes bricks binds this store: a dispatch may not be read from a store that the same dispatch writes to.
-struct Plans { orders : array<u32, 24>, each : array<Plan> }
+struct Plans { orders : array<u32, 12>, each : array<Plan> }
 const PLAN_OPEN = 1u;
 const PLAN_DROP = 2u;
 const PLAN_HIDDEN = 4u;
@@ -56,9 +56,6 @@ fn init(@builtin(global_invocation_id) id: vec3u) {
         atomicStore(&control.kids, ROOT_COUNT);
         atomicStore(&control.splits, 0u);
         atomicStore(&control.dropping, 0u);
-        atomicStore(&control.pre0, 0u);
-        atomicStore(&control.pre1, 0u);
-        atomicStore(&control.pre2, 0u);
         control.keep = 0.2;
         control.strain = 1.0;
     }
@@ -288,9 +285,6 @@ fn govern() {
     control.waiting = u32(max(0, all - budget));
     atomicStore(&control.splits, 0u);
     atomicStore(&control.kids, 0u);
-    atomicStore(&control.pre0, 0u);
-    atomicStore(&control.pre1, 0u);
-    atomicStore(&control.pre2, 0u);
 }
 
 // The stacks lie in Control beside their counts, so a count comes in as the place it gave: a pointer into Control
@@ -314,7 +308,7 @@ fn retire(@builtin(global_invocation_id) id: vec3u) {
         pages[kid].count = 0u;
         nodes[kid].state = 0u;
     }
-    if (nodes[e].field != NONE) { give_back(atomicAdd(&control.fields, 1), FAMILIES, nodes[e].field); }
+    give_back(atomicAdd(&control.fields, 1), FAMILIES, nodes[e].field);
     give_back(atomicAdd(&control.families, 1), 0u, family);
     nodes[e].kids = NONE;
     nodes[e].field = NONE;
@@ -328,71 +322,12 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
     if (wish - 1u == control.bar && atomicSub(&control.left, 1) <= 0) { return; }
     let n = nodes[e];
     let family = control.stacks[u32(atomicSub(&control.families, 1) - 1)];
+    let field = control.stacks[FAMILIES + u32(atomicSub(&control.fields, 1) - 1)];
     nodes[e].kids = family;
-    let split_i = atomicAdd(&control.splits, 1u);
+    nodes[e].field = field;
+    let source = select(NONE, nodes[n.parent].field, n.parent != NONE);
     let octant = u32(n.at.x & 1) | (u32(n.at.y & 1) << 1u) | (u32(n.at.z & 1) << 2u);
-    let fams = MOST_KIDS / 8u;
-    let base0 = MOST_KIDS + fams;
-    let base1 = base0 + fams;
-    let base2 = base1 + fams;
-    // Checkpoint Pyramid (Stride 4): only levels with (level & 3) == 0 keep permanent fields in VRAM (75% less field VRAM).
-    // Intermediate ancestors are rematerialized in a 1..3-step chain (pre0 -> pre1 -> pre2) into scratch slots.
-    var field = NONE;
-    var source = NONE;
-    let rem = n.level & 3u;
-    if (rem == 0u) {
-        field = control.stacks[FAMILIES + u32(atomicSub(&control.fields, 1) - 1)];
-        nodes[e].field = field;
-        if (n.parent != NONE) {
-            let i3 = n.parent; let p3 = nodes[i3];
-            let i2 = p3.parent; let p2 = nodes[i2];
-            let i1 = p2.parent; let p1 = nodes[i1];
-            let gp_field = select(NONE, nodes[p1.parent].field, p1.parent != NONE);
-            let k0 = atomicAdd(&control.pre0, 1u);
-            let k1 = atomicAdd(&control.pre1, 1u);
-            let k2 = atomicAdd(&control.pre2, 1u);
-            let s0 = FIELDS + base0 + k0;
-            let s1 = FIELDS + base1 + k1;
-            let s2 = FIELDS + base2 + k2;
-            let o1 = u32(p1.at.x & 1) | (u32(p1.at.y & 1) << 1u) | (u32(p1.at.z & 1) << 2u);
-            let o2 = u32(p2.at.x & 1) | (u32(p2.at.y & 1) << 1u) | (u32(p2.at.z & 1) << 2u);
-            let o3 = u32(p3.at.x & 1) | (u32(p3.at.y & 1) << 1u) | (u32(p3.at.z & 1) << 2u);
-            lists[base0 + k0].job = Job(s0, gp_field, o1, p1.level, p1.at, i1);
-            lists[base1 + k1].job = Job(s1, s0, o2, p2.level, p2.at, i2);
-            lists[base2 + k2].job = Job(s2, s1, o3, p3.level, p3.at, i3);
-            source = s2;
-        }
-    } else if (rem == 1u) {
-        nodes[e].field = NONE;
-        field = FIELDS + MOST_KIDS + split_i;
-        source = nodes[n.parent].field;
-    } else if (rem == 2u) {
-        nodes[e].field = NONE;
-        field = FIELDS + MOST_KIDS + split_i;
-        let i1 = n.parent; let p1 = nodes[i1];
-        let gp_field = select(NONE, nodes[p1.parent].field, p1.parent != NONE);
-        let k0 = atomicAdd(&control.pre0, 1u);
-        let s0 = FIELDS + base0 + k0;
-        let o1 = u32(p1.at.x & 1) | (u32(p1.at.y & 1) << 1u) | (u32(p1.at.z & 1) << 2u);
-        lists[base0 + k0].job = Job(s0, gp_field, o1, p1.level, p1.at, i1);
-        source = s0;
-    } else {
-        nodes[e].field = NONE;
-        field = FIELDS + MOST_KIDS + split_i;
-        let i2 = n.parent; let p2 = nodes[i2];
-        let i1 = p2.parent; let p1 = nodes[i1];
-        let gp_field = select(NONE, nodes[p1.parent].field, p1.parent != NONE);
-        let k0 = atomicAdd(&control.pre0, 1u);
-        let k1 = atomicAdd(&control.pre1, 1u);
-        let s0 = FIELDS + base0 + k0;
-        let s1 = FIELDS + base1 + k1;
-        let o1 = u32(p1.at.x & 1) | (u32(p1.at.y & 1) << 1u) | (u32(p1.at.z & 1) << 2u);
-        let o2 = u32(p2.at.x & 1) | (u32(p2.at.y & 1) << 1u) | (u32(p2.at.z & 1) << 2u);
-        lists[base0 + k0].job = Job(s0, gp_field, o1, p1.level, p1.at, i1);
-        lists[base1 + k1].job = Job(s1, s0, o2, p2.level, p2.at, i2);
-        source = s1;
-    }
-    lists[MOST_KIDS + split_i].job = Job(field, source, octant, n.level, n.at, e);
+    lists[MOST_KIDS + atomicAdd(&control.splits, 1u)].job = Job(field, source, octant, n.level, n.at, e);
     for (var o = 0u; o < 8u; o++) {
         let kid = family * 8u + o;
         let at = n.at * 2 + vec3i(vec3u(o & 1u, (o >> 1u) & 1u, o >> 2u));
@@ -411,16 +346,10 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
 fn order() {
     let splits_now = atomicLoad(&control.splits);
     let kids_now = atomicLoad(&control.kids);
-    let p0 = atomicLoad(&control.pre0);
-    let p1 = atomicLoad(&control.pre1);
-    let p2 = atomicLoad(&control.pre2);
     plans.orders[0] = splits_now; plans.orders[1] = 1u; plans.orders[2] = 1u;
     plans.orders[3] = kids_now; plans.orders[4] = 1u; plans.orders[5] = 1u;
     plans.orders[6] = kids_now; plans.orders[7] = 1u; plans.orders[8] = 1u;
     plans.orders[9] = splits_now; plans.orders[10] = 1u; plans.orders[11] = 1u;
-    plans.orders[12] = p0; plans.orders[13] = 1u; plans.orders[14] = 1u;
-    plans.orders[15] = p1; plans.orders[16] = 1u; plans.orders[17] = 1u;
-    plans.orders[18] = p2; plans.orders[19] = 1u; plans.orders[20] = 1u;
     control.made += splits_now;
     atomicStore(&control.dropping, 0u);
     for (var b = 0u; b < 64u; b++) { atomicStore(&control.wish[b], 0u); }

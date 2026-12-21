@@ -57,11 +57,6 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     let lim = r0 * sqrt(max(0.0, 1.0 - f_pos * f_pos));
     let min_minor = mix(0.92, 1.18, thinned) * near_sun;
     let inward = select(1.0, f_pos / max(f_pos, min(min_minor / max(r, 1.0), 1.0)), is_sun);
-    var colour = vec3f(0.27, 0.24, 0.20);
-    if (!is_sun) {
-        colour = unpack_colour(words.y);
-        if (slide < 1.0) { colour = mix(elder_colour(place[elder_from(F) + id], colour), colour, slide); }
-    }
     for (var y = lo.y; y <= hi.y; y++) {
         for (var x = lo.x; x <= hi.x; x++) {
             let off = vec2f(vec2i(x, y)) + 0.5 - at;
@@ -70,9 +65,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
             let reach = select(rise, rise * inward, rise > 0.0);
             if (o2 + reach * reach > r * r) { continue; }
             let dz = clamp(rise, -lim, min(lim, sqrt(max(0.0, r0 * r0 - min(o2, r0 * r0)))));
-            let hz = p.z + dz / f32(size);
-            let packed = select(pack_top(hz, colour), pack_height(hz), is_sun);
-            atomicMax(&heights[chart.room + u32(y) * size + u32(x)], packed);
+            atomicMax(&heights[chart.room + u32(y) * size + u32(x)], pack_height(p.z + dz / f32(size)));
         }
     }
 }

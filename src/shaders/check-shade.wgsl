@@ -148,8 +148,7 @@ fn march_all(@builtin(global_invocation_id) id: vec3u) {
     if (part.x % 6u == 0u) { answers[index].w = 0.0; }
     let rel = from_eye(F, p.at) + p.rest;
     let up = normalize(rel - F.middle);
-    let leaf = leaf_at(rel);
-    let source_cell = leaf.edge / 16.0 * f32(1u << (leaf.level - leaf.source_level));
+    let cell = leaf_at(rel).edge / 16.0;
     let b = beside(p.n);
     var seen_ = 0.0;
     for (var k = part.x % 6u; k < 48u; k += 6u) {
@@ -157,7 +156,7 @@ fn march_all(@builtin(global_invocation_id) id: vec3u) {
         let turn = f32(k) * 2.39996;
         let ray = b * (r * vec2f(cos(turn), sin(turn))) + p.n * sqrt(1.0 - r * r);
         if (dot(ray, up) <= 0.0) { continue; }
-        if (march(rel + p.n * source_cell, ray, 0.0, 2e5, 1.0).t < 0.0) { seen_ += 1.0; }
+        if (march(rel + p.n * (2.0 * cell), ray, 0.0, 2e5, 1.0).t < 0.0) { seen_ += 1.0; }
     }
     answers[index].w += seen_ / 48.0;
 }

@@ -101,8 +101,8 @@ class Followed {
     /** Four numbers a point: sun free, r + g + b, r, and b in the drawn picture. -1: no ground. */
     async litAt(): Promise<Float32Array> {
         const { renderer, read } = this.t;
-        const [charts, depths, tiles, , , , nearer] = renderer.charts.looks;
-        this.run('lit_at', [renderer.uniform, null, null, charts!, depths!, tiles!, null, null, null, nearer!, renderer.smoothed!.createView(), null, this.points, this.answers],
+        const [charts, depths, tiles, , , level, nearer] = renderer.charts.looks;
+        this.run('lit_at', [renderer.uniform, null, null, charts!, depths!, tiles!, null, null, level!, nearer!, renderer.smoothed!.createView(), null, this.points, this.answers],
             Math.ceil(this.points.size / 48 / 64));
         return new Float32Array(await read(this.answers));
     }
@@ -117,8 +117,8 @@ class Followed {
         const encoder = gpu.device.createCommandEncoder();
         encoder.clearBuffer(this.answers);
         gpu.device.queue.submit([encoder.finish()]);
-        const [charts, depths, tiles, , , , nearer] = renderer.charts.looks;
-        this.run('specks', [renderer.uniform, nodes, field, charts!, depths!, tiles!, null, null, null, nearer!, renderer.smoothed!.createView(), renderer.offsets!.createView(), null, this.answers, part],
+        const [charts, depths, tiles, , , level, nearer] = renderer.charts.looks;
+        this.run('specks', [renderer.uniform, nodes, field, charts!, depths!, tiles!, null, null, level!, nearer!, renderer.smoothed!.createView(), renderer.offsets!.createView(), null, this.answers, part],
             Math.ceil((rect[2]! - rect[0]!) / 8), Math.ceil((rect[3]! - rect[1]!) / 8));
         const a = new Float32Array(await read(this.answers));
         part.destroy();

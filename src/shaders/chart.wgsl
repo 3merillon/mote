@@ -21,7 +21,6 @@ const SUN_KEPT   = 16u;             // layers after the charts that keep the one
 const TOP_KEPT   = 18u;             // and of those from above. When none is free a new one shows at once
 const SUN_SIZE   = 2048u;           // texels along an edge
 const TOP_SIZE   = 1024u;
-const TINT_SIZE  = TOP_SIZE / 4u;
 const TILE       = 8u;              // texels: a tile knows the highest and lowest of its texels and its neighbours'
 const FIRST_HALF = 0.5;             // metres: half the edge of the chart of level 0. Level 1 is twice that
 const OVERLAP    = 0.55;            // a chart also takes bricks this far inside the next smaller one's edge, so
@@ -51,15 +50,3 @@ fn on_chart(c: Chart, rel: vec3f) -> vec3f {
 }
 // 0 is kept for "nothing there".
 fn pack_height(z: f32) -> u32 { return u32(clamp(z, 0.0001, 0.99999) * 4294967040.0); }
-// Top charts pack 16-bit height in the high word and RGB565 surface albedo in the low word (0 extra VRAM/atomics).
-fn pack_top(z: f32, colour: vec3f) -> u32 {
-    let h = max(1u, u32(clamp(z, 0.0001, 0.99999) * 65535.0));
-    let r = u32(round(clamp(colour.r, 0.0, 1.0) * 31.0));
-    let g = u32(round(clamp(colour.g, 0.0, 1.0) * 63.0));
-    let b = u32(round(clamp(colour.b, 0.0, 1.0) * 31.0));
-    return (h << 16u) | (r << 11u) | (g << 5u) | b;
-}
-fn top_height(word: u32) -> f32 { return f32(word >> 16u) / 65535.0; }
-fn top_colour(word: u32) -> vec3f {
-    return vec3f(f32((word >> 11u) & 31u) / 31.0, f32((word >> 5u) & 63u) / 63.0, f32(word & 31u) / 31.0);
-}
