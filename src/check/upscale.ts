@@ -5,6 +5,7 @@
  * down, a picture held still until it settled, or the picture drawn at the size shown.
  */
 import type { Vec3 } from '../camera.ts';
+import { bind, computeProgram } from '../gpu/programs.ts';
 import { DEFAULT_LOOK } from '../gpu/frame.ts';
 import { shiftOf, shiftPhases } from '../gpu/upscaler.ts';
 import type { Tools } from './light.ts';
@@ -331,5 +332,85 @@ export async function upscaleChecks(t: Tools): Promise<void> {
             return report;
         } finally { restore(); }
     });
+    await check('History stores keep finite light and round dark means', async () => {
+        const program = await computeProgram(gpu, 'check-history');
+        const input = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        const output = device.createTexture({ size: [2, 1], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC });
+        const back = device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        try {
+            device.queue.writeBuffer(input, 0, new Float32Array([Infinity, -Infinity, NaN, 0.5 + 0.75 / 2048]));
+            const encoder = device.createCommandEncoder();
+            const pass = encoder.beginComputePass();
+            pass.setPipeline(program);
+            pass.setBindGroup(0, bind(gpu, program, input, output.createView()));
+            pass.dispatchWorkgroups(1);
+            pass.end();
+            encoder.copyTextureToBuffer({ texture: output }, { buffer: back }, [2, 1]);
+            device.queue.submit([encoder.finish()]);
+            await back.mapAsync(GPUMapMode.READ);
+            const v = new Float16Array(back.getMappedRange());
+            must(v[0] === 0 && v[1] === 0 && v[2] === 0 && v[6] === 0.5 && v[7] === 0, 'light ' + v);
+            must(v[3] === (upscaler.truncates ? 0.5 : 0.5 + 1/2048), 'unexpected half conversion ' + v[3]);
+            let mean = 0.018;
+            for (let i = 0; i < 64; i++) mean = Math.f16round((15 * mean + 0.02) / 16);
+            must(v[5] === mean && v[4]! < mean, 'expected ' + mean + ', got ' + v);
+            return (upscaler.truncates ? 'truncating' : 'nearest') + ' stores, dark mean ' + v[4] + ' truncated, ' + v[5] + ' rounded';
+        } finally {
+            input.destroy();
+            output.destroy();
+            back.destroy();
+        }
+    });
+
+    await check('Direct history matches filtered history only at rest', async () => {
+        const { prepare } = t.ground;
+        const { exposure } = look;
+        const { direct } = upscaler;
+        const report: string[] = [];
+        try {
+            camera.heading = [0, 0, 1];
+            await stand(PLACE, 1.7, 0.7, -0.35);
+            for (const width of [960, 640]) {
+                size(width, width * 9 / 16, 960, 540);
+                await settle();
+                t.ground.prepare = undefined;
+                // Equal numbers of complete shift cycles. Compare the displayed
+                // pixels including sharpening and a change in exposure.
+                const phases = shiftPhases(960, width);
+                const take = async (on: boolean) => {
+                    upscaler.direct = on;
+                    upscaler.forget();
+                    look.exposure = exposure;
+                    await show(1);
+                    must(!upscaler.usingDirect, 'direct on reset');
+                    await show(4 * phases - 1);
+                    must(upscaler.usingDirect === on, 'wrong path at rest');
+                    look.exposure = exposure * 0.2;
+                    await show(phases);
+                    return (await readScreen()).values;
+                };
+                const delta = apart(await take(false), await take(true));
+                report.push(width + ' drawn, mean ' + delta.mean.toFixed(3) + ' of 255, p99 ' + delta.p99.toFixed(1));
+                must(delta.mean < 0.1 && delta.p99 < 1.5, report.join(', '));
+                t.ground.prepare = prepare;
+            }
+            camera.turn(0.001);
+            await show(1);
+            must(!upscaler.usingDirect, 'direct on rotation');
+            camera.eye[0] += 0.001;
+            await show(1);
+            must(!upscaler.usingDirect, 'direct on translation');
+            await show(1);
+            must(upscaler.usingDirect, 'no direct after stopping');
+            return report.join(', ');
+        } finally {
+            t.ground.prepare = prepare;
+            look.exposure = exposure;
+            upscaler.direct = direct;
+            upscaler.forget();
+            restore();
+        }
+    });
+
     (screen as GPUTexture | null)?.destroy();       // set inside `size`, which the compiler does not follow
 }

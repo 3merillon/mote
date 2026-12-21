@@ -1,4 +1,4 @@
-//! uses light chart sun dome air sky
+//! uses light chart sun dome air sky sand fracture shard
 // WHY: closes gaps, then turns the winning splat of each pixel into light. One look-up a pixel: the
 // material was worked out when the splat was made, so this costs the same whatever the world is made of.
 
@@ -6,11 +6,11 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> seen : array<vec2u>;
-@group(0) @binding(2) var<storage, read> look : array<vec2u>;
+@group(0) @binding(2) var<storage, read> look : array<u32>;
 @group(0) @binding(3) var picture : texture_storage_2d<rgba16float, write>;      // light, and nearness
 @group(0) @binding(4) var offsets : texture_storage_2d<rg32uint, write>;         // where the splat's middle is, and which way it faces
 @group(0) @binding(5) var<storage, read> pages : array<Page>;
-@group(0) @binding(6) var<storage, read> place : array<u32>;          // and the parent's look, from elder_from(F)
+@group(0) @binding(6) var<storage, read> place : array<Splat>;
 @group(0) @binding(7) var hull : texture_depth_2d;
 @group(0) @binding(8) var<storage, read_write> meter : Meter;
 @group(0) @binding(9) var<storage, read> drawing : DrawingRead;
@@ -29,6 +29,63 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 @group(0) @binding(22) var added : texture_3d<f32>;             // haze.wgsl
 @group(0) @binding(23) var left_ : texture_3d<f32>;
 
+@group(0) @binding(26) var<uniform> pieces : array<Shard,96>;
+
+// Soft contact in the sand and a short shadow along the sun ray.
+// The charts already contain the opening in the parent boulder.
+fn chip_shadow(rel: vec3f) -> f32 {
+    let q=bank_point(F,rel);
+    var blocked=0.0;
+    for (var i=0u;i<F.breaks+F.destroyed;i++) {
+        var origin=vec3f(0);
+        var first=0u;
+        var count=6u;
+        if (i<F.breaks) { origin=cut_at(F,i).xyz; first=6u*i; }
+        else { origin=boulder(F,i-F.breaks).xyz; first=48u+12u*(i-F.breaks); count=12u; }
+        if (distance(origin,q)>select(4.0,10.0,count==12u)) { continue; }
+        for (var j=0u;j<count;j++) {
+            let s=pieces[first+j];
+            let d=bank_vector(s.centre-q);
+            let z=dot(F.sun,d);
+            let width=s.radius*1.22;
+            let ray=length(d-z*F.sun);
+            if (ray>width*3.0 || z < -width*3.0) { continue; }
+            let planes=chip_planes(s);
+            var gap=-width;
+            var enter=0.0;
+            var leave=1e4;
+            for (var k=0u;k<8u;k++) {
+                let plane=planes[k];
+                let cosine=dot(plane.xyz,F.sun);
+                let to_face=plane.w+dot(plane.xyz,d);
+                gap=max(gap,-to_face);
+                let along=to_face/select(cosine,1e-8,abs(cosine)<1e-8);
+                if (cosine<0.0) { enter=max(enter,along); }
+                else { leave=min(leave,along); }
+            }
+            let sun=smoothstep(-0.002,0.006+0.025*max(z,0.0),leave-enter);
+            // Darkest immediately along the supporting edge, including
+            // the side facing the sun. Round the falloff beyond the corners.
+            let contact=1.0-smoothstep(0.0,width*0.74,max(gap,length(d)-1.42*width));
+            blocked=max(blocked,0.72*sun+(0.78-0.6*sun)*contact*contact);
+        }
+    }
+    return 1.0-blocked;
+}
+
+// Local mineral grains turn with the fragment. Blend coarse variation
+// over the facets before adding the fine freshly exposed grain.
+fn mineral(p:vec3f) -> f32 {
+    let c=bitcast<vec3u>(vec3i(floor(p)));
+    let t=smoothstep(vec3f(0),vec3f(1),fract(p));
+    var strip:array<f32,4>;
+    for (var j=0u;j<4u;j++) {
+        let seed=hash2(c.y+(j&1u),c.z+(j>>1u));
+        strip[j]=mix(unit(hash2(c.x,seed)),unit(hash2(c.x+1u,seed)),t.x);
+    }
+    return mix(mix(strip[0],strip[1],t.y),mix(strip[2],strip[3],t.y),t.z)-0.5;
+}
+
 fn near_at(p: vec2i) -> f32 { return bitcast<f32>(seen[u32(p.y) * u32(F.width) + u32(p.x)].y); }
 
 // What a pixel shows. A pixel is a gap when the hull is nearer than its splat, or when its splat lies well
@@ -46,13 +103,16 @@ fn settle(p: vec2i) -> vec2u {
     var floor_ = solid;
     if (!gap) {
         if (p.x < 1 || p.y < 1 || p.x >= size.x - 1 || p.y >= size.y - 1) { return hit; }
-        var before = 0u;
-        for (var k = 0; k < 9; k++) {
-            if (near_at(p + vec2i(k % 3, k / 3) - 1) > mine * 1.02 + 1e-5) { before++; }
+        // Seven of eight neighbours must be nearer. If both sides miss, the other six cannot suffice.
+        let threshold = mine * 1.02 + 1e-5;
+        var before = u32(near_at(p + vec2i(-1, 0)) > threshold) + u32(near_at(p + vec2i(1, 0)) > threshold);
+        if (before == 0u) { return hit; }
+        for (var i = -1; i <= 1; i++) {
+            before += u32(near_at(p + vec2i(i, -1)) > threshold) + u32(near_at(p + vec2i(i, 1)) > threshold);
         }
         if (before < 7u) { return hit; }
         gap = true;
-        floor_ = mine * 1.02 + 1e-5;
+        floor_ = threshold;
     }
     atomicAdd(&meter.gaps, 1u);
     for (var reach = 1; reach <= 3; reach++) {
@@ -160,16 +220,50 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         textureStore(offsets, id.xy, vec4u(0u));
         return;
     }
-    let words = look[hit.x];
+    if ((hit.x & 0x80000000u)!=0u) {
+        let index = (hit.x>>24u)&127u;
+        let n = unpack_normal(hit.x);
+        let rel = ray_of(at)/bitcast<f32>(hit.y);
+        var material=vec3f(0);
+        if (index<48u) { material=unpack_colour(u32(cut_axis(F,index/6u).w)); }
+        else { material=unpack_colour(u32(minor(F,(index-48u)/12u).w)); }
+        let s=pieces[index];
+        let d=bank_vector(bank_point(F,rel)-s.centre);
+        let local=vec3f(dot(d,s.a),dot(d,s.b),dot(d,s.c))/s.radius;
+        let grit=vec3i(floor(local*230.0));
+        let grain=unit(hash2(bitcast<u32>(grit.x),hash2(bitcast<u32>(grit.y),bitcast<u32>(grit.z))));
+        let tint=0.83+0.28*unit(hash(index));
+        let colour=(material+vec3f(0.027,0.023,0.020))*tint*(0.82+0.38*grain);
+        let mottling=mineral(local*6.0)+0.52*mineral(local*18.0)+0.3*mineral(local*49.0);
+        let seam=1.0-smoothstep(0.015,0.073,abs(local.y*1.4+0.21*mottling+0.19-tint*0.17));
+        // Abrasion rolls the normal into the adjacent facet near a ridge.
+        // Using distance to the actual planes keeps it attached as it tumbles.
+        let planes=chip_planes(s);
+        var rolled=vec3f(0);
+        let wear=s.radius*(0.106+0.073*mottling);
+        for (var j=0u;j<8u;j++) {
+            let face=planes[j];
+            rolled+=face.xyz*(1.0-smoothstep(0.0,wear,face.w-dot(face.xyz,d)));
+        }
+        let fine=mineral(local*104.0);
+        let rock=0.25*n+rolled+0.24*d/s.radius;
+        let normal=normalize(rock+((0.27*mottling+0.26*fine)*s.a+0.21*(grain-0.5)*s.b)/s.radius);
+        let rgb=in_the_open(rel,colour*(0.84+0.65*mottling+0.31*seam+0.29*fine),normal,0.83,view,0.003);
+        textureStore(picture,id.xy,vec4f(rgb,min(bitcast<f32>(hit.y)*F.deep,60000.0)));
+        textureStore(offsets,id.xy,vec4u(0x10800800u,pack4x8snorm(vec4f(n,0)),0u,0u));
+        return;
+    }
+    let disc = place[hit.x];
+    let material = look[hit.x];
     let index = owners[hit.x / CHUNK];
     let slide = bitcast<f32>(drawing.list[index].y);
     // One pixel in sixteen says what it shows. A brick is some twenty pixels wide.
     if (((id.x + 4u * id.y) & 15u) == (F.turn & 15u)) { atomicStore(&sight[index], F.clock); }
-    var colour = unpack_colour(words.y);
-    let own = unpack_normal(words.x);
+    var colour = unpack_colour(material);
+    let own = unpack_normal(disc.facing);
     var n = own;
     if (slide < 1.0) {
-        let old = place[elder_from(F) + hit.x];
+        let old = look[elder_from(F) + hit.x];
         n = normalize(mix(elder_normal(old, own), own, slide));
         colour = mix(elder_colour(old, colour), colour, slide);
     }
@@ -178,9 +272,54 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         colour = vec3f(unit(h), unit(hash(h)), unit(hash(h + 7u))) * 0.8 + 0.1;
     }
     // The splat's true middle, as seen from this pixel's middle, in pixels: 12 bits an axis over +-8.
-    let rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(place[hit.x])
-            + elder_normal(place[elder_from(F) + hit.x], own) * (unpack_slide(place[hit.x]) * pages[index].spacing * (1.0 - slide));
-    let rough = unpack_rough(words.x, slide);
+    var rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(disc.at)
+            + elder_normal(look[elder_from(F) + hit.x], own) * (unpack_slide(disc.at) * pages[index].spacing * (1.0 - slide));
+    let cut = quarry(rel,n,material);
+    n = cut.n;
+    rel += cut.shift;
+    let sand = loose_at(rel,material);
+    var rough = unpack_rough(material, slide);
+    let code = material>>24u;
+    let pasture = (code<32u || (code&15u)<2u) && F.pasture.w>0.0;
+    if (pasture) { rough = 14.0/15.0; }
+    if (pasture && (F.flags & (PLAIN_LIGHT|SHOW_PAGES))==0u && F.pasture.x>0.0) {
+        // Carry the mean blade colour and occlusion out to the horizon.
+        // Use world distance so the transition stays put as the gaze turns.
+        let tag = select(code,32u+((code-32u)>>4u)*2u+(code&1u),code>=32u);
+        let pair = tag%15u+1u;
+        let mass = mix(f32(pair/4u),f32(pair&3u),slide)/3.0;
+        let straw = clamp(F.pasture.y+0.32*f32(tag/15u),0.0,1.0);
+        let distance = length(rel);
+        let density = min(1.0,F.pasture.x*sqrt(F.pasture.z));
+        let shade = mix(vec3f(0.061,0.096,0.019),vec3f(0.27,0.158,0.044),straw*straw);
+        let canopy = shade*(0.54+2.7*colour.g);
+        let blend = smoothstep(9.0,48.0,distance);
+        colour = mix(colour,canopy,blend*density*sqrt(mass));
+    }
+    if (sand.w>0.0 || any(sand.yz!=vec2f(0))) {
+        rel += BANK_UP*sand.x;
+        n = sand_normal(n,sand);
+        let pressed = smoothstep(0.0,0.014,-sand.x);
+        // Dampen the undisturbed ripple normal through the cut.
+        let fresh = smoothstep(0.002,0.08,abs(sand.x))*smoothstep(0.65,0.95,dot(own,BANK_UP));
+        n = normalize(mix(n,sand_normal(BANK_UP,sand),0.72*fresh));
+        colour *= 1.0 - 0.4*pressed - 0.05*sand.w + 0.14*pressed*fresh;
+        rough = mix(rough,0.57,pressed);
+    }
+    if (cut.fresh>0.0) {
+        let point=bank_point(F,rel);
+        let cell=bitcast<vec3u>(vec3i(floor(point*280.0)));
+        let dust=unit(hash2(cell.x,hash2(cell.y,cell.z)));
+        colour = mix(colour,colour*(1.0+dust*0.78)+vec3f(0.062,0.054,0.043),cut.fresh);
+        rough = mix(rough,0.89,cut.fresh);
+    }
+    if (F.scar0.w>0.0 && (material & STONE_BIT)!=0u) {
+        let at_hit = ray_of(at)/bitcast<f32>(hit.y);
+        let crack = fracture(bank_point(F,at_hit),n,1.0/(F.focal*bitcast<f32>(hit.y)));
+        // The old surface fissures end where the chip broke away.
+        colour *= mix(crack.w,1.0,cut.fresh);
+        n = normalize(n+crack.xyz*(1.0-cut.fresh));
+    }
     var light = vec3f(0.0);
     if ((F.flags & PLAIN_LIGHT) != 0u) {
         light = lit(colour, n, rough, view, normalize(rel - F.middle));
@@ -190,6 +329,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let wide = pages[index].spacing * F.focal * bitcast<f32>(hit.y) > 2.5;
         light = in_the_open(select(rel, ray_of(at) / bitcast<f32>(hit.y), wide), colour, n, rough, view, pages[index].spacing * (2.0 - slide));
     }
+    if (F.breaks+F.destroyed>0u) { light *= chip_shadow(ray_of(at)/bitcast<f32>(hit.y)); }
     textureStore(picture, id.xy, vec4f(light, min(bitcast<f32>(hit.y) * F.deep, 60000.0)));
     let scale = F.focal / max(dot(rel, F.ahead), F.near);
     let middle = axis_of(F) + vec2f(dot(rel, F.right), -dot(rel, F.up)) * scale;

@@ -50,6 +50,12 @@ export class Panel {
             act: () => { this.rateShown = !this.rateShown; this.place(); },
         }];
         const box = byId('controls');
+        // At the coast the meters alone can fill a short screen. Keep the wave sliders in reach.
+        const ranges = slides.length > 1 ? document.createElement('div') : box;
+        if (ranges !== box) {
+            ranges.className = 'controls';
+            byId('panel-body').prepend(ranges);
+        }
         for (const slide of slides) {
             const label = document.createElement('label');
             const said = document.createElement('output');
@@ -58,7 +64,7 @@ export class Panel {
             Object.assign(input, { min: String(slide.least), max: String(slide.most), step: String(slide.step) });
             label.append(slide.label, said, input);
             input.addEventListener('input', () => { slide.set(input.valueAsNumber); this.follow(); });
-            box.append(label);
+            ranges.append(label);
             this.sliders.push({ slide, input, said });
         }
         for (const control of controls) {
@@ -74,7 +80,7 @@ export class Panel {
         window.addEventListener('keydown', (event) => {
             if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
             if (event.code === 'KeyH') { this.toggle(); return; }
-            const hit = controls.find((c) => event.code === `Key${c.key}`);
+            const hit = controls.find((c) => event.code === (/^\d$/.test(c.key) ? `Digit${c.key}` : `Key${c.key}`));
             if (hit) this.run(hit);
         });
         this.toggler.addEventListener('click', () => this.toggle());

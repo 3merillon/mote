@@ -7,16 +7,26 @@
  * inside; the upscaler makes up the window's own, or with smoothing off a stretch; without it every pixel of the window is
  * drawn), ?room=2 (times 1.9 GB the ground may use: 2 unless asked, at most about 2.6 where a buffer stops at 2 GB).
  */
+import { WorldSound } from './audio/world.ts';
 import { Camera, type Vec3 } from './camera.ts';
 import { NoGpu, openGpu, type Gpu } from './gpu/device.ts';
 import { Renderer } from './gpu/frame.ts';
 import { Governor } from './gpu/governor.ts';
+import { parseWarmup, warmShadePipeline, type WarmupReport } from './gpu/warmup.ts';
+import { Meadow } from './gpu/meadow.ts';
+import { Water } from './gpu/water.ts';
+import { sandMap } from './gpu/sand.ts';
+import { itemWheel } from './items.ts';
+import { classic, planet, sites, nextWorld, waterAt, type Site } from './world/atlas.ts';
+import { BAY, beach, meadow, shore, waterline } from './world/coast.ts';
 import { Loading } from './loading.ts';
 import { Panel, showTrouble, type Control, type Slide } from './panel.ts';
 import { buildMarbles, marbleField, type Marbles } from './scene/marbles.ts';
 import { Day, sunHeight } from './world/day.ts';
 import { MOST_FAMILIES, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf, type Ground } from './world/ground.ts';
 import { Steady } from './steady.ts';
+import { oceanAt, swimming } from './world/current.ts';
+import { drapery } from './world/drapery.ts';
 import { Walker } from './world/walker.ts';
 
 // The engine's code has been read and runs: from here on it says itself what went wrong (index.html).
@@ -70,19 +80,38 @@ async function marbles(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<St
 
 const PLACE: Vec3 = [0.2, 0.6, -0.8];       // where the walk begins, as a direction from the middle
 const HOURS = 15.5;                         // and when
-const STAND = 8;                            // seconds on the ground before taking off, at most
 const DRAG = 0.008;                         // hours for each pixel of mouse travel, with L held
 
 async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Stage> {
     const { look } = renderer;
+    const withCloth = options.get('cloth') === '1';
+    // Load the shore tools alongside the water pipelines. Marbles need neither.
+    const layers = options.get('kelpSamples') === '4';
+    const [sea, { spade }] = await Promise.all([Water.load(gpu, layers), import('./world/spade.ts')]);
+    sea.surf.layered = layers;
+    sea.enabled = options.get('water') !== '0';
+    renderer.water = sea;
     // The store's size is a setting: more room on the card, more ground held at full detail. A buffer may be 2 GB at most.
     const share = Math.min(number('room', ROOM_SHARE), largestRoom(gpu.device.limits));
-    const scene: Ground = await buildGround(gpu, roomOf(share));
+    const aspect = Math.min(number('aspect', 0), 0.2);
+    const amount = Number(options.get('sand') ?? 1);
+    const sand = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 1;
+    const strength = Number(options.get('rocks') ?? 1);
+    const outcrops = Number.isFinite(strength) ? Math.max(0,Math.min(1,strength)) : 1;
+    sandMap(gpu,sand>0);
+    const [scene, grass]: [Ground, Meadow] = await Promise.all([
+        buildGround(gpu, roomOf(share), { aspect, beach: sand, outcrops }), Meadow.load(gpu, sand),
+    ]);
+    renderer.meadow = grass;
+    if (options.get('grass') === '0') grass.density = 0;
     await renderer.setScene(scene);
     camera.round = true;
     renderer.round = true;
+    const cloth = await drapery(gpu, camera, sea, options.get('wash') === '1', withCloth);
+    if (options.get('calm') === '1') sea.waves = 0;
     const walker = new Walker();
-    const day = new Day(PLACE, HOURS);
+    const audio = new WorldSound();
+    const day = new Day(BAY, withCloth ? HOURS : 16.65);
     look.sun = day.sun;
     const at_ = (hours: number): void => { day.set(hours); look.sun = day.sun; };
     let dragging = false;
@@ -90,8 +119,14 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     window.addEventListener('keyup', (event) => { if (event.code === 'KeyL') dragging = false; });
     window.addEventListener('blur', () => { dragging = false; });
     camera.grab = (x) => { if (dragging) at_(day.hours + x * DRAG); return dragging; };
-    renderer.onFeet = (from, heights, probes) => walker.hear(from, heights, probes);
-    camera.guide = (_, wish) => walker.guide(camera, wish);
+    const shovel = spade(gpu, renderer, camera, sea, sand, cloth.release);
+    renderer.onFeet = (from, heights, probes, rays) => {
+        walker.hear(from, heights, probes);
+        shovel.hear(rays,from.at);
+    };
+    let swim = options.has('swim') && options.get('swim') !== '0';
+    camera.guide = (_, wish) => walker.guide(camera, sea.enabled && swim && !camera.walking
+        ? swimming(camera.eye, wish, sea) : wish);
     camera.halt = () => walker.halt(camera);
     // The ground on screen is fine enough once no more than 0.2 % of its bricks are too coarse: the mark the log
     // measured cold starts by (2026-12-18, "Ground that settles").
@@ -99,30 +134,71 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         const { pages, late } = renderer.drawn;
         return pages === 0 ? 0 : late <= pages * 0.002 ? 1 : Math.min(0.99, 1 - late / pages);
     };
-    // Visitors expect to fly. The eye is set down on the ground first, by walking, and takes off once the screen has
-    // settled and the ground under it has held it still for a second: taken off at the first touch, it hung 9.5 m up once
-    // the coarse ground below grew fine, and with the screen settled alone, 3 m (the ground underfoot is out of view).
-    // A card that never settles takes off after `STAND` seconds on the ground all the same.
-    let landing = false;
-    let stood = 0;
-    let still = 0;
-    let height = 0;
+
+    let launching = 0;
     const walk = (on: boolean): void => {
-        landing = false;
         camera.walking = on;
         camera.speed = on ? 3 : 40;
     };
     const length = Math.hypot(...PLACE);
     const at = (away: number): Vec3 => [PLACE[0] / length * away, PLACE[1] / length * away, PLACE[2] / length * away];
-    const home = (): void => {
-        const eye = at(RADIUS + 15000);
-        camera.look(eye, [eye[0] + 30, eye[1] + 8, eye[2] + 20]);
-        walk(true);
-        landing = true;
-        stood = still = height = 0;
+    const travel = (to: 'beach' | 'rocks' | 'hills' | 'water' | 'meadow' | 'studio' | Site) => {
+        shovel.equip(false);
+        cloth.leave();
+        walk(false);
         walker.forget();
+        renderer.upscaler.forget();
+        launching = 0.45;
+        if (typeof to !== 'string') {
+            const landing = to.id === 'lake' || to.id === 'fen' ? 17000 : 0;
+            const point = to.centre.map((v,i) => v * RADIUS + landing * to.east[i]!) as Vec3;
+            const radius = Math.hypot(...point);
+            const eye = point.map(v => v * (RADIUS + 15000) / radius) as Vec3;
+            camera.look(eye, eye.map((v,i) => v - to.east[i]!) as Vec3);
+            camera.pitch = -0.22;
+            // Look downstream, with enough bank in view to judge the current.
+            camera.turn(to.id==='river' || to.id==='creek' ? -0.98 : 0.46);
+            walk(true);
+        } else if (to === 'hills') {
+            launching = 0;
+            // A fixed coordinate on a new seed can be at the bottom of
+            // the ocean. Follow the bank inland to the foothills.
+            const east = [BAY[2],0,-BAY[0]];
+            const inland = BAY.map((v,i)=>v+0.017*east[i]!/Math.hypot(...east));
+            const eye = classic ? at(RADIUS + 15000) : inland.map(v=>v*(RADIUS+15000)/Math.hypot(...inland)) as Vec3;
+            camera.look(eye, [eye[0] + 30, eye[1] + 8, eye[2] + 20]);
+            if (!classic) camera.pitch = -0.19;
+            walk(true);
+        } else if (to === 'meadow') {
+            walk(true);
+            meadow(camera);
+        } else if (to === 'rocks') {
+            shore(camera, 8 + Math.max(0, sea.level));
+        } else if (to === 'water') {
+            sea.enabled = true;
+            waterline(camera, sea.level, sea.seconds, sea.swell * Math.min(1, sea.waves), sea.port);
+        } else if (to === 'studio') {
+            if (document.pointerLockElement) document.exitPointerLock();
+            cloth.home();
+        } else {
+            walk(true);
+            beach(camera);
+        }
+    };
+    const visit = (id: string) => {
+        const site = sites.find(s => s.id === id);
+        if (site && !classic) travel(site);
+        else if (id === 'beach' || id === 'meadow' || id === 'hills' || id === 'water' || id === 'rocks') travel(id);
+        else return false;
+        return true;
+    };
+    const home = () => {
+        if (visit(options.get('biome') ?? '')) return;
+        travel(withCloth ? 'studio' : options.has('meadow') ? 'meadow' : options.get('water') === '1' ? 'rocks' : 'beach');
     };
     const orbit = (): void => {
+        shovel.equip(false);
+        cloth.leave();
         walk(false);
         walker.forget();
         camera.look(at(RADIUS * 2.9), [0, 0, 0]);
@@ -140,9 +216,67 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     let lastMade = 0;
     let lastAt = performance.now();
     let worst = 0;
+    const tide = (value?: number): number => {
+        if (value !== undefined && Number.isFinite(value)) sea.level = Math.max(-5, Math.min(5, value));
+        return sea.level;
+    };
+    const placeCloth = (fabric: number) => {
+        if (!Number.isFinite(walker.clearance)) return 'Wait for the ground';
+        const above = Math.hypot(...camera.eye) - RADIUS - sea.medium.level;
+        const height = sea.enabled ? Math.min(above, walker.clearance) : walker.clearance;
+        if (height > 6) return 'Move closer to the ground';
+        shovel.equip(false);
+        cloth.place(fabric, height);
+        return '';
+    };
+    const items = itemWheel(camera, cloth, placeCloth, visit, shovel);
+    const drop = () => {
+        if (cloth.present && cloth.sheet.nearby(camera.eye)) cloth.sheet.reset();
+        else placeCloth(cloth.sheet.fabric);
+    };
+    const coast: Control[] = [
+        { label: 'Go to meadow', key: '0', act: () => travel('meadow') },
+        { label: 'Water', key: 'Y', state: () => sea.enabled, act: () => { sea.enabled = !sea.enabled; } },
+        { label: 'Go to waterline', key: 'Z', act: () => travel('water') },
+        { label: 'Swim', key: '1', state: () => swim, act: () => { swim = !swim; } },
+        { label: 'Run waves and wind', key: 'Q', state: () => sea.running, act: () => { sea.running = !sea.running; } },
+    ];
+    type WaterSetting = 'waves' | 'swell' | 'foam' | 'interaction' | 'breakers' | 'port' | 'rim' | 'spray' | 'caustics' | 'wind' | 'offshore' | 'rollers'
+        | 'ocean' | 'lagoon' | 'silt' | 'bubbles' | 'lens' | 'current' | 'kelpRange' | 'flecks' | 'kelp' | 'damp' | 'clarity' | 'reflections' | 'glint' | 'refraction';
+    const seaLever = (name: WaterSetting, low: number, high: number) => (value?: number): number => {
+        if (value !== undefined && Number.isFinite(value)) sea[name] = Math.min(high, Math.max(low, value));
+        return sea[name];
+    };
+    const plant = (name: 'height' | 'density' | 'reach' | 'season', low: number, high: number) => (value?: number) => {
+        if (value !== undefined && Number.isFinite(value)) grass[name] = Math.min(high, Math.max(low, value));
+        return grass[name];
+    };
+    const wind = seaLever('wind', 0, 2);
+    const swell = seaLever('swell', 0, 2.5);
+    const foam = seaLever('foam', 0, 2);
+    const spray = seaLever('spray', 0, 2);
+    const breakers = seaLever('breakers', 0, 1.5);
+    const interaction = seaLever('interaction', 0, 1);
+    const ocean = seaLever('ocean', 0, 1);
+    const tideSlide: Slide[] = [
+        { label: 'Coastal wind', least: 0, most: 2, step: 0.05, value: () => wind(), said: () => wind().toFixed(2) + '×', set: wind },
+        { label: 'Sea level', least: -5, most: 5, step: 0.05, value: () => tide(), said: () => tide().toFixed(2) + ' m', set: tide },
+        { label: 'Swell', least: 0, most: 2.5, step: 0.05, value: () => swell(), said: () => swell().toFixed(2) + '×', set: swell },
+        { label: 'Foam', least: 0, most: 2, step: 0.05, value: () => foam(), said: () => foam().toFixed(2) + '×', set: foam },
+        { label: 'Breaking waves', least: 0, most: 1.5, step: 0.05, value: () => breakers(), said: () => breakers().toFixed(2) + '×', set: breakers },
+        { label: '3D currents', least: 0, most: 1, step: 0.05, value: () => ocean(), said: () => Math.round(ocean() * 100) + '%', set: ocean },
+        { label: 'Wave rebound', least: 0, most: 1, step: 0.05, value: () => interaction(), said: () => Math.round(interaction() * 100) + '%', set: interaction },
+        { label: 'Spray', least: 0, most: 2, step: 0.05, value: () => spray(), said: () => spray().toFixed(2) + '×', set: spray },
+    ];
     return {
-        slides: [{ label: 'Time of day', least: 0, most: 24, step: 0.02, value: () => day.hours, said: () => day.clock, set: at_ }],
+        slides: [{ label: 'Time of day', least: 0, most: 24, step: 0.02, value: () => day.hours, said: () => day.clock, set: at_ }, ...cloth.slides, ...tideSlide,
+            { label: 'World volume', least: 0, most: 1, step: 0.01, value: audio.gain, said: () => Math.round(audio.gain() * 100) + '%', set: audio.gain }],
         controls: [
+            { label: 'World sound', key: 'E', state: audio.sound, act: () => audio.sound(!audio.sound()) },
+            { label: 'Item wheel', key: '6', act: items.open },
+            { label: 'Shovel', key: '9', state: () => renderer.digging, act: shovel.toggle },
+            { label: 'Drop cloth', key: '2', act: drop },
+            ...cloth.controls.slice(1), ...coast,
             { label: 'Let the day run', key: 'T', state: () => day.running, act: () => { day.running = !day.running; } },
             { label: 'Shadows', key: 'X', state: () => look.shadows, act: () => { look.shadows = !look.shadows; } },
             { label: 'Magenta sky', key: 'M', state: () => look.magenta, act: () => { look.magenta = !look.magenta; } },
@@ -154,10 +288,91 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             { label: 'Go to orbit', key: 'O', act: orbit },
         ],
         levers: {
+            seed: () => planet, newWorld: nextWorld, visit,
             time: (hours?: number) => { if (hours !== undefined) at_(hours); return day.hours; },
-            ground: scene, walker, governor,
+            ...cloth.levers, drop,
+            tracks: () => ({ litres: shovel.sand.litres, prints: shovel.sand.prints, trapped: shovel.pools.litres }),
+            broken: () => ({sites:renderer.cuts.length, boulders:renderer.rubble.length, fragments:renderer.fragmentCount}),
+            fracture: (amount?: number) => {
+                if (amount!==undefined && Number.isFinite(amount)) renderer.fracture=Math.min(1.5,Math.max(0,amount));
+                return renderer.fracture;
+            },
+            poolVolume: () => shovel.pools.measure(gpu.device,sandMap(gpu).pools),
+            swash: (on?:boolean) => sea.swash.enabled=on ?? sea.swash.enabled,
+            liquid: (rate?: number) => {
+                if (rate!==undefined && Number.isFinite(rate)) sea.swash.volume=Math.min(2,Math.max(0,rate));
+                return sea.swash.volume;
+            },
+            seep: (rate?: number) => {
+                if (rate!==undefined && Number.isFinite(rate)) sea.swash.seep=Math.min(20,Math.max(0,rate));
+                return sea.swash.seep;
+            },
+            washTracks: (rate?: number) => {
+                if (rate!==undefined && Number.isFinite(rate)) shovel.sand.wash = Math.min(2,Math.max(0,rate));
+                return shovel.sand.wash;
+            },
+            footprint: (depth?: number) => {
+                if (depth!==undefined && Number.isFinite(depth)) shovel.sand.depth = Math.min(1.5,Math.max(0,depth));
+                return shovel.sand.depth;
+            },
+            repose: (slope?: number) => {
+                if (slope!==undefined && Number.isFinite(slope)) shovel.sand.repose = Math.min(0.9,Math.max(0.5,slope));
+                return shovel.sand.repose;
+            },
+            rocks: (strength?: number) => {
+                if (strength !== undefined && Number.isFinite(strength) && strength !== outcrops) {
+                    const address = new URL(location.href);
+                    address.searchParams.set('rocks', String(Math.max(0, Math.min(1, strength))));
+                    location.href = address.href;
+                }
+                return outcrops;
+            },
+            sand: (amount?: number) => {
+                if (amount !== undefined && Number.isFinite(amount) && amount !== sand) {
+                    const address = new URL(location.href);
+                    address.searchParams.set('sand', String(Math.max(0, Math.min(1, amount))));
+                    location.href = address.href;
+                }
+                return sand;
+            },
+            grass: plant('density',0,1.5), grassHeight: plant('height',0.3,1.5),
+            grassRange: plant('reach',25,400), straw: plant('season',0,1),
+            ground: scene, walker, governor, sound: audio.sound, volume: audio.gain,
+            level: tide, swell, foam, spray, breakers, port: seaLever('port', 0, 0.8), rim: seaLever('rim', 0, 2),
+            interaction, caustics: seaLever('caustics', 0, 2),
+            lagoon: seaLever('lagoon', 0, 1), flecks: seaLever('flecks', 0, 2), kelp: seaLever('kelp', 0, 1),
+            swim: (on?: boolean) => { swim = on ?? swim; return swim; },
+            cullSpray: (on?: boolean) => sea.surf.cullSpray = on ?? sea.surf.cullSpray,
+            fastKelp: (on?: boolean) => sea.surf.fastKelp = !layers || (on ?? sea.surf.fastKelp),
+            layeredKelp: (on?: boolean) => sea.surf.layered = layers && (on ?? sea.surf.layered),
+            compactParticles: (on?: boolean) => sea.surf.compactParticles = on ?? sea.surf.compactParticles,
+            silt: seaLever('silt', 0, 2), bubbles: seaLever('bubbles', 0, 2),
+            ocean, oceanAt: (point = camera.eye) => oceanAt(point, sea),
+            lens: seaLever('lens', 0, 2), current: seaLever('current', 0, 2), kelpRange: seaLever('kelpRange', 10, 60),
+            offshore: seaLever('offshore', 0, 1), rollers: seaLever('rollers', 0, 2),
+            wind, damp: seaLever('damp', 0, 1), waves: seaLever('waves', 0, 3),
+            clarity: seaLever('clarity', 0.1, 4), reflections: seaLever('reflections', 0, 1),
+            glint: seaLever('glint', 0, 4), refraction: seaLever('refraction', 0, 2),
+            tint: (r?: number, g?: number, b?: number) => {
+                if (r !== undefined && g !== undefined && b !== undefined && [r, g, b].every(v => v >= 0 && v <= 1)) sea.tint = [r, g, b];
+                return [...sea.tint];
+            },
+            water: (on?: boolean) => { sea.enabled = on ?? sea.enabled; return sea.enabled; },
+            runWaves: (on?: boolean) => { sea.running = on ?? sea.running; return sea.running; },
             govern: (on?: boolean) => { governed = on ?? governed; return governed; },
             making: (ms?: number) => { if (ms !== undefined && ms >= 0) governor.seenMs = ms; return governor.seenMs; },
+            // Both colours are baked when the brick is made. Restart to replace all of them.
+            aspect: (strength?: number) => {
+                if (strength !== undefined && Number.isFinite(strength)) {
+                    const next = Math.max(0, Math.min(strength, 0.2));
+                    if (next !== aspect) {
+                        const address = new URL(location.href);
+                        address.searchParams.set('aspect', String(next));
+                        location.href = address.href;
+                    }
+                }
+                return aspect;
+            },
             // A new size of store means a new store: the page starts again with it.
             room: (times?: number) => {
                 if (times !== undefined && times > 0 && times !== share) {
@@ -172,14 +387,27 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         settled,
         step: (seconds, gap) => {
             governor.tick(gap * 1000);
-            walker.step(camera, renderer, seconds);
-            if (landing && walker.clearance < 3) {
-                const r = Math.hypot(...camera.eye);
-                still = Math.abs(r - height) < 0.01 ? still + seconds : 0;
-                height = r;
-                stood += seconds;
-                if (stood > STAND || (still > 1 && settled() === 1)) walk(false);
+            const ready = document.documentElement.dataset.ready === 'true';
+            renderer.cloth = cloth.present ? cloth.sheet : undefined;
+            if (cloth.present) cloth.step(ready ? gap : 0);
+            renderer.rockStep=ready ? gap : 0;
+            sea.swash.ready=ready && Math.hypot(...camera.eye.map((x,i)=>x-BAY[i]!*RADIUS))<90;
+            if (ready) items.update();
+            // The first coarse bricks of a new coast can cover the launch point. Wait for the
+            // measured view before allowing those bricks to push the flier tens of metres up.
+            if (launching > 0) {
+                walker.forget();
+                if (settled() === 1 || camera.held.size > 0) launching -= gap;
             }
+            walker.step(camera, renderer, seconds);
+            // Flight and walking both follow the rock. Water can pass over the lens.
+            sea.medium = waterAt(camera.up, Math.hypot(...camera.eye) - RADIUS, sea.level);
+            if (sea.enabled && sea.running) sea.seconds += gap;
+            grass.wind = sea.wind;
+            grass.moving = sea.running;
+            grass.foot = camera.walking && ready && launching<=0 && Number.isFinite(walker.clearance) ? walker.clearance : -1;
+            if (sea.running) grass.time += gap;
+            audio.listen(camera, walker.clearance, look.sun, sea);
             if (day.running) { day.step(seconds); look.sun = day.sun; }
             worst = Math.max(worst, renderer.drawn.worst);
         },
@@ -203,6 +431,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             panel.row('Gaps closed, left', `${count(meter.gaps - meter.open)}, ${count(meter.open)}`);
             panel.row('Pops, limit 3', look.pops ? `${popped.patch} of 255, single pixels ${popped.p999}` : 'off');
             panel.refresh();
+            panel.row('World seed', planet.slice(0,20));
             panel.row('Sun above the horizon', `${sunHeight(look.sun, camera.eye).toFixed(1)}\u00b0`);
             panel.row('Above the ground', Number.isFinite(walker.clearance) ? `${walker.clearance < 10 ? walker.clearance.toFixed(1) : count(Math.round(walker.clearance))} m` : '');
         },
@@ -255,6 +484,8 @@ async function start(loading: Loading): Promise<void> {
         if (value !== undefined && value > 0) look[name] = value;
         return look[name];
     };
+    const warmupPlan = parseWarmup(location.search);
+    let warmupReport: WarmupReport | null = null;
     window.mote = {
         radius: lever('radius'),
         spacing: lever('spacing'),
@@ -269,6 +500,8 @@ async function start(loading: Loading): Promise<void> {
         upscale: (on?: boolean) => { look.upscale = on ?? look.upscale; return look.upscale; },
         sharpen: (value?: number) => { if (value !== undefined && value >= 0 && value <= 1) renderer.upscaler.sharpness = value; return renderer.upscaler.sharpness; },
         history: (frames?: number) => { if (frames !== undefined && frames >= 1) renderer.upscaler.most = frames; return renderer.upscaler.most; },
+        directHistory: (on?: boolean) => renderer.upscaler.direct = on ?? renderer.upscaler.direct,
+        roundHistory: (on?: boolean) => renderer.upscaler.rounding = on ?? renderer.upscaler.rounding,
         ages: (on?: boolean) => { renderer.upscaler.showAge = on ?? renderer.upscaler.showAge; return renderer.upscaler.showAge; },
         shownDetail: (share?: number) => { if (share !== undefined && share >= 0 && share <= 1) look.shownDetail = share; return look.shownDetail; },
         height: (value?: number) => { if (value === 0 || (value && value >= 90)) { lines = Math.round(value); fit(); } return lines || canvas.height; },
@@ -276,6 +509,7 @@ async function start(loading: Loading): Promise<void> {
             if (x !== undefined && y !== undefined && z !== undefined) look.sun = [x, y, z];
             return look.sun;
         },
+        warmup: () => warmupReport,
         ...stage.levers,
         errors: gpu.errors,
         camera, renderer, gpu,
@@ -288,6 +522,12 @@ async function start(loading: Loading): Promise<void> {
     const began = last;
     let started = false;
     let settled = 0;
+    const reveal = async (): Promise<void> => {
+        await loading.finish();
+        if (renderer.water || renderer.cloth) panel.toggle();
+        panel.show();
+        document.documentElement.dataset.ready = 'true';
+    };
     const loop = (now: number): void => {
         const gap = Math.min(0.1, Math.max(0, (now - last) / 1000));
         const seconds = steady.next(gap);
@@ -301,14 +541,29 @@ async function start(loading: Loading): Promise<void> {
         if (!started) {
             // Readbacks come a few frames late and may go back a little as finer bricks are asked for: show the best yet.
             settled = Math.max(settled, stage.settled());
-            loading.share(settled);
+            const timedOut = now - began > LONGEST_START;
+            loading.share(warmupPlan ? settled * 0.8 : settled);
             loading.detail('ground', `${Math.floor(100 * settled)} %`);
-            if (settled >= 1 || now - began > LONGEST_START) {
+            if (settled >= 1 || timedOut) {
                 started = true;
-                void loading.finish().then(() => {
-                    panel.show();
-                    document.documentElement.dataset.ready = 'true';
-                });
+                if (warmupPlan && !timedOut) {
+                    loading.detail('ground', 'warming 0 %');
+                    void warmShadePipeline(renderer, warmupPlan, share => {
+                        loading.share(0.8 + 0.2 * share);
+                        loading.detail('ground', `warming ${Math.floor(100 * share)} %`);
+                    }).then(report => {
+                        warmupReport = report;
+                        frames = 0;
+                        counted = last = performance.now();
+                        requestAnimationFrame(loop);
+                        return reveal();
+                    }).catch((error: unknown) => {
+                        loading.fail(error);
+                        document.documentElement.dataset.ready = 'failed';
+                    });
+                    return;
+                }
+                void reveal();
             }
         }
         if (now - counted >= 250) {
@@ -318,7 +573,7 @@ async function start(loading: Loading): Promise<void> {
                 panel.row('Drawn inside', `${renderer.width} x ${renderer.height}`);
                 panel.row('Shown at', `${canvas.width} x ${canvas.height}`);
                 stage.rows(panel);
-                const names = ['choose', 'build', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter', 'upscale', 'present'];
+                const names = ['choose', 'build', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter', ...(renderer.meadow ? ['meadow'] : []), ...(renderer.water?.enabled ? ['water'] : []), ...(renderer.cloth ? ['cloth'] : []), 'upscale', 'present'];
                 names.forEach((name, i) => {
                     const t = renderer.timer.mean.get(name);
                     if (t !== undefined) panel.row(name[0]!.toUpperCase() + name.slice(1), `${t.toFixed(2)} ms`, i === 0);

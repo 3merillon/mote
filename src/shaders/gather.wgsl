@@ -1,4 +1,4 @@
-//! uses field forest stones
+//! uses field forest stones owner
 // WHY: lists the stones that touch a brick, before its field and splats are made. Looking them up for every
 // point would cost a hundred times more: a brick has thousands of points and meets a handful of stones.
 //
@@ -24,6 +24,16 @@ fn floor_div(a: vec3i, b: i32) -> vec3i { return vec3i(floor(vec3f(a) / f32(b)))
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
     let slot = select(group.x, MOST_KIDS + group.x, FOR_SPLITS);
     let job = lists[slot].job;
+    // All 27 groups refining the brick use the same eight samples. Gather them once,
+    // including the rock and its long folds only at levels that cut ledges.
+    if (job.level >= RELIEF_SMOOTH && l < 8u) {
+        let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
+        let relief = relief_at(spot);
+        var rock = 0.0;
+        if (job.level >= ROCK_SMOOTH) { rock = rockiness(spot, relief); }
+        lists[slot].corners[l] = vec2f(relief, rock);
+        if (ledge_level(job.level) >= 0) { lists[slot].kinds[l] = vec4f(rock_kind(spot), folds(spot, FOLD_BITS - job.level, 99u)); }
+    }
     // A brick that is only split needs the stones its ground swallows, and all larger ones: whether a stone is
     // left out must be judged the same here. Once it was not, and rocks on rocks appeared three levels late.
     let first = BIGGEST;
@@ -83,11 +93,15 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     workgroupBarrier();
     if (l == 0u) {
         var left = 0u;
+        var swallow = count;
         for (var i = 0u; i < count; i++) {
             if (is_gone(i)) { continue; }
-            if (left < i) { lists[slot].stones[left] = lists[slot].stones[i]; }
+            let stone = lists[slot].stones[i];
+            if (stone.size + SWALLOWED == job.level) { swallow = min(swallow, left); }
+            if (left < i) { lists[slot].stones[left] = stone; }
             left++;
         }
+        lists[slot].swallow = min(swallow, left);
         lists[slot].near = left;
         left = 0u;
         for (var i = ROOM_ - 1u; i >= last_far; i--) {
@@ -100,118 +114,9 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
 }
 fn is_gone(i: u32) -> bool { return (atomicLoad(&gone[i >> 5u]) & (1u << (i & 31u))) != 0u; }
 
-// The finest field in the store, up to the level before the class's own, over a grid cell of the class. The
-// cell lies wholly within one brick of each of those levels.
-struct Below { field : u32, level : u32, at : vec3i }
-fn below(c: vec3i, size: u32) -> Below {
-    var at = c >> vec3u(1u + size);
-    let r = at - ROOT_LOW;
-    var found = Below(NONE, 0u, at);
-    if (any(r < vec3i(0)) || any(r >= ROOTS)) { return found; }
-    var node = u32(r.x + ROOTS.x * (r.y + ROOTS.y * r.z));
-    for (var level = 0u; level < size; level++) {
-        let n = nodes[node];
-        if (n.kids == NONE) { break; }
-        // Split in this very frame: its field is not made yet when the splits look for their stones.
-        if (FOR_SPLITS && nodes[n.kids * 8u].born >= F.time) { break; }
-        found = Below(n.field, level, at);
-        let o = (c >> vec3u(size - level)) & vec3i(1);
-        node = n.kids * 8u + u32(o.x | (o.y << 1u) | (o.z << 2u));
-        at = at * 2 + o;
-    }
-    return found;
-}
-
-// Slope and height at q, in cells of the class from the corner of its grid cell.
-fn ground_at(b: Below, c: vec3i, size: u32, q: vec3f, relief: f32, rock: f32) -> vec4f {
-    let times = f32(1u << (size - b.level));
-    let p = clamp((vec3f(c * APART - b.at * (CELLS << (size - b.level))) + q) / times, vec3f(0.0), vec3f(16.0));
-    let k = min(vec3u(p), vec3u(15u));
-    let t = p - vec3f(k);
-    let x = spline(t.x); let y = spline(t.y); let z = spline(t.z);
-    let dx = spline_slope(t.x); let dy = spline_slope(t.y); let dz = spline_slope(t.z);
-    var r = vec4f(0.0);
-    for (var w = 0u; w < 4u; w++) {
-        for (var v = 0u; v < 4u; v++) {
-            let o = b.field * STRIDE + k.x + SIDE * (k.y + v + SIDE * (k.z + w));
-            let word = o >> 1u;
-            let row = four_at(field[word], field[word + 1u], field[word + 2u], o);
-            let s = dot(row, x);
-            r += vec4f(dot(row, dx) * y[v] * z[w], s * dy[v] * z[w], s * y[v] * dz[w], s * y[v] * z[w]);
-        }
-    }
-    r.w *= times;
-    // Where the ground has not been made that fine yet, its missing waves come from the recipe.
-    for (var level = b.level + 1u; level < size; level++) {
-        let h = f32(1u << (size - level));
-        let finer = size - level;
-        let g = (vec3f((c & vec3i((1 << finer) - 1)) * APART) + q) / (8.0 * h);
-        let f = floor(g);
-        r.w += h * octave(0.9 * noise((c >> vec3u(finer)) + vec3i(f), g - f, 200u + level), steepness(level, relief, rock, 0.0));
-    }
-    return r;
-}
-
 fn consider(slot: u32, level: u32, size: u32, c: vec3i, corner: vec3i, times: f32) {
-    let h = cell_size(size);
-    let seed = corner_hash(c, 700u + size);
-    let chance = unit(seed);
-    let a = hash(seed); let b = hash(a); let d = hash(b);
-    let start = vec3f(unit(a), unit(b), unit(d)) * f32(APART);         // in cells of the class, from the grid cell's corner
-    let spot = Spot(c << vec3u(ROOT_BITS - 1u - size), start * h);
-    let up = normalize(metres(spot));
-    let relief = relief_at(spot);
-    let rock = rockiness(spot, relief);
-    // Places are as many as grid cells, which lie closer where the grid stands askew.
-    let askew = abs(up.x) + abs(up.y) + abs(up.z);
-    if (chance > 0.75 * stone_patch(spot, size) * askew) { return; }
-    let sand = arid_at(spot) * (1.0 - 0.8 * relief);
-    if (chance > stone_share(size, rock, sand, snow_on(up, altitude(spot))) * stone_patch(spot, size) * askew) { return; }
-
-    // Straight down, or up, to the ground. It must land in its own grid cell, so every stone has one owner.
-    let ground = below(c, size);
-    if (ground.field == NONE || size - ground.level > 8u) { return; }
-    var q = start;
-    var g = vec4f(0.0);
-    for (var step = 0u; step < 3u; step++) {
-        g = ground_at(ground, c, size, q, relief, rock);
-        if (abs(g.w) > 2.5 * f32(APART)) { return; }
-        q -= up * (g.w / max(dot(g.xyz, up), 0.4));
-    }
-    // Near the end of its grid cell, and on steep ground, a stone shrinks to nothing. So if two bricks see the
-    // ground a hair differently, they never disagree on whether there is a stone.
-    let rise = select((q - f32(APART)) / min(up, vec3f(-1e-4)), q / max(up, vec3f(1e-4)), up > vec3f(0.0));
-    let fall = select(q / -min(up, vec3f(-1e-4)), (f32(APART) - q) / max(up, vec3f(1e-4)), up > vec3f(0.0));
-    let spare = min(min(min(rise.x, rise.y), rise.z), min(min(fall.x, fall.y), fall.z));
-    var n = normalize(g.xyz);
-    let full = smoothstep(0.0, 0.6, spare) * smoothstep(0.60, 0.74, dot(n, up));
-
-    let e = hash(d); let f = hash(e); let i = hash(f); let j = hash(i); let k = hash(j); let m = hash(k);
-    let r = full * mix(LEAST_R, MOST_R, unit(e) * unit(f));        // more small ones than large
-    if (r < 0.5) { return; }
-    let thin = mix(0.50, 0.80, unit(i));
-    let broad = mix(0.68, 0.98, unit(j));
-    let side = beside(n);
-    n = normalize(n + side * (vec2f(unit(k), unit(m)) - 0.5) * 0.7);
-    let frame = beside(n);
-    let angle = unit(hash(m)) * 6.2831853;
-    let along_ = frame[0] * cos(angle) + frame[1] * sin(angle);
-    let across = cross(n, along_);
-    let lean = (unit(hash(m + 1u)) - 0.5) * 0.7;
-    let blocky = unit(hash(m + 2u));
-    // Half sunk, more or less, and never so high that it would stand out of the bricks above the ground.
-    let sunk = min(mix(-0.45, 0.1, unit(hash(m + 3u))), 1.7 / (r * thin) - 1.0);
-
-    var s : Stone;
-    let scale = 1.0 / (r * times);
-    s.at = vec3f(c * APART * i32(times) - corner) + (q + n * (r * thin * sunk)) * times;
-    s.bound = r * times * 1.25;
-    s.x = (along_ + n * lean) * scale;
-    s.y = across * scale / broad;
-    s.z = (n + along_ * (0.3 * lean)) * scale / thin;
-    s.power = mix(2.0, 3.6, blocky * blocky * mix(0.5, 1.0, rock));
-    s.tint = unit(hash(m + 4u));
-    s.size = size;
+    let s=candidate(size,c,corner,times);
+    if (s.size==0u) { return; }
     // Does it reach the brick, with its margin, or a smaller stone that does?
     let gap = s.at - clamp(s.at, vec3f(-1.0), vec3f(17.0));
     let most = s.bound + 2.0 + 2.0 * times * select(0.0, 1.0, size < level);

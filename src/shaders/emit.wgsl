@@ -6,8 +6,8 @@
 @group(0) @binding(0) var<storage, read> lists : array<List>;          // each brick's job, and the stones that touch it
 @group(0) @binding(1) var<storage, read> field : array<u32>;      // halves, two to a word
 @group(0) @binding(2) var<storage, read_write> pages : array<Page>;
-@group(0) @binding(3) var<storage, read_write> place : array<u32>;     // and the parent's look, from elder_from(F)
-@group(0) @binding(4) var<storage, read_write> look : array<vec2u>;
+@group(0) @binding(3) var<storage, read_write> place : array<Splat>;
+@group(0) @binding(4) var<storage, read_write> look : array<u32>;
 @group(0) @binding(5) var<storage, read_write> table : array<u32>;     // the page of each chunk, the chunks of each page, its solid blocks
 @group(0) @binding(6) var<storage, read_write> nodes : array<Node>;
 @group(0) @binding(7) var<storage, read_write> control : Control;
@@ -19,15 +19,17 @@ const BAND   = 1.35;            // cells: all finer octaves together move the su
 const STANDS = 1.75;            // and out, with the stones still to come, which are half as large there
 const SINK   = 1.3;             // cells: the hull stays this far below, so it never shows
 
+// The same near stones are tested at thousands of points and at both levels.
+var<workgroup> stones_here : array<Stone, ROOM_ - ROOM_FAR>;
 var<workgroup> point : array<f32, 4913>;
 var<workgroup> mask : array<atomic<u32>, 128>;      // the cells that give a splat, by rank
 var<workgroup> before : array<u32, 128>;
-var<workgroup> cell_at : array<u32, MOST>;
+
 var<workgroup> total : u32;
 var<workgroup> chunks : array<u32, 8>;
 var<workgroup> octants : atomic<u32>;
 var<workgroup> solid : array<atomic<u32>, 2>;
-var<workgroup> normals : array<u32, MOST>;
+
 // The wide waves of the land at the brick's corners: relief, dryness, colour. See `land_between`.
 var<workgroup> lands : array<vec4f, 8>;
 var<workgroup> kinds : array<vec3f, 8>;
@@ -62,7 +64,7 @@ struct Surface { field : vec4f, on : i32 }
 fn with_stones(list: u32, ground: vec4f, p: vec3f, level: u32) -> Surface {
     var r = Surface(ground, -1);
     for (var k = 0u; k < lists[list].near; k++) {
-        let s = lists[list].stones[k];
+        let s = stones_here[k];
         if (s.size > level || s.size + SWALLOWED <= level) { continue; }
         let off = p - s.at;
         let most = s.bound + 3.0;
@@ -83,7 +85,6 @@ fn elder_at(list: u32, job: Job, p: vec3f) -> Surface {
 // Where a brick is small beside a wave, its corners say enough for all splats between. Levels from LAND_SMOOTH
 // are so beside the waves of the land. Of the colour's waves it depends on the level.
 const LAND_SMOOTH = 11u;        // a brick is 2 km wide, the shortest wave 33
-const FOLD_BITS = ROOT_BITS + 6u;       // a fold must be 64 bricks long: the thinnest layer shows any error
 fn land_between(spot: Spot, p: vec3f, level: u32) -> Land {
     if (level < LAND_SMOOTH) { return land_at(spot); }
     let f = p / 16.0;
@@ -111,6 +112,8 @@ fn rank_of(c: vec3u, seed: u32) -> u32 {
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
     let job = lists[group.x].job;
+    if (l < lists[group.x].near) { stones_here[l] = lists[group.x].stones[l]; }
+    workgroupBarrier();
     let base = job.target_ * STRIDE;
     let h = cell_size(job.level);
     let seed = corner_hash(job.at, job.level);
@@ -118,7 +121,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     let corner = corner_of(job.at, job.level);
     if (l < 8u && job.level >= LAND_SMOOTH) {
         let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
-        lands[l] = vec4f(relief_at(spot), arid_at(spot), wide_tone(spot, ROOT_BITS + 3u - job.level), folds(spot, FOLD_BITS - job.level, 99u));
+        lands[l] = vec4f(lists[list].corners[l].x, arid_at(spot), wide_tone(spot, ROOT_BITS + 3u - job.level), folds(spot, FOLD_BITS - job.level, 99u));
         if (job.level >= 14u) { kinds[l] = rock_kind(spot); }
     }
 
@@ -137,6 +140,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     }
     workgroupBarrier();
 
+    // One lane owns a column of 16 cells. Remember just the crossings in z.
+    var hits = 0u;
     for (var i = l; i < 4096u; i += 256u) {
         let c = vec3u(i & 15u, (i >> 4u) & 15u, i >> 8u);
         var lo = 1e9; var hi = -1e9;
@@ -152,6 +157,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             crossed = d.on >= 0 && abs(d.field.w) < 0.45 * dot(abs(d.field.xyz), vec3f(1.0));
         }
         if (crossed) {
+            hits |= 1u << c.z;
             let rank = rank_of(c, seed);
             atomicOr(&mask[rank >> 5u], 1u << (rank & 31u));
         }
@@ -186,21 +192,26 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     }
     workgroupBarrier();
 
-    for (var i = l; i < 4096u; i += 256u) {
+    // All lanes have finished reading the field. Reuse its first 512 words
+    // for the cell numbers in page order. All 4096 numbers are exact in f32.
+    while (hits != 0u) {
+        let i = l + (firstTrailingBit(hits) << 8u);
+        hits &= hits - 1u;
         let c = vec3u(i & 15u, (i >> 4u) & 15u, i >> 8u);
         let rank = rank_of(c, seed);
         let word = atomicLoad(&mask[rank >> 5u]);
         let bit = 1u << (rank & 31u);
-        if ((word & bit) == 0u) { continue; }
         let turn = before[rank >> 5u] + countOneBits(word & (bit - 1u));
-        if (turn < MOST) { cell_at[turn] = i; }
+        if (turn < MOST) { point[turn] = f32(i); }
     }
     workgroupBarrier();
 
     let crossed = workgroupUniformLoad(&total);
     let count = min(crossed, MOST);
+    // At most two splats per lane. Keep their normals until we know the mean.
+    var faces = vec2u(0u);
     for (var i = l; i < count; i += 256u) {
-        let id = cell_at[i];
+        let id = u32(point[i]);
         let c = vec3f(vec3u(id & 15u, (id >> 4u) & 15u, id >> 8u));
         let dice = hash2(seed, id);
         var p = c + 0.1 + 0.8 * vec3f(unit(dice), unit(hash(dice)), unit(hash(dice + 1u)));
@@ -213,10 +224,18 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         let end = with_stones(list, sample(base, p), p, job.level);
         let n = normalize(end.field.xyz + vec3f(0.0, 1e-5, 0.0));
         let spot = Spot(corner, p * h);
-        let place_ = place_at(spot, h, land_between(spot, p, job.level), select(end.field.w * h, 0.0, end.on >= 0));
+        let terrain = land_between(spot, p, job.level);
+        let place_ = place_at(spot, h, terrain, select(end.field.w * h, 0.0, end.on >= 0));
         let bare = bare_of(place_, spot, job.level);
         let own = skin(list, place_, 0u, bare.x, p, n, job.level, end.on);
-        var packed = vec2u(pack_normal(n, own.rough), pack_colour(own.colour));
+        let facing = pack_normal(n);
+        var colour = pack_colour(own.colour);
+        if (place_.beach>0.0) {
+            colour = (colour & ~STONE_BIT) | select(0u,STONE_BIT,own.solid);
+        }
+        var elder_rough = own.rough;
+        var elder_up = dot(n,place_.up);
+        var elder_stone = own.solid;
 
         var bend = 0.0;
         if (end.on >= 0) { bend = stone_bend(lists[list].stones[end.on], p); }
@@ -225,7 +244,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         // The same spot on the parent: along the parent's normal until the parent's field is zero. The way is
         // kept in few bits, so the last steps follow the way as it was kept.
         var slide = 0.0;
-        var old = pack_elder(unpack_normal(packed.x), unpack_colour(packed.y), n, own.colour);
+        var old = pack_elder(unpack_normal(facing), unpack_colour(colour), n, own.colour);
         if (job.source != NONE) {
             var way = n;
             var there : Surface;
@@ -238,19 +257,29 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             }
             let q = p + way * slide;
             let look_there = skin(list, place_, 1u, bare.y, q, way, job.level - 1u, there.on);
-            old = pack_elder(unpack_normal(packed.x), unpack_colour(packed.y), way, look_there.colour);
-            packed.x = pack_normals(n, own.rough, look_there.rough);
+            old = pack_elder(unpack_normal(facing), unpack_colour(colour), way, look_there.colour);
+            elder_rough = look_there.rough;
+            elder_up = dot(way,place_.up);
+            elder_stone = look_there.solid;
             elder_bend = 0.0;
             if (there.on >= 0) { elder_bend = stone_bend(lists[list].stones[there.on], q); }
-            way = elder_normal(old, unpack_normal(packed.x));
+            way = elder_normal(old, unpack_normal(facing));
             there = elder_at(list, job, p + way * slide);
             slide = clamp(slide - there.field.w / max(dot(there.field.xyz, way), 0.35), -SLIDE, SLIDE);
         }
         let splat = chunks[i / CHUNK] * CHUNK + i % CHUNK;
-        place[splat] = pack_place(p / 16.0, slide);
-        look[splat] = vec2u(packed.x, packed.y | pack_bend(bend, elder_bend));
-        place[elder_from(F) + splat] = old;
-        normals[i] = packed.x;
+        place[splat] = Splat(pack_place(p / 16.0, slide), facing | pack_bend(bend, elder_bend));
+        var finish = pack_rough(own.rough, elder_rough);
+        // Ordinary soil has roughness 14/15 at both levels. Either
+        // nibble below two is unused by terrain (minimum roughness 0.18).
+        // Keep the underlying colour for shadows and the density switch.
+        if (EARTHLIKE && finish==0xee000000u && place_.beach<0.12) {
+            let slope = vec2f(dot(n,place_.up),elder_up)*vec2f(f32(!own.solid),f32(!elder_stone));
+            finish = canopy_at(place_,slope,terrain.arid);
+        }
+        look[splat] = colour | finish;
+        look[elder_from(F) + splat] = old;
+        faces[i >> 8u] = facing;
         for (var k = 0u; k < 3u; k++) {
             atomicAdd(&lean[k], i32(n[k] * 4096.0));
             atomicMin(&low[k], i32(p[k] * 256.0));
@@ -261,7 +290,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
 
     let sum = vec3f(f32(atomicLoad(&lean[0])), f32(atomicLoad(&lean[1])), f32(atomicLoad(&lean[2])));
     let axis = normalize(sum + vec3f(0.0, 1e-3, 0.0));
-    for (var i = l; i < count; i += 256u) { atomicMin(&least, i32(dot(unpack_normal(normals[i]), axis) * 65536.0)); }
+    for (var i = l; i < count; i += 256u) { atomicMin(&least, i32(dot(unpack_normal(faces[i >> 8u]), axis) * 65536.0)); }
     workgroupBarrier();
 
     if (l == 0u) {

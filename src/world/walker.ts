@@ -215,11 +215,40 @@ export class Walker {
         return v;
     }
 
+    // A wall can be the closest surface along every probe, hiding a floor
+    // or ceiling just off the path. Project the proposed motion back onto
+    // the path and budget sideways travel until the card sees the turn.
+    private turnLimit(eye: Vec3, motion: Vec3) {
+        const start = this.probes[0], way = this.from?.way;
+        if (!start || !way || way.r > TOP) return null;
+        const axis = along(way.up, way.rise, way.course, way.level);
+        const speed2 = dot(axis, axis);
+        const delta = minus(eye, start.at);
+        const reach = 0.1;  // six frames at 60 Hz, as in the late ground check
+        const ahead = along(delta, 1, motion, reach);
+        const time = speed2 > 0 ? Math.max(0, Math.min(SECONDS, dot(ahead, axis) / speed2)) : 0;
+        const off = along(delta, 1, axis, -time);
+        const next = along(ahead, 1, axis, -time);
+        const radius = Math.hypot(...next);
+        // Undo the spacing in hear. Near ground the path is locally straight.
+        const i = Math.round((ALONG - 1) * (time / SECONDS) ** (2 / 3));
+        const p = this.probes[i]!;
+        // If the bend points mostly out of the rock, let it clear the obstacle.
+        if (dot(next, p.out) > radius * Math.SQRT1_2) return null;
+        const room = Math.max(LEAST, p.far - LEAST);
+        if (radius <= room) return null;
+        // Limit only motion away from the path. Never pull the eye back.
+        const out = along(next, -1 / radius, next, 0);
+        return { out, need: Math.min(0, (-room - dot(out, off)) / reach) };
+    }
+
     /** The last word, for rock that would be hit within a fifth of a second. No softness here. */
     halt(camera: Camera): void {
         const speed = Math.hypot(...camera.motion);
         if (speed < 1e-4) return;
+        const guard = camera.walking ? null : this.turnLimit(camera.eye, camera.motion);
         for (let round = 0; round < 3; round++) {
+            if (guard) press(camera.motion, guard.out, guard.need);
             for (const { out, need } of this.limits(camera, camera.motion, speed, 0.2)) press(camera.motion, out, need);
         }
     }

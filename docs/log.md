@@ -3,6 +3,2406 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-22 | River valleys, raised lakes and grass to the horizon
+
+On a seeded world press **F2** and visit **Highland river** or **Marsh creek**.
+Press **F** and climb with **Space**. Follow the water downstream into the
+lake. Look for a dry gap at a bend, a change of level at the mouth or a lake
+tilting as the camera moves. Fly down and press **1** to swim. Let go of the
+keys in the middle and again beside the bank. The middle should carry you
+faster, especially in the highlands. Pause with **Q**. Compare the rocky
+islands at **Highland lake** with the shallows at **Reed lake**.
+
+Each basin has one seeded inlet. The field cuts the valley first and fits
+the bed and banks as the cells grow smaller. The two lake levels are 168
+and 32 m above sea level. The water intersection takes the higher of a flat
+lake and a sloping reach. Both paths through the water shader use the same
+intersection. The downstream velocity follows the tangent of the bends,
+increases in constrictions and falls to zero at the banks. It feeds the
+nearby volume, cloth drag, swimming and the moving riffles. Inflow and stage
+are prescribed. There is no rainfall budget or planet-wide drainage network.
+The water still uses one regional profile around the camera.
+
+Press **0**, turn along the coast and fly up and back. Look for the old cut
+across the meadow, dark dots, floating roots or grass covering bare rock.
+Two overlapping grids with four and twelve times the tuft spacing follow
+the same world coordinates as the close blades. The extra grids occupy
+86,528 slots. Only the close grid remembers footsteps. Coarse bundles blend
+into the grass below. Beyond them the ground carries the average cover
+without a distance limit. Ordinary soil uses 60 spare roughness codes for
+the cover at both levels and four straw colours. The original soil colour
+survives switching grass off. The hand check applies to seeded worlds.
+
+The first combined run also found excess colour change on the classic map.
+The small stones now retain a share of the moss on their tops and unresolved
+mountain slopes take less light away. In the same run order the changes at
+70 m over moss and 40 km over mountains fell to 1.6 and 1.8 of 255. The
+limit remains 2. On the RTX 4090 the final meadow check found 4,192 pixels
+of added depth beyond 115 m and 559,213 pixels of turf beyond 400 m.
+
+Chrome passed the 23 checks selected by
+`npm run check -- 'atlas|meadow|page|water|sand|cloth|ocean|colour'`.
+After giving submerged ground its gravel and silt finish, the atlas, meadow,
+page and water checks passed again. The atlas survey now crosses both rivers
+and checks the stored bed beneath the strongest flow. A second survey on
+Peregrine and Pacific found 1.39 to 3.82 m of water there. Disabling the
+current and hiding distant grass in separate controls failed both checks.
+One repeat missed the shovel stroke on returning home. The atlas check now
+waits for the shovel's sand indication before clicking and still requires
+actual sand in the shovel. The repeat passed, including the survey of the
+distance between each river landing and its lake.
+`npm run build` passed. The water shaders now have their own cached bundle.
+The busy-card guard declined the meadow benchmark, so there is no timing
+claim for these changes.
+
+## 2026-12-22 | Seeded continents and a world atlas
+
+Open **F2** or **Tab → Atlas**. The new default seed is **Peregrine**.
+Use **O** to look at the coastlines from orbit. Generate **Pacific** and look
+again, then return to **Peregrine**. The same seed should bring back the bay,
+its boulders and the inland hills. Generation reloads the page and clears edits.
+Travel alone keeps them. The original surveyed world is at `/?world=classic`.
+
+[The atlas](../src/world/atlas.ts) turns a name into a 32-bit seed. The field
+mixes it into the lattice corners and the stone owner cells. The [biome
+rules](../src/shaders/biome.wgsl) put the continent displacement at level 2
+so it shows from orbit. Level 6 blends in the two inland basins and the
+landforms around the destinations. The seed moves the regional centres within
+climate belts. The home bank keeps its address for the shovel, fractures and
+local water solver. Its layout and the terrain beyond it change with the seed.
+The hills shortcut now follows that bank inland. Its old coordinates were
+3.53 km underwater on Pacific. A stronger coastal displacement folded a shelf
+over the start on Peregrine. Sample the profile in the tangent plane and limit
+the rise of the headlands. Checked the revised bay on Peregrine, Pacific and Atlas.
+
+The meadow now follows the eye over a fixed grid of angles on each cube face.
+The card uses the local derivatives, a cell identity and a rolling store for
+foot pressure. A change of face can still change the arrangement of tufts.
+The dry belt, height, snow, local ground and moisture control grass cover.
+The latitude rule alone buried the tundra. Its low ground now stays clear.
+Look for short grass around granite and tall reed heads close to the silty lake.
+Compare the black volcanic shore with pale limestone at the lagoon, then the
+dune ridges with the grass of the savanna. Check for floating roots, a roof
+above the landing, identical shores or open sea breakers at either lake.
+
+The lakes use the same reference level as the sea. The nearby water takes
+its colour, clarity, swell, surf sound and pressure from the region. Local
+optics fade on ascent. Distant water in the same view still shares one profile.
+There is no drainage network or independent lake level. Digging, trapped pools
+and fracture tools still belong to the home bay.
+
+Chrome 159 on the RTX 4090 passed `npm run check -- 'atlas|meadow|page|sand|cloth|water|sound|gpu'`.
+The old waterline, rock and cloth checks depend on specific geometry and now use
+the classic map along with the other surveyed views. The visitor checks use the
+new world. A separate exact draw on Peregrine found no holes in 197,655 ground
+pixels. The colour checks at 0.5 and 6 m moved by at most 0.6 and 0.5 of 255.
+[The atlas check](../scripts/atlas.ts) visits eight landings, digs at home and
+uses the form to change seeds twice. At the same inland coordinates Pacific was
+93.645 m higher. The original seed reproduced all three surveyed heights within
+0.1 mm on the last run. Forcing the field to keep Peregrine's seed while
+the displayed name changed failed the height comparison as intended. After
+limiting reeds to low ground and fading local optics on ascent, `npm run build`
+and `npm run check -- 'atlas|meadow|page'` passed.
+
+## 2026-12-22 | A meadow above the beach
+
+Press **0**, choose **Tab → Meadow** or open `/?meadow`. Walk towards the rocks, turn
+around and look down at the grass springing back. Kneel with **C** and watch the
+seed heads against the water. Change Coastal wind in **H**, pause with **Q** and
+drag the sun with **L** held. Fly up past the bank. Watch for roots floating as
+the ground sharpens, sudden bands of thinner grass, shimmer and shadows on rocks.
+The usual start still faces along the sand. The meadow is on the right.
+
+[Sow](../src/shaders/sow.wgsl) plants a fixed 128 m plot. A quarter-metre grid
+with jitter gives each tuft a stable seed and a place to remember foot pressure.
+The overhead charts give the height, blending both scale and chart updates.
+Compare with the stored field before it swallowed boulders and thin over steep
+slopes, bare stone and beach sand. The first landing was on a rock. Moving it
+into the grass also made the recovery check meaningful.
+
+[Grass](../src/shaders/grass.wgsl) draws up to 48 tapered leaves per tuft,
+curved in three sections nearby, then widens the survivors into bundles. Gusts
+travel in the direction of the sea's wind. Short flutter and a separate bend
+underfoot sit on top. The tips catch backlight, roots darken and boulders shade
+the blades. Ground shadows are soft splats per tuft. Wind and recovery are
+procedural, with no individual stem collisions or contact with cloth.
+
+The plot uses 24 MiB for tufts, lists and foot pressure. Reuse hull depth after
+filtering. The blades leave the nearest signed depth for cloth, water and the
+temporal gather. Draw ground shadows last where blade depth is still clear.
+Replaying the same indirect lists with shadows first gave identical half-float
+colour and depth at 1280 × 720 facing the bay and inland. The two views covered
+335,885 and 503,018 grass pixels. The loading screen counts five more shader
+modules and pipelines. The meadow shaders have their own production bundle.
+
+`npm run check -- 'meadow|page|sand|cloth|water|liquid|gpu'` passed in Chrome 159
+on the RTX 4090. The meadow check compares depth with the bare bank, stops the
+wind and checks both compression and recovery. Removing the test step on purpose
+failed with zero pixels pressed. Waiting for the landing pressure to clear first
+matters, as that alone could make the original recovery test pass.
+After changing the draw order, `npm run build` and `npm run check -- 'meadow|page'`
+passed. Of 221,948 grass pixels none were behind the bare ground, 202,466 moved
+in the wind and 83,825 pixels in the downward view changed as the trail recovered.
+
+`npm run bench -- meadow` holds the settled ground and replays waves at 60 Hz.
+Each view runs bare, grass, grass, bare with 48 warm-up and 144 measured frames
+per block. Median grass GPU times in ms at 2560 × 1440 on the 4090 are below.
+The first run saw 20% other load before and 13% after, the second 14% and 18%.
+The guard skipped busy attempts. Whole-frame times varied too much to infer a
+frame rate gain from the change in draw order.
+
+| View | Shadows first | Blades first | Blades first p95 | Whole with grass, final |
+| --- | --- | --- | --- | --- |
+| Beach | 0.073 / 0.073 | 0.074 / 0.074 | 0.078 / 0.077 | 4.757 / 4.050 |
+| Facing the bay | 0.532 / 0.523 | 0.290 / 0.277 | 0.300 / 0.304 | 3.825 / 4.082 |
+| Inland | 0.827 / 0.827 | 0.465 / 0.463 | 0.505 / 0.494 | 4.160 / 4.247 |
+
+## 2026-12-22 | Above-water rendering profiling and pass split
+
+**Try it.** Start at the beach, walk down to the wet sand, swash and tidal
+pools, and watch the shoreline wash in and drain. Press **Tab** (or fly to the
+bay rocks) to inspect breaking crests, whitewater foam and reflections around
+the boulders. Hover 5 m above the kelp beds looking down into the refracted
+shallows and caustics, then fly 70 m offshore to look across the open sea to
+the horizon and sweep sideways at a low grazing angle across the bay. Press
+**Z** to check the waterline seam, then **1** and hold **C** to dive 4 m beside
+the kelp and boulders and press **Q** to pause and drift. Watch for seams or
+missing water along the shore, shifted shadows or caustics on the seabed,
+flat or shimmering reflections, broken glints, popping at the waterline or
+underwater regressions.
+
+**Decision.** Keep the repeatable, parity-verified wins in
+[water.wgsl](../src/shaders/water.wgsl), [sun.wgsl](../src/shaders/sun.wgsl),
+[wind.wgsl](../src/shaders/wind.wgsl), [swell.wgsl](../src/shaders/swell.wgsl),
+[breaker.wgsl](../src/shaders/breaker.wgsl), [sea.wgsl](../src/shaders/sea.wgsl),
+[water.ts](../src/gpu/water.ts), [frame.ts](../src/gpu/frame.ts),
+[swash.ts](../src/gpu/swash.ts), [liquid.ts](../src/gpu/liquid.ts) and
+[loading.ts](../src/loading.ts). Diagnostic ablations at 1440p showed that
+`water.wgsl` accounts for 85% to 90% of above-water `water` GPU time (`0.66` to
+`2.41 ms`), and that ablation savings summed to over 150% of the whole pass
+(e.g. `3.92 ms` on a `2.41 ms` Shallows pass, including `0.47 ms` from removing
+`wind()` even where `wind()` barely executes). Inlining `crossing()`,
+`sun_free()`, `caustic()` (which inlines a second `surface()`, `slopes()` and
+`wind()`), 11 unrolled `noise_in()` calls in `wind()` and 6 unrolled
+`elevation()` calls in `wave_normal()` inside one monolithic shader starved
+warp occupancy and spilled registers.
+Keep:
+- Splitting normal above-water frames (`sea.height > peak + port + 0.025`,
+  `height < 12 km`, `altitude <= 40 km`) into four lean `@workgroup_size(8, 8)`
+  entry points from the same `water.wgsl` module, dispatched inside one compute
+  pass during natural frames:
+  1. `trace`: sphere intersection, `crossing()`, `pool_crossing`, and dry/rock
+     `wetness()`; writes dry and sky pixels straight to `result` and packs
+     `(distance, mean_distance)` into the idle `renderer.offsets` (`rg32uint`,
+     zero extra VRAM) for wet pixels.
+  2. `sun_pass`: evaluates `sun_free()` alone for wet pixels into `sunTex`
+     (`r32float`).
+  3. `caustic_pass`: evaluates `caustic()` alone on shallow sunlit wet pixels
+     (`path < 80 * clarity`, `footprint < 0.18`, `sun_caustic > 0`) into
+     `causticTex` (`r32float`).
+  4. `shade_split`: shades wet pixels from those intermediates with no
+     `crossing()`, `sun_free()`, `caustic()`, underwater, waterline or orbit
+     code compiled into the kernel.
+  Waterline, underwater (`submerged`) and orbit views continue through
+  single-pass `main` unchanged.
+- `FAST_SUN` (`free_in_lean` in `sun.wgsl`): skip reading `charts[ALL_CHARTS + k]`
+  when `half_ <= 0`, reject out-of-bounds `p0` before `length()`/`smoothstep`/
+  tile lookup, and reuse one `on_chart` calculation for `far` (saved 22% to 26%
+  inside standalone `sun_pass`).
+- `FAST_WIND` (`wind.wgsl` and `slopes()` in `water.wgsl`): replace the 11
+  unrolled `noise_in()` calls in `wind()` with a dynamic-bound loop skipping
+  zero-weight bands (`large`, `broad`, gust octaves and `chop` in `ripples()`),
+  replace `array<vec3f, 4>` in `ripple_band` with pair accumulators, use one
+  `wind()` call site in `slopes()`, and stop the sorted `trains` loop once
+  `kf >= PI`.
+- `FAST_WAVENORM` (`breaker.wgsl`, `swell.wgsl`): replace 6 inlined
+  `elevation()` calls in `wave_normal()` with a 6-iteration loop, and compute
+  the 4 `scattered()` taps in `surface()` via `uv +- inv_size` (`scattered_uv`).
+- `FAST_HILIMIT` (`swell.wgsl`): stop `crossing()` marching once the ray reaches
+  `bed_dist - mean`.
+
+Resolution, draw distance, wave physics, `f32` intermediate precision, sample
+counts, visual controls, underwater volume improvements, waterline meniscus
+seam and temporal stability are unchanged. `PROGRAMS` in `loading.ts` rises
+from 132 to 136 for the four extra compute entry points compiled from the same
+`water.wgsl` module. Reference override pipelines (`compareSurface`,
+`compareOcean`) compile only when requested by checks or benchmarks.
+
+**Method and measurements.** Added `npm run bench -- surface`
+([bench.ts](../src/bench/bench.ts), [scripts/bench.ts](../scripts/bench.ts)) on
+RTX 4090 (`nvidia lovelace`), Chrome 159 on Linux, 2560 x 1440 with upscaler
+and presentation, frozen settled terrain, ocean enabled and advancing at
+`1/60` s, deterministic swash/liquid resets on `Beach`, across five views:
+`Shore` (nearshore breakers around rocks), `Beach` (wet sand, swash and pools),
+`Shallows` (5 m above kelp and refracted seabed), `Offshore` (open sea to the
+horizon) and `Grazing` (moving low grazing sweep across the bay). Each view ran
+4 alternating natural merged-pass blocks per arm (`ref, opt, opt, ref, ref,
+opt, opt, ref`) and 3 alternating stage-split blocks per arm, 144 measured
+frames after warm-up (`ref` = prior optimised volumetric ocean production path;
+`opt` = new path).
+
+Diagnostic ablations (separate run, removed after profiling) ranked `water.wgsl`
+contributors on `Shore` / `Shallows` / `Offshore` / `Grazing` as: `crossing()`
+`0.41` to `0.69 ms`, `sun_free()` `0.34` to `0.87 ms`, `surface()+breaker()+
+wave_normal()` `0.30` to `0.62 ms`, `refract+caustics+kelp` `0.18` to `0.74 ms`,
+`slopes()+wind()` `0.15` to `0.47 ms`, `bank()+distant_bank()` `0.12` to
+`0.31 ms` and `froth()+whitewater()` `0.15` to `0.29 ms`.
+
+Two independent clean `npm run bench -- surface` runs (Run 1: other GPU load
+12% before, 13% after; Run 2: 19% before, 9% after); entries are medians of the
+4 natural block statistics in ms (`opt < ref` paired wins out of 4 per run):
+
+| Natural full frame (Run 1 / Run 2) | `water` ref -> opt (Run 1) | `water` ref -> opt (Run 2) | `water p95` ref -> opt (Run 2) | `whole` ref -> opt (Run 1) | `whole` ref -> opt (Run 2) | `whole p95` ref -> opt (Run 2) | Wins (water / whole, 2 runs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| Shore | 1.6343 -> 1.2806 (-21.6%) | 1.4595 -> 1.1229 (-23.1%) | 1.7533 -> 1.4474 | 4.7898 -> 4.4514 (-7.1%) | 4.4017 -> 4.3413 (-1.4%) | 4.9172 -> 5.0534 | 8/8 / 6/8 |
+| Beach | 1.3839 -> 1.1908 (-14.0%) | 1.3373 -> 1.2238 (-8.5%) | 1.6794 -> 1.5380 | 4.7611 -> 4.7268 (-0.7%) | 4.5189 -> 4.5113 (-0.2%) | 5.0969 -> 5.0765 | 8/8 / 5/8 |
+| Shallows | 2.6646 -> 2.0542 (-22.9%) | 2.4351 -> 1.8973 (-22.1%) | 2.8357 -> 2.2735 | 5.6161 -> 4.8927 (-12.9%) | 5.2706 -> 4.6469 (-11.8%) | 5.9024 -> 5.2341 | 8/8 / 8/8 |
+| Offshore | 2.4301 -> 2.0281 (-16.5%) | 2.2244 -> 1.8022 (-19.0%) | 2.6763 -> 2.2119 | 5.6392 -> 5.3356 (-5.4%) | 5.4016 -> 4.9961 (-7.5%) | 6.0867 -> 5.6304 | 8/8 / 8/8 |
+| Grazing | 1.9260 -> 1.6034 (-16.8%) | 1.7046 -> 1.3896 (-18.5%) | 2.1646 -> 1.6963 | 5.4784 -> 5.3530 (-2.3%) | 5.0166 -> 4.6274 (-7.8%) | 5.8040 -> 5.2706 | 8/8 / 7/8 |
+
+Stage-split `water render` medians from Run 2 (3 alternating blocks per arm;
+Run 1 showed `-16.7%` to `-30.1%`):
+
+| Stage-split (Run 2, 1440p) | `render` ref -> opt | `trace` | `sun` | `caustic` | `shade` | `opt < ref` wins |
+| --- | ---: | ---: | ---: | ---: | ---: | :---: |
+| Shore | 1.3425 -> 0.9779 (-27.2%) | 0.3031 | 0.1741 | 0.1137 | 0.3502 | 2/3 |
+| Beach | 0.7537 -> 0.6984 (-7.3%) | 0.1987 | 0.1239 | 0.0686 | 0.2601 | 3/3 |
+| Shallows | 2.0849 -> 1.6077 (-22.9%) | 0.3983 | 0.3717 | 0.2949 | 0.5417 | 3/3 |
+| Offshore | 2.0040 -> 1.5862 (-20.8%) | 0.4547 | 0.3103 | 0.2181 | 0.6062 | 3/3 |
+| Grazing | 1.5319 -> 1.2411 (-19.0%) | 0.3215 | 0.3000 | 0.1290 | 0.4434 | 3/3 |
+
+Re-running `npm run bench -- ocean` (other GPU load 20% before, 16% after)
+confirmed both zero underwater regression and that the earlier Shore natural
+`4.2813 -> 4.4186 ms` (`0/3`) gap was GPU-clock run variation rather than a
+`fastOcean` regression:
+
+| `ocean` check (1440p) | `solve` ref / opt | `render` ref / opt / off | Natural `water` ref / opt / off | Natural `whole` ref / opt / off | `opt < ref` wins (water / whole) |
+| --- | ---: | ---: | ---: | ---: | :---: |
+| Shore | 0.0553 / 0.0512 | 1.0209 / 0.9636 / 1.0209 | 1.0908 / 1.1898 / 1.0245 | 3.9731 / 4.2660 / 3.9322 | 1/3 / 1/3 |
+| Offshore | 0.0932 / 0.0932 | 1.7746 / 1.7398 / 1.5555 | 1.9890 / 1.9293 / 1.7958 | 5.2204 / 5.1640 / 5.1640 | 2/3 / 2/3 |
+| Dive | 0.0911 / 0.0840 | 1.9466 / 1.4141 / 1.4203 | 2.3084 / 1.7120 / 1.7820 | 4.9869 / 4.4841 / 4.4933 | 3/3 / 3/3 |
+| Moving | 0.0911 / 0.0840 | 2.0634 / 1.6804 / 1.5493 | 2.4417 / 1.9739 / 1.8454 | 5.8194 / 5.3371 / 5.1896 | 3/3 / 3/3 |
+
+On `Shore`, `stages` `solve` won 3/3 (`-7.4%`) and `render` fell to `0.9636 ms`
+(down from `1.3036 ms` previously), while natural blocks swung by `0.22 ms`
+(`1.0845` to `1.3085 ms`, with block 2 at `1.0845` / `3.9352 ms` below `ref`
+`1.1062` / `3.9506 ms`). On `Offshore`, natural `whole` fell from `5.4938` to
+`5.1640 ms` (`water` `2.2359` to `1.9293 ms`), and `Dive` / `Moving` kept all
+3/3 underwater wins (`Dive` natural `whole` `4.9869 -> 4.4841 ms`, `Moving`
+`5.8194 -> 5.3371 ms`).
+
+**Rejected approaches.**
+- *Stripping underwater, waterline and orbit from single-pass `main` (`above-only`)*:
+  neutral to slower (`+21 µs` Shore, `+117 µs` Offshore, `+17 µs` Grazing)
+  because `sea_colour` plus `caustic` alone already exceeded the register cliff.
+- *Non-square workgroups (`16 x 4`, `32 x 2`)*: neutral to slower across
+  Shore, Offshore and Grazing (`+15` to `+141 µs`).
+- *Lipschitz step-skipping in `crossing()`*: slowed Shallows (`+117 µs` 1-pass,
+  `+61 µs` split `trace`), Offshore (`+48` / `+52 µs`) and Grazing (`+23` /
+  `+31 µs`) from extra registers and warp divergence. Removed.
+- *Ceiling-start skip in `crossing()`*: neutral (`+-2` to `8 µs`). Removed.
+- *Angle-addition trig recurrence in `crossing()`*: slowed `trace` on all five
+  views (`+45` to `+150 µs`) by holding 32 live registers and drifted on 3
+  grazing-crest pixels. Removed.
+- *Multi-call-site `sun.wgsl` rewrite with tile caching in single-pass*:
+  regressed Offshore (`+119 µs`) and Shallows from register bloat; replaced
+  with compact `free_in_lean` reusing one `shut_at`.
+
+**Limitations.** Two `r32float` screen-sized intermediates (`sunTex` and
+`causticTex`, 29.5 MB total at 2560 x 1440) are kept when water is active;
+`r16float` introduced ~8,065 pixels of 1-ULP rounding (`mean 5.17e-7`) against
+the single-pass `f32` path, so `r32float` was chosen for parity. Timings were
+measured on RTX 4090 at 1440p only, where desktop GPU boost swings add ~`0.1`
+to `0.25 ms` block variance on full-frame times (noticeable on `Beach`, where
+`water.wgsl` is only ~`0.75 ms`, and on occasional `Shore` blocks).
+
+**Checks.** Added `surfaceParityHolds` in [ocean.ts](../src/check/ocean.ts)
+(run by `waterHolds`) comparing the baseline single-pass `main` (`FAST_HILIMIT=0,
+FAST_WIND=0, FAST_WAVENORM=0, FAST_SUN=0`) against the production path across 7
+scenarios (`shore`, `beach` with swash/liquid, `shallows`, `offshore`, `grazing`,
+`waterline`, `dive`) over 2 advancing wave ticks each, plus an inline negative
+control (`sea.caustics = 0` on `shore`):
+- `0` signed-depth diffs across all 7 scenarios, worst relative colour diff
+  `2.0e-3` (1 f16 ULP `3.9e-3` on HDR glints > 2.0), worst mean `7.5e-8`, total
+  334 changed pixels across 14 full frames (`shore 59`, `beach 114`,
+  `shallows 26`, `offshore 94`, `grazing 40`, `waterline 0`, `dive 1`).
+- Negative control tripped cleanly (`rel=4.4e-2`, `50,868` changed pixels).
+- `oceanParityHolds` stayed green (`0` class/depth diffs, `0.0e+0` raw/field
+  diffs, `0` pixel diffs on `shore`, `offshore`, `scroll`, `paused-scroll`;
+  `6.1e-5` max / `1.3e-10` mean on `dive`).
+- `npm run build`, `npm run check -- "water|sand|liquid|cloth|gpu|page"`
+  (`No GPU errors`, `ready in 2.1 s`, `standing 1.7 m`, silent console) and
+  `npm run check -- "Shadows"` (all 9 shadow accuracy and stability checks)
+  all passed.
+
+## 2026-12-22 | Volumetric ocean profiling and recovery
+
+**Try it.** At the beach press **Z**, then press **1** to swim and hold **C** to
+dive 4 m beside the kelp and boulders. Look back towards the breaking shore,
+then swim sideways and vertically across several metres so the 62.5 cm grid
+scrolls. Press **Q** to pause and drift a couple of metres. Rise above the
+surface, look along the breaking rocks and out to sea, and compare **3D currents**
+at zero and full strength. Watch for missing underwater bubble plumes, bands or
+seams where bubbles or silt cut off, air passing through rock, or jumps on
+paused movement.
+
+**Decision.** Keep the repeatable, parity-verified wins in
+[stored.wgsl](../src/shaders/stored.wgsl), [ocean.wgsl](../src/shaders/ocean.wgsl),
+[ocean.ts](../src/gpu/ocean.ts), [volume.wgsl](../src/shaders/volume.wgsl),
+[dive.wgsl](../src/shaders/dive.wgsl), [water.wgsl](../src/shaders/water.wgsl)
+and [water.ts](../src/gpu/water.ts). Profiling showed the 64 × 64 × 28 solve
+itself took only 0.055 to 0.094 ms at 1440p (`transport` 0.025 to 0.063 ms,
+`divergence` 0.006 ms, 8 × `relax` 0.018 to 0.020 ms, `project` 0.006 ms),
+while downstream underwater rendering added 0.43 to 0.55 ms: surface exchange
+kept `energy >= 0.003` across the dive view, defeating the early continue in
+`dive.wgsl` and running two 3D gradient noise lookups and two extra scatter
+taps at depths where both surface bubbles and seabed silt had already decayed
+below 1e-7, alongside 9 trilinear reads per pixel of the 917 KiB `rgba16float`
+volume.
+Keep:
+- `coarse_value` in `stored.wgsl` (scalar B-spline without unused partial
+  derivatives unless rock fractures are within 26 cm), plus early `dt == 0`
+  and `rim > 0` guards in `ocean.wgsl` `transport`.
+- A 229 KiB `r16float` `airField` written alongside `field` in `project`
+  (`0.0061 ms`, no overhead) for `air_in_water`, constant `OCEAN_SIZE` and
+  early weight check in `current_at`.
+- Ray-stepped `ocean` and `scatter` UVs, reused attenuation, and an exact
+  exponential-decay bound (`below < 16 * air_scale`, `bottom < 16 * mud_scale`,
+  `exp(-16) = 1.1e-7`) before the 3D noise and side scatter lookups in
+  `dive.wgsl`, plus `sea.bubbles > 0`, `foam < 0.94` and `aeration > 0` guards
+  in `water.wgsl`.
+
+Grid size (64 × 64 × 28), spacing (62.5 cm), extent (40 × 40 × 17.5 m),
+precision (`f32` solve, `rgba16float`/`r16float` outputs), all 8 Jacobi
+iterations, pressure residuals, physics, appearance, view distance, temporal
+behaviour, interactive coupling and normal-start pipeline count (`PROGRAMS = 132`)
+are unchanged. Reference entry points and `FAST_AIR = 0` compile only when
+`compareOcean` is requested by the check or benchmark.
+
+**Method and measurements.** Added `npm run bench -- ocean` (`src/bench/bench.ts`,
+`scripts/bench.ts`, stage splitting in `frame.ts` / `ocean.ts` only when
+`ocean.measure` is enabled). RTX 4090 (`nvidia lovelace`), Chrome 159 on Linux,
+2560 × 1440 with screen upscaler and presentation, frozen settled terrain,
+advancing `sea.seconds` by `1/60` s, asserting 144 dispatches per active block
+(0 when off) and at least 8 whole-voxel scrolls in `Moving` (36 observed).
+Each view ran 3 alternating blocks each of `ref`, `opt` and `off`
+(`ref, opt, off, off, opt, ref, opt, ref, off`), 48 warm-up and 144 measured
+frames per block, in both stage-split and natural merged-pass modes.
+Final confirmation run (other GPU load 9% before, 13% after); entries are
+medians of the 3 block statistics in ms:
+
+| Stage-split (1440p) | `transport` ref / opt | `div` | `relax` (8x) | `proj` | `solve` ref / opt | `solve p95` ref / opt | `render` ref / opt / off | `render p95` ref / opt |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shore (breaking rocks) | 0.0246 / 0.0205 | 0.0061 | 0.0184 | 0.0061 | 0.0563 / 0.0512 | 0.0584 / 0.0532 | 1.3169 / 1.3036 / 1.2759 | 1.6261 / 1.6292 |
+| Offshore (open sea) | 0.0625 / 0.0604 | 0.0061 | 0.0195 | 0.0061 | 0.0942 / 0.0922 | 0.0973 / 0.0952 | 2.0050 / 2.0234 / 1.9036 | 2.4668 / 2.4576 |
+| Dive (-4 m, kelp+rock) | 0.0573 / 0.0502 | 0.0061 | 0.0195 | 0.0061 | 0.0881 / 0.0819 | 0.0932 / 0.0860 | 1.8668 / 1.3988 / 1.4572 | 2.2651 / 1.7203 |
+| Moving (36 scrolls) | 0.0573 / 0.0492 | 0.0061 | 0.0195 | 0.0061 | 0.0881 / 0.0809 | 0.0922 / 0.0870 | 2.0470 / 1.6077 / 1.5811 | 2.5436 / 2.0357 |
+
+Natural merged-pass full frames at 2560 × 1440 (3 alternating blocks per arm):
+
+| Natural full frame | `water` ref / opt / off | `water p95` ref / opt | `whole` ref / opt / off | `whole p95` ref / opt | `opt < ref` wins (water / whole) |
+| --- | ---: | ---: | ---: | ---: | :---: |
+| Shore | 1.4487 / 1.4550 / 1.3758 | 1.6839 / 1.8035 | 4.2813 / 4.4186 / 4.2107 | 4.9142 / 5.0115 | 1/3 / 0/3 |
+| Offshore | 2.2301 / 2.2359 / 2.0532 | 2.6591 / 2.7160 | 5.5316 / 5.4938 / 5.2285 | 6.0795 / 6.2566 | 2/3 / 1/3 |
+| Dive | 2.2092 / 1.7235 / 1.7328 | 2.6155 / 2.0677 | 4.9254 / 4.3295 / 4.3448 | 5.4364 / 4.9725 | 3/3 / 3/3 |
+| Moving | 2.4102 / 1.9781 / 1.8567 | 2.7291 / 2.3569 | 5.6852 / 5.2695 / 5.0852 | 6.5219 / 6.1839 | 3/3 / 3/3 |
+
+Solve time dropped in 12/12 blocks across all four views (`-2.0` to `-7.2 µs`,
+up to `-9.1%`). Underwater (`Dive` and `Moving`), `render` fell by `0.44` to
+`0.47 ms` (`-21.5%` to `-25.1%`, 6/6 blocks), natural `water` fell by `0.43`
+to `0.49 ms` (`-17.9%` to `-22.0%`, 6/6 blocks), natural `whole` fell by `0.42`
+to `0.60 ms` (`-7.3%` to `-12.1%`, 6/6 blocks) and `whole p95` fell by `0.34`
+to `0.46 ms`. Two earlier clean confirmation runs (other load 10% to 14% and
+20% to 12%) showed the same gains (`Dive` natural `whole` `4.831 -> 4.441 ms`
+and `4.640 -> 4.168 ms`; `Moving` natural `whole` `5.845 -> 5.211 ms` and
+`5.711 -> 5.349 ms`). Above-water `Shore` and `Offshore` whole-frame times
+were within run noise.
+
+**Rejected approaches.**
+- *Column-shared `@workgroup_size(8, 1, 28)` `transport`*: waiting on the
+  workgroup barrier for column octree descent and dropping workgroups from
+  1,792 to 512 slowed `transport` on `Offshore`, `Dive` and `Moving` (`0.0584`
+  to `0.0625 ms`, `+4 µs`).
+- *Inlined/precomputed wave `sin/cos` and `d/k` loop in `transport`*: 1-ULP
+  float32 FMA differences flipped single voxels across `rgba16float` rounding
+  midpoints and amplified over 48 coupled `surf`/`ocean` steps to `0.0065 m/s`
+  and `0.115` HDR light on `Offshore`; rejected for parity.
+- *Folding Jacobi iteration 0 into `divergence` and skipping `w >= SOLID` in 7
+  `relax` dispatches (both `(64, 1)` and `(8, 8)`)*: `relax` stayed `0.0195 ms`
+  on `Offshore`/`Dive`/`Moving` and regressed `0.0184 -> 0.0195 ms` on `Shore`
+  across 6/6 blocks (dispatch latency floor). Reverted all `divergence` and
+  `relax` changes.
+- *224-byte `4 × 4 × 4` `air_mask` bitmask with `atomicOr` in `project`*:
+  `exp(-1.48 * below) > 0` marked most wet blocks non-zero down to `f16`
+  subnormals, giving poor culling while L2 atomic contention doubled `project`
+  from `0.0061` to `0.0133` to `0.0195 ms`. Removed.
+
+**Limitations.** Measured on RTX 4090 at 1440p with frozen settled terrain;
+smaller GPUs were not measured. Above-water `Shore` and `Offshore` gain only
+the solve reduction (`2` to `5 µs`), as their extra `~0.08` to `0.18 ms` over
+`off` comes from the solve itself plus active surface-wave coupling. Moving
+underwater keeps `~0.12 ms` over `off` from the `0.08 ms` solve and exchange.
+
+**Checks.** Added `oceanParityHolds` in [ocean.ts](../src/check/ocean.ts)
+(called by `waterHolds`) comparing baseline and candidate GPU `provisional`
+(`f32`), `field` (`f16`), and rendered `picture` (`rgba16float` + signed depth)
+across `shore`, `offshore`, `dive`, `scroll` and `paused-scroll`: `0` solid/air
+class mismatches, `0` signed-depth mismatches, `0.0e+0` max diff in both
+`provisional` and `field` on all 5 scenarios, `0.0e+0` pixel diff on `shore`,
+`offshore`, `scroll` and `paused-scroll`, and `6.1e-5` max (`1.3e-10` mean, 25
+pixels of 1 f16 ULP) on `dive`. Negative control: tightening the `dive.wgsl`
+early-skip bound from `16.0` to `0.5` failed `oceanParityHolds` on `dive`
+(`imgMax = 1.22e-4`, `imgMean = 1.32e-7`, `8,549` changed pixels). `npm run build`
+and `npm run check -- "water|sand|liquid|cloth|gpu|page"` all passed (pressure
+residuals unchanged at `22.0%` shore and `26.3%` dive; page ready in `2.1 s`,
+standing `1.7 m`, silent console).
+
+## 2026-12-22 | Turning under the leaning rock
+
+The flier could leave the path the card had checked. Approaching from side 3 at 40 m/s the nearest surface along that old path became a wall.
+The returning probes still suggested a metre clear while the eye went 0.56 m
+into the floor. The next correction added 0.64 m in a single frame.
+
+[Walker](../src/world/walker.ts) now projects the proposed position a tenth of
+a second ahead onto the last measured course. The distance there limits the
+component of motion that would carry the eye sideways off the course. An
+earlier version also blocked the bend that takes the eye out of danger on
+a steep approach. A bend within 45 degrees of the way out now gets through.
+The existing contact planes still have the last word. No extra GPU probes,
+readbacks, camera speed settings or changes to walking. This is a local
+estimate and a sharp turn close to rock can feel more restrained.
+
+The original 16 flights at 8, 40 and 150 m/s passed unchanged. Across 3,735
+frames beneath the rock the smallest measured gap was 0.18 m. The largest
+step beyond what the velocity allowed was 0.01 m. In a separate test a wall
+hides a floor or ceiling for six frames. The old code went 0.90 m through it.
+The new code kept 0.43 m clear at 40 m/s along the wall and let the eye
+reverse and turn away.
+
+The separate check against the terrain as drawn had started one flight
+inside the rock. Each lift began where the ceiling pushed the eye back down.
+The search now climbs the original vertical line, fails if it cannot find
+air and checks the settled start against the field before flying.
+With launch diagnostics enabled, all 24 flights at 30, 120 and 500 m/s
+passed over 7,200 frames. All 2,352 near-rock positions had a known field,
+the nearest clearance was 0.210 m and no flight got stuck. The production
+build, orbit descent, hard stop, both low flights, smoothness, GPU and
+page checks passed.
+
+By hand, press **F** at the beach to fly. In the console, set up the approach
+with the following, wait for the ground to settle and hold **W** towards
+the gap. Press **Space** under the shelf, then back away with **S**.
+Look for the inside of rock, a jump on top of the shelf or getting stuck.
+
+```js
+mote.walker.forget()
+mote.camera.look([1230442.391, 3758736.705, -5000648.896],
+                 [1230428.834, 3758726.647, -5000507.471])
+```
+
+## 2026-12-21 | Experiment 5, subgroup batch reservations and wish buckets
+
+**Try it.** Start at the beach, press **H** to open the panel and press **M**
+for the bright magenta sky. Turn slowly round at ground level, then press
+**Tab**, choose **Hills** and rise with **Space** to about 60 m. Scroll up to
+fly briskly across a ridge and brake to a stop; press **O** for orbit and return
+with **R**. Watch for missing terrain patches, magenta holes in the ground,
+flashing tiles at the screen edge or wrong splat and page counts in the panel.
+Press **M** again to restore the sky.
+
+**Decision.** Keep subgroup coalescing for batch reservations and drawn counts
+in [show.wgsl](../src/shaders/show.wgsl), enabled in [ground.ts](../src/world/ground.ts).
+Move the per-page culling, thinning, hull and late checks into `pick_page`, so
+every lane in a subgroup reconverges before `subgroupExclusiveAdd`,
+`subgroupAdd`, `subgroupElect` and `subgroupBroadcastFirst` reserve one
+contiguous slice of `drawing.list` and add the subgroup's `splats` and `pages`
+counts once. Guard batch writes with `first + groups <= arrayLength(&drawing.list)`.
+All subgroup built-ins sit in statically subgroup-uniform control flow across
+all supported subgroup sizes (no `@diagnostic(off)`). No change to culling,
+thinning, footprints, slides, hull cubes, late counters, pipeline count or
+terrain quality.
+
+**Rejected trials.** Leave [choose.wgsl](../src/shaders/choose.wgsl) untouched.
+Coalescing `control.wish` (and `control.dropping`) across subgroups was neutral
+to slower on RTX 4090 because the 64-word `wish` array fits in two L2 cache
+lines and the pass is bound by reading 917,504 nodes and skyline entries rather
+than L2 atomic contention. Across four alternating blocks of 144 frames per
+variant (other load 11% before, 21% after), untouched `choose.wgsl` beat or
+tied every subgroup-uniform variant: at steady 60 m (`0` wishes), `72.70 µs`
+vs `74.75` to `78.85 µs` (`2.8%` to `8.5%` slower); on heavy arrival+turn
+(`34,193` wishes across `30` buckets), `58.37 µs` median (`59.39 µs` p95) vs
+`58.37 µs` (`69.63` to `116.74 µs` p95); and during 1 km/s flight (`15,060`
+wishes across `7` buckets), `104.45 µs` (`106.50 µs` p95) vs `104.45` to
+`111.62 µs` (`114.69` to `157.70 µs` p95). A 64-bucket workgroup shared-memory
+histogram was also slower at steady 60 m (`80.90 µs` vs `72.70 µs`) and 1 km/s
+flight (`114.69 µs` vs `110.59 µs`). A divergent-break `subgroupBroadcastFirst`
+loop inside the wishing branch violates WGSL subgroup uniformity and hung in
+Chrome. In `show.wgsl`, also coalescing `late`/`worst` or `hang_hull` added
+register pressure, tail spikes or slowdowns on wider views, so both stay as
+before.
+
+**Measurement.** Guarded `npm run bench`, RTX 4090, Chrome 159 on Linux,
+2560 × 1440, comparing the untouched original `show.wgsl` against the coalesced
+pipeline on frozen states with exact counter and batch/hull multiset
+verification. Each row is the median across 6 alternating blocks of 144 frames
+after 48 warm-up frames each. Run A (other load 10% before, 19% after) and
+Run B (17% before, 22% after) both gave 30/30 isolated block wins and 17/18
+full-frame `cut` block wins.
+
+| Isolated `cut` (`show` + `finish`) | Pages | Batches | Orig µs (A / B) | Subgroup µs (A / B) | Saved µs (A / B) | Saved % (A / B) | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Steady 1.7 m | 78,961 | 360,591 | 137.22 / 136.19 | 112.64 / 113.66 | 24.58 / 22.53 | 17.9% / 16.5% | 6/6, 6/6 |
+| Steady 60 m | 55,223 | 249,037 | 90.11 / 89.09 | 66.56 / 64.51 | 23.55 / 24.58 | 26.1% / 27.6% | 6/6, 6/6 |
+| Steady 2 km | 36,613 | 164,912 | 56.32 / 60.42 | 36.86 / 36.86 | 19.46 / 23.55 | 34.5% / 39.0% | 6/6, 6/6 |
+| Heavy arrival+turn | 30,606 | 142,434 | 67.58 / 69.63 | 48.13 / 49.15 | 19.46 / 20.48 | 28.8% / 29.4% | 6/6, 6/6 |
+| Heavy flight 1 km/s | 53,792 | 245,442 | 96.26 / 98.30 | 71.68 / 69.63 | 24.58 / 28.67 | 25.5% / 29.2% | 6/6, 6/6 |
+
+Full 1440p frozen frames (Run B, 6 alternating blocks per view; `cut + splat`
+summed per frame before taking medians):
+
+| Full frame | Cut orig / sub µs | Cut wins | Splat orig / sub µs | Cut+splat orig / sub µs | Whole orig / sub ms | Whole p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Steady 1.7 m | 166.91 / 153.60 | 6/6 | 620.54 / 630.78 | 790.53 / 785.41 (5/6) | 2.764 / 2.777 | 3.228 / 3.231 |
+| Steady 60 m | 126.98 / 120.83 | 6/6 | 646.14 / 619.52 | 790.53 / 746.50 (5/6) | 3.413 / 3.265 | 3.973 / 3.668 |
+| Steady 2 km | 108.54 / 104.45 | 5/6 | 396.29 / 400.38 | 506.88 / 507.90 (3/6) | 2.632 / 2.533 | 3.082 / 2.984 |
+
+In Run A, full-frame `cut` fell from `168.96` to `157.70 µs` (6/6), `128.00` to
+`122.88 µs` (6/6) and `110.59` to `108.54 µs` (5/6), with whole frames at
+`2.895` vs `2.865 ms`, `3.205` vs `3.196 ms` and `2.644` vs `2.645 ms`.
+At 1.7 m, `splat` rose slightly (`+10` to `+14 µs`), likely from contiguous
+sibling batches increasing local pixel-atomic contention, while `cut + splat`
+still improved in 5 of 6 blocks at 1.7 m and 60 m. Whole-frame variation
+exceeds the saving, so there is no confirmed whole-frame FPS gain.
+
+**Checks.** Added `showBatchesHold` in [check.ts](../src/check/check.ts) across
+195 lanes (non-multiple of 4, 8, 16, 32 and 64, mixing unbuilt, closed-parent,
+open-parent hull, closed-root hull+splat, empty, frustum-culled, backface-culled
+and multi-chunk pages): passed with exact dispatch, counter, draw-record and
+batch-multiset equality (`110` pages, `334` batches, `18,843` splats, `17` hull
+cubes). Dropping `+ offset` on purpose failed immediately on batch 0 (`got 0,
+wanted 184683593733`). `npm run build` passed. Exact-picture checks (bay beach,
+standing on sand, looking at feet, 60 m up, orbit, beds at 800p and 1440p),
+hull, skyline, chart batches, stillness, turning, fast flight, smoothing, full
+store, tree, GPU errors and page startup (`ready in 2.0 s, standing 1.7 m`)
+passed. `Fast flight, under an overhang from all sides` failed identically on
+the untouched original `show.wgsl` (`-0.56 m`, jump `0.64 m`, side 3, 40 m/s,
+frame 194) and is pre-existing in the working tree.
+
+## 2026-12-21 | Ocean currents and pressure at depth
+
+The eight incoming trains now give horizontal and vertical flow and pressure at any depth.
+A 40 × 40 × 17.5 m grid moves with the eye anywhere at sea, including on deep dives.
+It carries momentum and rising air, projects flow against the stored rock and sand, and
+feeds the next wave and the open shore. Kelp, cloth and suspended specks sample it.
+Swimming takes the incident field without a GPU readback. The free surface still follows
+the wave model and the beach keeps its shallow flow and separate detached particles.
+Wakes outside the grid are lost. [Model and limits](ground-materials.md#ocean-volume).
+
+The GPU check reconstructed flow imbalance from six faces per wet cell. Eight pressure
+iterations left 22.0% of the initial RMS imbalance at the ledge and 26.3% offshore.
+No tested solid face leaked. The dive had 10,152 cells with vertical motion at depth.
+Removing the pressure gradient in a separate test failed at 100% residual.
+The build and targeted water, liquid, sand, cloth, GPU and page checks passed.
+The water and GPU checks passed again after preserving flow on paused grid shifts.
+Inspected the beach, a dive and a lens crossing at 960 × 620. No timing run this step.
+
+By hand, press **Z** at the beach, **1** in flight to swim and **C** to dive.
+Look back under a breaker beside a boulder. Compare **3D currents** at zero and full
+strength over several waves. Watch for air drifting through rock or a square moving
+with the eye. Press **Q** and move a few metres. Suspended air should stay in place.
+
+## 2026-12-21 | Experiment 4, kelp coverage and seabed searches
+
+**Try it.** Start with `?kelpSamples=4`. Press **Z**, turn left about 120 degrees
+and rise with **Space** to look down through the water. Dive with **C**, look
+along the bed and pause with **Q**. Set `mote.layeredKelp(false)` and switch
+`mote.fastKelp(false)` and `mote.fastKelp(true)` while still. Look for missing
+fronds, displaced sediment or a change at the edge of a rock. With fast search
+on, try `mote.kelp(0.5)` and switch layered kelp back on. Look through two
+crossing leaves. Resume with **Q** and watch for grain on moving edges.
+Reload without the option to restore the ordinary draw and release the extra targets.
+
+**Decision.** Keep the single sample draw and speed up [holdfast](../src/shaders/holdfast.wgsl).
+Give 4,096 columns to 256 groups of 16. Along each 36 m search, both ends
+choose the same children down to the first split between them. Resume each
+sample at that brick with its parent field. Across root boundaries, start
+each lookup at its own root. Reject only stems whose greatest bend, drift
+and blade reach cannot bring an endpoint in front of the eye. Keep the
+column for sediment and bubbles. No change to spacing, range, march steps,
+wave sampling, blade count per plant or water optics.
+
+**Coverage trial.** The four sample [canopy](../src/shaders/kelp.wgsl) uses
+a stable mask per blade and pixel. Different leaves can win different depth
+samples. Resolve coverage, light and depth into the existing layer before
+the water pass. Haze therefore sees an average depth where leaves overlap.
+It can show grain in motion. The extra colour and depth targets cost about
+141 MiB at 1440p. Only the trial, checks and benchmark build both pipelines.
+There is no extra pass or multisample allocation on a normal start.
+
+**Measurement.** RTX 4090, Chrome 159, 2560 × 1440. `npm run bench -- kelp`
+holds terrain still and repeats the same clock and jitter. Each entry is
+the median of three blocks of 144 frames after 48 warm-up frames each.
+Garden sums the plant list, draw, resolve where needed and the shared
+seabed and surf pass within each frame. Times in ms.
+
+| View | Search and draw | Instances | Canopy | Garden | Garden p95 | Whole | Whole p95 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dive | full | 40320 | 0.0467 | 0.1874 | 0.2065 | 4.4042 | 5.0115 |
+| Dive | fast | 30144 | 0.0460 | 0.1417 | 0.1457 | 4.1892 | 4.8630 |
+| Dive | layers | 30144 | 0.1217 | 0.2174 | 0.2219 | 4.2772 | 4.6879 |
+| Above | full | 40224 | 0.0413 | 0.1636 | 0.1682 | 4.8640 | 5.3023 |
+| Above | fast | 33600 | 0.0412 | 0.1437 | 0.1558 | 4.7903 | 5.3719 |
+| Above | layers | 33600 | 0.1278 | 0.2267 | 0.2555 | 4.9951 | 5.6402 |
+
+The first run used a runtime branch inside the search loop. It made the
+reference slower too. Comparing against separate copies of the previous
+shaders caught that regression. Repeating with 32 and then 16 threads
+per group favoured 16 on this card. The benchmark now specialises the
+two searches separately. In another run with the actual previous
+shaders the garden fell from 0.1592 to 0.1423 ms underwater and 0.1839 to
+0.1436 ms from above. The old search varied between blocks. The fast
+search stayed near 0.142 and 0.144 ms in both runs.
+Most of the gain comes from the search. The list and draw alone saved
+less than 0.001 ms. Whole frame variation exceeds the saving.
+
+**Checks.** Compared against the previous shaders at 1440p from four
+angles with four wave, current and opacity settings each. Zero different
+channels in the raw layer or water picture. Four samples held still on
+repeat and preserved signed depth. At 640 × 360 the water check saw
+40,577 pixels covered by more than one half-opaque leaf. Forcing every
+blade into the same two slots made it fail with zero. Build, water,
+liquid, sand, flight, smoothing, GPU and page checks passed.
+
+## 2026-12-21 | Experiment 3, particle rasterisation
+
+**Try it.** Hold **Tab** and choose the bay rocks. Set `mote.swell(1.8)`,
+wait for a breaker, then pause with **Q**. Compare `mote.cullSpray(false)`
+and `mote.cullSpray(true)`. Resume, press **Z** and turn towards the rocks.
+Watch for mist vanishing at the screen edge or showing through a crest.
+Leave culling on and restore `mote.swell(1)`.
+
+**Decision.** Keep the early tests in [spray](../src/shaders/spray.wgsl).
+Skip droplets once their existing fade reaches zero. Project each remaining
+streak before evaluating waves. Its two half axes plus a pixel bound the
+screen footprint in both directions, including when only the tip is on screen.
+Skip the second wave evaluation when the whole lens clears the upper bound
+on the crest. Keep the lens test near the surface. The four corners, fragment
+shader, spray count and shoreline liquid solver are unchanged.
+
+**Other trials.** One triangle around the mist disc and a separate triangle
+draw for drifting grains saved about 0.0007 ms on spray including early
+tests, with no clear gain through kelp. Flat attributes, earlier source
+rejection, and early exits behind rock or opaque kelp did not consistently
+beat the underwater shader. The reference took 0.0958 ms through kelp and
+0.0263 ms over the bed. The three variants took 0.0947 to 0.0958 ms and
+0.0266 to 0.0273 ms respectively. Keep Experiment 2 underwater. Trimming
+nonzero sediment tails would change the coverage of overlapping clouds.
+
+**Timing.** Guarded `npm run bench -- raster`, RTX 4090, Chrome 159 on Linux
+at 2560 × 1440. Freeze terrain, replay the same 1.8× swell and camera shifts
+for 48 warm-up and 144 measured frames per block. With the runtime switch,
+three blocks per path gave 8.8 to 8.0 microseconds from the ledge and 8.4
+to 8.6 at the waterline. Other load was 20% before and 11% after.
+
+A scratch run used the untouched original shader for the reference. The table
+shows medians of four block statistics per path. Other load was 19% before
+and 1% after. The last frame submitted 2,748 instances above and 3,456 at
+the waterline on both paths.
+
+| View | Draw | Spray µs | Spray p95 µs | Frame ms | Frame p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Ledge | Original | 8.95 | 10.70 | 4.414 | 4.887 |
+| Ledge | Culled | 8.00 | 10.05 | 4.215 | 4.775 |
+| Waterline | Original | 8.55 | 10.60 | 4.242 | 4.829 |
+| Waterline | Culled | 8.45 | 10.55 | 4.221 | 4.684 |
+
+Only the ledge saving repeated reliably. A saving under 0.001 ms cannot
+explain the much larger swings in whole frames. No confirmed FPS gain.
+
+**Checks.** Build, water, liquid crossing a ledge, GPU errors and page startup
+passed. Dropping all visible mist on purpose failed at tick 60. The initial
+waterline view showed no mist on the sampled frames. The bench now looks
+back at the breakers from 25 cm above mean sea level. A separate 1440p
+comparison held terrain after at least 350 frames and 24 consecutive frames
+with no visible bricks late. Disabling spray changed 23,018 colour channels
+at the ledge and 19,961 at the waterline. Switching culling on changed zero
+colour or signed depth samples across 16 pictures (58,982,400 pixels),
+both against the runtime reference and against the untouched shader.
+
+## 2026-12-21 | Experiment 2, fewer underwater particle instances
+
+**Try it.** From the beach press **Z**, fly out over kelp, then hold **C** to dive
+about four metres. Look through the plants and down over the bed. Pause with **Q**.
+Compare `mote.compactParticles(false)` and `mote.compactParticles(true)`, leaving it on.
+Resume and swim sideways. Look for a missing plume, a line of bubbles appearing
+together or flecks jumping as the eye crosses a two metre cell.
+
+**Decision.** Keep the compact draw. The 64 × 64 kelp grid in
+[holdfast](../src/shaders/holdfast.wgsl) is centred on the eye projected to the sea.
+The first omitted cell is ten cells from the centre. Even from the nearest
+edge of the eye's cell that leaves nine whole cells, or 18 m, on one axis.
+Projecting a bed point back along the local vertical cancels the depth.
+[Suspended particles](../src/shaders/particles.wgsl) already stop at 17 m.
+Draw the central 19 × 19 columns in their original order and restore each
+original index. All 4,096 fleck slots still follow them. That gives 11,316
+instances instead of 86,016, with the same seeds, visibility, transparency
+and kelp range. No extra pass, buffer or readback on the page.
+
+The first trial built an ordered list of live sediment and bubble groups
+on the GPU and drew indirectly. It submitted 7,476 instances at the end
+of each block. Including the list, the medians went from 0.1101 to 0.1029 ms
+in kelp and 0.0477 to 0.0343 ms over the bed. The central square saved more
+time in both views, so the list was removed.
+
+**GPU times.** Guarded `npm run bench -- particles`, RTX 4090, Linux, Chrome
+159, 2560 × 1440. Freeze terrain, replay the waves and camera for 48 warm-up
+frames and 144 measured frames per block. Three blocks per path gave
+0.1063 to 0.0962 ms in kelp and 0.0479 to 0.0267 ms over the bed.
+Other load was 4% before, 9% after.
+
+A separate run paired the untouched original shader with the compact draw
+on the same terrain, four blocks each in alternating order. Other load was
+20% before, 11% after. Entries are medians of the four block statistics in ms.
+
+| View | Draw | Particles | Particles p95 | Frame | Frame p95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Kelp | Original | 0.10695 | 0.1294 | 4.2547 | 4.9173 |
+| Kelp | Compact | 0.09440 | 0.1116 | 4.2465 | 4.7949 |
+| Bed | Original | 0.04780 | 0.0697 | 3.8830 | 4.5266 |
+| Bed | Compact | 0.02645 | 0.0571 | 3.8390 | 4.5727 |
+
+Every compact particle block beat every original block in its view.
+The saving was 0.013 to 0.021 ms. Whole frame times overlapped and the
+bed frame p95 rose slightly. No reliable frame rate gain.
+
+**Checks.** Build, water, liquid crossing a ledge, GPU errors and page
+startup passed. Six frozen underwater pictures matched across all 1,382,400
+pixels before the lens and history, including signed depth. Deliberately
+moving the square to the corner failed on the first channel.
+
+At 1440p the full coast check could not settle all terrain within 900 frames
+with 28,111 families waiting and zero visible bricks late. A separate particle
+comparison waited at least 350 frames and 24 consecutive frames with no
+visible bricks late at each pose. It held the terrain still, shifted the
+second eye 2.3 m sideways and looked down. All 44,236,800 pixels matched
+across twelve pictures, both against the full draw toggle and against the
+untouched shader. The regular settling rule is unchanged.
+
+## 2026-12-21 | History at rest and the cost of high tide
+
+**Try it.** On the beach press **7**. Look across a dark rock towards the bright surf,
+walk sideways, turn and stop. Try both sizes with **I**. Watch for trails on moving
+foam, a jump in sharpness on stopping or creeping shadows on the rock. Compare
+`mote.directHistory(false)` and `mote.roundHistory(false)` separately, then put
+both back to `true`. The second changes only cards that truncate texture writes.
+
+**What changed.** With an unchanged eye, projection and camera axes the history grid
+already lines up. One colour and one depth read replace five filtered colour reads
+and a search for contributing depth taps. Keep the shifts, depth rejection, exposure
+change, water response and neighbourhood clipping. Both pipelines are made during
+loading. The motion experiment still supplies its own reprojection. The separable
+Lanczos window now calculates its three horizontal and three vertical weights once.
+It still weights the same nine pixels in the same order.
+
+The startup probe wrote a pixel of the history format through a storage texture.
+Chrome on this RTX 4090 truncated. Round to the nearest representable half before
+those writes and reject non-finite light by its bits. In a simulated 64-frame dark
+mean approaching 0.02, truncation gave 0.019760 and rounding gave 0.019882,
+matching the CPU half reference. This reduces the bias but leaves some
+quantisation error. On a card that already rounds, the shader leaves the write alone.
+
+**Checks.** Against four samples per pixel, mean error fell from 1.29 to 1.22 of 255,
+p99 from 13 to 12. Change at rest held at 0.11, p99 1.7. Both sizes filled the
+history. In a separate run, deliberately shifting the history read by one pixel
+failed at 2.689 of 255 and rounding down failed the dark mean check. Normal direct
+and filtered history differed by 0.001 of 255 at 960 × 540, both native and from
+640 × 360. The production build, fourteen selected checks and the moving patch
+check passed.
+
+An extra screen comparison at 3840 × 2160 could not meet the checker’s store-wide
+settling rule, even with more room. In this separate trial the visible view was
+allowed to fill for at least 350 frames, then held after 24 frames with no late
+bricks on screen. The game and normal checks kept their existing rules. Mean
+difference between direct and filtered reads after the exposure change was 0.003
+of 255 at native size and 0.002 from 2560 × 1440. Both p99 values rounded to zero.
+
+**GPU times.** Chrome 159 on Linux, RTX 4090, guarded `npm run bench -- history`.
+Draw to a 4K screen texture, 72 frames to warm each block then 144 measured,
+a whole number of shift cycles. The repeatable bench uses three blocks per path.
+The first trial put a branch in the existing shader. Its filtered path rose from
+about 0.37 to 0.40 ms at native size. With separate pipelines and the reused
+weights the paired native result was 0.351 ms filtered and 0.275 ms direct.
+From 1440 lines it was 0.340 and 0.274 ms. Other load was 17% before, 18% after.
+
+For the full comparison a scratch copy also loaded the original gather shader.
+All three ran on the same frozen ground, 39.0 million splats, four blocks per
+variant and size. Other load was 17% before and 19% after. Each column gives
+the median of the four block statistics in milliseconds, spikes included.
+
+| Lines drawn | History | Gather | Gather p95 | Frame | Frame p95 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 2160 | Original | 0.381 | 0.655 | 5.759 | 6.629 |
+| 2160 | Updated, filtered | 0.352 | 0.446 | 5.759 | 6.707 |
+| 2160 | Updated, direct | 0.294 | 0.480 | 5.769 | 6.620 |
+| 1440 | Original | 0.372 | 0.667 | 3.397 | 4.269 |
+| 1440 | Updated, filtered | 0.337 | 0.662 | 3.287 | 4.143 |
+| 1440 | Updated, direct | 0.285 | 0.444 | 3.241 | 4.055 |
+
+Keep the change. The gather saved about 0.087 ms at rest in both sizes.
+There is no reliable whole-frame gain. At native size one direct block took
+0.924 ms for the gather and one original block took 0.503 ms. The filtered rows
+use a fixed camera to isolate the shader cost. There is no timing claim for travel.
+
+**Water.** The old bay run left the beach grid inactive. `npm run bench -- water`
+keeps those comparisons then continues at the beach with a 1.39 m tide, the
+column grid and free liquid. Read the indirect instance count only after each
+block and fail if no block finds any liquid. Water time includes simulation
+and rendering, so it cannot price the 3D solver alone.
+At 2560 × 1440 the three 180-frame blocks ended with 5,932, 1,400 and 1,001
+parcels. Water medians were 1.317, 2.066 and 2.024 ms. Whole-frame medians
+were 5.719, 6.173 and 5.943 ms, p95 6.839, 7.179 and 6.886 ms. The upscaler
+took 0.128 ms in each block. Other GPU load was 17% before and 19% after.
+
+## 2026-12-21 | Water in flight and shadows during edits
+
+**Try it.** At the beach press **9**, look down about 45 degrees and dig for a second.
+Turn a little left, walk about 3.5 m towards the slab and tap left four times on its
+near face. Tap four more times. Watch the edges of the picture during both edits.
+The old fault briefly darkened most of the foreground. The ground can still lose
+fine detail while the field rebuilds.
+
+Press **7**. Get low to the water and look back along the bank. Watch the front hit
+a rock, cross the lip and drain into the hollow. Pause with **Q** at impact, then
+resume. Check for repeated claws, drops climbing a dry wall or water suspended after
+the front passes. The Spray control changes visibility. Set `mote.liquid(0)` to stop
+new transfers, let the last particles land, then restore `mote.liquid(1)`.
+
+**Water.** Removed the repeating perforated fans. A [3D particle solver](../src/shaders/liquid.wgsl)
+takes water from the 5 cm bank grid at ledges, obstructions and fast rising fronts.
+It searches neighbouring cells in three dimensions and applies pressure, viscosity,
+cohesion, drag and gravity. Particles can plunge below the receiving water before
+they return volume, momentum and air. The eye sees a film built from the combined
+thickness of the splats. Scattered pale clumps in the first trial led to coherent
+releases along the lip and a weaker reflection in thin water. The bank holds up to
+32,768 particles of 8 ml each. The bulk flow still uses columns. Offshore waves and
+mist remain separate. See the [limits of the model](ground-materials.md#breaking-surf).
+
+**Light.** In a 1920 by 1440 replay after a whole break, the summed green channel in
+off-centre samples fell from 2,155 to 1,383. Immediate shadow redraw alone still
+flashed. The terrain now closes from fine to coarse, while nearby charts draw from
+the same frame and discard shadows of removed material. During retirement fragments
+ask the last clean ancestor for support. Testing against the outgoing boulder had
+sent one piece over 12 m. The same replay after both changes fell from 2,144 to 1,902,
+including the new rubble and its shadows. Digging alone produced a smaller change.
+Shovel cuts request a fresh local chart immediately. Settling grains use normal updates.
+
+**Checks.** Chrome on RTX 4090. In a closed test 1.536 L left a ledge above a half-metre
+drop. The receiving floor stayed dry for the first 0.17 s. The full 6 L was accounted
+for after landing. Halving the returned volume on purpose failed at 5.232 L. The sand
+check now samples eight lines for 44 frames at each edit and compares the sides of
+the picture against the darker of the two endpoints. Liquid substeps share one
+compute pass so the panel needs one timing slot for the simulation.
+The production build and ten selected checks passed. The lowest off-centre light
+ratio to two decimal places was 1.00 during both edits. All twelve large pieces
+settled. A replay with the panel open, a dug hole, a destroyed slab and a rising
+tide reported no GPU or console errors. At a low angle the change between swell
+and bank flow can still show as a sharp edge during the tide change.
+
+## 2026-12-21 | Breaking a whole boulder and looking through surf
+
+**Try it.** At the beach press **9**, turn a little left, walk 3.5 m and aim down at the
+near face of the low slab. Tap left four times and watch the six chips. Tap four more
+times on that slab. Walk around and across the rubble, dig beside it, raise the tide
+with **7**, then return after visiting the hills. A returning slab, a lasting void in
+the ground, a circular shadow or spinning pieces that never rest are faults.
+
+**Stone.** The shovel and builder now share the [stone placement rule](../src/shaders/owner.wgsl).
+The fourth tap still cuts a face. Further blows on the same boulder accumulate across faces.
+At a size-dependent threshold, terrain families containing the old field retire, starting
+a rebuild that omits that stone. The surrounding ground can briefly lose detail. Two rings of
+fragments left an empty circle in the sand. A heavy core now takes less of a kick than
+the five pieces around it and the six lighter pieces from the crown. Fabric, the
+walker and the swash bed test their clipped faces. Four broken boulders and eight smaller
+cuts fit in the current buffers. The split approximates the exposed volume,
+with spherical contacts between fragments. It does not compute a fracture stress field.
+
+**Sea.** The supplied aerial clip shows a thick front stretching into threads around open
+water. The rock footage shows sheets thinning into drops. The previous spray repeated the
+same three white spots at every launch. [Live impacts](../src/shaders/surf.wgsl) now feed
+an indirect draw of a short perforated sheet and eleven separately moving drops. Wind drag,
+gravity and the water surface limit their flight. Air carried in the grid feeds irregular
+foam rims. The underwater view integrates up to nine sections of the sight ray for entrained air
+and silt. The surface solver is still depth averaged. Air and spray are visual effects
+and the outgoing spray does not transfer mass back into the solver.
+
+**Try the surf.** Reload, walk towards the sea and look along the edge of the wash. Watch a
+crest hit a stone and then the thin strands on the retreat. Press **F** to fly out and
+down below the breaking front. Look back at the bank. Watch for identical airborne spots,
+an opaque white carpet, a bright wedge underwater or clouds crossing the visible seabed.
+Use **Q** to pause and compare the spray, bubbles, silt and foam controls in the README.
+
+**Checks.** Chrome on RTX 4090. The production build and nine selected checks passed.
+In the 1000 by 680 beach check the fourth strike moved the face 77 mm along the ray.
+With the last strike withheld the test failed at 7/8. With all eight strikes the six
+chips and twelve large fragments settled. Eight large fragments moved over 14 cm
+from the first sample. The water check found no wrong crossings in 17,429 shore rays,
+230,400 underwater pixels and 1,920 waterline columns. The spray comparison changed
+3,584 pixels. Also inspected successive frames above and below the surf and at high tide.
+These checks cover motion and visibility. The owner judges the look.
+
+## 2026-12-21 | Water crossing the beach and rock coming away
+
+**Try it.** At the beach start, press **9**, aim down about 45 degrees and dig for
+two seconds. Press **7** and keep the sea and the lip in view. Water should travel
+up the slope, curl round high ground and run into the low side first. Give it several
+seconds. Press **7** again once the hole fills. Watch for an instant change inside
+the hole, a square edge, a floating sheet or a pool that empties with the first retreat.
+Cut an outlet towards the sea.
+
+From a fresh start, turn slightly left and walk about 3.5 m to the low slab. Equip
+the shovel, point down at a face and tap left four times on one spot. Check the new
+recess from the side and watch where the chips land. Try taking away their support.
+Watch for pieces passing through sand, spinning in place or casting detached shadows.
+
+**Water.** The previous reservoir could fill an entire hollow on one frame. The
+[shallow water solver](../src/shaders/swash.wgsl) moves water through shared faces
+on a 5 cm grid. Offshore forcing, local momentum, drag, seepage and foam lead to
+run-up and backwash. Waiting for detailed ground prevents false puddles at start.
+The [volume estimate](../src/world/pools.ts) only reads the grid on request. Depth
+is averaged over a column, with no overhangs or overturning jets in the local flow.
+The wider ocean still drives swimming and cloth buoyancy.
+
+**Stone.** Four taps release six [bevelled pieces](../src/shaders/breakage.wgsl)
+from the same rim as the new cut. A local displacement changes the drawn surface,
+light charts and contact queries. Each fragment moves and spins under gravity.
+Corners strike the ground, spheres approximate mutual contact, and resting fragments
+wake when the support changes. The shadow and view use the same eight planes. Eight
+cuts, 48 chips and a fixed parent boulder bound the work. See the [beach notes](ground-materials.md).
+
+**Checks.** Chrome on RTX 4090. In a 1180 by 720 run at the usual wave setting,
+the dug hole stayed dry through the first three seconds of high tide. Successive
+readings reached 1.1 L and 31.8 L, then fell to 13.6 L after backwash. The 1000 by
+680 calm check also looks at the rendered pixel before the front arrives. Disabling
+local flow made that check fail even with zero measured litres. With flow on, the
+pool held within 0.4 L with seepage stopped, then drained. Pouring beside the slab
+left its depth unchanged within 12 mm. Four strikes moved the face 77 to 79 mm along
+the sight ray and six fragments settled. The build and nine selected checks passed,
+including cloth wakes and startup. The build now packages shaders separately.
+The loading counts measured at start were 115 for the beach and 34 for marbles.
+
+## 2026-12-21 | Pools after the tide and stone under the shovel
+
+**Try it.** From the beach start, press **9** and aim halfway down towards your feet.
+Dig for about two seconds. Press **7**, wait for wash across the lip and press **7** again.
+Look across the hollow from low down with **C**. A calm pool should remain, with the sand
+visible through it. Cut through the lowest side towards the water. Look for a square edge,
+water coming through an intact lip, or water hanging above a new outlet. Carry some sand
+to the low slab ahead. Pour beside it with the right button, then aim directly at the face
+and tap left several times. Watch for the slab rising with the pile or the crack sliding
+as the view turns.
+
+**Water.** The [survey and reservoir](ground-materials.md) use spare components of 22
+existing ground answers to sample the stored bed. A 5 cm grid combines those measurements
+with the actual sand edits. Opening connected routes from the survey boundary in order of
+height gives each spill level. A wave above the lip adds water. The receding tide leaves
+a level pool with weaker ripples, some suspended sediment and slow seepage. The first version
+showed a square edge in shadow. A filtered margin and the visible bed depth now cut the edge.
+Storage only covers surveyed shovel patches. Incoming waves are estimated at the lip and water
+leaving an outlet is discarded. Cloth and swimming still use the sea.
+
+**Rock.** The earlier displacement sampled every splat in a column. The low blue bit in the
+bay now separates rigid stones through class 22 from loose material. The survey also limits
+the shovel beside steep rises. Large stones have bevelled plane cuts in their distance fields.
+Mineral variation, veins and joints follow the stone's local axes. Repeated taps with the shovel
+edge extend surface cracks at up to four sites. There is no separation of fragments.
+
+**Checks.** Chrome on RTX 4090. The production build and nine selected checks passed,
+including the exact beach picture, both beach colour checks, chart batches, water, GPU
+errors, sand, cloth and page startup. The 1000 by 680 calm test retained about 21 L after
+eight strokes and a tide cycle. Two hits marked one rock. A pour of about 10.5 L beside
+it left its measured depth within 12 mm. Disabling the protective mask made the synthetic
+wall test fail. A second synthetic basin emptied through a bent channel and a closed pool
+soaked away. The depth check waits for the dry slope to settle before comparing the bed.
+
+## 2026-12-21 | Dig, walk through a hollow and carry cloth beyond the drop
+
+**Try it.** Start at `/`, click to look, aim down a little more than halfway towards your feet
+and press **9**. Hold left for about a second, turn a little right and hold right until the litre
+count reaches zero. Press **7** to bring the tide up. Watch the hollow and the bank beside it.
+Stow with **9**, walk through the hollow, kneel with **C** and look back along the prints.
+Select a fabric in **Tab**. Hold the right button over a fold, raise the view and walk well beyond
+the pile. Watch for an invisible wall, a shadow left behind, a floor that stops at the original
+beach or a cut that vanishes when the view turns.
+
+**Sand.** The [live beach](ground-materials.md) keeps a 32 m square in bay coordinates with
+12.5 mm cells. The host holds heights and sends only the part that changed, with derivatives and
+a measure of disturbance. The 2560 by 2560 texture uses 50 MiB. The host height array uses 25 MiB
+on the first stroke. A conservative slope transfer runs in small batches after each shovel stroke.
+The first pass left steep walls after release. Lower rims and a wider outer arch helped the five
+toes read as a foot. The last 96 steps can soften under the incident waves. This is a surface
+model with compaction and an estimated damp band. Pebbles can move with the surface, including
+the side of a rock clipped by a stroke. Height changes stop at about 48 cm in either direction.
+A flooded hollow shares the local water level. Isolated pools and dams need a separate flow model.
+Edits are held for one session.
+
+The ground ray under the sight and the centre foot ray use spare components of the existing
+answers. Splats and charts follow the height change. The original hull is left out near edits.
+Feet, cloth and the shore solver sample back in the original field. A downward ray starts shifted
+too, for a kneeling eye below the former surface. A walk into a cut gave 0.350 m clearance kneeling.
+
+**Carrying.** The picked knot used to be clamped to 2.6 m each way from the drop and between
+-0.3 and 2.8 m vertically. It can now follow the hand anywhere at the solver's 4.8 m/s pull limit.
+The shadow chart follows the centre of the weave. The 8 m wake moves by whole cells and retains
+the overlap. Simulation stays active within 40 m of the drop or the last drag. The latter follows
+the sight, so a missed grab can also move the wake window. A sprint can outrun the hand.
+In a Chrome walk, the mean knot position moved 46.4 m along the initial heading and the released
+sheet settled on a submerged rock.
+
+**Checks.** Chrome on RTX 4090. Production build and 21 selected checks passed.
+`npm run check -- "sand moves"` sums the heights independently
+of the shovel count. After ten strokes the dry and damp cuts settled at 0.38 and 0.47 m.
+Removed and deposited volumes agreed within 0.01 L. Reversing the accounting sign in a scratch
+copy failed the check. The live test compares rendered depth with the same view uncut, sets
+a calm tide between the two surfaces, compares water with opaque colour and walks two steps.
+No performance comparison made.
+
+## 2026-12-21 | Walk the beach and place cloth in one world
+
+**Try it.** Open `/`, hold **C** and look down the beach. Drag the sun with **L** and check that the
+crests cast light and shade in place. Walk left to the wash. Press **Tab**, scroll to Tartan, confirm
+with a click or **Enter**, then hold the right button on a fold and lift. Scroll to change reach.
+Visit Hills in the wheel, return to Beach and try Remove. Look for missing cloth, old wakes after
+removal, a page reload, a jump in the view when choosing, or the ground changing colour as you stand.
+
+The pocket lies on the existing slope. Its position is measured in the bay frame after subtracting
+a whole-step origin. The same deposit shapes the distribution of stones, the colour and roughness of
+the sand and the smaller octaves of terrain. Refinement adds shallow swash relief at level 23 and
+two crossing trains at level 25. Gather estimates the same relief while finer ground is on the way.
+The field leaves the surfaces of swallowed stones alone. The first grain was blurry at kneeling height,
+then larger grains showed a grid. Smaller grains now break up their edges. Both sizes lose contrast
+as the splat footprint grows. The high water stain is static. The existing sea darkens ground after
+a passing wave. Sand does not yet take tracks. `mote.sand(0)` reloads the original ground.
+
+The default start is on foot, 19 m left and 21 m back from the rock bed. Water and cloth programs load
+once. One sheet and its wake can move together to a new anchor. The renderer skips the sheet and
+disables its surface feedback when packed away or beyond 40 m. The legacy water and cloth links
+still set up their test cameras. **Y** switches water in place. Selecting a fabric replaces the
+previous sheet. Placement estimates a release height from the player's clearance and mean water
+level, then the solver finds contact. Steep banks and large obstacles can intersect a new drop.
+
+**Checks.** RTX 4090, Chrome. Production build and 17 selected checks passed. The stone sweep found
+zero hanging among 85,898. After the last grain edit the build and five checks passed again. Of
+355,016 beach pixels none showed a hole, brightness differed from the ray reference by 1.7 of 255
+and sharpness was 77% of that reference. Mean colour moved by at most 0.7 of 255 from 0.5 m and
+0.2 from 6 m. The page check exercises scroll, keyboard selection, cancellation, water switching and
+removal. Separate pointer tests lifted tartan, visited the hills and returned. With the mouse captured,
+extra motion after scrolling once changed the chosen sector. Keeping the scroll choice until confirmation
+passed Tartan, Denim and Remove with extra motion injected. No performance comparison made.
+
+## 2026-12-21 | How sand and rock could take a track
+
+Reviewed Tykra's second procedural material clip and the supplied stills. The moving example of
+crossing tracks is snow. The [ground study](ground-materials.md) proposes a first patch of rippled
+sand in the bay using the existing field, stone placement and splats. The world is unchanged.
+
+**Try it.** Open the [standalone study](ground-contact.html), press **Clear**, drag **Sphere** and
+then **Box** across the same pebbles and move **Sun angle** from one end to the other. Look for
+gaps in a fast stroke, a curved box floor, rock cut away with the sand or a track erased by relighting.
+The sample holds a cut until cleared. Tools are prescribed, stones are fixed and removed sand is discarded.
+
+Checked the two profiles across a 1.36 m horizontal stroke. Sampling every 4 mm left a small scallop
+down the centre. At 2 mm spacing the sphere floor was 32 mm below datum at the centre and 20 mm
+below at a 36 mm offset. The box gave 32 mm at both. Repeat, rock, lighting and reset checks passed.
+Forcing both tools to use the sphere failed the profile check. No engine timings taken.
+
+## 2026-12-21 | Cloth pushes back on the bay
+
+**Try it.** Open `/?cloth=1&wash=1&calm=1` and press **3** to remove the sphere. Right drag down towards
+the waterline. Watch the first drop, pull a fold sideways and up, hold it clear and let go. The moving
+hem should leave an expanding wake. Drops should fall from wet low points and leave smaller rings.
+Press **8** for the breakers, **7** to drain the bay and **2** for a fresh sheet. Check for drops through
+rock, a ripple stuck to the camera, or spray continuing after a dry reset.
+
+The 31.25 cm shore cells are too large for drops. Around the cloth, a fixed 8 m square holds 160 × 160
+samples of height, speed and foam. Each knot reads the previous water surface. After the cloth moves,
+its motion relative to that water adds pressure, a bow and a trough. Integer atomics collect overlapping
+impulses. Two damped wave steps advance the patch, then the ocean reads it for crossings, normals and foam.
+The next cloth step feels the result. An absorbing border fades the disturbance. Changing level or resetting
+the sheet clears it. This is a local surface approximation, with no volume conservation or distant wake.
+
+Airborne splats use one slot per knot. Contact speed drives spray. The drainage rate and retained water
+drive visible drips, with a bias towards the hem and low folds. They fall under gravity, stop at the stored
+ground or sphere and excite rings when they return to the water. Drops represent a sample of the water lost.
+The first pass spread spray and foam too evenly. Favouring the hem and breaking up the foam kept the
+cloth visible on landing.
+
+The cloth solver shares spline samples across a workgroup and alternates two sets of knot positions,
+cutting the barriers per row or column solve from 16 to 8. It skips cells beyond the contact radius.
+Water pre-projects reflection rays and skips short-wave directions where wind fully replaces them.
+The knot count, iteration count, wave spectrum and rendering resolution are unchanged.
+
+**Checks.** The build and ten selected checks passed. At 1100 × 690 in still water, the test counted
+321 airborne spray drops, 1.5 mm of wave height beyond 1.88 m and 51 drips during a lift. Disabling
+pressure in a separate copy left 321 spray drops and zero wake, failing the propagation check.
+The production build ran through drops, drags, release and restoring waves with no reported GPU or console
+errors. The new `npm run bench -- cloth` runs three high tide drops at 1440 lines. The idle check declined
+both the baseline and changed build, so there is no measured frame-time comparison.
+
+## 2026-12-21 | Three fabrics in the wash
+
+**Try it.** Open `/?cloth=1&wash=1`. Lift one side of the velvet clear of the breakers. Press **7** to lower
+the tide. The hem should stay darker than the crown and drain gradually. Press **4** for light wool tartan,
+**3** to remove the sphere, then **7** to flood the rocks. Look for the sheet lifting, drifting and settling.
+Use **2** for a fresh sheet after a change of material. **H** opens Cloth wind and Sea level. Look for foam
+cutting across a dry fold, a sheet floating forever, or a wet surface that shines like plastic.
+
+Each of the 4,096 knots samples the incident wave, curl and reflected shore field before the cloth steps.
+Water spreads along both thread directions. Retained water adds inertia and changes the share of each
+stretch correction. Buoyancy falls as air escapes. Drag resists movement through the fabric more than along it.
+Cloth now draws before the ocean. Water, the lens, kelp, spray and particles see its depth. The sign still
+tells the upscaler about motion. The sea drives the cloth in one direction only. It gets no displacement
+or splash back. Drainage is accelerated. We do not track individual drops.
+
+Dry mass, grip, bending, shear, stretch, damping and wet behaviour are estimates for three chosen samples.
+The distinction between stretch and bend follows [Wang et al.](https://jamesobrien.com/papers/Wang-DDE-2011-08/index.html).
+Local uptake and diffusion draw on [Wetting of porous solids](https://pubmed.ncbi.nlm.nih.gov/23846102/).
+No laboratory calibration or full fluid solve is implied.
+
+**Checks at 1100 × 690.** At wind 8 after 0.4 simulated seconds the centres travelled 5.9 cm for velvet,
+11.0 cm for tartan and 3.6 cm for denim. In still water the tartan rose 30 cm and sank 28 cm from that
+sample as mean saturation reached 99%. Disabling absorption in a separate copy failed the waterline check
+with zero uptake. The build and ten selected checks passed. In the production build, lifted and dropped
+velvet in the breakers, drained it, submerged tartan, switched to denim, changed resolution and toggled
+smoothing with no reported GPU or console errors.
+
+## 2026-12-21 | Cloth on the bay rocks
+
+**Try it.** Press **6** or open `/?cloth=1`. Drag the crown of the velvet up and sideways, scroll while holding,
+then let go. Right drag to inspect the back. Press **3** to drop directly onto the stones, **4** to change fabric,
+**5** to pause and **2** to drop again. **H** opens wind and bend resistance. With tartan, zoom in on a crease.
+Look for stripes sliding, holes at a fold, pebbles coming through, or the sheet creeping off a still sphere.
+**R** returns to the starting view. **6** leaves the trial.
+
+The [SDF experiment](sdf-game-engines.md) uses a sphere of radius 36 cm and a sheet 2.14 m across.
+The card advances 64 × 64 knots in 5 ms steps, up to eight per frame. Rows and columns take turns resisting
+stretch and bending. The diagonals resist shear. A spatial hash separates nearby folds. Damping velocity alone
+let gravity walk the sheet off the sphere, so static friction now stops the sliding displacement too.
+The stored field gives each knot a contact plane once per frame. Loose stones poked through it, so on exposed
+ground the nearest overhead chart adds their tips. The press keeps its own ray while the pointer moves.
+Each candidate knot tests the rock and sphere on its own line of sight.
+
+The surface uses 126 × 126 clipped patches with shared spline corners, drawn as instanced four-vertex strips
+before upscaling. A local shadow map lets the sheet shade itself, the sphere and the ground. The weave follows
+the sheet and averages out at a distance. Velvet, tartan and denim share mechanics. The sphere uses an
+approximate sky and ground reflection. Close folds can cross during sharp pulls. The trial pauses beyond
+40 m and does not simulate wet fabric. The ordinary world skips the cloth passes.
+
+**Checks at 1100 × 690.** The build and ten selected checks passed, including water, warm-up, motion,
+upscaling, sound and page startup. In the combined run, 473 knots lay within 15 mm of the sphere, the
+smallest gap was 9.0 mm and the grab lifted the highest knot 0.62 m. Three further cloth runs passed.
+With sphere contact disabled in a test copy, the check failed with 333 mm of penetration.
+In the production build with water enabled, grabbed and released the sheet, orbited, zoomed to the yarn,
+switched materials, changed resolution and returned from orbit with no reported GPU or console errors.
+
+## 2026-12-21 | One view through water for kelp and rock
+
+The last change made distant kelp too dark. Leaves were drawn over the
+finished silt and bubble haze and approached only 55% of its brightness.
+They kept a silhouette where the bed was already lost. The old check
+rewarded this by requiring high contrast beyond 44 m in ordinary water.
+
+Keep the 60 m planting radius. Apply the same per-channel exponential
+loss to light reaching submerged rock and leaves, then the same haze
+and suspended matter along each ray to the eye. Use the distance to
+the leaf itself. A tip with a short path to the surface can remain
+visible above a hidden root. From the air, apply the same shallow wash
+to both before adding reflection and foam. The canopy now carries depth
+below sea level in place of stir. Nearby blades receive moving caustics
+and diffuse light tinted by the water. Narrow the soft margin on resolved
+splats to stop the blue background outlining overlapping leaves.
+
+This is a real-time approximation. The [underwater image formation
+model](https://openaccess.thecvf.com/content_cvpr_2018/papers/Akkaynak_A_Revised_Underwater_CVPR_2018_paper.pdf)
+distinguishes direct attenuation and backscatter. Here they share an
+exponential blend towards a directional haze colour. Translucent specks
+use the blue transmission for opacity and the extra red and green loss
+for colour. One canopy layer still keeps only the nearest leaf.
+
+The fixed 640 by 360 dive now compares the same plants against bare rock
+at three clarities. Of 201 pixels above the blue contrast threshold
+of 0.003 beyond 44 m in clear water (4), none stayed above it at 1.
+Of 13,038 at 8 to 15 m at 1, none stayed above it at 0.25. The previous
+shaders in a scratch copy failed with 164 distant pixels still standing
+out and 2,478 in the cloudy view. The above-water check still found
+34,086 changed pixels. No change to signed depth with kelp on or off.
+
+Production build and nine targeted checks passed. Flew from the bay
+to orbit and back, dived, swam and resurfaced without console or GPU
+errors. No frame times were measured.
+
+By hand, open `/?water=1`, press **Z**, turn left about 120 degrees and
+hold **C** for five seconds. Look across the rocks, then up through
+the blades. Pause with **Q**, compare `mote.clarity(0.25)` and
+`mote.clarity(4)`, restore `mote.clarity(1)` and resume. Look for
+detached dark rows in blue water, bright green cut-outs near the lens
+or thin blue borders where leaves cross. Rise with **Space** and check
+that shallow kelp is still visible through the surface.
+
+## 2026-12-21 | See the kelp through the waves
+
+The old radius set where we looked for roots. It did nothing above water.
+The whole plant draw waited for the eye to be at least 0.85 m below the
+deepest trough. It then faded in with the particles. The old range check
+counted any changed colour, including near plants whose fade had changed.
+
+Search a 64 by 64 grid out to 60 m and down to 36 m. Let the taller
+plants reach up from deep beds. Keep the outer fade beyond 45.6 m at
+the default setting. Compact occupied cells in grid order on the GPU
+and draw the stems and blades indirectly into a layer of light, stir,
+forward depth and coverage. A depth test keeps the nearest leaf. The
+water pass bends the sample from above and colours it by the length
+of water to the leaf before adding reflections and foam. From below,
+check against rock and the surface exit. Keep more distant sediment
+behind the leaf. Signed water depth still belongs to the sea.
+
+This costs one full-size rgba16float layer and a depth16unorm attachment.
+Refraction uses a screen offset. Only the closest leaf survives at an
+overlap, including at soft edges. The extra draw and field queries are
+unpriced. The guarded water benchmark declined twice on a busy card.
+A water start now counts 86 shader modules and compute pipelines.
+
+Production build and nine targeted checks passed. At 640 by 360, with
+the bed held still, switching kelp on visibly changed 51,759 pixels from
+5 m above the water and 38,469 from 0.65 m below. The deeper view gained
+161 visible pixels beyond 44 m. Reconstruct horizontal distance from
+the leaf depth and camera ray and require a colour change above 0.003
+against the bare view where the old radius showed no plant. Zero signed
+depth changes. Suppressing above-water plants in a scratch copy failed
+with zero at 5 m. Flew the production build through orbit, the bay, a
+dive and resurfacing with no console or GPU errors.
+
+By hand, open `/?water=1`, press **Z**, turn left about 120 degrees,
+hold **Space** eight seconds and look down. Pause with **Q** and compare
+`mote.kelp(0)` and `mote.kelp(1)`. Descend with **C** and look across the
+same plants. A bare bed until the eye is deep, leaves over exposed rock
+or foam, and a hard ring at the edge of the bed are failures.
+
+[The separate SDF study](sdf-game-engines.md) covers Tykra's cloth clip,
+the limits of the walker's contact field and a proposed drape test.
+Cloth remains a research proposal.
+
+## 2026-12-21 | Longer kelp beds, sediment and the wet lens
+
+Extended the two metre seabed grid to 48 by 48 columns. Kelp now fades
+out by 44 m, up from 20 m. Locate the first surface in the stored field
+under each column, including bare patches among the plants. The horizontal
+origin follows the projection of the eye onto the water, so diving does
+not move the edge of the grid over the plants. Share wave drift, depth,
+rebound and foam between the blades and nearby particles.
+
+Shallow waves can [lift loose sediment from the bed](https://ca.water.usgs.gov/pubs/Morgan-KingSchoellhamer2012.pdf)
+and breaking water can [entrain air](https://ecommons.cornell.edu/server/api/core/bitstreams/7b22eb07-3a3b-4999-b32e-bbb1866d6a61/content#page=43).
+Use depth, slope, the wave trains and a short swimmer wake to estimate
+stirring. Draw soft rising sediment, bubbles approaching a terminal speed
+and tumbling organic particles. The first version covered nearby leaves
+with distant silt. Draw clouds before kelp and fold the local haze into
+the leaf colour. The splats soften against rock, with no full sorting of
+transparency. The plumes are local estimates, without sediment transport
+between cells or a map of sediment type. Added wind drag to spray and
+a smooth transition from foam and cloudy wash to wet rock at contact.
+
+After the water and the splats, reuse the opaque target for distortion
+and slight red and blue separation, leaving signed depth intact. Fade
+the effect from the submerged side of the dome. Dry views skip this pass.
+The water start now counts 83 modules and compute pipelines. Swimming
+is optional. Apply current, lift and drag to the desired velocity before
+the walker's ordinary rock tests. This uses incident waves on the CPU.
+The GPU alone sees the local rebound. There are no separate characters
+or loose rigid bodies at the coast.
+
+Production build and nine targeted checks passed. In the fixed 640 by 360
+dive, extending the range exposed 2,567 extra kelp pixels. Turning off
+bubbles changed 986 pixels and the lens changed 228,369 with zero changes
+to depth. Disabling the lens in a scratch copy failed at zero. No leaks
+in 17,286 shore rays or errors in 1,920 waterline columns. Flew production
+through orbit and the bay with swimming, scaling and smoothing toggles.
+A separate swim from Z reached 3.08 m below the sea and resurfaced without
+GPU or console errors. There is no performance measurement for this step.
+
+By hand, open `/?water=1`, press **Z** and **1**, hold **C** about eight
+seconds, turn left and swim over the bed. Look for a wake, bubbles under
+crests and distant kelp fading gradually. Press **1** again to hold the
+view and **Q** to freeze the water. Compare `mote.kelpRange(20)` with
+`mote.kelpRange(44)`. Try `mote.lens(0)` and `mote.lens(1)`. Rise with
+**Space** and check for a colour fringe on dry rock, a flash at the
+waterline or a cloud showing through a boulder.
+
+## 2026-12-21 | Light below the bay and a loading screen trial
+
+Sampled the supplied [Underwater Blueprint V2](https://www.youtube.com/watch?v=C9MZBVw29QA)
+across its 11 minutes, especially the opening swim and the view beside
+the kelp at 3:19. The bright window above the diver shifts from cyan to
+blue across the reef, with moving pools of sunlight, drifting specks and
+dark foreground plants. Kept the bay's own terrain. No reef assets, fish
+or new rock formations.
+
+Below the surface, follow the refracted sunlight back to moving patches
+on the water at six points along the sight line. Tint the scattered light
+and soften the edge of the overhead window. Mottling uses the stone's
+world position so only the light slides. A first version searched for
+particles at fourteen points on every ray. Instead draw small drifting
+splats with the plants after the water pass. They test the rock depth and
+leave the signed history depth alone. The stems grow from the first solid
+surface found by descending through the stored field. The blades move
+with the wave clock. Both effects fade out before the waterline and at
+depth. They are local underwater detail, invisible from the dry side.
+The plants do not cast shadows or take part in collisions.
+
+The guarded 2560 x 1440 ground benchmark on NVIDIA Lovelace tried the
+settled scene's real shade pipeline in batches of one to four. At 425
+dispatches already made, a target of 900 added 475 calls in 691 ms.
+The burst still came after loading. The worst 16 consecutive standing
+shade samples averaged 3.76 ms and the maximum was 4.61 ms. With a
+target of 1,200 the queue slowed and recovered during the trial. It
+stopped at 1,076 calls after 1,147 ms. The next 1,500 frames had a
+worst 16 of 1.41 ms and a maximum of 2.12 ms. One run each. The load
+guard declined fresh controls and repeats. These numbers do not show
+that every launch benefits. Queue completion includes host scheduling.
+The page can also settle much sooner than the benchmark.
+
+Keep warm-up opt-in at `?warmup=1` with the longer target. Stop after
+recovery or at a 2.5 s budget, subject to completion of the current
+batch. A resize that invalidates the bindings interrupts the trial.
+Skip it when the normal loading timeout has already expired. No change
+to the shade shader, terrain quality or default loading sequence.
+
+Production build and nine targeted checks passed. Sixteen extra shade
+passes changed zero of 2,880,000 picture bytes and sent no timer events.
+The underwater check saw 404 pixels brightened by particles and 45,648
+changed by kelp, with no depth changes or movement on a repeat. Disabling
+plants in a scratch copy failed with zero kelp pixels. All 230,400 flat
+surface depth tests and 1,920 lens columns passed. Flew the production
+build with both options to orbit, back to the coast, four metres under
+and out again. No console or GPU errors.
+
+By hand, open `/?water=1&warmup=1`. Open the panel with **H** and watch
+Shade for ten seconds after loading. Compare with `/?water=1`. A late
+sustained jump or a stuck loading bar means the trial failed. Press **Z**,
+hold **C** for six seconds, turn left and look up. Press **Q** to freeze
+the water and compare `mote.lagoon(0)` and `mote.lagoon(1)`. Watch for
+drifting roots, particles shining through rocks or flashes at the seam
+on the way back up with **Space**.
+
+## 2026-12-21 | Long swell and the shading burst
+
+From the 8 m ledge the sea reaches 10.1 km geometrically. The short
+surface waves stopped displacing the water by 420 m and their filtered
+slope disappeared once a pixel covered 38 m along the sea. The previous
+reflection fix left very little motion beyond that. See [how far waves
+can be seen](ocean-visibility.md) for the geometry, resolution and sources.
+
+Keep the eight incident waves for crossings, rock interaction and the lens.
+Add five trains of 43 to 156 m to the light offshore, with the same phase
+clock and deep-water dispersion. Each is filtered along and across a pixel.
+Stretch wind patches along the incoming swell, computing their origin from
+the eye in double precision. Vary the whitecaps across the crests. No
+extra pass. This extends the visible waves, without moving the geometric
+horizon or simulating distant collisions.
+
+Compared the paused view with and without the extra trains. A uniform
+stretch gave the water straight streaks. Kept a weaker stretch warped
+by the shorter waves. At roughly 650 to 900 m, the RMS log brightness
+change over four seconds went from 0.0150 with rollers off to 0.0184 on.
+A frozen 0.375 pixel shift gave 0.0093 with them on. One second is less
+than the time it takes a crest to cross that shift here. Turning the new
+trains off twice in a scratch copy failed the test at 0.0150 both ways.
+The nearer band still passed at 0.0204 for the shift and 0.0368 for one
+second of motion. The old single-ray control gave 0.0461 for the shift.
+
+The production build and seven targeted checks passed, including 17,286
+shore rays, 1,920 waterline columns, underwater depth, sound, upscaling
+and page start. Flew the production build through the waterline and back,
+including a pause, changes to rollers and a trip to orbit. No GPU or
+console errors.
+
+### Shading
+
+The existing frozen-input trace alternated two shade pipelines for 3,072
+dispatches each. In one run of 48 the newer pipeline averaged 4.92 ms while
+the other averaged 1.04 ms on the same data. The slow run covered about
+242 ms on the host clock. Reversing pipeline order in the last comparison
+moved the upscaled burst to the other version. In a separate 9,800-frame
+warmed trace shade never exceeded 2.06 ms. This is consistent with a
+pipeline warm-up event. It does not establish what the driver was doing.
+
+Left terrain shading, chart quality and startup unchanged. Added a combined
+16-sample window to `npm run bench -- spikes`. It skips the first use and
+keeps filter, splat and chart costs for those same samples. Checked against
+an exhaustive scan of five saved traces and a missing-timestamp case. In
+one trace the peak crossed from building into presentation at samples
+422 to 437, averaging 3.79 ms for shade and 0.34 ms for the filter.
+The GPU was busy for fresh measurements. No claim of eliminating the
+burst or of a frame-time saving.
+
+By hand, open `/?water=1`. From the starting rocks turn left about 54
+degrees and look just below the mountains. Compare `mote.rollers(0)` and
+`mote.rollers(1)` for several seconds each. Pause with Q and look for
+sparkle, strips or a hard edge, then resume and dive with C. Inland, open
+the panel with H and watch Shade from first arrival through a long stand.
+A sustained spike after the scene has been still merits a fresh trace.
+
+## 2026-12-21 | Skylight cost and the far side of the bay
+
+The bounce loop reads every other chart. With an odd whole part of the wanted
+level the first read was at most one level further out. Its smoothstep always
+gave zero, so start on the first even level more than one away. Test the upper
+bound before consulting the chart. Same light, same taps wherever they have
+weight. Left the sun and the four directions of nearby bounce alone. Writing
+the latter as four separate calls changed colours on this card.
+
+Replayed the original and revised shade passes on identical inputs in a scratch
+copy. Compared both words of the light texture including depth, and both offset
+words, before the filter. No differences across 53,452,800 pixels. Five views
+from the ground to orbit at 1440p in afternoon light and at dusk, plus the
+standing and 60 m views shifted at native 4K.
+
+Guarded `npm run bench` in a scratch copy on an RTX 4090, Linux, Chrome 159.
+Other load 18 % before and after the first run, 15/19 % for the second and
+17/19 % for the third. Discarded a run ending at 31 %. The first compared
+six versions, the second just these two, the third reversed their order.
+Each used the same settled terrain and switched versions every four frames,
+alternating order. Three rounds of 32 frames per version per view per run.
+Pooled medians in ms below. No water. Native 1440p ends at the filter. Both
+4K outputs include presentation.
+
+| View | Shade before | Shade after | Shade p95 before | Shade p95 after | GPU frame before | GPU frame after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native 4K at 60 m | 3.053 | 2.960 | 4.304 | 4.364 | 8.792 | 8.761 |
+| Native 4K standing | 2.057 | 1.808 | 2.940 | 2.497 | 6.551 | 6.350 |
+| 1440p at 60 m | 1.432 | 1.291 | 2.131 | 2.007 | 3.886 | 3.775 |
+| 1440p standing | 1.128 | 0.984 | 1.672 | 1.584 | 3.439 | 3.325 |
+| 1440p looking down | 1.493 | 1.389 | 2.357 | 2.032 | 3.585 | 3.419 |
+| 1440p to 4K at 60 m | 1.663 | 1.498 | 3.024 | 5.281 | 5.239 | 5.158 |
+
+The native 4K shade saving at 60 m was 0.291 ms then 0.120 ms then a loss
+of 0.066 ms. Standing, 0.057 ms then 0.578 ms then a loss of 0.089 ms.
+Every shade median went the other way in the third run. One block of the
+upscaled view spiked in the second run for the change, then in the third
+for the original. The pooled whole-frame p95 there rose from 7.54 to
+8.98 ms. Treat the differences as estimates. A faster frame is not assured.
+
+Offshore a single reflected ray could change from sky to hillside and back
+between subpixel shifts. Turning off terrain reflections isolated the flashes.
+At shallow angles blend six directions above the water, weighted by the moving
+normal. Keep the original ray near the eye. Far away, follow the wind on the
+mean surface and filter each swell by how many crests a pixel covers along and
+across the view. The wind bands travel at different speeds on the same clock.
+The shore, surface crossings and underwater lens still follow the full swell.
+This is a screen space reflection. A hillside outside the frame still fades
+to sky.
+
+The water check holds the dry picture fixed and looks at 11,840 pixels across
+the bay before the upscaler. With the clock stopped, a 0.375 pixel vertical
+shift gave an RMS change in log brightness of 0.0461 before and 0.0200 after.
+A second of swell gave 0.0280 after. The check requires motion above the shift
+and at least half the old one-second change. Forcing the old sea twice in a
+scratch copy failed with 0.0461 on both sides. This measures sensitivity to
+jitter before the image reaches the screen.
+
+`npm run build` and 33 targeted checks passed, including water, sound,
+sky light, shadows, hull, upscaling, stillness, ground coverage, page start
+and GPU errors. The production build also passed a flight from the bay to the
+waterline, underwater and back with no console or GPU errors. The card was
+busy for both attempts to price the water change separately. A further
+comparison of both shade passes within one frame also found no quiet window.
+
+By hand, open `/?water=1`, turn left about 54 degrees and look just below
+the mountains. Look for rolling reflections. Black flecks or a frozen
+strip mean the effect has failed. Pause with Q, compare `mote.offshore(0)` and `mote.offshore(1)`,
+then unpause. Move towards the rocks and check for a line where the reflection
+changes. Inland, press H for the panel and compare Shade while standing and
+after rising 60 m. Shadows should stay put while turning.
+
+## 2026-12-21 | Hidden hull faces and short waves
+
+The hull kept all three front faces of a cube even when only one showed.
+Use the three neighbour masks already found by the cut. Pack the page, block
+and three hidden faces in the existing word. Fold a hidden face onto its edge
+in the vertex shader, leaving the other triangles in their original positions
+and order. Keep the full strip where the near plane cuts a brick or the eye
+lies between its sides. No new draw, buffer, pass or change to terrain detail.
+
+Also tried filling the two ends of the list with nearby and distant bricks to
+draw nearby cubes first. At 60 m in native 4K that alone took 3.27 ms for the
+hull. At 2 km it made things slower. Kept just the face change.
+
+Guarded `npm run bench` in a scratch copy, RTX 4090, Linux, Chrome 159.
+Other load 19 % before and 14 % after. Each view used the same settled ground
+for all four variants, reversing their order in the middle round. Below are
+the medians of three 32-frame blocks for the original and face change alone,
+in ms. The 1440p frame ends at the filter. 4K includes presentation. The
+upscaled view draws 1440 lines with the terrain for 2160. These are terrain
+views, without water.
+
+| View | Hull before | Hull after | Frame before | Frame after | Frame p95 before | Frame p95 after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1440p standing | 0.952 | 0.503 | 3.393 | 3.098 | 4.002 | 3.946 |
+| 1440p looking down | 0.404 | 0.288 | 3.211 | 3.367 | 3.999 | 4.186 |
+| 1440p at 60 m | 1.442 | 0.748 | 4.013 | 3.608 | 4.812 | 4.332 |
+| 1440p at 2 km | 1.105 | 0.644 | 3.290 | 2.901 | 4.044 | 3.726 |
+| Native 4K standing | 2.016 | 1.054 | 7.665 | 6.158 | 8.348 | 7.010 |
+| Native 4K at 60 m | 3.309 | 1.645 | 9.158 | 8.040 | 9.785 | 9.392 |
+| Upscaled 4K at 60 m | 1.748 | 0.928 | 5.211 | 4.582 | 5.954 | 5.418 |
+
+The cut stayed within 0.002 ms in these views. Looking down the hull was
+cheaper but the whole frame was 0.156 ms slower. Shading and other passes
+varied. The timed prototype left 21 bits for the page. The final packing gives
+it 23 and shares the strip code with the check. Excluded a follow-up timing
+with 25 % other load afterwards.
+
+Replayed both versions on frozen ground, comparing every bit of hull depth
+and both words of each winning splat before closing. Zero differences over
+46,080,000 pixels in ten views, including grazing, orbit, native and upscaled
+4K. The permanent hull check counts triangles per face from all eight corners,
+including each possible missing neighbour. In a test copy leaving the hidden Y
+faces in place failed at cube 5.
+
+The wind used to leave the regular short waves alone inside 65 m when the
+pixel footprint was small. Bend their phases with patches of moving water at
+three scales, varying their strength and adding finer chop. Carry the same
+phase change through the waterline. The first version used three gradient
+noise samples per scale. The final one interpolates three components of a
+single hash per corner. Paused at the bay with no swell, toggling the wind
+changed 18,214 of 18,234 nearby water pixels without moving their depth. The
+old shader failed the new check with 35 changed. This measures the reach of
+the effect. Judge the pattern by eye.
+
+Guarded `npm run bench -- water` at the bay with the new hull in both versions.
+Chrome 159, RTX 4090 at 1440p, 17 % other load before and 18 % after. Replayed
+the same three seconds after 48 warm-up frames in each of six alternating
+blocks (old, new, new, old, old, new). The middle of three water medians was
+0.92 ms before and 0.96 ms after, with p95 at 1.52 and 1.67 ms. Whole GPU
+medians were 4.65 and 4.95 ms, with p95 at 5.49 and 5.83 ms. The individual
+new frame medians ranged from 4.42 to 4.99 ms. The first ripple version cost
+1.11 ms for water in its own run. These figures describe the start view only.
+
+The production build and 24 targeted checks passed, including six terrain
+comparisons with rays, holes, turning, lighting, upscaling, the waterline,
+sound and page start. In the production build, visited the waterline, switched
+resolution, returned from orbit, dived and resurfaced with no console or GPU
+errors.
+
+By hand, press R, look down at the stones and skim
+a ridge. Reject new holes or flashes. At `/?water=1`, press Q then Z, rise
+a few metres with Space and turn towards the open bay. Compare `mote.wind(0)`
+and `mote.wind(1)`. Watch for even rows of highlights or detail following
+the camera. Press Q again, then sink with C and check the moving seam.
+
+## 2026-12-21 | A wave across the lens
+
+Starting all the rays at the eye switched the whole picture underwater at once. Give the
+camera a 36 cm dome near the surface. Compare each point on it with the moving sea and
+shorten the ray to the dome where a stone is closer. Follow the first crossing beyond it.
+Use the six shortest ripples for relief at the lens. Bend samples of the shore and bed
+into a narrow wet fold with a highlight on top. It uses colours already on screen and the
+existing water pass. No new screen textures, passes or readbacks. Spray tests the side
+of the lens towards the drop. Z uses the same incoming swell estimate as the listener,
+so local waves can put the line slightly off centre.
+
+At 640 by 360, all 1,920 columns over three sea levels straddled the independently
+calculated intersection of the dome and a flat sea. Setting the dome radius to zero in
+a test copy failed all 1,920. With swell, toggling the film isolated its visible pixels.
+Over 0.1 s, 15,151 left the band and 15,338 entered. Repeating each paused frame gave
+identical values. The underwater check still found zero wrong depths in 230,400 rays.
+The build and eleven targeted checks passed. In the production build tried the shortcut,
+upscaling, orbit, a dive and resurfacing. No console or GPU errors.
+
+The first bench declined at 31 % load. Ran guarded `npm run bench -- water` in a
+scratch copy at the Z viewpoint with moving waves. RTX 4090, 2560 by 1440, 17.9 million
+splats, 48 warm-up and 180 measured frames per block, other load 17 % before and 18 %
+after. Alternated point, dome, dome, point. Water medians in that order were 0.97,
+0.77, 0.70 and 0.91 ms. Whole frame p95 varied from 4.96 to 7.81 ms, highest in the
+first dome block. Different rays see air and water in each mode, so this measures the
+view with the effect enabled and cannot isolate the cost of the film.
+
+By hand, open `/?water=1`, pause with Q and press Z. Look across the rocks, then towards
+the sun. Tap C to sink and Space to rise. The wet edge should cross the lens smoothly
+with no second line, lingering bright streak or sudden whole-screen change. Resume with
+Q and let several waves pass. R restores the high view and normal flight speed.
+
+## 2026-12-21 | Water and spray at the same detail
+
+Project the eight waves along the view and the curl direction at the start of
+a ray. Advance their phases in two groups of four. Test the nearest point on
+the segment against the local grid once, and reuse the sample at the surface
+for the curl, slope and foam. Below water stop at the opaque bed. Skip ripple
+and foam detail whose weight is already zero. Keep all eight trains, all six
+samples of the normal under a lip, the same search spacing and four refinements.
+No new live passes or readbacks.
+
+The first version also changed reflection projection and the arithmetic for
+the normal. It took 0.79 ms for water but increased the differences near edges.
+Restoring everything except the shared samples and early exits lost most of
+the speedup. Kept the projected phases, grid bounds and original reflection
+search. The earlier 0.70 ms measurement in the diving entry predates the
+breaking waves and measures a different effect.
+
+Ran the guarded `npm run bench -- water` with a scratch copy alternating the
+original and revised water and spray pipelines on the same ground. RTX 4090,
+Chrome 159 on Linux, 2560 by 1440, 17.1 million splats at the launch view,
+180 warm-up and 180 measured frames per block. Other load 14 % before and
+9 % after. The blocks ran in the following order, in milliseconds.
+
+| Version | Water median | Water p95 | Frame median | Frame p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 0.99 | 1.61 | 4.77 | 5.73 |
+| Revised | 0.86 | 1.40 | 4.46 | 5.50 |
+| Revised | 0.86 | 1.54 | 4.55 | 5.41 |
+| Original | 0.99 | 2.00 | 5.41 | 9.15 |
+| Original | 1.14 | 1.79 | 4.94 | 5.84 |
+| Revised | 0.86 | 1.52 | 4.53 | 5.44 |
+
+Taking the middle of the three blocks per version, water fell 13 % at the
+median and 15 % at p95. Whole frame times varied more. These are GPU times
+at the bay, with no timing claim for diving or the rest of the world.
+
+Compared both versions on the same held ground and wave state for 15 frames
+at 640 by 360 from the start, underwater, and 0.12, 0.75 and 2 m above mean
+sea level. Used the screen tone curve before temporal smoothing. Of 10,368,000
+colour channels, 1,506 differed, 67 by more than one step out of 255. The
+largest difference was 13 steps. Of 3,456,000 pixels one changed the sign
+that tells the history to let go.
+The section test found 172 folds and none with breaking off. All 17,286 shore
+rays and 230,400 flat underwater rays still passed. The production build and
+11 targeted checks passed. Flew down to 4.08 m below sea level in the build
+and returned above water with no GPU errors or console messages.
+
+By eye, open `/?water=1`, press H and set Swell to 1.8×. Fly towards the
+rocks to the right and turn across the glint. Look for missing foam, a line
+at the edge of the local waves or a flickering reflection. Pause with Q and
+compare Breaking waves at 0 and 1. Resume, return with R and fly offshore
+with W then A. Descend with C, look up and come back through the lip with
+Space. Reject a dry flash underwater or a trail that sticks to a moving crest.
+
+## 2026-12-21 | Breaking crests and world sound
+
+In shallow water shift the upper part of the crest forward. A vertical line can
+now pass through the lip and air before reaching the sea below. The gradient
+can point down under the lip. The screen rays and the spray use the same field.
+A steep front feeds white water into the existing grid. It travels forward and
+fades over about a second. Spill droplets leave the crest on a forward arc.
+There is no new frame pass or GPU readback in the live world. The curl is local,
+can miss a thin tip and does not conserve volume. Only the first surface is shaded.
+
+At 640 by 360 on the RTX 4090 in Chrome 159, held the camera and lighting still
+for two seconds of surf at 1.8× swell. A check shader samples vertical columns at
+1 cm intervals independently of the screen ray search. Found 172 columns with a
+lip over air and water, zero with breaking off. With foam, spray and wet rock off,
+over 11,000 pixels still changed. The straight waves with rebound displaced 192
+shore pixels. The independent shoreline and underwater checks found zero errors
+in 17,286 and 230,400 rays respectively. Paused frames matched exactly. In a
+scratch copy, forcing the crest shift to zero failed the new check with zero folds.
+
+The first click or keypress starts a procedural Web Audio mix. The stereo surf
+uses the incident wave clock in three places and estimates shallow water from
+the walker's clearance. It cannot locate each GPU splash or the exact boundary
+of an air pocket. Wind and distant daytime calls play inland too. Submersion
+filters the air sounds and brings in a low rumble and bubbles. A hidden tab
+suspends the mix. Mute and orbit skip wave and filter updates after the fade starts.
+
+Recorded the mix after compression in Chrome and measured it with FFmpeg.
+Lowered the master gain to 0.74. At the default 68 % volume the opening 5.5 s
+measured -24.8 LUFS, the first 9 s including stronger surf -24.2 LUFS. True
+peak in the 22 s recording including full volume, 2.5× swell and a dive was
+-2.1 dBTP. These are signal checks. Speaker balance needs a listening test.
+The gesture check sees one output, silence on E, at zero volume and in orbit,
+then sound again on return. Making zero volume play at full gain in a scratch
+copy failed it. Checked daytime calls, mute and night wind inland too.
+
+The production build and 11 targeted checks passed, including water, sound,
+motion, sky light, upscaling and page start. The guard in `npm run bench -- water`
+declined to time a busy card (31 % on the last attempt). No timing for this change.
+At 1152 by 720 flew from the launch view down
+to 3.9 m below sea level and back out, checked the panel, water toggle, wave
+pause, orbit, return and resolution controls. No GPU errors or console messages.
+
+By eye and ear, open `/?water=1`, press H, set Swell to 1.8× and watch the
+rocks on the right. Pause with Q and compare Breaking waves at 0 and 1. Resume,
+hold W for four seconds, A for two and C for about two. Look up, then rise with
+Space. Turn your head as the wash passes. E mutes the whole world. Reject a
+flat sliding strip of froth, spray through rock, a flickering lip, a click on
+mute or surf that stays bright underwater.
+
+## 2026-12-21 | Rock, spray, diving and the distant sea
+
+The sun's reflection broke up into a grid at the bay from 390 m up. The short
+ripples had faded, leaving just a few trains to tilt the light. Blend to moving
+world-space wind detail over 65 to 280 m, earlier for a large pixel. Vary the
+whitecaps with gusts too. Repeated the flight at 75, 390, 1,350, 9,000 and
+75,000 m. The rows were gone at the same sun angle and wave phase.
+
+Advance a local scattered wave on the GPU before shading the water. The stored
+field gives clearance from rock at the interface. Low clearance slows the response,
+solid faces stop flux and a rising impact can throw spray. Two alternating textures
+and a launch record for each cell use 2 MiB together. No extra CPU readback.
+The spray draws into the existing picture, leaving the signed depth intact.
+The coast start counts 78 items, the ordinary start still 73.
+
+Removed the camera floor at the sea. The rock still stops the flier. Near the
+waterline use the moving wave at the lens to choose the side to trace from.
+Looking up from below, refraction gives way to internal reflection at the critical
+angle. Red light fades first. The first underwater view showed a stripe where the
+bed gave way to open water. Limited the distance sampled for light shafts to the
+part of the water still visible. See [the live coast](motion.md#the-live-coast)
+for limits on reflections, local scattering and the single surface.
+
+Held the bay and the sun still at 640 by 360 and ran 120 steps of 1/60 s at
+Swell 1.8. With darkening, spray and foam off, rebound changed which side of
+the waterline 192 pixels were on. Spray changed 452 pixels over three samples
+and left all depths intact. Pausing gave identical pictures. Forcing the incoming
+wave term to zero failed with no displaced pixels and no spray. Restored it.
+The independent shoreline test still agreed on 17,286 rays. With the eye 1.5 m
+below a flat surface, all 230,400 upward rays agreed with radial depth to 0.2 %.
+
+The build and 13 targeted checks passed on the RTX 4090 in Chrome 159 on Linux.
+From the production start flew out into the bay, down to about 4 m below sea
+level and back out with a silent console. The first version of the light on rocks
+showed rings in the shallows with the sea raised 2 m. Broke them up and softened
+the bright lines. Repeated the build, water, motion, upscale and page checks and
+the production dive.
+
+`npm run bench -- water` at the bay with 17.1 million splats at 2560 by 1440.
+Each block measured 180 frames after 48 warm-up frames. On the final run other
+load was 13 % before and 12 % after. Water including simulation and spray took
+0.70 ms median in both full swell blocks, p95 1.03 and 0.94 ms. Whole frames
+took 4.54 and 4.50 ms median. This measures the launch view above water only.
+
+By eye, start at `/?water=1`. Press H, set Swell to 1.8× and watch the stones
+on the right for spray and returning ripples. Q should hold everything still.
+Resume, hold W for four seconds, then A for two and C for a second or two. Look
+up, rise with Space and keep climbing to look back over the bay towards the sun.
+Reject a double surface, a dry view under a wave, spray showing through a boulder
+or regular rows of highlights. R returns to the coast.
+
+## 2026-12-21 | Swell and wash at the live coast
+
+The old waves tilted the light over a fixed sphere. Eight travelling waves now move the
+surface at the bay. Search for the first crest before the bed and use the same waves for
+the normal, motion of foam and the light through a crest. Short ripples still scatter light.
+One pass, with a small uniform for the eight waves. No new texture. The first wash looked
+like a smooth white line against an instantly dry shore. Broke up the foam at centimetre
+scales and used recent wave heights at each exposed stone to leave a fading wet band.
+[The live coast](motion.md#the-live-coast) describes the limits, including grazing angles
+and the absence of flow around rocks.
+
+Held ground and sun still at 640 by 360. With wet stone darkening off, compared coverage
+at 0 and 1.4 s against an independent CPU walk in 2 cm steps along short rays to the bed.
+Left out contacts within 5 mm. All 17,286 decisions agreed. Deliberately turning the GPU
+swell down to 0.55 while the reference stayed at 1 failed on 356. Restored it. Between
+those instants 1,993 pixels went under and 243 came out. Returning to the first instant
+reproduced the picture exactly. The earlier flat sea checks still run at Swell 0.
+
+`npm run bench -- water` on the RTX 4090 in Chrome 159 on Linux, 17.1 million splats at
+2560 by 1440. Dry, ripples, swell, then in reverse, each 48 warm-up and 180 measured frames.
+Discarded a run with 21 % other load afterwards. On the repeat, 13 % before and 20 % after,
+the water pass took 0.34 and 0.33 ms median with ripples, 0.56 and 0.43 ms with swell.
+Swell p95 was 1.57 and 0.81 ms. Whole frame medians with swell were 4.44 and 4.24 ms.
+There was enough variation to rule out a precise whole frame cost.
+
+Production build and six targeted checks passed. The production page ran the sliders,
+pause, water switch, scaling, orbit, return and low flight with a silent console. At
+720 lines the meters hid the sliders below the fold. Put the sliders first at the coast
+and checked all four were visible.
+
+By eye, open `/?water=1`. Press H and try Swell at 1.8×. Follow a small stone on the
+right as it disappears, comes out dark and dries. Hold W about four seconds then C to
+skim the crests. Pause with Q and turn Swell down to zero and back. Look for foam that
+slides with the camera, a second waterline, dry stone pulled into a crest, or a wave
+cutting through the eye. Press Q again to resume.
+
+## 2026-12-21 | A sea on the live ground
+
+Open `/?water=1` or press Y at the normal start. An opt-in trial on the RTX 4090 in
+Chrome 159 on Linux. Chose the bay from stored terrain at 128 m, then measured three
+1 km patches at 2 m. The eye begins 8 m above sea level. Early coarse rock pushed
+it up to 76 m, including on return from orbit. Let the view settle before taking
+the first probes as a reason to push it away.
+
+One compute pass after filtering and the terrain pop meter. Reuses the picture
+texture, leaves splat ownership and the opaque depth alone. In shallow water,
+keep the depth of the stone under the waves for history. Mark moving glints
+with the sign of nearness. No new full-screen allocation. The coast compiles
+75 items at start, the normal ground still 73. See [the coast trial](motion.md#the-live-coast)
+for the optics and limitations.
+
+The first orbital picture showed concentric rings. Half depth at that distance
+could put land and sea in the same step. Shared the walker's stored-field lookup
+in `stored.wgsl`. At altitude ask once at sea level. The rings disappeared on
+the orbit and return test. No ray march on the live picture.
+
+`npm run check -- water` held the ground and sun still at 640 by 360. The CPU
+tested the closest point of the eye-to-splat segment to the world's middle.
+Excluding three pixels within 2 mm of the boundary, 141,611 dry pixels stayed
+identical, all 88,726 wet pixels changed and 85,209 of those changed again after
+1.4 s of waves. Returning to the first phase reproduced the whole image exactly.
+Raising the level 2 m wetted 56,293 more pixels clear of either boundary.
+Raising it deliberately while keeping the reference at zero failed with 56,380 leaks.
+
+Before the orbit correction, `npm run bench -- water` drew this view at 2560 x 1440
+with 17.1 million splats. Four blocks of 180 frames each, 48 warm-up frames per
+block, upscaling and presentation to a texture. Other GPU load 20% before, 19%
+after. Median whole GPU time in order was 4.06 ms dry, 4.80 and 4.38 ms wet,
+3.71 ms dry. The water pass alone took 0.31 and 0.49 ms at the median, 0.67
+and 1.38 ms at p95. The variation is substantial. The card was busy on the
+final retest, so there is no timing for the revised shader or orbital view.
+
+The build and 14 focused checks passed, including a terrain comparison against rays,
+flight smoothness, history, the moving patch and a silent page. Tried both the
+development server and production build in Chrome. The slider, Q, Y, I, U, orbit
+and return worked. No GPU errors. The eye stopped 45 cm over the sea.
+
+By hand, hold W for about four seconds to clear the boulders and press C to skim
+the water. Watch a submerged stone while turning, then freeze the waves with Q.
+Try Y off and on, H for the sea level slider, L and drag at sunset, O then R.
+Reject rocks appearing in front of their reflections as doubles, a moving bed,
+rings from space or a shore that creeps with the eye. Open `/` for the original
+start. Waves affect the light, the waterline is level, and there is no diving,
+surf or flow between basins.
+
+## 2026-12-21 | What changes with the terrain, the eye and time
+
+The seven trials in the research programme have separate controls. Only the
+earlier hull work and the new emitter affect a normal start. Snow needs a
+non-zero setting. Motion, the pool, the grove and drainage stay in development.
+
+### Where water gathers (E0 and E3)
+
+The [drainage study](drainage.md) compares local slope and hollows with a
+coarse stream network. After five scouting exports, fixed [two tuning sites
+and six others](drainage-sites.json) before scoring. Each has 1, 8 and 64 km
+maps. For this pilot the core is 250 columns wide at 4, 32 and 256 m spacing
+respectively. The sites include candidates for a fan and a saddle. Some larger
+maps overlap, so these are 18 comparisons across six sites.
+
+The first export mixed levels, giving up to 745 m between two reads.
+Discarded that result, held every map to a single level, exported again
+and tuned afresh on the same two sites. The largest single-layer difference
+between views then fell to 0.188 m. The RTX 4090 took 120 views. Of 2,336,256
+columns including margins, 1,254 had several layers and were kept out of the score.
+No missing heights, fallback heights, coarse columns or unsettled views.
+The graph improved both rank and continuity in 15 comparisons, and built
+identically in either order in all 18. But different ways of routing water
+disagreed or changed the verdict in nine, above the limit of six. Both local
+ranks were undefined on the two smaller dry fan maps. The result is
+inconclusive. Do not bake a wetness map or use the graph for live rivers.
+
+E3 therefore ran only on the synthetic seam. Across 29 crossings, reversing
+build order, unloading a region and blocking a spillway preserved the water
+balance. The check caught a shifted seam, a missing crossing, dependence on
+order and a leak. No channel was cut into real ground.
+
+By hand, run `node scripts/drainage-survey.ts` after E0 and open
+`scratch/drainage/stored/blind/survey.html`. Trace a stream to the edge
+before picking a side. Reject breaks in a valley, crossings over a ridge
+and a confident difference in the identical pair. Save responses before
+looking at the key.
+
+### Hidden hull (E1)
+
+Kept the earlier exposed-cube mask and nine-corner strip. See the hull entry
+below for the census, same-view comparisons and limits. The proposed row
+merging left one hull pixel missing and was left out. No second saving is counted here.
+
+### Snow (E2)
+
+`?aspect=0.1` redistributes snow along the local direction of the pole.
+The effect falls away at the equator, at the poles and where unresolved relief
+blurs the snow line. The same rule applies to both colours that emission bakes.
+The ground, permanent snow used by stones, weather and light are unchanged.
+`mote.aspect(0)` restores altitude-only snow. Changing the setting restarts
+the page so old and new materials never share a store.
+
+`npm run check -- snow` samples equal-area pairs of slopes on a uniform
+altitude ramp, at six spacings from 0.125 to 4 m. Compared with integrated
+equinox sunlight, the colder slope gained cover in both hemispheres.
+Peak change was 16.9 percentage points. Mean patch colour varied by up to
+0.28 of 255 across levels, within the limit of 2. Parent colour equalled
+child colour one level up. A child-only change failed that check. This tests
+a static colour response. Seasons, snow transport and a real mountain's
+distribution of slopes remain separate questions.
+
+Also made the same alpine view four times, throwing away the whole store after
+each picture. Alternated 0 and 0.1, using plain light at 800 x 450. Both repeats
+matched exactly after settling. Changing the setting changed no depth and moved
+13,427 pixels by at least one step of 255 in a channel. Mean absolute colour
+change was 0.083 of 255 over the picture. `npm run check -- "snow returns"`
+repeats this test for one view.
+To reproduce, look at the centre from 6,374,300 m along normalised (0.2, 0.6, -0.8)
+with heading (0, 0, 1), pitch -0.24 and a turn of 0.5 radians.
+
+By hand, compare the same ridge with and without the setting. From home rise
+about 2 km, turn towards the snow line and move the sun with L. Fly down to
+individual rocks, pull away and return. Reject a ring across a slope, a moving
+snow edge as detail changes, or snow stripes on stones.
+
+### Motion and shallow water (E4 and E5)
+
+The [motion study](motion.md) records the controls and results. The CPU suite
+passed 16 checks including the reversed velocity, wrong absorption and missing
+bed controls. The inspector can run a separate rigid translation through the
+actual upscaler. Both native and two-thirds drawing improved over camera-only.
+Discarding moving history gave the lowest mean whole-screen error. No water or motion buffer was added to a normal frame.
+On `/motion.html`, press 1 for the patch, 2 for the ruler and U and I
+to change history and resolution. Watch for a second edge behind the patch
+or a submerged stone that travels with a crest.
+
+Kept the check shaders out of the production download. The built JavaScript
+went from 329.64 to 294.86 kB, 98.27 kB compressed. Chrome reached the ready
+state on the production build without reporting errors. Eight focused checks
+passed, including the snow rebuild, the patch, upscaling and the page.
+
+### A clearing (E6)
+
+`/grove.html` compares a 128 m square kept in memory with the same plot
+rebuilt from the initial seed and the felling event, visiting cells in reverse
+order. One stem per 4 m cell at most. Falling in year 3 removes a mature
+tree before seed dispersal. Its site gets a new key in year 11. A neighbour
+that otherwise recruited in year 12 stays empty. By year 24 there are 936
+trees, 579 of them recruits. At every year stem keys and gust times matched
+after eviction. Area and gust sums in 8 m squares agreed with individual
+crowns. A run that forgot the removal failed on the tree and its shadow.
+
+`npm run check -- clearing` checks the event and replay. On the inspector
+scrub the years and the gust. The two plots should match on return. Forget
+the removal on purpose to see the old crown in the amber ring. Static scatter
+permutes the same crown sizes between sites. A replacement must not inherit
+the fallen tree's age. This is an overhead model with a silent wind cue.
+No ground plants, branch simulation, audio or terrain shadows are enabled.
+
+## 2026-12-21 | Emitting splats
+
+One brick has 4,096 cells. A lane keeps a 16-bit mask of crossings down its column.
+After ranking, it visits only the set bits. At that point every lane has finished reading
+the 4,913 samples of the field. Reuse the first 512 words for the cell numbers in page
+order. Each lane keeps its own two packed normals until the mean is known. That leaves
+room to share all 44 near stones while fitting inside the old 25 KiB workgroup limit.
+Gather already computed relief at the corners where emission interpolates it.
+
+One dispatch as before. Scene storage, splat count, order and surface stay the same. A second version put the numbers in the position words and fitted the
+splats in a second dispatch. It saved another 0.005 ms on arrival but lost 0.009 ms
+turning and 0.024 ms flying against the single dispatch. Left it out.
+
+### Same jobs, different emitters
+
+RTX 4090, Chrome 159 on Linux, 2560 x 1440. Temporary instrumented copy of
+`npm run bench`. Each frame ran the old and new shaders, and the split version, each
+with and without the snow trial. Rotated and reversed the order, restored the allocation
+counters before each version, then ran the old version to advance the world. Each
+frame made 384 families. Two runs with 16% and 18% other load before and 20% and 19%
+after. Left out another with 21% afterwards. Pooled GPU times in ms for emission only.
+
+| Route | Paired frames | Median before | After | Saved | p95 before | After | New with snow, median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Arrival | 288 | 0.569 | 0.463 | 18.7% | 0.969 | 0.856 | 0.456 |
+| Two half turns | 240 | 0.516 | 0.433 | 16.0% | 1.083 | 0.778 | 0.428 |
+| Flight at 1 km/s | 288 | 0.565 | 0.445 | 21.2% | 1.234 | 0.855 | 0.450 |
+
+Changing the snow moved the median by less than 0.007 ms either way in the new
+shader. Two runs cannot price such a small change reliably. The paired test repeats
+work on warm data, so it cannot establish a whole-frame or displayed frame rate gain.
+
+`npm run bench -- emission` runs the current shader once per frame. The bench puts
+a timestamp boundary after refinement. On the live page emission stays in the build
+pass. A run of 240 frames per stage, with 15% other load before and 17% after, gave
+the following readings. This route includes quieter frames, settles between stages,
+uses the walker's prediction for turns, and draws without presentation.
+
+| Route | Families | Mean emit ms | Median | p95 | p99 | Worst 16 mean | Median frame ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Arrival | 66,778 | 0.38 | 0.44 | 0.95 | 1.28 | 0.69 | 4.87 |
+| Four half turns | 64,385 | 0.37 | 0.36 | 0.75 | 1.03 | 0.62 | 4.60 |
+| 2 km at 1 km/s | 90,444 | 0.49 | 0.46 | 0.97 | 1.22 | 0.60 | 5.48 |
+
+Also ran that command in order old, new, new, old in a temporary copy changing
+only the emitter. Left out the first pair because other load reached 25% after
+the old run. In the second pair it was 13% to 18% for the new run and 18% to 15%
+for the old. The two made within 0.11% of the same number of families on each
+leg. These whole-frame readings in ms are one pair, with no presentation.
+
+| Route | Median before / after | p95 before / after | p99 before / after |
+| --- | ---: | ---: | ---: |
+| Arrival | 4.99 / 4.80 | 6.16 / 6.18 | 6.54 / 6.59 |
+| Four half turns | 5.05 / 5.03 | 7.79 / 6.64 | 8.40 / 7.35 |
+| Flight at 1 km/s | 5.78 / 5.71 | 6.81 / 7.05 | 7.03 / 7.57 |
+
+The flight tail got worse in this pair despite faster emission. It needs more
+runs to separate that from variation elsewhere in the frame.
+
+A separate comparison kept the original results by job and rank within the page,
+since the chunk numbers depend on which group got there first. All 259,139,215
+splats on 1,264,045 pages (981,953 non-empty) agreed. Compared packed position and
+slide, normals and bends, both looks, page records, solid masks, owners and node
+state. Deliberately folding odd crossings onto their even neighbours changed
+28,911,919 position words in the shorter control. No comparison needed gap closing.
+
+The full checks passed 78 of 82 with no GPU errors and a silent page. The shallow
+view, 40 km colour, flight under the overhang and walk into the leaning rock are the
+same four cases reproduced on the unmodified revision in the hull entry. The separate
+`npm run check -- "fast flight"` also caught the overhang and the known rock entry
+case. The latter reported six contacts in 7,200 frames, worst -1.810 m at frame zero,
+matching the earlier flight run. No thresholds or collision rules changed.
+
+By hand, press R, look down at the stones, turn halfway round and back, then climb
+about 100 m and fly fast across a ridge. Stop, drop to the lee side and press G
+to inspect gaps. Watch for holes, thin strips of missing rock or a surface that
+crawls after the eye stops. To undo the optimisation keep the two-word splat format
+from the rasterisation step and restore just the emitter from the refinement step.
+
+## 2026-12-21 | Choosing ground and refining fields
+
+The skyline used one lane per direction to walk 64 rings. Now all 64 rings check for roofs
+together, then each takes the highest unblocked slope strictly nearer than itself from shared
+memory. When the eye only turns, the three positions used to judge size coincide, so one
+calculation serves all three. The predicted direction still counts for visibility.
+
+All 27 groups making a field used to calculate the same eight corner samples. Gather now
+makes them once per brick, including the long folds only at levels that cut ledges. The list
+grows by 192 bytes per job, 648 KiB for the live store. The exact picture uses the same list
+size. Refine reads a row of two or three parent weights from two packed words and adds the
+taps in their old order. It skips rockiness where no detail is added. Only the far list can
+interrupt the beds, and gather marks the first near stone the ground will swallow this turn.
+No change to the field format, rounding, detail, family budget or governor. Tried other ways
+of ordering cells and finding solid blocks in emit. The small and mixed savings did not
+justify changing how splats are made.
+
+RTX 4090, Chrome 159 on Linux, 2560 x 1440. Temporary route in `npm run bench`, three starts
+per version, reversing the order in the middle pair. Other load was 5 to 20% before and 8 to
+16% after. One step per 1/120 s, up to 384 families per frame, no presentation or upscaling.
+After descending to the start, 240 frames at 1.7 m, settle, 96 still, four half turns of 60
+frames each with the walker's look ahead, settle at 100 m, fly 2 km in 240 frames, stop for
+96 frames. Each column gives the median of three run means or three 95th percentiles in ms.
+Terrain includes selection, building and commit. Frame runs from the first GPU pass to the last.
+
+| Action | Terrain before | After | Saved | Terrain p95 before / after | Frame before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Arrival | 1.611 | 1.209 | 24.9% | 2.487 / 1.883 | 5.093 / 4.587 |
+| Still | 0.438 | 0.384 | 12.4% | 0.565 / 0.447 | 4.872 / 3.739 |
+| Turning | 1.640 | 1.275 | 22.3% | 2.487 / 1.937 | 4.990 / 4.433 |
+| 1 km/s | 2.272 | 1.714 | 24.6% | 2.651 / 2.221 | 5.899 / 5.448 |
+| Hard stop | 0.398 | 0.320 | 19.7% | 0.519 / 0.459 | 3.822 / 3.841 |
+
+In flight, selection fell from 0.371 to 0.303 ms and building from 1.901 to 1.413 ms.
+Timing the passes separately in one more run of each version put the skyline at 0.073
+then 0.007 ms, refinement of children and parents at 1.157 then 0.614 ms, and gathering
+at 0.188 ms both times. Making splats took 0.555 ms in the new run.
+
+The two versions made 90,332 and 90,370 families in the median run. The worst visible
+brick was 1.63 times too coarse in all six runs, with 0.042 to 0.044% of pages late.
+Terrain saved 0.50 to 0.61 ms in each pair. Whole frame p95 in flight varied from 6.11 to
+7.90 ms after the change, against 6.56 to 7.01 before. In the last run the slowest 12 frames
+averaged 4.25 ms in shade and 1.67 ms in terrain. Shade also varied widely while standing
+still. Count only the terrain saving there. After stopping there was no clear frame saving.
+
+A separate replay ran the old refinement on the same jobs and compared all 3,430 packed
+words per field, including padding. All 1,263,532 new fields and 292,529 fields of bricks
+being split agreed bit for bit. Changing the middle tap from 6/8 to 4/8 made the comparison
+fail. The new skyline check walks each direction in order on the host. Including the
+current ring on purpose failed at direction 1, ring 0.
+
+`npm run build` and 25 of 26 targeted checks passed, including flight, a full store,
+overhangs, stillness and the page. No GPU errors. The full suite was last run for the
+hull change. One sky pixel showed through the mountains from 2 km. Replayed standing on
+sand, looking down, the hills, 60 m, orbit and the mountains in that order on both
+versions. Both marked the same pixel (669, 131) out of 248,958 ground pixels. Run alone
+with a different heading, the mountain check passed. Left the limit and the view alone.
+
+By hand, press R and turn halfway round and back several times at ground level. Use Space
+to rise about 100 m, scroll up, hold W across a ridge and release it abruptly. Look for
+holes under ledges, seams, late stones or ground that keeps changing once you stop.
+
+## 2026-12-21 | Fewer writes when drawing lighting charts
+
+With the sun dragged at the start, drawing splats into the charts took 1.44 ms of about 2.7 ms
+for charts. Choosing pages took another 0.30 ms. These are medians with the passes timed separately.
+Changing the loops over a disc, tightening its bounds and tiling the height buffer did little.
+Skipping levels with a mask and reading the sun tiles four heights at once did little too.
+
+A batch now draws one page on one chart. The cut keeps up to seven choices per page, three levels
+of each kind and a possible coarser sun chart. Each subgroup reserves space for all its choices
+with one atomic add. Removed two more atomic adds per choice for counts nothing read. The list
+still has room for a batch per chunk of the store.
+
+One workgroup of 64 draws all the chunks of that page in turn. It keeps the highest hit per texel
+in a 24 by 24 square around the page centre in shared memory. After all lanes finish, only the winner
+at each occupied texel writes to the chart. Hits outside the square go straight to the chart.
+Both use the same maximum over the same packed heights. The square takes 2,304 bytes per workgroup.
+Tried 16, 24 and 32 across and groups of 64, 128 and 256. The size affects cost only. No change to
+resolution, thinning, overlap, scheduling, fades or shading.
+
+RTX 4090, Chrome 159 on Linux, 2560 x 1440. Three starts of a temporary version of `npm run bench`.
+Settle and freeze the ground. Give the two versions separate charts and the same camera and sunlight,
+alternating which draws first and reversing the starting order in run two. Each case had 40 warm-up
+frames and 120 measured pairs per run. Other GPU load was 17%, 19% and 4% before, 10%, 10% and 20%
+after. Whole GPU frames end at the filter and exclude building and presentation. The charts column
+counts a frame with no work as zero and excludes the copies and clears before the passes. These are
+medians of the paired savings in mean time and in p95, in ms unless marked.
+
+| View and action | Charts saved | Charts saved (%) | Frame saved | Frame saved (%) | Frame p95 saved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Start, drag sun | 0.678 | 23.9% | 0.653 | 11.3% | 0.829 |
+| 60 m, drag sun | 0.628 | 26.2% | 0.590 | 10.1% | 0.699 |
+| Start, move sideways | 0.069 | 16.2% | 0.076 | 2.1% | 0.150 |
+| 60 m, move sideways | 0.059 | 20.6% | 0.070 | 1.7% | 0.138 |
+| Start, force refresh | 0.784 | 26.5% | 0.767 | 13.3% | 0.879 |
+| 60 m, force refresh | 0.753 | 28.3% | 0.754 | 12.0% | 0.925 |
+
+Moving two metres either side of the start needed 101 sun and 63 top charts in 120 frames.
+Advancing the sun by an hour per 120 frames and forcing refreshes each needed 960 and 480.
+Mean frame time fell in all 18 comparisons. With sideways motion the p95 went up in two runs
+by up to 0.03 ms. The ordinary benchmark with ground updates measured 2.27 ms for charts while
+dragging the sun at the start and 1.89 ms at 60 m. Other load was 10% before and 6% after.
+
+A separate replay compared the raw heights after every chart draw, including warm-up, 2 km and
+orbit. The schedules matched and every height agreed bit for bit over 5,510 sun and 2,740 top
+charts. The new check draws pages with 64 overlapping splats and one more in a separate chunk
+outside the square. With direct writes disabled on purpose it lost all 105 outside heights.
+With them on, all 210 heights agreed with the host.
+
+`npm run build` and 23 targeted checks passed, including shadows while the eye and sun move,
+sky light under the leaning rock, stillness, upscaling, a turn with a full store and the page.
+The full suite was last run for the hull change below.
+
+By hand, press R, hold L and drag the sun towards dusk and back while looking at the shadows of
+nearby stones. Strafe with A and D, rise with Space to 60 m and turn back towards the hill.
+Watch for missing shadows, flickering patches, bright seams or shadows lagging behind the sun.
+
+## 2026-12-21 | Two words of shape for rasterisation
+
+A settled splat needs its place, normal and bend to draw its disc. Those used to occupy parts of three
+words across two buffers. Put them together in two adjacent words in `Splat`. Roughness now sits above
+colour, and the parent's look follows all the colours. Ground still costs 16 bytes a splat, marbles 12.
+No change to precision, coverage, thinning, the hull test or the 64-bit write. The same layout serves
+the lighting charts, wide splats and shade.
+
+Tried delaying the normal, changing the pixel loops, a separate path for flat discs, rejecting off-screen
+discs earlier and six ways to tile the pixel buffer. None gave as consistent a saving as moving the data.
+Kept the pixel loop and the row order. The ordinary ground tables now include splat p95. The long
+`npm run bench -- spikes` run reports splat, shade and whole GPU times together.
+
+RTX 4090, Chrome 159 on Linux. Three starts of a temporary version of `npm run bench`. Settle and freeze
+each view. Convert its visible chunks back to the earlier layout once outside the timings. Alternate the
+old and new splat, wide and shade passes in groups of three frames, reversing the starting order on the
+second run. Both use the same ground and chart code. After 48 warm-up frames, take 96 samples each way.
+For each run compare the two medians. Below are the medians of those paired savings, in ms and per cent.
+Negative means slower. 1440p ends at the filter. Both 4K cases include presentation. Upscaling draws 1440
+lines for a 2160-line screen.
+
+| View | Splat saved (ms) | Splat saved | Frame saved (ms) |
+| --- | ---: | ---: | ---: |
+| Start, 1440p | 0.045 | 7.7% | -0.019 |
+| Feet, 1440p | 0.032 | 6.5% | 0.090 |
+| 60 m, 1440p | 0.045 | 7.0% | 0.064 |
+| Start, native 4K | 0.084 | 6.3% | 0.069 |
+| 60 m, native 4K | 0.127 | 7.0% | 0.247 |
+| Start, upscaled 4K | 0.074 | 10.6% | 0.084 |
+| 60 m, upscaled 4K | 0.100 | 11.8% | 0.254 |
+
+Splat was faster in all 21 pairs. All 12 pairs with presentation saved time over the whole frame.
+Other passes varied too. At the start at 1440p shade cost 0.052 ms more. At 60 m upscaled it cost
+0.233 ms less. The whole saving there cannot be credited to rasterisation alone. Other GPU load was
+17%, 3% and 20% before, 20%, 30% and 12% after. All three passed the busy check. These timings
+exclude making ground and say little about the cost of a fast approach or a turn.
+
+The ordinary `npm run bench` had more ground at the 4K start than the paired runs, 41.1 million splats
+against 28.6 million. On the new layout it measured 1.49 ms for splat at native 4K and 0.84 ms upscaled
+with ground for the pixels shown. Use the paired numbers only for the change on the same workload.
+
+A separate `npm run bench -- spikes` on the new layout drew 20.6 million splats at the start. In 1,500
+frames with presentation at 1440p, splat took 0.55 ms at the median, 0.84 at p95 and 0.94 at p99.
+The slowest 16 averaged 0.78 ms ending at sample 608. The slowest 16 for both shade and the whole
+frame ended at 251. Other load was 10% before and 11% after.
+
+Replayed both layouts on the same inputs. The winning splat and depth before gap closing, shaded picture
+and offsets agreed bit for bit in 57,139,200 pixels across 13 comparisons. These included 1440p and 4K,
+rock at a grazing angle, orbit and a slide held at 37%. Lowering the wide threshold on settled ground
+did not exercise the wide pass. Dropping from 150 m to half a metre with building off did, with 2,746
+wide splats and 2,753 during the slide. Flipping one normal bit on the old side changed over 3.6 million
+winning splats in each of those two views. This replay checks the readers of the same data. The ground
+and sphere checks exercise the writers.
+
+`npm run build` and 34 distinct targeted checks passed, including exact pictures at the feet, 60 m and
+orbit, coarse ground, detail coming in, moving shadows, sky light and the page. The full suite was last
+run for the hull change below.
+
+By hand, press R, look down and skim the rocks with W. Rise with Space to about 60 m and come down
+with C. Press O then R to catch coarse ground as it arrives. On a 4K screen toggle I. Watch the edges
+of stones for holes or flicker, and the surfaces for jumps in colour, shine or shadow as detail changes.
+
+## 2026-12-21 | Slow runs of shaded frames
+
+Two different effects. In the earlier short comparison, reversing the shaders put the large burst on the old shader,
+which then ran second. Repeating shade alone with the same frozen inputs gave 48 slow calls in a row to that shader
+while the other stayed near 1 ms. No new splats or changing light were needed. A separate run had shade and splat
+slow down together. A single slow sample does not identify the cause.
+
+Measured one shade pipeline per fresh start instead. The previous shader had a burst near frames 400 to 440 in
+three starts. Sometimes it fell in the last frames of making ground, sometimes just afterwards. The first frame
+itself is also expensive. A short warm-up or a single percentile can miss the burst.
+
+In `sun_free` the previous chart is either fading into its replacement or retiring on its own. Both branches now
+use one call site for the old layer. This removes a copy of the shadow calculation from the shader source. The two
+branches were mutually exclusive already. The number of samples and the two lifts are unchanged. The timings do
+not tell us what the driver does.
+
+Separately, while the eye and sun stood still, up to 27 lighting charts faded at once about every 200 frames.
+Spread the same work out, one sun chart every ten frames, one from above halfway between. Each still gets a turn
+in 200 frames. New bricks, motion and forced updates keep their old rules. In three pairs of 1,000 frames on the
+same ground, each drew 190 charts. At most three faded together after the change. The median of the three frame
+p99s fell from 4.82 to 4.47 ms. The median frame went from 3.51 to 3.57 ms. The mean stayed within 0.03 ms in
+each pair. The new schedule alone still showed a slow spell averaging 3.61 ms for shade over 16 frames.
+
+RTX 4090, Chrome 159 on Linux, 2560 x 1440. A temporary version of `npm run bench` recorded raw GPU times
+through the descent to the start view, then 1,500 frames with presentation. Three new browser starts each way.
+Values in ms are medians of those runs. The first frame includes first use of the pipelines. The worst 16 is
+the largest mean of 16 consecutive samples after that frame, including the transition into standing. The last
+four rows cover just the 1,500 frames standing. Other GPU load was 13 to 20% before, 6 to 17% afterwards.
+
+| GPU time | Before | After |
+| --- | ---: | ---: |
+| Shade, first frame | 22.39 | 22.83 |
+| Shade, worst 16 after the first | 3.79 | 1.78 |
+| Shade, median standing | 0.800 | 0.795 |
+| Shade, p99 standing | 1.38 | 1.17 |
+| Whole frame, median standing | 3.68 | 3.60 |
+| Whole frame, p99 standing | 5.10 | 4.71 |
+
+The burst was absent in two of the three new runs. In the other it averaged 3.40 ms over 16 frames. A further
+run with the new `npm run bench -- spikes` also caught it at 3.10 ms early in the standing view. The command
+reports the two phases separately, so a run across the join can be split. The burst is smaller but still possible.
+
+Tried a single loop for both the current and previous charts too. The burst still occurred (3.05 ms for 16
+frames) and median shading time standing rose to 0.84 ms across three runs. Left it out.
+
+A temporary check replayed the old and new shade passes on the same inputs. Colour, depth and both packed
+offset words matched across 94,924,800 pixels in 17 comparisons. Ten were at 1440p, looking at the start,
+feet, 60 m, 2 km and orbit in afternoon light and at dusk. Seven were at 4K, including five steps to coarser
+charts. This isolates the shader change. The timing of chart refreshes is tested separately.
+
+`npm run build` and 19 targeted checks passed. The new idle check failed with the old schedule. Now all 20
+sun and 18 top charts come round in 200 frames, at least five frames apart. The mountain shadow check had
+inherited the heading of the stillness check and found only 5% of the view in shade. Each ray comparison now
+starts from a fixed heading. The same mountain view as when run alone has 15.8% in shade. No limits changed.
+
+By hand, reload at 1440p, let the ground settle and watch the shade meter for 20 seconds. Look for a sustained
+hitch just after loading, then for repeated hitches while standing. Turn round, hold L and drag towards dusk.
+Check that shadows keep up without flashes as you fly up with Space and back down near the rocks.
+
+## 2026-12-21 | Less work per shaded pixel
+
+A gap needs seven nearer neighbours out of eight unless the hull already says it is a gap. Check left and right
+first. If neither is nearer, leave the other six unread. For shadows, work out which chart fits the cell once per
+sun test and leave slope and sun drift until a tile needs soft shadows. For bounce, a direct read from a top chart
+has either a whole ground sample or none. Read its height without dividing, and test each of the four texels against
+the roof before blending. The margin round the ring already keeps every read inside the chart. Same light samples,
+ground detail, gap rule and history as before.
+
+Tried skipping the parent's normal when the slide had finished. Across ten views, four half-float colour values and
+52 half-words in the offsets changed. Dropped it. The final shade pass matched the old one bit for bit on the same
+frozen inputs, including colour, depth and both packed offset words. That was 53,452,800 pixels across ten views at
+1440p (standing, feet, 60 m, 2 km and orbit, each in the afternoon and at dusk) and two at native 4K (standing and
+60 m with the usual shift).
+
+On the RTX 4090 in Chrome 159 on Linux, a temporary version of `npm run bench` alternated the two shade passes on the
+same settled ground with the faster hull. Both used the same code to draw the charts. GPU times in ms are medians
+unless marked p95. Each version drew 96 frames per view in groups of three with the order reversed. The 1440p frame ends at the filter. Both
+4K modes include presentation and 4K ground detail. Upscaling draws 1440 lines. Other GPU load was 8% at the
+start and 14% afterwards. An earlier trial with longer blocks and 24% other load afterwards gave mixed 4K results.
+
+| View | Shade before | Shade after | Frame before | Frame after | Shade p95 before | Shade p95 after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1440p standing | 0.868 | 0.785 | 3.389 | 3.270 | 1.185 | 3.400 |
+| 1440p standing, sun dragged | 0.859 | 0.768 | 6.143 | 6.072 | 1.245 | 0.999 |
+| 1440p at 60 m | 1.157 | 1.021 | 4.265 | 4.080 | 1.518 | 1.349 |
+| 1440p at 60 m, sun dragged | 1.130 | 0.977 | 6.576 | 6.406 | 1.497 | 1.200 |
+| Native 4K standing | 1.914 | 1.802 | 7.588 | 7.426 | 2.363 | 2.235 |
+| Native 4K at 60 m | 3.145 | 2.714 | 10.585 | 10.027 | 3.852 | 3.339 |
+| Upscaled 4K standing | 0.894 | 0.806 | 4.448 | 4.349 | 1.354 | 1.170 |
+| Upscaled 4K at 60 m | 1.172 | 1.032 | 5.341 | 5.144 | 1.587 | 1.355 |
+
+The median shade time fell in every view, most at native 4K from 60 m up. In that view all eight blocks of 24 frames
+favoured the new shader for both shade and the whole frame. These are GPU timings. They do not measure the displayed
+frame rate.
+
+The slow runs of frames seen during the hull work remain unexplained. Both shaders had them, even with no chart
+fading. Standing at 1440p the old shader had a slow spell during warm-up and the new one during the sample.
+Here the 95th percentile for the whole frame rose from 4.25 to 5.88 ms despite the lower median. The card was
+busy when asked to repeat with the new shader first through warm-up, so the effect of order is still open.
+`npm run bench` now reports the 95th percentile for shade and the whole frame beside their medians.
+
+`npm run build` and 18 targeted checks passed, including the page, holes, moving shadows and sky light under rock.
+The new check puts a sunlit roof above a wall and measures the bounce above and below. Ignoring the roof let five
+samples through below instead of four and failed the check. The full suite was last run for the hull change below.
+
+By hand, press R, fly low with W and look under a ledge. Hold L and drag the sun towards dusk. Rise with Space
+to about 60 m and turn back across the shadow. At 4K press I to compare both modes. Look for bright patches under
+the ledge, jumping shadows, pinholes along ridges or a hitch while the view is still.
+
+## 2026-12-21 | Fewer cubes and corners in the hidden hull
+
+A 4K view 60 m up asked for 1,271,409 cubes. The list had room for 1,048,576. The cut stopped writing at the end of the
+list but the indirect draw still asked for every cube. Both sides of the comparison below have the fix. Each open brick
+owns a different family of eight children. Allow 64 cubes for each family and for each of the 64 roots, which can draw a
+hull without children. At the usual store size the list takes 28 MiB plus 16 KiB, up from 4 MiB.
+
+Tried joining runs of up to four cubes along x. That left one pixel without a hull in the view from 2 km up, even though
+the solid cells were the same. Dropped it. Instead `show.wgsl` leaves out a cube only when another solid cube in the same
+brick hides each of its three front faces. Keep all cubes where the near plane can cut the brick or the eye lies between
+two of its sides. The remaining cubes keep their edges. `hull.wgsl` draws the three faces with a strip of nine corners
+instead of eighteen. One flat triangle joins the turns. The terrain, splats and detail settings are unchanged.
+
+A temporary check drew frozen ground three ways, with the old hull, with the strip alone and with both changes. Seven
+views at 2560 x 1440 (sand, feet, grazing, hills, 60 m, orbit and 2 km) and one at 3840 x 2160 (60 m) agreed on every pixel
+covered by the hull and every winning splat before closing, across 34,099,200 pixels. Removing the hidden cubes alone
+changed no depth with the strip in use. The strip changes some diagonals. Of 26,227,523 covered pixels, 142 changed in
+relative depth by over 0.01%, none by as much as 0.07%. Total cubes fell from 4,695,023 to 3,306,324.
+
+On an RTX 4090 in Chrome 159 on Linux (Wayland), a temporary version of `npm run bench` swapped the shaders on the
+same settled scene, original, optimised, optimised, original. Both versions had the larger list and drew the same number
+of bricks and splats per view. Other load was 20% before, 16% after. Each figure is the mean of two 40-frame batch
+medians in ms. The 1440p frame stops at the filter. Both 4K modes include presentation and use 4K ground detail.
+The upscaled one draws 1440 lines. The benchmark now reports hull counts, cut, hull and whole GPU time for both
+tables. It prints `n/a` when a pass has no readings, as happened for charts in a settled view.
+
+| View | Hull before | Hull after | Frame before | Frame after | Saved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1440p standing | 1.57 | 1.14 | 4.87 | 5.83 | -0.96 |
+| 1440p looking at feet | 0.48 | 0.35 | 3.64 | 3.69 | -0.04 |
+| 1440p at 60 m | 2.05 | 1.44 | 5.73 | 4.84 | 0.89 |
+| 1440p at 2 km | 1.48 | 1.09 | 4.13 | 3.79 | 0.34 |
+| 1440p from orbit | 0.11 | 0.08 | 0.90 | 0.85 | 0.05 |
+| Native 4K standing | 3.31 | 1.67 | 9.09 | 7.38 | 1.71 |
+| Native 4K at 60 m | 5.12 | 3.16 | 12.66 | 11.12 | 1.54 |
+| Upscaled 4K standing | 2.09 | 1.02 | 5.93 | 4.55 | 1.38 |
+| Upscaled 4K at 60 m | 2.74 | 1.69 | 7.13 | 5.66 | 1.47 |
+
+Every 4K pair saved GPU time. Another comparison with 25% other load afterwards also favoured both 4K modes, but is
+left out of the table. Standing at 1440p, the hull was faster in both batches while shade went from 1.11 to 4.15 ms
+between the two optimised batches. The whole frame was 0.48 ms faster in one pair and 2.41 ms slower in the other.
+A longer warm-up with reversed order could not run on the busy card. These GPU times do not establish a gain at every
+resolution or a change in displayed frame rate.
+
+`npm run build` passed. `npm run check` passed 72 of 76, including the new mask check. It tests every corner and every
+single missing neighbour. Letting x wrap across rows broke it at corner 0, cube 20. No browser or GPU errors.
+
+On this machine the unchanged sources at `c0f0807` also failed all four cases in targeted runs. The shallow view marked
+the same eight pixels. The mountains at 40 km crossed the colour limit with the same preceding camera turns, but passed
+with a different heading. Flying under the overhang and walking into the leaning rock both failed on side 3. The extra
+`fast flight into the rock` check failed on both versions in six of 7,200 frames, worst at frame zero of flight 1 (−1.810 m).
+The limits, the walker and the ground are unchanged.
+
+By hand, press R and fly low with W, looking almost level along the rocks. Hold Space up to about 60 m, look down, then
+turn right round. Try I at 4K and O then R. Look for sky pinholes, flickering edges or rock disappearing as you pass it.
+
 ## 2026-12-20: the ground is kept in halves on every card, two to a word
 
 Gerry's pull request ([#1](https://github.com/3merillon/mote/pull/1), below) let cards without `shader-f16` in, with fields of

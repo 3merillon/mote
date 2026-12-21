@@ -8,14 +8,7 @@ override FOR_SPLITS : bool = false;
 @group(0) @binding(1) var<storage, read_write> field : array<u32>;      // halves, two to a word
 @group(0) @binding(2) var<uniform> F : Frame;
 
-// Mountains, and how rocky it is, at the corners of the brick. Where the brick is small beside their waves that
-// is enough for all points between: asking at each of them took twice as long as all the rest.
-var<workgroup> corners : array<vec2f, 8>;
-var<workgroup> kinds : array<vec4f, 8>;        // of the rock, and its long folds: only where ledges are cut
 var<workgroup> made : array<f32, 256>;         // the weights, for the even points to write in pairs
-const RELIEF_SMOOTH = 10u;      // a brick is 4 km wide, the shortest wave 33
-const FOLD_BITS = ROOT_BITS + 6u;       // as in emit.wgsl
-const ROCK_SMOOTH = 22u;        // a brick is a metre wide, the shortest wave 8
 
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
@@ -23,14 +16,6 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     // The bricks' jobs and lists come first, then those of the bricks that are split.
     let list = select(group.y, MOST_KIDS + group.y, FOR_SPLITS);
     let job = lists[list].job;
-    if (job.level >= RELIEF_SMOOTH && l < 8u) {
-        let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
-        let relief = relief_at(spot);
-        corners[l] = vec2f(relief, 0.0);
-        if (job.level >= ROCK_SMOOTH) { corners[l].y = rockiness(spot, relief); }
-        if (ledge_level(job.level) >= 0) { kinds[l] = vec4f(rock_kind(spot), folds(spot, FOLD_BITS - job.level, 99u)); }
-    }
-    workgroupBarrier();
     var value = 0.0;
     if (index < WEIGHTS) { value = weight(index, list, job); }
     made[l] = value;
@@ -40,6 +25,24 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     if ((l & 1u) == 0u && index < STRIDE) {
         field[job.target_ * WORDS + (index >> 1u)] = pack2x16float(vec2f(nearest_half(made[l]), nearest_half(made[l + 1u])));
     }
+}
+
+// Visit the same taps in the same order. A row fits in two words even when it starts
+// on the second half. At the far edge the unused third value can be the padding.
+fn add_row(sum: f32, o: u32, first: f32, middle: f32, y: f32, z: f32) -> f32 {
+    let v = three_at(field[o >> 1u], field[(o >> 1u) + 1u], o);
+    let edge = first * y * z;
+    var r = sum + edge * v.x;
+    r += middle * y * z * v.y;
+    if (first == 0.125) { r += edge * v.z; }
+    return r;
+}
+
+fn add_layer(sum: f32, o: u32, first: vec3f, middle: vec3f, z: f32) -> f32 {
+    var r = add_row(sum, o, first.x, middle.x, first.y, z);
+    r = add_row(r, o + SIDE, first.x, middle.x, middle.y, z);
+    if (first.y == 0.125) { r = add_row(r, o + 2u * SIDE, first.x, middle.x, first.y, z); }
+    return r;
 }
 
 fn weight(index: u32, list: u32, job: Job) -> f32 {
@@ -58,45 +61,56 @@ fn weight(index: u32, list: u32, job: Job) -> f32 {
         let half_ = vec3i(vec3u(job.octant & 1u, (job.octant >> 1u) & 1u, job.octant >> 2u)) * 8;
         let odd = i & vec3i(1);
         let j = half_ + (i >> vec3u(1u)) + odd;      // array index of the first tap: lattice point - 1 + 1
-        var sum = 0.0;
-        for (var z = 0; z < 3 - odd.z; z++) {
-            let wz = select(select(1.0, 6.0, z == 1) / 8.0, 0.5, odd.z == 1);
-            for (var y = 0; y < 3 - odd.y; y++) {
-                let wy = select(select(1.0, 6.0, y == 1) / 8.0, 0.5, odd.y == 1);
-                for (var x = 0; x < 3 - odd.x; x++) {
-                    let wx = select(select(1.0, 6.0, x == 1) / 8.0, 0.5, odd.x == 1);
-                    let tap = vec3u(j + vec3i(x, y, z));
-                    let o = job.source * STRIDE + tap.x + SIDE * (tap.y + SIDE * tap.z);
-                    sum += wx * wy * wz * half_at(field[o >> 1u], o);
-                }
-            }
-        }
+        let base = job.source * STRIDE + u32(j.x) + SIDE * (u32(j.y) + SIDE * u32(j.z));
+        let first = select(vec3f(0.125), vec3f(0.5), odd == vec3i(1));
+        let middle = select(vec3f(0.75), vec3f(0.5), odd == vec3i(1));
+        var sum = add_layer(0.0, base, first, middle, first.z);
+        sum = add_layer(sum, base + SIDE * SIDE, first, middle, middle.z);
+        if (odd.z == 0) { sum = add_layer(sum, base + 2u * SIDE * SIDE, first, middle, first.z); }
+        // Far from the surface no detail will ever matter.
+        let near_ = abs(sum) < 4.0 || job.level < 14u;
         let f = vec3f(i) / 16.0;
         var land = vec2f(0.0);
         var high = 0.0;
-        if (job.level >= RELIEF_SMOOTH) {
+        if (job.level >= RELIEF_SMOOTH && near_) {
+            let corners = lists[list].corners;
             land = mix(mix(mix(corners[0], corners[1], f.x), mix(corners[2], corners[3], f.x), f.y),
                 mix(mix(corners[4], corners[5], f.x), mix(corners[6], corners[7], f.x), f.y), f.z);
         }
-        if (job.level < ROCK_SMOOTH) {      // a cell is a whole number of steps here
+        if (job.level < ROCK_SMOOTH && near_) {      // a cell is a whole number of steps here
             let spot = Spot(corner_of(job.at, job.level) + i * (1 << (ROOT_BITS - 4u - job.level)), vec3f(0.0));
             if (job.level < RELIEF_SMOOTH) { land.x = relief_at(spot); }
             if (job.level >= 14u) { land.y = rockiness(spot, land.x); } else { high = altitude(spot) - sum * 2.0 * cell_size(job.level); }
         }
-        // Far from the surface no detail will ever matter.
-        let near_ = abs(sum) < 4.0 || job.level < 14u;
         value = sum * 2.0;
-        if (near_) { value += detail(job.level, job.at, i, steepness(job.level, land.x, land.y, high)); }     // the child's cells are half as long
+        if (near_) {
+            var fine = detail(job.level, job.at, i, steepness(job.level, land.x, land.y, high));
+            if (job.level >= 20u) {
+                let p = bay_local(Spot(corner_of(job.at,job.level),vec3f(i)*cell_size(job.level)));
+                var cover = sand_cover(p);
+                if (cover > 0.0) {
+                    // Leave exposed stone alone, even when it has become part of the field.
+                    for (var j = 0u; j < lists[list].far; j++) {
+                        let s = lists[list].stones[ROOM_ - 1u - j];
+                        let off = vec3f(i) - s.at;
+                        let most = s.bound + 4.0;
+                        if (dot(off,off)<most*most) { cover *= smoothstep(1.0,3.5,stone_at(s,vec3f(i)).w); }
+                    }
+                    fine = sand_detail(p,job.level,fine,cover);
+                }
+            }
+            value += fine;
+        }
         let k = ledge_level(job.level);
         if (k >= 0 && near_) {
+            let kinds = lists[list].kinds;
             let kind = mix(mix(mix(kinds[0], kinds[1], f.x), mix(kinds[2], kinds[3], f.x), f.y),
                 mix(mix(kinds[4], kinds[5], f.x), mix(kinds[6], kinds[7], f.x), f.y), f.z);
-            // Stones came from elsewhere: the beds of the hill do not go on in them. Those the ground has swallowed are
-            // ground by now, so they must be asked for.
+            // Beds do not run through stones swallowed at earlier levels. Gather
+            // keeps precisely those stones at the far end of the list.
             var apart = 1.0;
-            for (var j = 0u; j < lists[list].near + lists[list].far; j++) {
-                let s = lists[list].stones[select(ROOM_ - 1u - (j - lists[list].near), j, j < lists[list].near)];
-                if (s.size + SWALLOWED >= job.level) { continue; }
+            for (var j = 0u; j < lists[list].far; j++) {
+                let s = lists[list].stones[ROOM_ - 1u - j];
                 let off = vec3f(i) - s.at;
                 let most = s.bound + 4.0;
                 if (dot(off, off) < most * most) { apart = min(apart, smoothstep(1.0, 3.5, stone_at(s, vec3f(i)).w)); }
@@ -108,9 +122,34 @@ fn weight(index: u32, list: u32, job: Job) -> f32 {
                 value -= ledge(spot, altitude(spot) - value * cell_size(job.level), bent, kind.xyz, u32(k)) * mix(0.15, 1.0, land.x) * apart;
             }
         }
-        if (job.level == LIFTED) { value -= lift(land.x) / cell_size(LIFTED); }
+        if (EARTHLIKE && job.level==2u) {
+            let h = cell_size(job.level);
+            let s = Spot(corner_of(job.at,job.level),vec3f(i)*h);
+            value -= continents(s)/h;
+        }
+        if (job.level == LIFTED) {
+            let s = Spot(corner_of(job.at,job.level),vec3f(i)*cell_size(job.level));
+            value = landmarks(s,value-lift(land.x)/cell_size(LIFTED),cell_size(LIFTED));
+        }
+        if (EARTHLIKE && job.level>=6u && job.level<=16u && near_) {
+            let h = cell_size(job.level);
+            let s = Spot(corner_of(job.at,job.level),vec3f(i)*h);
+            value = shelf_at(s,value,h);
+        }
+        if (EARTHLIKE && (job.level == 14u || job.level == 23u) && near_) {
+            let s = Spot(corner_of(job.at,job.level),vec3f(i)*cell_size(job.level));
+            let sand = region(normalize(metres(s)),SITE_DUNES);
+            if (sand>0.0) {
+                if (job.level==14u) { value -= 0.43*sand*dune_wave(s); }
+                else {
+                    let local = vec3f(s.at & vec3i(255))*STEP+s.rest;
+                    let phase = dot(local,vec3f(6,3,0))*6.2831853+2.1*noise_in(s,9u,991u);
+                    value -= 0.23*sand*sin(phase);
+                }
+            }
+        }
         // The stones that have grown large enough become ground.
-        for (var k = 0u; k < lists[list].near; k++) {
+        for (var k = lists[list].swallow; k < lists[list].near; k++) {
             let s = lists[list].stones[k];
             if (s.size + SWALLOWED == job.level) { value = min(value, stone_at(s, vec3f(i)).w); }
         }

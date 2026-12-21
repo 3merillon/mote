@@ -2,14 +2,19 @@
  * WHY: the order of work in a frame. Each pass is one or two dispatches whose size the card decides, so
  * this file stays short whatever the world holds.
  */
+import { sandBindings, sandMap } from './sand.ts';
+import { LEFT, BACK, SCALE } from '../world/sand.ts';
 import type { Vec3, View } from '../camera.ts';
 import type { Scene } from '../scene/scene.ts';
 import { Air, exposureFor, hazeRange } from './air.ts';
 import { Charts } from './charts.ts';
 import type { Gpu } from './device.ts';
 import { Records, structLayout } from './layout.ts';
-import { COMMON, bind, computeProgram, shaderModule } from './programs.ts';
+import { COMMON, bind, computeProgram, shaderModule, shaderText } from './programs.ts';
 import { PassTimer } from './timing.ts';
+import type { Water } from './water.ts';
+import type { Meadow } from './meadow.ts';
+import type { Cloth } from './cloth.ts';
 import { Upscaler } from './upscaler.ts';
 import { MOST_FAMILIES, RADIUS } from '../world/ground.ts';
 
@@ -100,7 +105,6 @@ const STEPS_BYTES = 2048;
 const WIDE_BYTES = 16;
 const BACK_BYTES = WORK_BYTES + METER_BYTES + HEIGHTS * 4 + STEPS_BYTES + WIDE_BYTES;
 const READBACKS = 6;
-const MOST_BLOCKS = 1 << 20;
 const MOST_WIDE = 1 << 16;
 
 interface Back { readonly buffer: GPUBuffer; busy: boolean }
@@ -108,6 +112,8 @@ interface Groups {
     cut: GPUBindGroup; finish: GPUBindGroup; hull: GPUBindGroup; splat: GPUBindGroup; wide: GPUBindGroup; shade: GPUBindGroup; filter: GPUBindGroup;
     /** The scene's own cut, if it has one. */
     show: { program: GPUComputePipeline; group: GPUBindGroup } | null;
+    pieces?: GPUBindGroup;
+    split?: GPUBindGroup;
     feet?: GPUBindGroup;
 }
 
@@ -123,6 +129,12 @@ export class Renderer {
     shownHeight = 0;
     /** Smoothing over time and the upscaler, step 7. */
     readonly upscaler: Upscaler;
+    water?: Water;
+    cloth?: Cloth;
+    meadow?: Meadow;
+    private wet = false;
+    private draped = false;
+    private showingLens = false;
     /** What the eye is used to, times the lever: as the last frame was drawn. */
     exposure = 1;
     /** What the card chose to draw, and what it found, a few frames ago. Kept up to date while `watch` is on. */
@@ -132,8 +144,16 @@ export class Renderer {
     onPops: ((pops: Pops) => void) | null = null;
     watch = true;
     /** Where to look for the ground, and who hears the 25 heights and 39 probes found: see feet.wgsl. */
+    digging = false;
+    readonly scars: { at:Vec3; normal:Vec3; blows:number }[] = [];
+    fracture = 1;
+    rockStep = 0;
+    readonly pieces: GPUBuffer;
+    readonly cuts: {at:Vec3; normal:Vec3; colour:Vec3; radius:number; owner?:string}[] = [];
+    readonly rubble: {key:string; cell:Vec3; size:number; centre:Vec3; long:Vec3; short:Vec3; height:number; colour:Vec3; turn?:number}[] = [];
+    get fragmentCount() { return this.cuts.length*6+this.rubble.length*12; }
     feet: Feet | null = null;
-    onFeet: ((from: Feet, heights: Float32Array, probes: Float32Array) => void) | null = null;
+    onFeet: ((from: Feet, heights: Float32Array, probes: Float32Array, ground: Float32Array) => void) | null = null;
     /** Where the eye is about to be and to look. Without it the ground is chosen for where it is. */
     soon: { eye: Vec3; ahead: Vec3 } | null = null;
     /** The eye moves or turns, or did a moment ago. While it is still, detail must not go back and forth. */
@@ -149,7 +169,8 @@ export class Renderer {
 
     /** Nearness and splat number for each pixel. */
     seen: GPUBuffer | null = null;
-    /** Light, and nearness in the fourth channel: as shaded, and after the filter. */
+    /** Light and nearness as shaded, then filtered. The coast reuses picture for the water
+     * composite after filtering. A negative nearness marks a changing reflection. */
     picture: GPUTexture | null = null;
     smoothed: GPUTexture | null = null;
 
@@ -163,7 +184,7 @@ export class Renderer {
     private before: GPUTexture | null = null;
     private popGroup: GPUBindGroup | null = null;
     private readonly began = performance.now();
-    private readonly blocks: GPUBuffer;
+    private blocks: GPUBuffer | null = null;
     private readonly wide: GPUBuffer;
     private readonly noneWide: GPUBuffer;
     private readonly backs: Back[];
@@ -184,6 +205,8 @@ export class Renderer {
     private groups: Groups | null = null;
     private shown: GPUBindGroup | null = null;
     private turn = 0;
+    /** Total shade compute dispatches submitted on the active shade pipeline, for opt-in warm-up. */
+    shadeDispatches = 0;
     /** The last frame shown was smoothed over time: if not, the next starts a new history. */
     private upscaling = false;
     readonly air: Air;
@@ -195,14 +218,14 @@ export class Renderer {
         const { device } = gpu;
         this.gpu = gpu;
         this.format = format;
-        this.timer = new PassTimer(gpu);
+        this.timer = new PassTimer(gpu, 64);
         const own = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
         const { STORAGE, COPY_DST, COPY_SRC, INDIRECT, UNIFORM, MAP_READ } = GPUBufferUsage;
+        this.pieces = own('loose rock',96*structLayout(shaderText('shard'),'Shard').size,STORAGE | UNIFORM | COPY_SRC);
         this.uniform = own('frame', this.record.layout.size, UNIFORM | COPY_DST);
         this.meterBuffer = own('meter', METER_BYTES, STORAGE | COPY_DST | COPY_SRC);
         this.heights = own('heights', HEIGHTS * 4, STORAGE | COPY_SRC);
         this.steps = own('steps', STEPS_BYTES, STORAGE | COPY_DST | COPY_SRC);
-        this.blocks = own('blocks', MOST_BLOCKS * 4, STORAGE);
         this.wide = own('wide', WIDE_BYTES + MOST_WIDE * 4, STORAGE | INDIRECT | COPY_DST | COPY_SRC);
         this.noneWide = own('none wide', WIDE_BYTES, COPY_SRC | COPY_DST);
         device.queue.writeBuffer(this.noneWide, 0, new Uint32Array([6, 0, 0, 0]));
@@ -231,10 +254,15 @@ export class Renderer {
         if (scene.ground) this.charts.attach(scene, this.uniform);
         this.scene = scene;
         this.drawing?.destroy();
+        this.blocks?.destroy();
         this.sight?.destroy();
         this.sight = device.createBuffer({ label: 'sight', size: scene.pageCount * 4, usage: GPUBufferUsage.STORAGE });
         this.clock = SIGHT_START;
         const { STORAGE, INDIRECT, COPY_DST, COPY_SRC } = GPUBufferUsage;
+        // Each open brick owns a different family of eight children. The 64 roots can also draw
+        // a hull without children. Even a full brick lists at most 4 x 4 x 4 cubes.
+        const hulls = scene.ground ? scene.pageCount / 8 + 64 : 0;
+        this.blocks = device.createBuffer({ label: 'blocks', size: Math.max(1, hulls * 64) * 4, usage: STORAGE });
         this.drawing = device.createBuffer({
             label: 'drawing', size: WORK_BYTES + (scene.pageCount + scene.chunkCount) * 8, usage: STORAGE | INDIRECT | COPY_DST | COPY_SRC,
         });
@@ -257,8 +285,8 @@ export class Renderer {
         });
         const { STORAGE_BINDING, TEXTURE_BINDING, COPY_SRC, RENDER_ATTACHMENT } = GPUTextureUsage;
         const own = (label: string, format: GPUTextureFormat, usage: number): GPUTexture => device.createTexture({ label, size: [width, height], format, usage });
-        this.picture = own('picture', 'rgba16float', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC);
-        this.smoothed = own('smoothed', 'rgba16float', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC);
+        this.picture = own('picture', 'rgba16float', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC | RENDER_ATTACHMENT);
+        this.smoothed = own('smoothed', 'rgba16float', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC | RENDER_ATTACHMENT);
         this.offsets = own('offsets', 'rg32uint', STORAGE_BINDING | TEXTURE_BINDING);
         this.hullDepth = own('hull', 'depth32float', RENDER_ATTACHMENT | TEXTURE_BINDING);
         this.before = null;
@@ -269,22 +297,24 @@ export class Renderer {
 
     private bindScene(p: Programs, scene: Scene): Groups {
         const { gpu, uniform, drawing, sight, blocks, wide, seen, picture, smoothed, offsets, hullDepth, meterBuffer: meter, heights } = this;
-        if (!drawing || !sight || !seen || !picture || !smoothed || !offsets || !hullDepth) throw new Error('set a size before drawing');
+        if (!drawing || !blocks || !sight || !seen || !picture || !smoothed || !offsets || !hullDepth) throw new Error('set a size before drawing');
         const solid = hullDepth.createView();
         const groups: Groups = {
             show: scene.attach?.({ uniform, drawing, blocks, sight }) ?? null,
             cut: bind(gpu, p.cut, uniform, scene.pages, drawing),
             finish: bind(gpu, p.finish, null, null, drawing),
             hull: bind(gpu, p.hull, uniform, scene.pages, blocks),
-            splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide),
-            wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid),
+            splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide, ...sandBindings(gpu,8)),
+            wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid, ...sandBindings(gpu,9)),
             shade: bind(gpu, p.shade, uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
-                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks),
+                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, ...sandBindings(gpu,24),this.pieces),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), smoothed.createView()),
         };
         if (scene.ground) {
             const { nodes, field } = scene.ground;
-            groups.feet = bind(gpu, p.feet, uniform, nodes, field, heights);
+            groups.split = bind(gpu,p.split,uniform,nodes,field,this.pieces,...sandBindings(gpu,4));
+            groups.pieces = bind(gpu,p.pieces,uniform,this.pieces,seen);
+            groups.feet = bind(gpu, p.feet, uniform, nodes, field, heights, smoothed.createView(), seen, scene.look, ...sandBindings(gpu,7),this.pieces);
         }
         this.groups = groups;
         return groups;
@@ -300,6 +330,33 @@ export class Renderer {
         const whole = view.eye.map((v) => Math.max(-2e9, Math.min(2e9, Math.floor(v / unit))));
         r.set('eye_at', whole);
         r.set('eye_rest', view.eye.map((v, k) => v - whole[k]! * unit));
+        const map = sandMap(this.gpu);
+        r.set('edits', scene.ground ? map.bounds : [1,1,-1,-1]);
+        r.set('breaks',scene.ground ? this.cuts.length : 0);
+        r.set('rock_dt',Math.min(0.05,this.rockStep));
+        const tint=(colour:Vec3)=>colour.reduce((v,x,j)=>v+Math.round(255*Math.sqrt(x))*256**j,0);
+        r.set('destroyed',scene.ground ? this.rubble.length : 0);
+        this.rubble.forEach((body,i)=>{
+            body.turn ??= this.turn;
+            r.set('owner'+i,[...body.cell,body.size]);
+            r.set('mass'+i,[...body.centre,body.turn]);
+            r.set('long'+i,[...body.long,body.height]);
+            r.set('short'+i,[...body.short,tint(body.colour)]);
+        });
+        this.cuts.forEach((cut,i)=>{
+            const removed=this.rubble.some(b=>b.key===cut.owner);
+            r.set('cut'+i,[...cut.at,removed ? -cut.radius : cut.radius]);
+            r.set('axis'+i,[...cut.normal,tint(cut.colour)]);
+        });
+        this.scars.forEach((scar,i) => {
+            r.set('scar'+i, [...scar.at,scar.blows*this.fracture]);
+            r.set('face'+i, [...scar.normal,0]);
+        });
+        r.set('deposit', [LEFT,BACK,SCALE,Number(this.digging)]);
+        if (map.changed) {
+            this.charts.disturb(map.strike,this.rubble.at(-1)?.turn===this.turn);
+            map.changed = map.strike = false;
+        }
         r.set('unit', unit);
         r.set('middle', this.round ? view.eye.map((v) => -v) : [0, -1e7, 0]);
         r.set('deep', this.deep);
@@ -333,6 +390,8 @@ export class Renderer {
         r.set('widest', look.widest);
         r.set('blend', look.blend);
         r.set('pages', scene.pageCount);
+        const grass = scene.ground && this.meadow;
+        r.set('pasture', grass ? [grass.density, grass.season, grass.height, 1] : [0,0,0,Number(!!scene.ground)]);
         r.set('chunks', scene.chunkCount);
         r.set('flags', (look.everything ? 3 : 0) | (look.showPages ? 4 : 0) | (look.magenta ? 8 : 0)
             | (look.closing ? 0 : 16) | (look.filter ? 0 : 32) | (look.slide ? 0 : 64)
@@ -430,15 +489,21 @@ export class Renderer {
             wide.setBindGroup(0, groups.wide);
             wide.drawIndirect(this.wide, 0);
             wide.end();
+            if (groups.pieces && this.fragmentCount) one('splat',p.pieces,groups.pieces,16,this.fragmentCount);
             one('shade', p.shade, groups.shade, ...tiles);
+            this.shadeDispatches++;
             one('filter', p.filter, groups.filter, ...tiles);
         };
 
-        // Light first, from the ground as it was drawn last. The pop meter then sees changes of detail only.
+        // While a boulder is being retired the charts need exactly the
+        // same set of open families as the visible ground.
+        const prepared = this.charts.rebuilding && !this.look.pops;
+        if (prepared) scene.prepare?.(encoder, named, this.watch);
         if (scene.ground && !this.look.plain) {
             this.charts.draw(encoder, scene.pageCount, named);
             this.air.draw(encoder, this.look.haze, named);
         }
+        if (groups.split && this.fragmentCount) run('splat',p.split,groups.split,1);
         // For the pop meter: the same camera, but still with the bricks and slides of the last frame.
         const pops = this.look.pops && !!scene.prepare && this.turn > 2;
         if (pops) {
@@ -449,13 +514,87 @@ export class Renderer {
             draw(false);
             encoder.copyTextureToTexture({ texture: this.smoothed! }, { texture: this.before }, [width, height]);
         }
-        scene.prepare?.(encoder, named, this.watch);
+        if (!prepared) scene.prepare?.(encoder, named, this.watch);
         draw(true);
         if (pops) {
             encoder.clearBuffer(this.steps);
             run('pop meter', p.pops, this.popGroup!, ...tiles);
         }
-        if (upscale) this.upscaler.gather(encoder, named('upscale'), this.uniform, this.smoothed!, view, 0.5 * height / Math.tan(view.fov * 0.5), this.exposure);
+        // Filtering keeps the original depth in picture. Test blades against it
+        // and give the cloth, water and temporal gather the nearest leaf.
+        if (scene.ground && !this.look.plain) {
+            // Wide was the last reader of hull depth. Reuse it for the leaves.
+            this.meadow?.draw(encoder, named, view.eye, this.uniform, scene.ground, this.charts,
+                this.air, this.picture!, this.smoothed!, this.hullDepth!);
+        }
+        const sea = scene.ground && !this.look.plain && this.water?.enabled ? this.water : null;
+        if (this.wet !== !!sea) {
+            this.upscaler.forget();
+            this.shown = null;
+            this.wet = !!sea;
+        }
+        let showingLens = false;
+        const sheet = scene.ground && this.cloth?.nearby(view.eye) ? this.cloth : undefined;
+        if (this.draped !== !!sheet) {
+            this.shown = null;
+            this.draped = !!sheet;
+        }
+        sheet?.follow(encoder, view.eye, view.ahead);
+        let image = sheet?.prepare(this.smoothed!) ?? this.smoothed!;
+        // Advance the shore first. Draw cloth into the opaque picture so
+        // it receives the same refraction, spray and haze as the rocks.
+        // Keep substeps in one pass. Each dispatch sees the writes of
+        // the last and a long wave step still needs only one timing slot.
+        let group: GPUBindGroup | undefined;
+        if (sea) {
+            if (sea.surf.ocean.measure) {
+                let active: GPUComputePassEncoder | undefined;
+                let current = '';
+                const close = () => { active?.end(); active = undefined; };
+                group = sea.prepare(view.eye, this.uniform, image, this.picture!, this.charts, this.air, scene.ground!,
+                    (label, program, bindings, x, y) => {
+                        if (label !== current) {
+                            close();
+                            active = encoder.beginComputePass(named(label));
+                            current = label;
+                        }
+                        active!.setPipeline(program);
+                        active!.setBindGroup(0, bindings);
+                        active!.dispatchWorkgroups(x, y);
+                    }, this.pieces, !!sheet, this.offsets!);
+                close();
+            } else {
+                const step = encoder.beginComputePass(named(sea.surf.measureKelp ? 'roots' : 'water'));
+                group = sea.prepare(view.eye, this.uniform, image, this.picture!, this.charts, this.air, scene.ground!,
+                    (_, program, bindings, x, y) => {
+                        step.setPipeline(program);
+                        step.setBindGroup(0, bindings);
+                        step.dispatchWorkgroups(x, y);
+                    }, this.pieces, !!sheet, this.offsets!);
+                step.end();
+            }
+        }
+        sheet?.draw(encoder, named, view.eye, this.uniform, scene.ground!, this.smoothed!, this.charts, sea, this.pieces);
+        if (sea && group) {
+            const splitOcean = sea.surf.ocean.measure;
+            if (sea.growing) sea.surf.vegetation(encoder, named(sea.surf.measureKelp || splitOcean ? 'canopy' : 'water'), run);
+            if (sea.swash.active) sea.swash.liquid.render(encoder,named(splitOcean ? 'liquid' : 'water').timestampWrites);
+            sea.render(encoder, named, group, width, height, splitOcean);
+            if (sea.splashing || sea.submerged) {
+                const label = sea.surf.measureParticles || splitOcean ? 'particles' : 'water';
+                sea.surf.draw(encoder, named(label), sea.submerged);
+            }
+            if (sheet && !sea.submerged) sheet.wake.draw(encoder, named('cloth'), sea, this.uniform, image, this.picture!.createView());
+            showingLens = !!target && sea.refracting;
+            if (showingLens) sea.throughLens(run);
+            else image = this.picture!;
+        }
+        // With smoothing off the presentation bind group follows the target too.
+        if (this.showingLens !== showingLens) {
+            this.showingLens = showingLens;
+            this.shown = null;
+        }
+        if (upscale) this.upscaler.gather(encoder, named('upscale'), this.uniform, image, view, 0.5 * height / Math.tan(view.fov * 0.5), this.exposure);
         const back = this.watch || this.feet ? this.backs.find((b) => !b.busy) : undefined;
         const feet = back && this.feet && groups.feet ? this.feet : null;
         if (feet) run('feet', p.feet, groups.feet!, 1);
@@ -463,7 +602,7 @@ export class Renderer {
         if (target && upscale) {
             this.upscaler.show(encoder, { label: 'present', ...timer.pass('present') }, this.uniform, target);
         } else if (target) {
-            this.shown ??= bind(this.gpu, p.present, this.smoothed!.createView(), this.sampler, this.uniform);
+            this.shown ??= bind(this.gpu, p.present, image.createView(), this.sampler, this.uniform);
             const present = encoder.beginRenderPass({
                 label: 'present', ...timer.pass('present'),
                 colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store' }],
@@ -488,6 +627,29 @@ export class Renderer {
         if (back) this.readBack(back, feet, pops);
     }
 
+    waitDone(): Promise<void> {
+        return this.gpu.device.queue.onSubmittedWorkDone();
+    }
+
+    /** Runs `passes` untimed shade dispatches on the current settled scene buffers, for opt-in warm-up. */
+    warmShade(passes: number): boolean {
+        if (!this.scene || !this.programs || !this.groups || passes <= 0) return false;
+        const { device } = this.gpu;
+        const tiles = [Math.ceil(this.width / 8), Math.ceil(this.height / 8)] as const;
+        const encoder = device.createCommandEncoder({ label: 'warm shade' });
+        for (let i = 0; i < passes; i++) {
+            const pass = encoder.beginComputePass({ label: 'warm shade' });
+            pass.setPipeline(this.programs.shade);
+            pass.setBindGroup(0, this.groups.shade);
+            pass.dispatchWorkgroups(tiles[0], tiles[1]);
+            pass.end();
+        }
+        encoder.clearBuffer(this.meterBuffer);
+        device.queue.submit([encoder.finish()]);
+        this.shadeDispatches += passes;
+        return true;
+    }
+
     private readBack(back: Back, feet: Feet | null, pops: boolean): void {
         back.busy = true;
         back.buffer.mapAsync(GPUMapMode.READ).then(() => {
@@ -499,7 +661,7 @@ export class Renderer {
             this.meter = { gaps: w[WORK_BYTES / 4]!, open: w[WORK_BYTES / 4 + 1]! };
             if (feet) {
                 const all = new Float32Array(copy, WORK_BYTES + METER_BYTES, HEIGHTS);
-                this.onFeet?.(feet, Float32Array.from({ length: RAYS }, (_, i) => all[i * 4]!), all.slice(RAYS * 4));
+                this.onFeet?.(feet, Float32Array.from({ length: RAYS }, (_, i) => all[i * 4]!), all.slice(RAYS * 4), all.subarray(0,RAYS * 4));
             }
             if (pops) {
                 const first = (WORK_BYTES + METER_BYTES) / 4 + HEIGHTS;
@@ -530,6 +692,8 @@ interface Programs {
     readonly hull: GPURenderPipeline;
     readonly splat: GPUComputePipeline;
     readonly wide: GPURenderPipeline;
+    readonly split: GPUComputePipeline;
+    readonly pieces: GPUComputePipeline;
     readonly shade: GPUComputePipeline;
     readonly filter: GPUComputePipeline;
     readonly pops: GPUComputePipeline;
@@ -541,6 +705,7 @@ async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Program
     if (structLayout(COMMON, 'Work').size !== WORK_BYTES) throw new Error('the Work record changed size');
     const hull = async (): Promise<GPURenderPipeline> => gpu.device.createRenderPipelineAsync({
         label: 'hull', layout: 'auto',
+        primitive: { topology: 'triangle-strip' },
         vertex: { module: await shaderModule(gpu, 'hull'), entryPoint: 'corner' },
         depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
     });
@@ -562,17 +727,19 @@ async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Program
             fragment: { module, entryPoint: 'show', targets: [{ format }] },
         });
     };
-    const [cut, finish, hulls, splat, wides, shade, filter, pops, feet, shown] = await Promise.all([
+    const [cut, finish, hulls, splat, wides, split, pieces, shade, filter, pops, feet, shown] = await Promise.all([
         computeProgram(gpu, 'cut'),
         computeProgram(gpu, 'cut', { entry: 'finish' }),
         hull(),
         computeProgram(gpu, 'splat', { enable: ['atomic_vec2u_min_max'] }),
         wide(),
+        computeProgram(gpu, 'breakage'),
+        computeProgram(gpu, 'shard-splat', { enable:['atomic_vec2u_min_max'] }),
         computeProgram(gpu, 'shade'),
         computeProgram(gpu, 'filter'),
         computeProgram(gpu, 'pops'),
         computeProgram(gpu, 'feet'),
         present(),
     ]);
-    return { cut, finish, hull: hulls, splat, wide: wides, shade, filter, pops, feet, present: shown };
+    return { cut, finish, hull: hulls, splat, wide: wides, split, pieces, shade, filter, pops, feet, present: shown };
 }

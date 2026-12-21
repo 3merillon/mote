@@ -9,9 +9,15 @@ import type { Scene } from '../scene/scene.ts';
 
 /** Of the world, metres. The shaders say it once. */
 export const RADIUS = Number(/const RADIUS\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
-const STEP = Number(/const STEP\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
+export const STEP = Number(/const STEP\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
 /** A brick's weights: 16-bit floats, two to a word, on every card (field.wgsl). */
 export const FIELD_BYTES = Number(/const WORDS\s*=\s*(\d+)/.exec(shaderText('field'))![1]) * 4;
+/** List in stones.wgsl, shared with the exact picture. One job, four words,
+ * eight pairs of corner samples (vec2f and vec4f), then the stones. */
+const stones = shaderText('stones');
+const stoneCount = Number(/const ROOM_\s*=\s*(\d+)/.exec(stones)![1]);
+export const LIST_BYTES = structLayout(shaderText('forest'), 'Job').size + 4 * Uint32Array.BYTES_PER_ELEMENT
+    + 8 * (2 + 4) * Float32Array.BYTES_PER_ELEMENT + stoneCount * structLayout(stones, 'Stone').size;
 const CHUNK = 64;
 export const MOST_FAMILIES = 384;   // made in one frame, at most
 const ROOT_COUNT = 64;
@@ -59,12 +65,12 @@ export interface Ground extends Scene {
     readonly room: Room;
 }
 
-export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SHARE, largestRoom(gpu.device.limits)))): Promise<Ground> {
+export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SHARE, largestRoom(gpu.device.limits))),
+    { aspect = 0, beach = 1, outcrops = 1, measureEmission = false } = {}): Promise<Ground> {
     const { device } = gpu;
     const { families, fields, chunks } = room;
     const nodeCount = families * 8;
     const splats = chunks * CHUNK;
-    const stones = shaderText('stones');
     const size = (file: string, name: string): number => structLayout(file === 'common' ? COMMON : shaderText(file), name).size;
     let bytes = 0;
     const own = (label: string, length: number, usage = 0): GPUBuffer => {
@@ -72,7 +78,6 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
         return device.createBuffer({ label, size: length, usage: GPUBufferUsage.STORAGE | usage });
     };
     const { COPY_SRC, COPY_DST, INDIRECT, MAP_READ } = GPUBufferUsage;
-    const list = size('forest', 'Job') + 16 + structLayout(stones, 'Stone').size * 80;      // List, stones.wgsl
     // A card without room for the store says so here, rather than as a lost device later.
     device.pushErrorScope('out-of-memory');
     const b = {
@@ -86,9 +91,9 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
         table: own('chunk table', chunks * 4 + nodeCount * 32 + nodeCount * 8),
         skyline: own('skyline', 2 * WAYS * 64 * 4, COPY_DST),
         // For each brick being made, and then each being split: its job, and the stones that touch it.
-        lists: own('lists', MOST_FAMILIES * 9 * list),
-        // Where each splat lies, then how its parent looked.
-        place: own('place', splats * 8),
+        lists: own('lists', MOST_FAMILIES * 9 * LIST_BYTES),
+        place: own('place', splats * structLayout(COMMON, 'Splat').size),
+        // One word of colour and roughness per splat, then one for the parent's look.
         look: own('look', splats * 8),
         // Behind the kept fields lies room for those of the bricks being made.
         field: own('field', (fields + MOST_FAMILIES * 8) * FIELD_BYTES),
@@ -111,11 +116,13 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     });
     const layout = device.createPipelineLayout({ label: 'choose', bindGroupLayouts: [shared] });
     const step = (entry: string): Promise<GPUComputePipeline> => computeProgram(gpu, 'choose', { entry, constants, layout });
-    const splitting = { constants: { ...constants, FOR_SPLITS: 1 } };
+    const terrain = { ...constants, BEACH: beach, OUTCROPS: outcrops };
+    const splitting = { constants: { ...terrain, FOR_SPLITS: 1 } };
     const [init, raise, skyline, choose, govern, retire, accept, order, commit, gather, gatherSplits, refine, refineSplits, emit, show] = await Promise.all([
         step('init'), step('raise'), step('skyline_out'), step('choose'), step('govern'), step('retire'), step('accept'), step('order'), step('commit'),
-        computeProgram(gpu, 'gather', { constants }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'refine', { constants }), computeProgram(gpu, 'refine', splitting),
-        computeProgram(gpu, 'emit', { constants }), computeProgram(gpu, 'show', { constants }),
+        computeProgram(gpu, 'gather', { constants: terrain }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'refine', { constants: terrain }), computeProgram(gpu, 'refine', splitting),
+        computeProgram(gpu, 'emit', { constants: { ...terrain, SNOW_ASPECT: aspect } }),
+        computeProgram(gpu, 'show', { enable: ['subgroups'], constants }),
     ]);
 
     let groups: { choose: GPUBindGroup; gather: GPUBindGroup; gatherSplits: GPUBindGroup; splits: GPUBindGroup; kids: GPUBindGroup; emit: GPUBindGroup } | null = null;
@@ -167,7 +174,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
             run(order, 1);
             p.end();
 
-            const made = encoder.beginComputePass(describe('build'));
+            let made = encoder.beginComputePass(describe('build'));
             made.setPipeline(gatherSplits);
             made.setBindGroup(0, groups.gatherSplits);
             made.dispatchWorkgroupsIndirect(b.plans, 36);
@@ -181,6 +188,11 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
             made.setPipeline(refine);
             made.setBindGroup(0, groups.kids);
             made.dispatchWorkgroupsIndirect(b.plans, 12);
+            // The bench can price emission separately. Keep it in the build pass on the page.
+            if (measureEmission) {
+                made.end();
+                made = encoder.beginComputePass(describe('emit'));
+            }
             made.setPipeline(emit);
             made.setBindGroup(0, groups.emit);
             made.dispatchWorkgroupsIndirect(b.plans, 24);

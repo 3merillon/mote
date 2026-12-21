@@ -23,7 +23,7 @@ const AS_LARGE = ['maxBufferSize', 'maxStorageBufferBindingSize'] as const satis
  * parts. A pass that needs a ninth shares a store too, rather than raising a limit here.
  */
 const NEEDED: readonly { limit: 'maxComputeWorkgroupStorageSize'; least: number; words: (n: number) => string }[] = [
-    // emit.wgsl's shared arrays come to 24.6 KB; the 17 x 17 x 17 points of a brick's field alone are 19.2. The default is 16.
+    // emit.wgsl shares 19.2 KiB of field samples, 2.75 KiB of stones and the crossing masks. The default is 16.
     { limit: 'maxComputeWorkgroupStorageSize', least: 25 * 1024, words: (n) => `${Math.floor(n / 1024)} KB shared by one workgroup` },
 ];
 

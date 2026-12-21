@@ -87,6 +87,13 @@ export class Camera {
         };
     }
 
+    /** Opening the wheel should let the hand choose without drifting past a target. */
+    haltInput(): void {
+        this.held.clear();
+        this.motion.fill(0);
+        this.drive.fill(0);
+    }
+
     /** Moves by the held keys. Speed eases in over a fifth of a second, and out a little quicker. */
     step(seconds: number): void {
         const { right, ahead } = this.view();

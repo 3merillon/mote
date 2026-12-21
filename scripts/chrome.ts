@@ -13,6 +13,9 @@ import * as path from 'node:path';
 export interface Page {
     /** Runs an expression in the page and returns its value; promises are awaited. */
     evaluate<T>(expression: string, timeoutMs?: number): Promise<T>;
+    /** Real pointer events for testing capture, dragging and release. */
+    pointer(type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', x: number, y: number, button?: 'left' | 'right'): Promise<void>;
+    press(key: string): Promise<void>;
     screenshot(file: string): Promise<void>;
     /** Uncaught errors and error messages the page has produced. */
     readonly trouble: string[];
@@ -24,6 +27,8 @@ export interface PageOptions {
     readonly height?: number;
     /** Exact pass times instead of steps of 0.1 ms. Only for measuring. */
     readonly exactTimes?: boolean;
+    /** Keep the audio test in the foreground for gesture handling and silence the speakers. */
+    readonly testAudio?: boolean;
 }
 
 function findChrome(): string {
@@ -97,6 +102,7 @@ export async function openPage(url: string, options: PageOptions = {}): Promise<
         '--enable-gpu', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []),
         '--force_high_performance_gpu', `--window-size=${width},${height}`, '--hide-scrollbars',
         '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+        ...(options.testAudio ? ['--mute-audio'] : []),
         ...(options.exactTimes ? ['--enable-webgpu-developer-features'] : []),
         'about:blank',
     ], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -142,6 +148,7 @@ export async function openPage(url: string, options: PageOptions = {}): Promise<
         await tools.send('Runtime.enable');
         await tools.send('Log.enable');
         await tools.send('Page.enable');
+        if (options.testAudio) await tools.send('Emulation.setFocusEmulationEnabled', { enabled: true });
         await tools.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
         await tools.send('Page.navigate', { url });
 
@@ -154,6 +161,16 @@ export async function openPage(url: string, options: PageOptions = {}): Promise<
         };
         return {
             trouble, evaluate,
+            pointer: async (type, x, y, button = 'left') => {
+                await tools.send('Input.dispatchMouseEvent', { type, x, y, button,
+                    buttons: type === 'mouseReleased' ? 0 : button === 'left' ? 1 : 2, clickCount: 1 });
+            },
+            press: async key => {
+                const code = /^\d$/.test(key) ? 'Digit' + key : 'Key' + key.toUpperCase();
+                for (const type of ['keyDown', 'keyUp']) {
+                    await tools.send('Input.dispatchKeyEvent', { type, key: key.toLowerCase(), code });
+                }
+            },
             screenshot: async (file) => {
                 const shot = await tools.send('Page.captureScreenshot', { format: 'png' }) as { data: string };
                 fs.mkdirSync(path.dirname(file), { recursive: true });

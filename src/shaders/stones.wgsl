@@ -34,7 +34,9 @@ struct List {                   // of one brick being made: the job that makes i
     near  : u32,                // from the front: stones that still have a shape of their own
     far   : u32,                // from the back: larger ones, long part of the ground, kept for their colour
     lost  : u32,
-    spare : u32,
+    swallow : u32,              // first near stone becoming ground, or near if none
+    corners : array<vec2f, 8>,  // relief and rockiness
+    kinds : array<vec4f, 8>,    // rock kind and long folds
     stones : array<Stone, ROOM_>,
 }
 
@@ -43,13 +45,31 @@ fn stone_at(s: Stone, p: vec3f) -> vec4f {
     let d = p - s.at;
     let q = vec3f(dot(s.x, d), dot(s.y, d), dot(s.z, d));
     let a = max(abs(q), vec3f(1e-3));
-    let w = pow(a, vec3f(s.power - 1.0));
+    let w = pow(a, vec3f(abs(s.power) - 1.0));
     let sum = dot(w, a);
-    let k = pow(sum, 1.0 / s.power);
+    let k = pow(sum, 1.0 / abs(s.power));
     let g = w * select(vec3f(-1.0), vec3f(1.0), q >= vec3f(0.0)) * (k / sum);
     let out = s.x * g.x + s.y * g.y + s.z * g.z;
     let l = length(out);
-    return vec4f(out / l, (k - 1.0) / l);
+    var r = vec4f(out / l, (k - 1.0) / l);
+    if (s.power < 0.0) {
+        // Intersect two skew planes with the rounded core. Blend the
+        // gradients over a narrow bevel, in the same units as the field.
+        let seed = fract(s.tint*19.37);
+        let cut = OUTCROPS*(1.0-smoothstep(20.0,24.0,f32(s.size)));
+        let bevel = s.bound*0.074;
+        let planes = array(vec3f(0.81,0.39-seed,0.59),vec3f(-0.33,0.73,0.62));
+        for (var i=0u; i<2u; i++) {
+            let v = planes[i];
+            let normal = v.x*s.x+v.y*s.y+v.z*s.z;
+            let lip = mix(1.65,0.68+0.24*fract(seed+0.57*f32(i)),cut);
+            let face = vec4f(normal,dot(q,v)-lip)/length(normal);
+            let t = clamp(0.5+0.5*(face.w-r.w)/bevel,0.0,1.0);
+            r = mix(r,face,t);
+            r.w += bevel*t*(1.0-t);
+        }
+    }
+    return r;
 }
 
 // How sharply a stone bends at a point of its surface, 1 / radius in cells: the sharper of its two ways.
@@ -63,12 +83,15 @@ fn stone_bend(s: Stone, p: vec3f) -> f32 {
 }
 
 // How many of the places of a class are taken, by the kind of ground. Moss hides small ones, snow all but the largest.
-fn stone_share(size: u32, rock: f32, sand: f32, snow: f32) -> f32 {
+fn stone_share(size: u32, rock: f32, sand: f32, snow: f32, beach: f32) -> f32 {
     let i = f32(size);
     let common_ = smoothstep(14.5, 24.0, i);
     let white = smoothstep(0.80, 1.05, snow);
     let green = mix(0.30 * (1.0 - smoothstep(24.5, 27.5, i)), 0.75, rock);
-    return common_ * mix(mix(green, 0.22, sand), 0.35 * (1.0 - smoothstep(19.5, 22.5, i)), white);
+    let ordinary = mix(mix(green, 0.22, sand), 0.35 * (1.0 - smoothstep(19.5, 22.5, i)), white);
+    // Leave the headlands. A few scattered grains and small pebbles break up the sand.
+    let grit = 0.004 + 0.09*smoothstep(24.0,28.0,i);
+    return common_ * mix(ordinary, grit, beach*smoothstep(18.0,20.0,i));
 }
 // Stones lie in patches.
 const PATCH_BITS = ROOT_BITS + 2u;

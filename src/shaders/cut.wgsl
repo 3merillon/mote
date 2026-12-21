@@ -41,5 +41,5 @@ fn finish() {
     drawing.work.x = 256u;
     drawing.work.y = (atomicLoad(&drawing.work.batches) + 255u) / 256u;
     drawing.work.z = 1u;
-    drawing.work.hull_corners = 18u;
+    drawing.work.hull_corners = 9u;
 }

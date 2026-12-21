@@ -4,7 +4,7 @@
 // history at the size shown, they add up to many samples a pixel: edges lose their stairs, and a picture drawn at
 // 1440 lines shows detail at 2160 that no single frame of it holds.
 //
-// The world does not move yet, only the eye, so where a pixel's surface was last frame is known exactly: from its
+// The terrain is still, so where its surface was last frame is known from its
 // depth, which is the winning splat's (plan, note 7), the eye's step and last frame's view. Never from a velocity
 // target, and never from a random splat, or the history would flicker.
 //
@@ -27,6 +27,7 @@
 @group(0) @binding(6) var result : texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var<storage, read_write> far : array<f32>;
 
+override DIRECT: bool = false;
 const PI = 3.14159265;
 const SKY = -1.0;
 const ENDLESS = 1e30;
@@ -82,7 +83,11 @@ fn from_history(uv: vec2f, shown: vec2f) -> vec4f {
     let k4 = w12.x * w3.y;
     let mean = (s0 * k.x + s1 * k.y + s2 * k.z + s3 * k.w + s4 * k4) / (k.x + k.y + k.z + k.w + k4);
     let c = clamp(mean, min(min(min(s0, s1), min(s2, s3)), s4), max(max(max(s0, s1), max(s2, s3)), s4));
-    let age = select(c.a, 0.0, c.a != c.a);
+    return clean_history(c);
+}
+
+fn clean_history(c: vec4f) -> vec4f {
+    let age = select(0.0, c.a, bitcast<u32>(c.a) < 0x7f800000u);
     return vec4f(min(scrub(c.rgb), vec3f(0.999)), clamp(age, 0.0, 1.0));
 }
 
@@ -92,6 +97,12 @@ fn into_box(middle: vec3f, half_: vec3f, c: vec3f) -> vec3f {
     let d = c - middle;
     let s = (half_ + 1e-6) / max(abs(d), vec3f(1e-6));
     return middle + d * min(1.0, min(s.x, min(s.y, s.z)));
+}
+
+fn keep_history(pixel: vec2u, value: vec4f) {
+    var kept = value;
+    if ((U.flags & UPSCALE_ROUND) != 0u) { kept = history_half(kept); }
+    textureStore(result, pixel, kept);
 }
 
 @compute @workgroup_size(8, 8)
@@ -111,8 +122,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var nearest = 0.0;
     var farthest = ENDLESS;
     for (var k = 0; k < 9; k++) {
-        let c = textureLoad(picture, clamp(base + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), last), 0);
-        taps[k] = c;
+        let sample_ = textureLoad(picture, clamp(base + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), last), 0);
+        // Only the water pass writes a signed distance. Keep the sign on the central tap for the blend.
+        let c = vec4f(sample_.rgb, abs(sample_.w));
+        taps[k] = sample_;
         nearest = max(nearest, c.w);
         if (c.w > 0.0) { farthest = min(farthest, c.w); }
     }
@@ -130,33 +143,45 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let fresh = (U.flags & UPSCALE_RESET) != 0u || off;
 
     // Was it the same surface? Each tap at its place last frame votes; one that recognises it is enough.
+    // The history is on the unshifted output grid. Even when upscaling,
+    // exactly one depth and colour tap contributes at a stationary eye.
     var uncovered = 0.0;
     if (!fresh) {
         let expected = select(ENDLESS, length(was_rel), ground);
         let relief = select(0.0, min(F.deep / farthest - z, RELIEF_MOST * z) * length(ray), ground && farthest < ENDLESS);
         let tolerance = APART * expected + max(relief, 0.0);
-        let pos = was_uv * shown - 0.5;
-        let b = vec2i(floor(pos));
-        let f = fract(pos);
-        var sure = 0.0;
-        var voted = false;
-        for (var k = 0; k < 4; k++) {
-            let o = vec2i(k & 1, k >> 1);
-            let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
-            if (w <= TAP_LEAST) { continue; }
-            let q = clamp(b + o, vec2i(0), vec2i(shown) - 1);
-            var tap = was_far[u32(q.y) * u32(shown.x) + u32(q.x)];
-            if (tap < 0.0) { tap = ENDLESS; }
-            let nearer = expected - tap;
-            sure = max(sure, select(1.0, clamp(tolerance / nearer, 0.0, 1.0), nearer > 0.0));
-            voted = true;
+        if (DIRECT) {
+            let tap = was_far[slot];
+            let nearer = expected - select(tap, ENDLESS, tap < 0.0);
+            if (nearer > 0.0) { uncovered = 1.0 - clamp(tolerance / nearer, 0.0, 1.0); }
+        } else {
+            let pos = was_uv * shown - 0.5;
+            let b = vec2i(floor(pos));
+            let f = fract(pos);
+            var sure = 0.0;
+            var voted = false;
+            for (var k = 0; k < 4; k++) {
+                let o = vec2i(k & 1, k >> 1);
+                let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+                if (w <= TAP_LEAST) { continue; }
+                let q = clamp(b + o, vec2i(0), vec2i(shown) - 1);
+                var tap = was_far[u32(q.y) * u32(shown.x) + u32(q.x)];
+                if (tap < 0.0) { tap = ENDLESS; }
+                let nearer = expected - tap;
+                sure = max(sure, select(1.0, clamp(tolerance / nearer, 0.0, 1.0), nearer > 0.0));
+                voted = true;
+            }
+            uncovered = select(0.0, 1.0 - sure, voted);
         }
-        uncovered = select(0.0, 1.0 - sure, voted);
     }
 
     var past = vec4f(0.0);
     if (!fresh) {
-        past = from_history(was_uv, shown);
+        if (DIRECT) {
+            past = clean_history(textureLoad(history, id.xy, 0));
+        } else {
+            past = from_history(was_uv, shown);
+        }
         let ratio = F.exposure / max(U.exposure_was, 1e-6);
         if (abs(ratio - 1.0) > 1e-4) { past = vec4f(squeeze(unsqueeze(past.rgb) * ratio), past.a); }
     }
@@ -171,10 +196,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var m2 = vec3f(0.0);
     var low = vec3f(1e5);
     var high = vec3f(-1e5);
+    // The three columns share their horizontal weights across all three rows.
+    // Keep the same clamp for repeated edge pixels and the same order of sums.
+    var wx: vec3f;
+    var wy: vec3f;
+    for (var j = 0; j < 3; j++) {
+        let q = clamp(base + vec2i(j - 1), vec2i(0), last);
+        let d = (src - vec2f(q)) * kernel;
+        wx[j] = lanczos2(d.x);
+        wy[j] = lanczos2(d.y);
+    }
     for (var k = 0; k < 9; k++) {
-        let q = clamp(base + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), last);
-        let d = src - vec2f(q);
-        let w = lanczos2(d.x * kernel) * lanczos2(d.y * kernel);
+        let w = wx[k % 3] * wy[k / 3];
         let c = squeeze(scrub(taps[k].rgb) * F.exposure);
         sum += c * w;
         weights += w;
@@ -192,10 +225,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Kept for the next frame's test: the distance of this pixel's own surface, never the nearest round it. The 3x3 moves
     // with each frame's shift, so the nearest round it was a stone in one frame and the ground behind in the next, and
     // the ground just beyond every outline was taken for ground just uncovered: its history was let go at rest.
-    let own = taps[4].w;
+    let own = abs(taps[4].w);
     far[slot] = select(SKY, length(ray) * F.deep / max(own, 1e-30), own > 0.0);
     if (fresh) {
-        textureStore(result, id.xy, vec4f(now, 1.0 / U.most));
+        keep_history(id.xy, vec4f(now, 1.0 / U.most));
         return;
     }
 
@@ -219,7 +252,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let counted = min(count + 1.0, U.most);
     var alpha = clamp(confidence / counted, 1.0 / U.most, 1.0);
     alpha = max(alpha, uncovered);
+    if (taps[4].w < 0.0) { alpha = max(alpha, 0.42); }
     // History that had to be pulled far into the box is let go a little faster, so a missed trail fades quickly.
     alpha = max(alpha, smoothstep(0.03, 0.25, strayed) * 0.45);
-    textureStore(result, id.xy, vec4f(scrub(mix(rgb(clipped), now, alpha)), counted / U.most));
+    keep_history(id.xy, vec4f(scrub(mix(rgb(clipped), now, alpha)), counted / U.most));
 }

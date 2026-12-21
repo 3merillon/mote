@@ -1,0 +1,121 @@
+<!doctype html>
+<!-- WHY: compare independent motion and shallow water without changing the live renderer. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mote.gs | E4 motion and E5 shallow pool inspector</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  select { max-width: 65%; min-width: 0; }
+  button:disabled { opacity: .55; cursor: wait; }
+  body { margin: 0; font: 13px/1.45 system-ui, sans-serif; background: #101216; color: #dde2ea; }
+  main { max-width: 1040px; margin: 0 auto; padding: 18px 20px 36px; }
+  h1 { font-size: 18px; margin: 0 0 6px; font-weight: 600; }
+  p.sub { margin: 0 0 14px; color: #9aa4b4; }
+  .stage { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 16px; align-items: start; }
+  canvas { width: 100%; height: auto; image-rendering: pixelated; background: #000; border: 1px solid #272d38; border-radius: 6px; }
+  .panel { background: #171b22; border: 1px solid #272d38; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  select, button { background: #212733; color: #e5eaf2; border: 1px solid #353e50; border-radius: 4px; padding: 4px 8px; font: inherit; }
+  button { cursor: pointer; }
+  button:hover { background: #2b3342; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; flex-wrap: wrap; }
+  .box { border-top: 1px solid #272d38; padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+  #readout { margin-top: 8px; font-family: ui-monospace, monospace; font-size: 12px; color: #9fc0ff; }
+  @media(max-width: 780px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+  #report { overflow-wrap: anywhere; margin-top: 16px; padding: 12px; background: #14181f; border: 1px solid #272d38; border-radius: 6px;
+            font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; min-height: 80px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>mote.gs · Motion and shallow water</h1>
+  <p class="sub">CPU reference · <code>1</code>/<code>2</code> scene, <code>U</code> temporal smoothing, <code>I</code> 2/3 upscale, <code>Space</code> play/pause, <code>.</code> step. Magenta marks missing ground.</p>
+  <div class="stage">
+    <div>
+      <canvas id="view"></canvas>
+      <div id="readout"></div>
+    </div>
+    <div class="panel">
+      <label>Experiment
+        <select id="exp">
+          <option value="e4">E4 · Moving patch</option>
+          <option value="e5">E5 · Shallow pool</option>
+        </select>
+      </label>
+      <label>Display
+        <select id="view-out">
+          <option value="live">Live output</option>
+          <option value="truth">3x3 supersampled truth</option>
+          <option value="diff">Diff vs truth (6x)</option>
+          <option value="age">History age (red=young, green=full)</option>
+        </select>
+      </label>
+      <label><span>Temporal smoothing (U)</span><input id="opt-u" type="checkbox" checked></label>
+      <label><span>2/3 draw lines (I)</span><input id="opt-i" type="checkbox"></label>
+
+      <div id="e4-box" class="box">
+        <label>Motion mode
+          <select id="e4-mode">
+            <option value="true-motion">True reprojection</option>
+            <option value="camera-only">Camera-only</option>
+            <option value="reject">History rejection</option>
+            <option value="inverted-motion">Inverted velocity</option>
+          </select>
+        </label>
+        <label>Camera
+          <select id="e4-cam">
+            <option value="still">Still</option>
+            <option value="strafe-right">Strafe right</option>
+            <option value="strafe-left">Strafe left</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="e5-box" class="box" hidden>
+        <label>Wave variant
+          <select id="e5-var">
+            <option value="displaced">Displaced waves</option>
+            <option value="normal-only">Normal-only waves</option>
+            <option value="flat">Flat water</option>
+          </select>
+        </label>
+        <label>Camera
+          <select id="e5-cam">
+            <option value="bank-graze">Bank graze</option>
+            <option value="ruler-oblique">Ruler and stones</option>
+            <option value="strafe">Bank strafe</option>
+          </select>
+        </label>
+        <label>Temporal mode
+          <select id="e5-water-mode">
+            <option value="reactive-bed">Reactive + bed motion</option>
+            <option value="camera-only">Camera-only (bed depth)</option>
+            <option value="surface-motion">Surface-motion only</option>
+            <option value="reject-water">Reject water history</option>
+          </select>
+        </label>
+        <label><span>Screen-space refraction</span><input id="opt-refr" type="checkbox" checked></label>
+        <label><span>Reject foreground rock</span><input id="opt-fg" type="checkbox" checked></label>
+        <label><span>Inject terrain gap</span><input id="opt-gap" type="checkbox"></label>
+      </div>
+
+      <div class="box row">
+        <button id="btn-play" type="button">Pause (Space)</button>
+        <button id="btn-step" type="button">Step (.)</button>
+      </div>
+      <div class="box row">
+        <button id="btn-suite" type="button">Run E4 + E5 CPU suite</button>
+        <button id="btn-gpu" type="button">Compare E4 on GPU</button>
+      </div>
+    </div>
+  </div>
+  <pre id="report">Click "Run E4 + E5 CPU suite" to print the full quantitative report, or run `node src/check/motion/run.ts` on CPU.</pre>
+</main>
+<script type="module" src="/src/check/motion/page.ts"></script>
+</body>
+</html>

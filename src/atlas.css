@@ -1,0 +1,119 @@
+/* Let the traveller move between shores without changing seeds by accident. */
+#atlas {
+    width: min(540px, 90vw);
+    box-sizing: border-box;
+    padding: 22px;
+    color: var(--ink);
+    background: #101922f5;
+    border: 1px solid #ffffff29;
+    border-radius: 20px;
+    box-shadow: 0 24px 88px #0007;
+    font: 14px/1.4 var(--sans);
+}
+#atlas::backdrop {
+    background: #07142260;
+    backdrop-filter: blur(6px);
+}
+#atlas header,
+#atlas form div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+#atlas header small {
+    letter-spacing: 0.17em;
+    color: var(--mark);
+    font-size: 11px;
+    font-weight: 650;
+}
+#atlas h2 {
+    margin: 2px 0 0;
+    font-weight: 500;
+    font-size: 26px;
+    overflow-wrap: anywhere;
+}
+#atlas button,
+#atlas input {
+    font: inherit;
+    background: #ffffff0b;
+    color: inherit;
+    border: 1px solid #ffffff1a;
+    padding: 9px 12px;
+    border-radius: 10px;
+}
+#atlas button {
+    cursor: pointer;
+}
+#atlas button:hover,
+#atlas button:focus-visible {
+    background: #ffffff1f;
+    border-color: var(--land, var(--mark));
+}
+#atlas #atlas-close {
+    border-radius: 50%;
+    font-size: 23px;
+    line-height: 1;
+    padding: 5px 10px;
+}
+#atlas section {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 18px 0;
+}
+#atlas section button {
+    text-align: left;
+    padding: 12px;
+    background: linear-gradient(110deg, color-mix(in srgb, var(--land) 14%, transparent), #ffffff03);
+}
+#atlas section button strong {
+    display: block;
+    font-weight: 600;
+    color: var(--land);
+}
+#atlas span,
+#atlas p {
+    font-size: 12px;
+    color: #b9c6cd;
+}
+#atlas form {
+    border-top: 1px solid var(--line);
+    padding-top: 15px;
+}
+#atlas form div {
+    margin-top: 7px;
+    flex-wrap: wrap;
+}
+#atlas input {
+    flex: 1;
+    min-width: 65px;
+    background: #0003;
+}
+#atlas [type='submit'] {
+    background: var(--mark);
+    color: #16120d;
+    font-weight: 600;
+}
+#atlas [type='submit']:focus-visible,
+#atlas [type='submit']:hover {
+    background: #ffdfa8;
+}
+#atlas p {
+    margin: 10px 0 0;
+}
+#inventory #atlas-key {
+    margin-left: 8px;
+    font-weight: inherit;
+}
+@media (max-width: 480px) {
+    #atlas {
+        padding: 14px;
+    }
+    #atlas form input {
+        flex-basis: 100%;
+    }
+    #atlas section button {
+        padding: 8px;
+    }
+}

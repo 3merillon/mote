@@ -15,8 +15,8 @@ struct Marble {
 @group(0) @binding(0) var<storage, read> marbles : array<Marble>;
 @group(0) @binding(1) var<storage, read> patches : array<vec2u>;    // marble, face | x << 4 | y << 12 | edge << 20
 @group(0) @binding(2) var<storage, read_write> pages : array<Page>;
-@group(0) @binding(3) var<storage, read_write> place : array<u32>;
-@group(0) @binding(4) var<storage, read_write> look : array<vec2u>;
+@group(0) @binding(3) var<storage, read_write> place : array<Splat>;
+@group(0) @binding(4) var<storage, read_write> look : array<u32>;
 
 fn face_direction(face: u32, at: vec2f) -> vec3f {
     let t = tan(at * 0.78539816);   // equal angles, so patches have nearly equal areas
@@ -101,8 +101,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
         tone += swirl(face_direction(face, inside / edge * 2.0 - 1.0), m.seed) * 0.25;
     }
     let id = page * 256u + i;
-    place[id] = pack_place((d * m.radius - origin) / (2.0 * half), 0.0);
-    look[id] = vec2u(pack_normal(d, m.rough), pack_colour(mix(m.base, m.vein, tone)));
+    place[id] = Splat(pack_place((d * m.radius - origin) / (2.0 * half), 0.0), pack_normal(d));
+    look[id] = pack_colour(mix(m.base, m.vein, tone)) | pack_rough(m.rough, m.rough);
 
     if (i == 0u) {
         pages[page] = Page(

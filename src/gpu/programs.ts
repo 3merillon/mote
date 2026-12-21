@@ -2,13 +2,18 @@
  * WHY: builds shaders from the .wgsl files. Each is its own file plus common.wgsl, and a mistake is
  * reported with the file's own line number instead of a line in the glued text.
  */
+import { mapConstants } from '../world/atlas.ts';
 import type { Gpu } from './device.ts';
 
-const FILES = import.meta.glob<string>('../shaders/*.wgsl', { query: '?raw', import: 'default', eager: true });
+// The checks run on the development server. Leave their reference shaders out of a visitor's download.
+const FILES = import.meta.env.DEV
+    ? import.meta.glob<string>('../shaders/*.wgsl', { query: '?raw', import: 'default', eager: true })
+    : import.meta.glob<string>(['../shaders/*.wgsl', '!../shaders/check-*.wgsl'], { query: '?raw', import: 'default', eager: true });
 
 export function shaderText(file: string): string {
     const text = FILES[`../shaders/${file}.wgsl`];
     if (text === undefined) throw new Error(`no shader file ${file}.wgsl`);
+    if (file === 'biome') return mapConstants + '\n' + text;
     return text;
 }
 
@@ -16,7 +21,7 @@ export const COMMON = shaderText('common');
 
 /** Shader modules and compute pipelines asked for and made, for the loading screen's bar. Nothing else reads it. */
 export const compiling = { asked: 0, made: 0 };
-function counted<T>(making: Promise<T>): Promise<T> {
+export function counted<T>(making: Promise<T>): Promise<T> {
     compiling.asked++;
     return making.finally(() => { compiling.made++; });
 }
@@ -27,7 +32,7 @@ export async function shaderModule(gpu: Gpu, file: string, enable: readonly stri
     const uses = /^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? [];
     const parts = [
         { name: 'enable', text: enable.map((name) => `enable ${name};\n`).join('') },
-        ...['common', ...uses, file].map((name) => ({ name: `${name}.wgsl`, text: name === file ? own : shaderText(name) })),
+        ...['common', ...uses.flatMap(name => name === 'field' ? [name, 'biome'] : [name]), file].map((name) => ({ name: `${name}.wgsl`, text: name === file ? own : shaderText(name) })),
     ];
     const module = gpu.device.createShaderModule({ label: file, code: parts.map((p) => p.text).join('') });
     const { messages } = await counted(module.getCompilationInfo());

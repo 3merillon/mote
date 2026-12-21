@@ -9,9 +9,15 @@ import { DEFAULT_LOOK, Renderer, type Pops } from '../gpu/frame.ts';
 import { Records, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { lightChecks } from './light.ts';
+import { snowHolds } from './snow.ts';
+import { waterHolds } from './water.ts';
+import { liquidHolds } from './liquid.ts';
+import { groveHolds } from './grove.ts';
 import { upscaleChecks } from './upscale.ts';
+import { warmupGpuHolds, warmupLogicHolds } from './warmup.ts';
 import { PAGE_SPLATS, buildMarbles, marbleField, type MarbleSpec, type Marbles } from '../scene/marbles.ts';
-import { FIELD_BYTES, RADIUS, buildGround, type Ground } from '../world/ground.ts';
+import { FIELD_BYTES, LIST_BYTES, RADIUS, buildGround, roomOf, type Ground } from '../world/ground.ts';
+import { beach } from '../world/coast.ts';
 import { Walker, lookingSoon } from '../world/walker.ts';
 
 interface Outcome { name: string; pass: boolean; detail: string }
@@ -49,6 +55,263 @@ async function read(gpu: Gpu, buffer: GPUBuffer, bytes = buffer.size): Promise<A
     const copy = back.getMappedRange().slice(0);
     back.destroy();
     return copy;
+}
+
+/** Walk outwards one ring at a time. A roof rules out a peak up to three rings either side,
+ * and a peak can hide ground only beyond its own ring. */
+async function skylineHolds(gpu: Gpu): Promise<string> {
+    const { device } = gpu;
+    const ways = 512, rings = 64, count = ways * rings, fine = 65536;
+    const input = new Int32Array(2 * count).fill(-(2 ** 30));
+    const want = new Int32Array(count);
+    for (let w = 0; w < ways; w++) {
+        const base = w * rings;
+        // Include empty directions, rising slopes, isolated peaks and roofs at both ends.
+        for (let r = 0; r < rings; r++) {
+            if (w % 4 === 1) input[base + r] = (r - 32) * (fine / 2);
+            if (w % 4 >= 2 && r === (w >> 2) % rings) input[base + r] = fine;
+        }
+        if (w % 4 !== 0) input[count + base + (w * 13 % rings)] = -30 * fine;
+        const roofs = input.subarray(count + base, count + base + rings);
+        let high = -30 * fine;
+        for (let r = 0; r < rings; r++) {
+            want[base + r] = high;
+            if (!roofs.some((h, k) => h > -31 * fine && Math.abs(k - r) <= 3)) high = Math.max(high, input[base + r]!);
+        }
+    }
+    const pipeline = await computeProgram(gpu, 'choose', { entry: 'skyline_out' });
+    const buffer = device.createBuffer({ size: input.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC, mappedAtCreation: true });
+    new Int32Array(buffer.getMappedRange()).set(input);
+    buffer.unmap();
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bind(gpu, pipeline, null, null, null, null, null, null, null, buffer));
+    pass.dispatchWorkgroups(ways);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    const got = new Int32Array(await read(gpu, buffer));
+    buffer.destroy();
+    for (let i = 0; i < count; i++) {
+        must(got[i] === want[i], `direction ${Math.floor(i / rings)}, ring ${i % rings} read ${got[i]}, wanted ${want[i]}`);
+        must(got[i + count] === input[i + count], 'roof changed');
+    }
+    return `${ways} directions of ${rings} rings each`;
+}
+
+/** Check the cut's bit shifts against neighbours found by coordinates. Remove each possible cube
+ * in turn, looking from all eight corners. The cubes beside the missing one must show again. */
+async function hullHolds(gpu: Gpu): Promise<string> {
+    const { device } = gpu;
+    const masks = new Uint32Array(2 * 8 * 65).fill(0xffffffff);
+    for (let i = 0; i < masks.length / 2; i++) {
+        const hole = i % 65;
+        if (hole < 64) masks[2 * i + (hole >> 5)]! &= ~(1 << (hole % 32));
+    }
+    const pipeline = await computeProgram(gpu, 'show', {
+        enable: ['subgroups'],
+        entry: 'probe',
+        change: (text) => text + `
+            @compute @workgroup_size(1, 64)
+            fn probe(@builtin(global_invocation_id) id: vec3u) {
+                let flip = (vec3u(id.x / 65u) & vec3u(1u, 2u, 4u)) != vec3u(0u);
+                let centre = select(vec3f(4.0), vec3f(-4.0), flip);
+                let mask = vec2u(table[2u * id.x], table[2u * id.x + 1u]);
+                let hidden = neighbours(mask, centre);
+                let kept = exposed(mask, hidden);
+                let block = id.y;
+                let entry = hull_entry(0x345678u, block, hidden);
+                var strip = 0u;
+                if ((kept[block >> 5u] & (1u << (block & 31u))) != 0u) {
+                    for (var v = 0u; v < 9u; v++) { strip |= hull_corner(entry, v) << (3u * v); }
+                }
+                let at = 2u * (64u * id.x + block);
+                blocks[at] = entry;
+                blocks[at + 1u] = strip;
+            }`,
+    });
+    const table = device.createBuffer({ size: masks.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const blocks = device.createBuffer({ size: masks.byteLength * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    try {
+        device.queue.writeBuffer(table, 0, masks);
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bind(gpu, pipeline, null, null, null, blocks, null, table));
+        pass.dispatchWorkgroups(masks.length / 2);
+        pass.end();
+        device.queue.submit([encoder.finish()]);
+        const kept = new Uint32Array(await read(gpu, blocks));
+        for (let i = 0; i < masks.length / 2; i++) {
+            const corner = Math.floor(i / 65);
+            const hole = i % 65;
+            for (let b = 0; b < 64; b++) {
+                const open = [1, 4, 16].map((step, axis) => {
+                    const next = Math.floor(b / step) % 4;
+                    const side = (corner & (1 << axis)) ? 1 : -1;
+                    return next + side < 0 || next + side > 3 || b + side * step === hole;
+                });
+                const at = 2 * (64 * i + b);
+                const label = `corner ${corner}, missing ${hole}, cube ${b}`;
+                must((kept[at]! & 0x1fffffff) === (0x345678 | (b << 23)), `${label} changed address`);
+                const strip = kept[at + 1]!;
+                must((strip !== 0) === (b !== hole && open.some(Boolean)), `${label} wrong visibility`);
+                if (!strip) continue;
+                // Identify the plane of each non-degenerate triangle by the coordinate
+                // shared by its three corners. Each visible face needs two triangles.
+                const counts = [0, 0, 0];
+                for (let v = 0; v < 7; v++) {
+                    const bits = strip >> (3 * v);
+                    const a = bits & 7, c = (bits >> 3) & 7, d = (bits >> 6) & 7;
+                    if (a === c || c === d || a === d) continue;
+                    const axis = [6, 5, 3].indexOf(a | c | d);
+                    must(axis >= 0, `${label} stray triangle`);
+                    counts[axis]!++;
+                }
+                must(counts.every((n, axis) => n === (open[axis] ? 2 : 0)), `${label} wrong faces`);
+            }
+        }
+        return 'all eight corners, full bricks and all 64 missing neighbours, every exposed face';
+    } finally {
+        table.destroy();
+        blocks.destroy();
+    }
+}
+
+/** Subgroup batch reservations in show.wgsl must keep exact counts, capacities, hull cubes and
+ * chunk coverage across partial subgroups and mixed empty, culled, open and multi-chunk lanes. */
+async function showBatchesHold(gpu: Gpu): Promise<string> {
+    const { device } = gpu;
+    const count = 195, chunks = count * 8;
+    const frame = new Records(structLayout(COMMON, 'Frame'));
+    frame.set('unit', 1);
+    frame.set('right', [1, 0, 0]);
+    frame.set('up', [0, 1, 0]);
+    frame.set('ahead', [0, 0, 1]);
+    frame.set('width', 800);
+    frame.set('height', 450);
+    frame.set('focal', 500);
+    frame.set('near', 0.02);
+    frame.set('radius', 1.1);
+    frame.set('spacing', 1);
+    frame.set('detail', 1.5);
+    frame.set('pages', count);
+    frame.set('chunks', chunks);
+    frame.set('flags', 2);          // DRAW_EVERY_SPLAT so expected chunk counts are exact; culling stays on
+    frame.set('edits', [1, 1, -1, -1]);
+
+    const pages = new Records(structLayout(COMMON, 'Page'), count);
+    const nodes = new Records(structLayout(shaderText('forest'), 'Node'), count);
+    const table = new Uint32Array(chunks + count * 8 + count * 2);
+    const sizes = [1, 63, 64, 65, 128, 193, 320, 512];
+    const NONE = 0xffffffff;
+    const wantBatches: bigint[] = [];
+    const wantDraw = new Map<number, [number, number]>();
+    let wantSplats = 0, wantPages = 0, wantHull = 0;
+
+    // Node 0: closed root with both hull blocks (2 cubes) and 3 splat chunks (130 splats).
+    // Node 3: open root whose family (kids=1 -> nodes 8..15) holds closed children; parent of leaf lanes.
+    for (let i = 0; i < count; i++) {
+        const mod = i % 13;
+        if (i !== 0 && mod === 1) continue;                     // unbuilt lane
+        const isOpen = i === 3 || (i > 15 && mod === 3);
+        const closedParent = i > 15 && mod === 2;
+        const parent = i === 0 || isOpen ? NONE : closedParent ? 0 : 3;
+        const slide = Math.fround(i === 0 ? 1 : 0.2 + (i % 5) * 0.2);
+        nodes.set('parent', parent, i);
+        nodes.set('kids', isOpen ? 1 : NONE, i);
+        nodes.set('state', isOpen ? 3 : 1, i);                  // BUILT | OPEN or BUILT
+        nodes.set('slide', slide, i);
+
+        const behind = i > 15 && mod === 5;
+        const backface = i > 15 && mod === 6;
+        const empty = i > 15 && mod === 4;
+        const splats = i === 0 ? 130 : (isOpen || empty) ? 0 : sizes[i % sizes.length]!;
+        pages.set('origin', [0, 0, behind ? -50 : 20 + i], i);
+        pages.set('size', 4, i);
+        pages.set('centre', [2, 2, 2], i);
+        pages.set('reach', 3, i);
+        pages.set('axis', [0, 0, backface ? 1 : -1], i);
+        pages.set('spread', backface ? 0 : 0.2, i);
+        pages.set('spacing', 0.25, i);
+        pages.set('count', splats, i);
+
+        if (i === 0 || isOpen) {
+            table[chunks + count * 8 + 2 * i] = i === 0 ? 0x5 : 0x1;   // isolated cubes so every bit is exposed
+            wantHull += i === 0 ? 2 : 1;
+        }
+        if (isOpen || closedParent || empty || behind || (backface && slide >= 1)) continue;
+        // Backface check only culls when slide >= 1.
+        if (backface) {
+            nodes.set('slide', 1, i);
+            continue;
+        }
+        const groups = Math.ceil(splats / 64);
+        for (let k = 0; k < groups; k++) {
+            const chunk = i * 8 + k;
+            table[chunks + i * 8 + k] = chunk;
+            const live = Math.min(64, splats - k * 64);
+            wantBatches.push(BigInt(i) | (BigInt((chunk | ((live - 1) << 24)) >>> 0) << 32n));
+        }
+        const f32 = new Float32Array([1.1 * 0.25, slide]);
+        const u32 = new Uint32Array(f32.buffer);
+        wantDraw.set(i, [u32[0]!, u32[1]!]);
+        wantSplats += splats;
+        wantPages++;
+    }
+
+    const buffers: GPUBuffer[] = [];
+    const { STORAGE, UNIFORM, INDIRECT, COPY_SRC } = GPUBufferUsage;
+    const own = (data: number | ArrayBuffer, usage: number = STORAGE): GPUBuffer => {
+        const size = typeof data === 'number' ? data : data.byteLength;
+        const b = device.createBuffer({ size, usage, mappedAtCreation: typeof data !== 'number' });
+        buffers.push(b);
+        if (typeof data !== 'number') { new Uint8Array(b.getMappedRange()).set(new Uint8Array(data)); b.unmap(); }
+        return b;
+    };
+    const controlData = new ArrayBuffer(48 + 64 * 4 + 16);
+    new Float32Array(controlData, 36, 1)[0] = 1;                 // control.strain = 1.0
+    const show = await computeProgram(gpu, 'show', { enable: ['subgroups'] });
+    const finish = await computeProgram(gpu, 'cut', { entry: 'finish' });
+    try {
+        const f = own(frame.bytes, UNIFORM);
+        const p = own(pages.bytes);
+        const n = own(nodes.bytes);
+        const t = own(table.buffer);
+        const c = own(controlData);
+        const drawing = own(48 + (count + chunks) * 8, STORAGE | INDIRECT | COPY_SRC);
+        const blocks = own(Math.max(1, wantHull + 16) * 4, STORAGE | COPY_SRC);
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(show);
+        pass.setBindGroup(0, bind(gpu, show, f, p, drawing, blocks, n, t, c));
+        pass.dispatchWorkgroups(Math.ceil(count / 64));
+        pass.setPipeline(finish);
+        pass.setBindGroup(0, bind(gpu, finish, null, null, drawing));
+        pass.dispatchWorkgroups(1);
+        pass.end();
+        device.queue.submit([encoder.finish()]);
+
+        const got = new Uint32Array(await read(gpu, drawing));
+        must(got[0] === 256 && got[1] === Math.ceil(wantBatches.length / 256) && got[2] === 1,
+            `dispatch ${got[0]}x${got[1]}x${got[2]}, wanted 256x${Math.ceil(wantBatches.length / 256)}x1`);
+        must(got[3] === wantBatches.length, `batches ${got[3]}, wanted ${wantBatches.length}`);
+        must(got[4] === wantSplats, `splats ${got[4]}, wanted ${wantSplats}`);
+        must(got[5] === wantPages, `pages ${got[5]}, wanted ${wantPages}`);
+        must(got[6] === 9 && got[7] === wantHull, `hull corners=${got[6]} blocks=${got[7]}, wanted 9 and ${wantHull}`);
+        for (const [page, [foot, slideBits]] of wantDraw) {
+            const at = 12 + page * 2;
+            must(got[at] === foot && got[at + 1] === slideBits, `page ${page} draw record changed`);
+        }
+        const gotBatches = new BigUint64Array(got.buffer, 48 + count * 8, wantBatches.length).slice().sort();
+        const wantSorted = BigUint64Array.from(wantBatches).sort();
+        for (let i = 0; i < wantSorted.length; i++) {
+            must(gotBatches[i] === wantSorted[i], `batch ${i} differed: got ${gotBatches[i]}, wanted ${wantSorted[i]}`);
+        }
+        return `${wantPages} pages, ${wantBatches.length} batches, ${wantSplats} splats, ${wantHull} hull cubes across ${count} lanes`;
+    } finally {
+        for (const b of buffers) b.destroy();
+    }
 }
 
 /** A repeatable random number, so a failure can be run again. */
@@ -128,7 +391,7 @@ async function halvesRound(gpu: Gpu): Promise<string> {
     device.queue.writeBuffer(input, 0, values);
     const out = device.createBuffer({ size: values.byteLength * 2, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const module = device.createShaderModule({
-        code: `${COMMON}\n${shaderText('field')}\n@group(0) @binding(0) var<storage, read> asked : array<f32>;\n`
+        code: `${COMMON}\n${shaderText('field')}\n${shaderText('biome')}\n@group(0) @binding(0) var<storage, read> asked : array<f32>;\n`
             + '@group(0) @binding(1) var<storage, read_write> got : array<vec2f>;\n'
             + '@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) id: vec3u) {\n'
             + '    if (id.x >= arrayLength(&asked)) { return; }\n'
@@ -289,6 +552,7 @@ async function unpack(gpu: Gpu, scene: Marbles): Promise<Splats> {
     const u = new Uint32Array(bytes);
     const whole = new Int32Array(bytes);
     const field = (name: string): number => layout.fields[name]!.offset / 4;
+    const shape = structLayout(COMMON, 'Splat');
     const place = new Uint32Array(await read(gpu, scene.place));
     const at = new Float32Array(scene.splatCount * 3);
     const owner = new Uint32Array(scene.pageCount);
@@ -298,7 +562,7 @@ async function unpack(gpu: Gpu, scene: Marbles): Promise<Splats> {
         owner[page] = u[o + field('owner')]!;
         spacing[page] = f[o + field('spacing')]!;
         for (let i = 0; i < PAGE_SPLATS; i++) {
-            const w = place[page * PAGE_SPLATS + i]!;
+            const w = place[((page * PAGE_SPLATS + i) * shape.size + shape.fields.at!.offset) / 4]!;
             for (let k = 0; k < 3; k++) {
                 at[(page * PAGE_SPLATS + i) * 3 + k] = whole[o + field('origin') + k]! * scene.unit + f[o + field('size')]! * ((((w >>> (8 * k)) & 255) + 0.5) / 256);
             }
@@ -614,7 +878,6 @@ let hung = { stones: 0, hanging: 0, widest: 0 };
 let liftStones = false;
 const PART = 65520;                         // as in check-collect.wgsl
 const MOST_ON_SCREEN = PART * 3 / 2;
-const LIST_BYTES = 5168;                    // List, stones.wgsl: the job, then the stones
 
 async function openRays(gpu: Gpu): Promise<Rays> {
     const own = (label: string, size: number, usage = 0): GPUBuffer => gpu.device.createBuffer({ label, size, usage: GPUBufferUsage.STORAGE | usage });
@@ -836,6 +1099,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
     renderer.round = true;
     /** Stands the camera over a place on the world and turns its gaze: to the side, and up or down. */
     const stand = async (place: Vec3, above: number, side: number, pitch: number): Promise<void> => {
+        if (place === start.eye) camera.heading = [...start.heading];
         const up = unit(place);
         let depth = NaN;
         renderer.onFeet = (_, h) => { depth = h[12]!; };
@@ -857,7 +1121,11 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         camera.pitch = pitch;
         camera.turn(side);
     };
+    const start = new Camera();
+    start.round = true;
+    beach(start);
     const views: [string, Vec3, number, number, number][] = [       // name, place, metres up, side, pitch
+        ['bay beach', start.eye, 0.55, 0.7, -1.25],
         ['standing on sand', [0.1, 0.5, -0.85], 1.7, 0.4, -0.05],
         ['looking at your feet', [0.2, 0.6, -0.8], 1.7, 1.0, -1.1],
         ['ground at a shallow angle', [0.2, 0.6, -0.8], 0.5, 2.5, -0.04],
@@ -1104,6 +1372,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         return report;
     });
     const heights: [string, Vec3, number][] = [
+        ['bay beach', start.eye, 0.5], ['bay beach', start.eye, 6],
         ['moss and rock', [0.2, 0.6, -0.8], 0.5], ['moss and rock', [0.2, 0.6, -0.8], 6], ['moss and rock', [0.2, 0.6, -0.8], 70],
         ['sand', [0.1, 0.5, -0.85], 0.5], ['sand', [0.1, 0.5, -0.85], 6], ['hills', [-0.2, 0.35, -0.9], 70], ['hills', [-0.2, 0.35, -0.9], 1500], ['mountains', [0.2, 0.6, -0.8], 40000], ['mountains', [0.2, 0.6, -0.8], 600000], ['half the world', [0.2, 0.6, -0.8], 5e6],
     ];
@@ -1294,6 +1563,40 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         must(said.every((t) => Number(/swings by (\d+)/.exec(t)![1]) <= 25 && Number(/most (\d+)/.exec(t)![1]) <= 12 && Number(/apart by ([\d.]+)/.exec(t)![1]) <= 3), said.join('; '));
         return said.join('; ');
     });
+    // A wall 80 cm to one side is closest on the old path, so no probe names
+    // the ceiling 90 cm above it. Turn up while six frames of answers are in
+    // flight. The ceiling is known to the test alone. Repeat with a floor.
+    await check('Flight turns beside a wall while the ground answers late', async () => {
+        const pilot = new Camera();
+        const walker = new Walker();
+        const wall = new Float32Array(39 * 4);
+        for (let i = 0; i < wall.length; i += 4) wall.set([0, 0, 1, 0.8], i);
+        const way = { r: RADIUS, up: [0, 1, 0] as Vec3, rise: 0, level: 40, course: [1, 0, 0] as Vec3 };
+        walker.hear({ way, at: [0, RADIUS, 0], down: [0, -1, 0] }, new Float32Array(25), wall);
+        let least = Infinity;
+        for (const sign of [-1, 1]) {
+            pilot.eye = [4, RADIUS + sign * 0.3, 0];
+            for (let frame = 0; frame < 6; frame++) {
+                pilot.motion[0] = 40;
+                pilot.motion[1] = sign * 15;
+                walker.halt(pilot);
+                must(Math.abs(pilot.motion[0] - 40) < 1e-9, 'slowed along the wall');
+                pilot.eye[0] += pilot.motion[0] / 60;
+                pilot.eye[1] += pilot.motion[1] / 60;
+                least = Math.min(least, 0.9 - Math.abs(pilot.eye[1] - RADIUS));
+            }
+            pilot.motion[1] = -sign * 5;
+            walker.halt(pilot);
+            must(pilot.motion[1] === -sign * 5, 'could not turn back');
+        }
+        pilot.eye = [4, RADIUS, 0.3];
+        pilot.motion[1] = 0;
+        pilot.motion[2] = 15;
+        walker.halt(pilot);
+        must(pilot.motion[2] === 15, 'blocked the turn away from the wall');
+        must(least >= 0.25, `only ${least.toFixed(2)} m clear`);
+        return `at least ${least.toFixed(2)} m clear above and below, still 40 m/s along the wall`;
+    });
     // Under the rock that leans out, from all sides and at three speeds. An eye that takes the ground to be always
     // below is thrown on top of it: that is a jump, further in one frame than its speed allows.
     await check('Fast flight, under an overhang from all sides', async () => {
@@ -1385,17 +1688,25 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
                     if (post.length > 5) walker.hear(...post.shift()!);
                 };
                 camera.walking = false;
-                camera.look(under(turn, away, -high), target);
+                const start = under(turn, away, -high);
+                camera.look(start, target);
                 renderer.deep = 20;
                 await settle(gpu, renderer, ground, camera);
-                for (let tries = 0; tries < 9; tries++) {
+                // A ceiling can push the eye back down by the entire lift.
+                // Search up the original column and require a clear start.
+                for (let tries = 0; ; tries++) {
                     for (let i = 0; i < 12; i++) { walker.step(camera, renderer, 1 / 60); renderer.frame(camera.view(), null); await idle(gpu); }
-                    if (walker.nearest > 4) break;
-                    camera.eye = camera.eye.map((v, k) => v + up[k]! * 12) as Vec3;
+                    if (Number.isFinite(walker.nearest) && walker.nearest > 4) break;
+                    must(tries < 20, `flight ${n} could not find air`);
+                    camera.eye = start.map((v, k) => v + up[k]! * 12 * (tries + 1)) as Vec3;
                     walker.forget();
                     post.length = 0;
                 }
                 await settle(gpu, renderer, ground, camera);
+                const [launch] = await truthAt(gpu, renderer, ground, [[0, 0, 0]]);
+                // In empty bricks truthAt has only the parent's field. Keep
+                // the full four metre launch margin there.
+                must(launch!.metres > (launch!.known ? 0.03 : 4), `flight ${n} starts without verified clearance`);
                 camera.look(camera.eye, target);
                 camera.guide = (_, wish) => walker.guide(camera, wish);
                 camera.halt = () => walker.halt(camera);
@@ -1566,6 +1877,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
     };
     await lightChecks(tools);
     await upscaleChecks(tools);
+    await check('Warm-up paces real shade passes without changing the picture', () => warmupGpuHolds(gpu, renderer, camera));
     ground.destroy();
 
     // Walks and turns with room for far too little, so that bricks are let go and made again all the time.
@@ -1601,6 +1913,50 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
     });
 }
 
+/** Build an alpine view from scratch four times. Changing the baked material must
+ * leave the shape alone, and returning to it must give the same picture. */
+async function snowReturns(gpu: Gpu): Promise<string> {
+    const renderer = new Renderer(gpu, navigator.gpu.getPreferredCanvasFormat());
+    renderer.resize(800, 450);
+    renderer.look.plain = true;
+    renderer.look.sun = [0, 1, 0];
+    renderer.round = true;
+    renderer.moving = false;
+    renderer.deep = 1900;
+    const camera = new Camera();
+    camera.round = true;
+    camera.heading = [0, 0, 1];
+    camera.look(along(unit([0.2, 0.6, -0.8]), RADIUS + 3300), [0, 0, 0]);
+    camera.pitch = -0.24;
+    camera.turn(0.5);
+    const bake = async (aspect: number) => {
+        const ground = await buildGround(gpu, roomOf(0.65), { aspect });
+        try {
+            await renderer.setScene(ground);
+            await settle(gpu, renderer, ground, camera);
+            return (await picture(gpu, renderer.smoothed!)).light;
+        } finally { ground.destroy(); }
+    };
+    const original = await bake(0), trial = await bake(0.1);
+    const again = await bake(0), returned = await bake(0.1);
+    const shown = (v: number) => 255 * Math.pow(v / (1 + v), 1 / 2.2);
+    let changed = 0, drift = 0;
+    for (let i = 0; i < trial.length; i += 4) {
+        must(original[i + 3] === trial[i + 3], 'snow changed the depth');
+        let peak = 0;
+        for (let k = i; k < i + 3; k++) {
+            const difference = shown(trial[k]!) - shown(original[k]!);
+            peak = Math.max(peak, Math.abs(difference));
+            drift += Math.abs(difference);
+        }
+        if (peak >= 1) changed++;
+    }
+    must(original.every((v, k) => v === again[k]) && trial.every((v, k) => v === returned[k]), 'alpine view changed on return');
+    const mean = drift / (trial.length * 0.75);
+    must(changed > 0 && mean <= 2, 'the material did nothing or moved the mean too far');
+    return `${count(changed)} pixels changed by at least one of 255, mean absolute change ${mean.toFixed(3)}, both repeats identical`;
+}
+
 async function main(): Promise<void> {
     const gpu = await openGpu(() => undefined);
     const renderer = new Renderer(gpu, navigator.gpu.getPreferredCanvasFormat());
@@ -1611,9 +1967,15 @@ async function main(): Promise<void> {
     await check('Frame record reaches the shader', () => recordArrives(gpu, 'Frame'));
     await check('Page record reaches the shader', () => recordArrives(gpu, 'Page'));
     await check('The ground is kept in halves that round as f16 does', () => halvesRound(gpu));
+    await check('The skyline counts only nearer rings', () => skylineHolds(gpu));
+    await check('Snow favours cold slopes across levels', () => snowHolds(gpu));
+    await check('A clearing survives eviction', async () => groveHolds());
 
+    await check('Hull keeps every exposed cube', () => hullHolds(gpu));
+    await check('Show batches keep exact counts and coverage across partial subgroups', () => showBatchesHold(gpu));
     await check('Places hold on a world as large as the Earth', () => placesHold(gpu));
     await check('The governor keeps frames short on every card', governorHolds);
+    await check('Warm-up logic parses options, paces batches and handles bursts', warmupLogicHolds);
     await check('A marble keeps its size as you come closer', () => keepsItsSize(gpu, renderer));
     const specs: MarbleSpec[] = marbleField(1e6);
     const scene = await buildMarbles(gpu, specs);
@@ -1658,6 +2020,22 @@ async function main(): Promise<void> {
     });
     scene.destroy();
     await groundChecks(gpu, renderer);
+    await check('Liquid crosses a ledge and returns to the water', () => liquidHolds(gpu));
+    if (only?.includes('water')) await check('Water stays behind dry ground', () => waterHolds(gpu, settle, picture));
+    if (only?.includes('snow returns')) await check('Snow returns after rebuilding the store', () => snowReturns(gpu));
+    // The inspector owns a separate device. Ask for this trial by name, after releasing the ground store.
+    if (only?.includes('moving patch')) await check('Moving patch holds across resolutions', async () => {
+        const { runGpuE4 } = await import('./motion/gpu.ts');
+        const notes = [];
+        for (const smaller of [false, true]) {
+            const { drawWidth, rows, frozenMax, passed } = await runGpuE4(smaller);
+            const result = rows.map(r => r.mode + ' ' + r.mean.toFixed(3)).join(', ');
+            const text = `${drawWidth} wide, ${result}, frozen maximum ${frozenMax}`;
+            must(passed, text);
+            notes.push(text);
+        }
+        return notes.join(' / ');
+    });
     await check('No GPU errors', async () => {
         await gpu.device.queue.onSubmittedWorkDone();
         must(gpu.errors.length === 0, gpu.errors.slice(0, 3).join(' | '));

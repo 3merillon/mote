@@ -109,19 +109,23 @@ fn raise(@builtin(global_invocation_id) id: vec3u) {
     }
 }
 
-// From "how high in this ring" to "how high in all nearer rings".
-@compute @workgroup_size(1)
-fn skyline_out(@builtin(workgroup_id) group: vec3u) {
-    var most = i32(-30.0 * FINE);
-    for (var r = 0u; r < RINGS; r++) {
-        let own = atomicLoad(&skyline[group.x * RINGS + r]);
-        atomicStore(&skyline[group.x * RINGS + r], most);
-        var airy = false;
-        for (var k = max(r, 3u) - 3u; k <= min(r + 3u, RINGS - 1u); k++) {
-            airy = airy || atomicLoad(&skyline[(WAYS + group.x) * RINGS + k]) > i32(-31.0 * FINE);
-        }
-        if (!airy) { most = max(most, own); }
+// One group per direction. Exclude rings with an overhang nearby before looking
+// for the highest slope. Each ring reads only the slopes strictly nearer than itself.
+var<workgroup> slopes : array<i32, RINGS>;
+
+@compute @workgroup_size(RINGS)
+fn skyline_out(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) r: u32) {
+    let base = group.x * RINGS;
+    let floor_ = i32(-30.0 * FINE);
+    var own = atomicLoad(&skyline[base + r]);
+    for (var k = max(r, 3u) - 3u; k <= min(r + 3u, RINGS - 1u); k++) {
+        if (atomicLoad(&skyline[WAYS * RINGS + base + k]) > i32(-31.0 * FINE)) { own = floor_; }
     }
+    slopes[r] = own;
+    workgroupBarrier();
+    var most = floor_;
+    for (var k = 0u; k < r; k++) { most = max(most, slopes[k]); }
+    atomicStore(&skyline[base + r], most);
 }
 
 // 1 for ground that can be seen, about a half for what soon may be, an eighth for what stays hidden.
@@ -154,9 +158,12 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     let page = pages[e];
     let now = too_large(n.at, n.level, vec3f(0.0), control.strain) * slope_allows(page, vec3f(0.0));
     // The nearest of three places on the way there, so that passing by close is not missed.
-    let half_way = 0.5 * F.soon;
-    let soon = max(too_large(n.at, n.level, F.soon, control.strain) * slope_allows(page, F.soon),
-        too_large(n.at, n.level, half_way, control.strain) * slope_allows(page, half_way));
+    var soon = now;
+    if (any(F.soon != vec3f(0.0))) {
+        let half_way = 0.5 * F.soon;
+        soon = max(too_large(n.at, n.level, F.soon, control.strain) * slope_allows(page, F.soon),
+            too_large(n.at, n.level, half_way, control.strain) * slope_allows(page, half_way));
+    }
     let h = cell_size(n.level);
     let centre = from_eye(F, corner_of(n.at, n.level)) + 8.0 * h;
     let reach = 13.9 * h;
@@ -203,6 +210,29 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
         for (var o = 0u; o < 8u; o++) {
             kid_open = kid_open || (nodes[n.kids * 8u + o].state & OPEN) != 0u;
             grandkids = grandkids || nodes[n.kids * 8u + o].kids != NONE;
+        }
+    }
+    // A swallowed stone is part of a cached field. Retire whole
+    // families below the last clean ancestor. Mark replacement families
+    // with the destruction count so they never retire for the same hit.
+    if (F.destroyed>0u && n.level>=BIGGEST-1u) {
+        var epoch=n.spare0;
+        if (n.level<DEEPEST && n.kids!=NONE) { epoch=nodes[n.kids*8u].spare0; }
+        for (var j=epoch;j<F.destroyed;j++) {
+            let key=removed(F,j);
+            let level=u32(key.w)-1u;
+            if (n.level<level || (n.level==level && n.kids==NONE)) { continue; }
+            let parent=n.at>>vec3u(n.level-level);
+            let low=from_eye(F,corner_of(parent,level));
+            let body=boulder(F,j);
+            let pos=bank_vector(body.xyz-bank_point(F,vec3f(0)));
+            let dist=length(pos-clamp(pos,low,low+16.0*cell_size(level)));
+            if (dist>1.45*length(major(F,j).xyz)+cell_size(level)) { continue; }
+            // Close from the leaves up. Retiring all levels at once
+            // changes the surface beneath the entire local shadow map.
+            if (grandkids) { plans.each[e].next=select(0u,PLAN_OPEN,(n.state & OPEN)!=0u); }
+            else if (n.kids!=NONE) { plans.each[e].next=PLAN_DROP; }
+            return;
         }
     }
     let was_open = (n.state & OPEN) != 0u;
@@ -334,7 +364,7 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
         pages[kid].count = 0u;
         atomicStore(&sight[kid], atomicLoad(&sight[e]));
         let worth = ((n.state >> (8u + o)) & 1u) != 0u;
-        nodes[kid] = Node(at, n.level + 1u, e, NONE, NONE, select(BUILT, 0u, worth), F.time, 0.0, 0u, 0u);
+        nodes[kid] = Node(at, n.level + 1u, e, NONE, NONE, select(BUILT, 0u, worth), F.time, 0.0, F.destroyed, 0u);
         if (worth) {
             let i = atomicAdd(&control.kids, 1u);
             lists[i].job = Job(FIELDS + i, field, o, n.level + 1u, at, kid);

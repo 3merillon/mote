@@ -45,6 +45,9 @@ fn look_up(level: u32, rel: vec3f, n: vec3f) -> Skyline {
     }
     return Skyline(now.up * t, now.round_ * t, now.over * t, mix(1.0, now.known, t));
 }
+// fill writes either a whole ground sample or none. In a direct load, unlike a filtered
+// lookup, a present sample already has its true height. A roof can stand above it.
+fn top_of(t: vec4f) -> f32 { return select(t.x, max(t.x, t.w), t.w > NO_ROOF + 0.05); }
 fn roof_at(p: vec2f, k: u32) -> vec2f {     // height of ground or roof above, and share of texels that have one
     let ft = p * f32(TOP_SIZE) - 0.5;
     let base = vec2i(floor(ft));
@@ -58,7 +61,7 @@ fn roof_at(p: vec2f, k: u32) -> vec2f {     // height of ground or roof above, a
         let bw = select(1.0 - frac_.x, frac_.x, c2.x == 1) * select(1.0 - frac_.y, frac_.y, c2.y == 1);
         let has_r = t.w > NO_ROOF + 0.05;
         if (t.y > 0.5 || has_r) {
-            sum += bw * select(t.w, select(t.x / t.y, max(t.x / t.y, t.w), has_r), t.y > 0.5);
+            sum += bw * select(t.w, top_of(t), t.y > 0.5);
             w += bw;
         }
     }
@@ -106,7 +109,8 @@ fn glow_around(want: f32, near_: f32, rel: vec3f, n: vec3f) -> f32 {
     var sum = 0.0;
     var all_ = 0.0;
     let last = min(F.charts_from + TOP_CHARTS - 1u, 26u);
-    for (var level = (u32(want) + 2u) & ~1u; level <= min(last, u32(want) + 10u); level += 2u) {
+    // The first smoothstep gives no weight through want + 1. Start at the next even level.
+    for (var level = (u32(want) + 3u) & ~1u; level <= min(last, u32(want) + 10u); level += 2u) {
         let top = glow_at(level, rel, n);
         let d = f32(level) - want;
         let w = smoothstep(1.0, 3.0, d) * (1.0 - smoothstep(7.0, 10.0, d));
@@ -132,7 +136,7 @@ fn glow_around(want: f32, near_: f32, rel: vec3f, n: vec3f) -> f32 {
 }
 // Sun on the ground, and how much of the texel has any.
 fn glow_at(level: u32, rel: vec3f, n: vec3f) -> vec2f {
-    if (out_of_top(level, rel) || level >= F.charts_from + TOP_CHARTS) { return vec2f(0.0); }
+    if (level >= F.charts_from + TOP_CHARTS || out_of_top(level, rel)) { return vec2f(0.0); }
     let c0 = chart_from_above(level, 0u);
     let now = textureSampleLevel(tops, level_, on_chart(c0, rel + n * (1.5 * c0.texel)).xy, layer_from_above(level, 0u), 0.0).zy;
     if (looks_of(level) == 2u) {
@@ -145,35 +149,31 @@ fn glow_at(level: u32, rel: vec3f, n: vec3f) -> vec2f {
     }
     return now;
 }
-// The same in a ring of four compass steps round `rel`. Each texel of the four around every step is judged by its own
-// height before blending: roof texels standing over `rel` are left out without cutting jagged teeth or normal blotches.
+// An empty ground sample has both zero glow and zero weight, even under a roof.
+fn below_at(p: vec2i, k: u32, z: f32, weight: f32) -> vec2f {
+    let t = textureLoad(tops, p, k, 0);
+    let below = 1.0 - smoothstep(1.0, 3.0, (top_of(t) + 0.5 - z) * f32(TOP_SIZE));
+    return weight * below * t.zy;
+}
+
+// Four steps round the place. Judge each texel before blending, so a sunlit roof cannot
+// light the wall underneath it. The 1% margin leaves more than the four texels needed.
 fn glow_ring(c: Chart, k: u32, rel: vec3f) -> vec2f {
-    let p0 = on_chart(c, rel);
-    if (any(p0.xy < vec2f(0.01)) || any(p0.xy > vec2f(0.99))) { return vec2f(0.0); }
-    let last_ = vec2i(i32(TOP_SIZE) - 1);
+    let p = on_chart(c, rel);
+    if (any(p.xy < vec2f(0.01)) || any(p.xy > vec2f(0.99))) { return vec2f(0.0); }
     let step = 2.5 / f32(TOP_SIZE);
-    var sum_glow = 0.0;
-    var sum_known = 0.0;
+    var sum = vec2f(0.0);
     for (var d = 0; d < 4; d++) {
         let off = array<vec2f, 4>(vec2f(step, 0.0), vec2f(-step, 0.0), vec2f(0.0, step), vec2f(0.0, -step))[d];
-        let ft = (p0.xy + off) * f32(TOP_SIZE) - 0.5;
+        let ft = (p.xy + off) * f32(TOP_SIZE) - 0.5;
         let base = vec2i(floor(ft));
-        let frac_ = ft - vec2f(base);
-        for (var j = 0; j < 4; j++) {
-            let c2 = vec2i(j & 1, j >> 1);
-            let t = textureLoad(tops, clamp(base + c2, vec2i(0), last_), k, 0);
-            let bw = select(1.0 - frac_.x, frac_.x, c2.x == 1) * select(1.0 - frac_.y, frac_.y, c2.y == 1);
-            let has_r = t.w > NO_ROOF + 0.05;
-            let has_g = t.y > 0.05;
-            if (has_g || has_r) {
-                let high = select(t.w, select(t.x / t.y, max(t.x / t.y, t.w), has_r), has_g) + 0.5;
-                let below = 1.0 - smoothstep(1.0, 3.0, (high - p0.z) * f32(TOP_SIZE));
-                sum_glow += bw * below * t.z;
-                sum_known += bw * below * t.y;
-            }
-        }
+        let f = ft - vec2f(base);
+        sum += below_at(base, k, p.z, (1.0 - f.x) * (1.0 - f.y));
+        sum += below_at(base + vec2i(1, 0), k, p.z, f.x * (1.0 - f.y));
+        sum += below_at(base + vec2i(0, 1), k, p.z, (1.0 - f.x) * f.y);
+        sum += below_at(base + vec2i(1, 1), k, p.z, f.x * f.y);
     }
-    return vec2f(sum_glow, sum_known) * 0.25;
+    return sum * 0.25;
 }
 fn glow_out(level: u32, rel: vec3f) -> vec2f {
     var l = level;

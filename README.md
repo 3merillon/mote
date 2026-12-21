@@ -34,7 +34,7 @@ made on the graphics card, from the field that defines the world, at the moment 
 
 - **Made, not trained.** A splat's place, the way it faces, its colour and its roughness are worked out once, when its brick
   is made, never per pixel per frame. What is too small to show is averaged into the colour rather than left out.
-- **One world, from orbit to a pebble.** A planet the size of the Earth (6,371 km round) in 29 levels, from 60,000 km away
+- **One world, from orbit to a pebble.** A planet the size of the Earth (6,371 km radius) in 29 levels, from 60,000 km away
   down to grit 1.4 mm across. Each brick of 16 x 16 x 16 cells is made from its parent's field plus new detail, so a
   mountain range far away and a pebble at your feet cost the same. Boulders, stones and gravel all come from one rule.
 - **No pops, no cracks.** Every splat knows its parent's look and slides from it to its own. The eight children of a brick
@@ -52,11 +52,12 @@ made on the graphics card, from the field that defines the world, at the moment 
 - **Checked against the truth.** `npm run check` compiles every shader in real Chrome on the real card and compares the
   picture, pixel by pixel, with exact spheres and with rays marched through the same ground.
 
-On an RTX 3080 (10 GB) in Chrome 159 a frame standing at the start takes about 10 ms at 2560 x 1440. At 4K it takes 18 to 21 ms with
+On an RTX 3080 (10 GB) in Chrome 159 a frame standing at the original inland start took about 10 ms at 2560 x 1440. At 4K it took 18 to 21 ms with
 every pixel drawn, or 11 to 12.5 ms with 1440 lines drawn and the upscaler making up the rest (key I).
 
 The plan behind it is in [docs/plan.md](docs/plan.md), and every measurement and decision, dated, in [docs/log.md](docs/log.md).
-Not built yet: crisp solids such as houses, trees, water, digging, and characters.
+The [beach](http://localhost:5200/) opens on foot in the bay. Ridges, boulders and
+the bed still come from the same splats. Houses, trees in the live world and characters remain to be built.
 
 ## Requirements
 
@@ -82,6 +83,89 @@ npm run dev
 Then open http://localhost:5200 for a world as large as the Earth, or http://localhost:5200/?scene=marbles for 10.5 million
 splats of marbles. `npm run build` puts a static site in `dist/`, ready for any host.
 
+## Explore a seeded planet
+
+The default world is **Peregrine**. Press **F2** or choose **Tab → Atlas** to travel.
+Choose **Randomise** or type a name, then **Generate** to build another world. The
+seed is case sensitive. Copy the address to return to that terrain. Generating or
+reloading clears temporary edits. Visiting a region within the same world keeps them.
+
+- Start on [Peregrine](http://localhost:5200/?seed=Peregrine) and press **O** to see the continents.
+  Try [Pacific](http://localhost:5200/?seed=Pacific) from the same orbit. Press **R** to return.
+- Visit **Lagoon** for pale sand and limestone, **Lava coast** for dark sand and angular basalt,
+  **Savanna** for dry bunchgrass, **Dunes** for rust-coloured ridges and **Tundra** for low grass and granite.
+- Compare [Highland lake](http://localhost:5200/?biome=lake) with [Reed lake](http://localhost:5200/?biome=fen).
+  Look for rocky islands at 168 m above sea level and silty wetlands at 32 m.
+- Visit [Highland river](http://localhost:5200/?biome=river) or [Marsh creek](http://localhost:5200/?biome=creek).
+  Press **F** to fly, then **Space** to rise. Follow the bends downhill to the lake.
+  Descend into the channel and press **1** in flight. Stop paddling to feel the current.
+  Compare the middle with the shallows. Press **Q** to pause the water.
+- The [original terrain](http://localhost:5200/?world=classic) remains available for earlier surveyed views.
+  Use the atlas to generate a seeded world from there.
+
+The graphics card builds the field as you move. The [seed](src/world/atlas.ts) changes
+the noise used for continents, mountains, shorelines, stones and plant placement.
+[Regional rules](src/shaders/biome.wgsl) blend latitude, elevation, moisture and geology
+with landmarks placed in suitable climate belts. Every world keeps a starting bay at
+the same coordinates so the local sand, rock breaking and shore simulation tools still
+have a home. These tools currently work in that bay.
+
+The seed sets the bends in two inlet valleys. The same channel profile shapes the stored
+terrain, steers the current and slows it towards each bank.
+Fast reaches expose gravel while fine silt colours the marsh bed. The water falls 1.2 m per km
+on the highland reach and 0.42 m per km in the marsh before levelling out at the lakes.
+The nearby water volume carries that flow around submerged rocks. Swimming and cloth
+use the local current. Ocean tide leaves both lakes alone. These are prescribed water
+levels and inflows. Rainfall, catchment runoff and changes to lake storage are unmodelled.
+
+Run `npm run check -- atlas` to test travel, the shovel on the new beach, lake levels, river currents
+and repeatability at three fixed locations across seed changes.
+
+## A walk along the beach
+
+You start on the sand with water to your left. Hold **C** and look down to see the ripple crests
+between pebbles. Hold **L** and drag to move the light across them. Walk down the slope until the
+wash reaches the dark sand. Walk a few metres and look back. Recent footprints soften in moving wash.
+
+Choose **Shovel** with **Tab** or press **9**. Aim the dot at sand within 5 m. Hold the left button to
+dig. Turn aside and hold the right button to pour the collected litres. Empty hands cannot add sand.
+Near the start, look down about 45 degrees and dig for a second or two. Press **7** and give
+the water several seconds to run up the beach. Watch the low side of the lip and the bottom of
+the hole. Press **7** again to see backwash and a pool that slowly seeps away. Dig a channel
+through the low side towards the sea to let it out sooner.
+
+Stand just to one side of the channel and look along the beach. Watch a stream leave
+the rim or turn upwards against a stone. **Q** freezes both the wave and the airborne
+water. The beach uses 3D particles for water leaving and rejoining the shallow flow.
+The open ocean has depth-dependent wave motion. A 40 × 40 × 17.5 m volume follows
+the eye, solving local pressure, currents and entrained air. The top follows breaking
+waves and the base moves down with a deep dive. [How the ocean works](docs/ground-materials.md#ocean-volume).
+
+Press **Z** to reach the waterline. Press **1** in flight to swim, dive with **C** and
+look back at a breaking wave. Watch air trail behind the crest and rise. Compare **3D currents**
+at zero and full strength, letting several waves pass after each change. Pause with **Q**.
+Look for grid lines, bubbles inside rock or the current moving with the camera.
+
+For the low slab ahead, turn slightly left and walk about 3.5 m. Aim down until the hint says
+**Tap left to strike rock**. Tap four times in the same place to break off six pieces. Look
+across the new face, then keep tapping until the boulder splits. The slab takes eight
+taps in total at the usual setting. Hits anywhere on the same boulder count towards the
+split. Aim around loose chips if the hint disappears. Larger stones take more blows.
+Try walking across the rubble and digging under a piece. Press **9** to stow the shovel.
+
+The editable layer covers the sandy part of a 32 m square at the start. Each cell can rise or fall
+by about 48 cm. Dry banks slump further than damp ones. Water moves between neighbouring 5 cm
+cells. One session supports eight cuts and four whole boulders, up to 96 pieces in total.
+Reloading clears the edits.
+See [how the beach works](docs/ground-materials.md).
+
+Press **Tab**, point or scroll to a fabric and click or press **Enter**. One 2.14 m sheet
+drops just ahead. Aim at a fold and hold the right mouse button to lift it, then scroll to
+move it closer or further away. Press **Tab** again to replace the sheet or choose **Remove**.
+The other half of the wheel takes you to the beach, the meadow, the waterline, the bay rocks or the hills
+without reloading. Walk with a raised corner to carry the cloth. A fast sprint can outpace its grip.
+The sheet pauses when you are beyond 40 m from both its drop and the last drag.
+
 ## Controls
 
 | Key | Does |
@@ -89,10 +173,24 @@ splats of marbles. `npm run build` puts a static site in `dist/`, ready for any 
 | Click, then mouse | Look around. Esc lets the mouse go. Dragging works too |
 | W A S D or arrows | Move. When flying, Space goes up and C down |
 | C while walking | Kneel, to look at a pebble |
-| F | Walk or fly. You start flying, 1.7 m above the ground |
+| F | Walk or fly. You start walking, 1.7 m above the sand |
 | Shift | Five times faster |
 | Wheel | Sets the speed. Up to a few hundred metres that is how fast you fly; higher up you go faster by yourself. Near the ground 600 m/s is the most, and a fall is braked |
 | L held, mouse | Drags the sun through the day. The slider on the panel does the same |
+| Tab or 6 | Open the item wheel. Point, scroll or use arrow keys. Click or press Enter to confirm. Esc cancels |
+| F2 | Open or close the world atlas, travel between biomes or generate another seed |
+| 0 | Stand in the coastal meadow looking out across the beach |
+| 9 | Equip or stow the shovel. Hold left to dig, right to pour. Four left taps on one spot chip a rock |
+| Right drag on cloth | Lift the fabric. With mouse look on, aim the centre dot at a fold and hold the right button. Scroll to change reach |
+| Y | Switch the sea on or off in place |
+| 2 | Drop the current fabric again, or place it ahead if there is no sheet nearby |
+| 3, 4, 5 with cloth | Toggle the support sphere and drop, change fabric in place, pause or resume |
+| 7 | Raise the tide to 1.39 m or return to mean sea level |
+| 8 | Calm the sea to isolate cloth wakes. Press again to restore the previous waves |
+| Z | Move to the waterline and slow to 0.65 m/s |
+| 1 | In flight, switch swimming on or off. C dives, Space rises, the current carries you and you float towards the surface |
+| Q | Pause or resume the waves, surf sound, grass gusts and recovery underfoot |
+| E | Mute or restore world sound. Click or press a key to start listening. H opens the volume control |
 | T | Lets the day run: 24 hours in 24 minutes |
 | O | Go to orbit. R brings you back to the ground |
 | R | Back to the start |
@@ -130,12 +228,86 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.govern(false)` | Lets the governor rest, which otherwise paces the making of ground to the time a frame has left | true |
 | `mote.making(6)` | Milliseconds a frame spent making ground, at least, while ground on screen is too coarse. Less: smoother frames while moving, ground that comes later | 6 |
 | `mote.room(2)` | Size of the ground store, times 1.9 GB, at most what the card's buffers hold. The page starts again with it | 2 |
+| `mote.aspect(0.1)` | Static snow trial, also `?aspect=0.1`. Favour pole-facing slopes near the snow line, from 0 to 0.2. Restarts the page to rebuild both levels of colour. Stone placement stays the same | 0 |
 | `mote.height(1440)` | Lines drawn inside; the upscaler makes up the rest of the window's. 0 draws every pixel of the window | the window's |
 | `mote.upscale(true)` | Smoothing over time and the upscaler. Off: one frame, stretched | true |
 | `mote.sharpen(0.5)` | How far the shown picture is sharpened, 0 to 1. 0 is off | 0.5 |
 | `mote.history(16)` | Frames the history holds at most. More: smoother at rest, slower to let go | 16 |
+| `mote.directHistory(false)` | Use filtered history even with the camera fixed. Turn back on with `true` to fetch one colour and depth at rest | true |
+| `mote.roundHistory(false)` | Disable rounding of the running mean on cards whose half texture writes truncate. Cards that round already are unchanged | true |
 | `mote.ages(true)` | Red where the history is young (just uncovered, or let go), green where it is full | false |
 | `mote.shownDetail(1)` | While upscaling, how far ground and splats are made for the pixels shown rather than those drawn, 0 to 1. 0 is cheaper and as soft as a stretch | 1 |
+| `mote.seed()` | Name of the current world. Also `?seed=Pacific` | Peregrine |
+| `mote.newWorld("Pacific")` | Reload with a named seed. Omit the name for a random seed. Clears temporary edits | |
+| `mote.visit("fen")` | Travel to `beach`, `meadow`, `hills`, `rocks`, `water`, `lagoon`, `basalt`, `lake`, `fen`, `river`, `creek`, `savanna`, `dunes` or `tundra`. Also `?biome=fen` | beach |
+| `mote.sound(true)` | Wind, rustling, daytime birds and, at the coast, surf and underwater sounds. Starts after a click or keypress | on |
+| `mote.volume(0.68)` | World volume from 0 to 1. Gain follows the square of the slider | 0.68 |
+| `mote.warmup()` | Loading screen report with `?warmup=1`. Returns `null` when skipped or unfinished | off |
+| `mote.tracks()` | Litres carried, footprint count and the last measured pool volume | |
+| `await mote.poolVolume()` | Read the water grid and estimate litres below the spill level in surveyed hollows | |
+| `mote.swash(true)` | Run the local shallow water simulation. False shows the underlying ocean and freezes the grid | on |
+| `mote.broken()` | Count cuts, destroyed boulders and loose rock fragments | |
+| `mote.liquid(1)` | Rate of transfer into the 3D shore solver, 0 to 2. At zero the last water in flight can still land | 1 |
+| `mote.seep(1)` | Pool drainage into sand, 0 to 20. At 1 exposed pools lose up to 1.8 mm per second. Zero stops seepage | 1 |
+| `mote.rocks(1)` | Bay rock facets, mineral colours, veins and surface roughness, 0 to 1. Reloads the world. Also `?rocks=0` | 1 |
+| `mote.fracture(1)` | Crack intensity and size of future chips, 0 to 1.5. Zero hides cracks and prevents new hits | 1 |
+| `mote.footprint(1)` | Pressure depth multiplier for new footprints, from 0 to 1.5 | 1 |
+| `mote.repose(0.64)` | Dry slope limit as rise over run, from 0.5 to 0.9. Moisture adds up to 0.32 | 0.64 |
+| `mote.washTracks(1)` | Wash smoothing of recent footprints, from 0 to 2 | 1 |
+| `mote.sand(1)` | Bay deposit strength from 0 to 1. Sets sand cover, ripple relief, mineral grains and pebble thinning together. Reloads to rebuild cached terrain. Also `?sand=0` | 1 |
+| `mote.water(true)` | Show the sea in the current world | on |
+| `mote.level(0)` | Ocean tide in metres from -5 to 5. The panel has the same slider. Lakes keep their own levels | 0 |
+| `mote.runWaves(true)` | Advance the waves even if the sun is still | on |
+| `mote.port(0.36)` | Radius of the camera dome in metres, 0 to 0.8. Larger values keep the split view for longer on a dive. Zero returns to a point camera | 0.36 |
+| `mote.rim(1)` | Width of the wet edge at the waterline, 0 to 2. Zero hides the film but keeps the split view | 1 |
+| `mote.waves(1)` | Ripple strength from 0 to 3. Below 1 it also scales down the swell. Zero leaves only local cloth wakes | 1 |
+| `mote.swell(1)` | Wave height from 0 to 2.5 times the default. Zero keeps only ripples in the light | 1 |
+| `mote.foam(1)` | Strength of broken foam rims, whitewater and trailing strands, 0 to 2 | 1 |
+| `mote.breakers(1)` | Forward curl, spilling foam and spray in the shallows, 0 to 1.5. Needs swell and wave rebound | 1 |
+| `mote.interaction(1)` | Wave rebound from the nearby terrain, 0 to 1. Zero clears the local simulation | 1 |
+| `mote.cullSpray(true)` | Skip wave tests for faded or off-screen mist. Use `false` to compare the full draw | true |
+| `mote.spray(1)` | Visibility of free liquid and offshore mist, 0 to 2. The simulation keeps running at zero | 1 |
+| `mote.lagoon(1)` | Underwater lighting, from the original coast at 0 to blue water, moving shafts and mottled rock at 1 | 1 |
+| `mote.swim(true)` | Let the waves carry the flying camera and apply buoyancy and drag. Also available with `?water=1&swim=1` | off |
+| `mote.kelpRange(60)` | Radius of the kelp bed in metres, 10 to 60. The outer fade starts at 45.6 m by default. Haze can hide plants much sooner | 60 |
+| `mote.drop()` | Drop the selected fabric again or place it ahead | |
+| `mote.sphere(true)` | Toggle the steel sphere and drop again when it changes | on |
+| `mote.runCloth(true)` | Run or pause the simulation. Grabbing the sheet resumes it | on |
+| `mote.fabric(0)` | Switch to velvet (0), light wool tartan (1) or heavy cotton denim (2). Keeps the folds and moisture | 0 |
+| `mote.highTide(true)` | Enable the sea and set its level to 1.39 m. False returns it to 0 m. Start high with `?cloth=1&wash=1` | off |
+| `mote.clothWake(1)` | Strength of water displacement and local foam from cloth and drops, 0 to 2 | 1 |
+| `mote.clothSplash(1)` | Spray from cloth striking water, 0 to 2 | 1 |
+| `mote.drips(1)` | Visible drops from the water draining out of the fabric, 0 to 2 | 1 |
+| `mote.textile({ mass: 0.32 })` | Tune the selected sample. Call without arguments to see its properties. Reload to restore the presets | per fabric |
+| `mote.clothWind(0)` | Gust strength, 0 to 12 | 0 |
+| `mote.bend(0.024)` | Resistance to bending, 0 to 0.09 | 0.024 |
+| `mote.weave(1)` | Thread density multiplier, 0.1 to 3 | 1 |
+| `mote.sheen(1)` | Strength of the sheen at grazing angles, 0 to 3 | 1 |
+| `mote.lens(1)` | Underwater distortion and colour separation towards the rim, 0 to 2 | 1 |
+| `mote.compactParticles(true)` | Draw sediment and bubbles from the 19 × 19 columns that cover their 17 m range. Use `false` to compare with all 64 × 64 columns. | true |
+| `mote.silt(1)` | Sediment in the wash, drifting grains and seabed plumes along the sight line, 0 to 2 | 1 |
+| `mote.bubbles(1)` | Rising bubbles and aerated water below breaking waves, 0 to 2 | 1 |
+| `mote.ocean(1)` | 3D current and pressure response from 0 to 1. At zero the local volume stops and the original wave motion remains. Wave rebound must be on | 1 |
+| `mote.oceanAt()` | Incident flow at the eye or a supplied world point in metres. Reports depth below the local mean water surface in metres, gauge pressure in Pa and horizontal and vertical speeds in m/s. Excludes solid contact and local disturbances | eye |
+| `mote.current(1)` | How strongly currents carry particles, kelp, cloth and a swimmer, 0 to 2 | 1 |
+| `mote.kelp(1)` | Opacity of kelp seen from above and below the water, 0 to 1. Fades with lagoon | 1 |
+| `mote.fastKelp(true)` | Share the seabed search along each column and skip stems entirely behind the eye. Open `?kelpSamples=4` to switch back to the full search with `false` | true |
+| `mote.layeredKelp(false)` | Open `?kelpSamples=4` to start with four samples for overlapping leaves. Switch between four and one with `true` and `false`. The trial reserves about 141 MiB extra at 1440p until reload | false |
+| `mote.flecks(1)` | Drifting particles below the troughs, 0 to 2. Fades with lagoon | 1 |
+| `mote.caustics(1)` | Moving light patterns on submerged stones and shafts of sunlight, 0 to 2 | 1 |
+| `mote.wind(1)` | Coastal wind, 0 to 2. Drives gusts across grass, short ripples, distant roughness and crests | 1 |
+| `mote.grass(1)` | Meadow density, 0 to 1.5. Zero hides the grass and its shadows | 1 |
+| `mote.grassHeight(1)` | Blade and seed head height multiplier, 0.3 to 1.5 | 1 |
+| `mote.grassRange(350)` | Upper limit for individual tufts and bundles in metres, 25 to 400. Distant cover follows the terrain to the horizon | 350 |
+| `mote.straw(0.18)` | How dry and golden the grass looks, 0 to 1 | 0.18 |
+| `mote.offshore(1)` | How much to soften distant reflections and let longer ripples travel faster, 0 to 1. Set to 0 for the original sea | 1 |
+| `mote.rollers(1)` | Strength of the long swell and offshore whitecaps from 0 to 2. Zero restores the shorter wave range | 1 |
+| `mote.damp(1)` | Darkening of submerged and recently exposed stones, 0 to 1 | 1 |
+| `mote.clarity(1)` | Distance light travels through water, 0.1 to 4 times the default. Affects kelp, rock and suspended particles together | 1 |
+| `mote.reflections(1)` | Strength of reflected terrain, 0 to 1. The sky still reflects at 0 | 1 |
+| `mote.glint(1)` | Brightness of reflected sunlight, 0 to 4 | 1 |
+| `mote.refraction(1)` | How much ripples bend the view of the bed, 0 to 2 | 1 |
+| `mote.tint(0.005, 0.083, 0.108)` | Deep water colour in linear light, 0 to 1 for each channel | as shown |
 | `mote.time(15.5)` | Time of day where the walk begins, in hours | 15.5 |
 | `mote.sun(-0.52, 0.66, -0.54)` | Direction of the sun, for a sun the clock does not put anywhere | |
 | `mote.haze(1)` | Dust in the air, times what is usual. 0 is the clearest air there is | 1 |
@@ -146,6 +318,10 @@ In the browser's console. Without an argument each one tells you its value.
 
 ## Check it
 
+Run `npm run check -- "liquid crosses"` to check flight, landing and volume over a ledge in a closed basin.
+
+Run `npm run check -- "sand moves"` for shovel volume, slope settling, heel wash, rendered depth, progressive flooding, backwash, seepage, steps, rigid rock beside a pile, chip depth, full boulder removal, lighting during edits and fragment motion.
+
 - `npm run check` type-checks, compiles every shader in real Chrome on the real card, and compares the picture with exact
   spheres and with rays marched through the same ground, pixel by pixel. It also turns round, falls, flies low at
   full speed, runs out of room, and starts the page itself, which must say nothing in the console. `npm run check -- flight`
@@ -153,7 +329,97 @@ In the browser's console. Without an argument each one tells you its value.
   the exact picture, and where they differ. The full run takes about 8 minutes. One check, fast flight into rock, takes five
   minutes on its own and runs only when named: `npm run check -- "fast flight"`.
 - `npm run bench` times the passes. It refuses when the card is busy with something else.
+  `npm run bench -- meadow` measures grass and the whole frame at 2560 × 1440 from the beach,
+  the meadow and facing inland. Each view runs twice with grass and twice without, with the same waves.
+  `npm run bench -- kelp` repeats a dive and an overhead view at 2560 × 1440 with the original search, the faster
+  search and the faster search with four coverage samples. Canopy includes the plant list, draw and resolve.
+  Garden includes the seabed search and the surf simulation that shares its pass.
+  `npm run bench -- raster` compares spray culling on and off from the ledge and the waterline at 2560 × 1440.
+  It replays the same swell and reports the spray pass separately from the whole frame.
+  `npm run bench -- particles` compares the full and compact underwater draws at 2560 × 1440.
+  It holds the ground still and repeats the same waves through kelp and over the seabed.
+  Each path gets three blocks of 144 frames per view after 48 frames of warm-up.
+  `npm run bench -- history` compares filtered and direct history at rest on a 4K screen, drawn at 2160 and 1440 lines.
+  Each path gets three blocks of 144 frames after 72 frames of warm-up with the same ground and shifts.
+  Times include the median and p95 for the upscaler and the whole GPU frame. The rounding correction stays on where needed.
+  `npm run bench -- cloth` repeats the high tide drop three times at 2560 × 1440 and reports median and p95 GPU times for cloth, water and the frame.
+  `npm run bench -- emission` times finding cells and fitting splats together during arrival, four half turns and 2 km of flight.
+  Each stage draws 240 frames at 1440p without presentation. The family count tracks how much ground was made.
+  `npm run bench -- spikes` follows splat rasterisation, shading and whole GPU time from the first ground frame, then for 1,500 frames
+  standing at 1440p with presentation. It reports the worst 16 consecutive samples as well as single-frame peaks.
+  `npm run bench -- spikes warmup` repeats the same run with extra shade passes between building and standing.
+  The combined run skips first use, can span both phases and reports filter, splat and chart costs during the slowest 16 shade samples.
 - `node scripts/shot.ts scratch/out.png "?scene=marbles" "window.mote.camera.look([0,2,-9],[0,2,0])"` takes a picture.
+
+## Experiments
+
+Use `npm run dev` and open these paths on the development server.
+
+- [Cloth on the bay rocks](http://localhost:5200/?cloth=1) starts with the inspection camera facing a velvet sheet on a steel sphere.
+  Left drag to lift, right drag to orbit and scroll to zoom. Choose a destination or fabric in the wheel to leave inspection.
+  Pull the crown to one side, release and watch the folds settle. Press **3** to drop it straight onto the pebbles.
+  Try tartan and zoom in to follow the weave as you drag. **H** opens the wind and bending controls. **R** restores the view and drops again.
+  The sheet uses the stored ground field and the overhead chart for small stones. It pauses beyond 40 m.
+  Press **7** or start [in the wash](http://localhost:5200/?cloth=1&wash=1). Lift a corner above a wave,
+  then lower the tide to see water drain. Press **2** for a fresh dry sheet. With the sphere off, try
+  `mote.waves(0)` to separate buoyancy from wave motion. Restore waves with `mote.waves(1)`.
+  In [calm water](http://localhost:5200/?cloth=1&wash=1&calm=1), press **3** to drop straight into the bay.
+  Drag a wet fold sideways and up. Look for a bow wave, a wake behind the hem and drops striking the surface.
+  **8** restores the swell. The fine waves fade near the edge of an 8 m square that follows the drag. Dropping a fresh
+  sheet or changing sea level clears these waves and airborne drops. Fast pulls can still push folds through each other.
+  Run `npm run check -- cloth` to check contact, lifting, wind response, wetting, buoyancy, sinking, wakes and drops.
+  The [trial settings](src/world/textiles.ts) use dry mass in kg/m², `flex` for bending resistance,
+  `stretch` for warp and weft stiffness, `shear`, `grip`, `damping`, `drag` in water, `capacity` in kg of
+  retained water per dry kg and `soak` and `drain` rates per second. These are estimates for this scene.
+- `/?meadow` starts on the grassy bank. From the beach press **0** or choose **Meadow** in **Tab**.
+  Walk inland past the rocks and look back down at your track. The blades should part and spring upright
+  over a few seconds. Kneel with **C** to see seed heads. Use **H** to change **Coastal wind** and
+  hold **L** while dragging the sun to check the shadows. Fly up with **F** then **Space** and check
+  for floating roots, sudden rings of detail or grass on the wet sand. Add `?grass=0` to the home URL
+  to start with the meadow hidden. On seeded worlds, curved blades give way to smaller groups, then two
+  overlapping grids of wider bundles. Terrain splats carry the remaining cover, dryness and shading
+  as far as the ground is visible. `npm run check -- meadow` checks depth, wind, recovery underfoot
+  and the change in the distant hillside beyond 400 m with grass switched off.
+- `/?warmup=1` runs the settled scene’s shade pass behind the loading screen in batches of up to four.
+  The trial stops after a sustained slowdown recovers, at 1,200 total dispatches or at the 2.5 second budget.
+  A batch already submitted can finish after that budget. `/?warmup=900` asks for a smaller total.
+  Use `mote.warmup()` to see why it stopped. Its times include waiting for the queue and browser scheduling.
+  The experiment stays off by default. Use `/?water=1&warmup=1` to try it at the bay.
+- `/?water=1` starts 8 m above a rocky bay. Press **H** for Sea level, Swell, Foam, Breaking waves, Wave rebound, Spray and World volume.
+  Try **Swell** at 1.8× and watch a crest curl over the rocks. Pause with **Q** and compare **Breaking waves** at 0 and 1.
+  With the waves paused, press **Z** to see the shore and the submerged rocks together. Press **Q** again to let the waterline move across the lens.
+  From **Z**, turn left about 120 degrees, hold **Space** for eight seconds and look down through the water.
+  Compare `mote.kelp(0)` and `mote.kelp(1)`. Hold **C** to dive through the same bed and look along it.
+  Pause with **Q** and compare `mote.clarity(0.25)`, `mote.clarity(1)` and `mote.clarity(4)` without moving.
+  Look for distant leaves and rock losing contrast together. At 4, compare `mote.kelpRange(20)` and `mote.kelpRange(60)`.
+  Restore `mote.clarity(1)` and resume with **Q**.
+  Press **1** to swim. Pass close over the stones, look back at the disturbed water and let go of the controls.
+  Press **1** again to hold a fixed view. Try `mote.silt(0)` and `mote.silt(1)` under a steep wave.
+  Press **Q** to freeze the blades, specks and light together. Compare `mote.lagoon(0)` and `mote.lagoon(1)`.
+  Rise a few metres with **Space** and look towards the open bay. Compare `mote.wind(0)` and `mote.wind(1)` while paused to see how gusts break up the rows of ripples.
+  From the start turn left about 54 degrees and lift your gaze to the mountains across the bay. Compare `mote.offshore(0)`
+  and `mote.offshore(1)` as the swell rolls past, then pause with **Q** to check for flashes just below the skyline.
+  Compare `mote.rollers(0)` with `mote.rollers(1)` to isolate the [long swell across the bay](docs/ocean-visibility.md).
+  To fly offshore from the start instead, hold **W** for four seconds, then **A** for two seconds.
+  Descend with **C**, look up and rise with **Space**. Listen for the high wash of the surf to fade and return.
+  Keep climbing to see how the highlights break up across the bay. Hold **L** and drag to move the sun. Try **O** for orbit and
+  **R** to return. `npm run check -- "water|sound"` checks folded crests, coverage, interaction, underwater depth and audio controls.
+  `npm run bench -- water` times dry ground, ripples and full swell at the bay. It then runs three consecutive
+  high-tide blocks on the playable beach with the shallow grid and 3D liquid active. The parcel count is a snapshot
+  after each block, outside the measured frames. Water time includes both simulation and drawing. See [the coast trial](docs/motion.md#the-live-coast).
+- [Drainage](docs/drainage.md) compares local terrain with connected streams. For the pilot, export
+  [the eight sites](docs/drainage-sites.json) with `node scripts/drainage-export.ts sites docs/drainage-sites.json --coarser 4`.
+  Run `node scripts/drainage.ts e0` then `node scripts/drainage-survey.ts` to make an offline blind test.
+- `/?aspect=0.1` favours snow on pole-facing slopes. Use `mote.aspect(0)` to restore the original colour.
+  `npm run check -- snow` compares opposite slopes and both levels of the material.
+  `npm run check -- "snow returns"` rebuilds one alpine view four times.
+- `/motion.html` compares a moving patch (**1**) and a shallow pool (**2**). Press **U** for smoothing,
+  **I** for two-thirds resolution and **.** to step. The inspector runs on the CPU, with a separate GPU
+  test for the patch. `moteMotion.waves(0)` stops the waves, `moteMotion.extinction(1.6)` increases absorption
+  and `moteMotion.reset()` returns to the first frame. `npm run check -- "moving patch"` checks the GPU path.
+  See [motion and water](docs/motion.md) for measurements.
+- `/grove.html` shows a clearing over 24 years. Try year 3 with and without the removal, then year 11.
+  Drag the gust slider to follow the wind across both plots. `npm run check -- clearing` checks the replay.
 
 ## How it fits together
 

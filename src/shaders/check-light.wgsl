@@ -22,7 +22,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var s = id.x + id.y * 65536u;
     for (var k = 0u; k < 64u; k++) {
         s = hash2(s, k + 7u);
-        let own = unpack_normal(pack_normal(anywhere(s, hash(s)), 0.92));
+        let own = unpack_normal(pack_normal(anywhere(s, hash(s))));
         let colour = vec3f(unit(hash(s + 5u)), unit(hash(s + 6u)), unit(hash(s + 9u)));
         let elder = pack_elder(own, colour, anywhere(hash(s + 3u), hash(s + 4u)), colour * 0.5);
         let n = normalize(mix(elder_normal(elder, own), own, unit(hash(s + 11u))));
