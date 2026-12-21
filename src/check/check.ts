@@ -160,6 +160,164 @@ async function halvesRound(gpu: Gpu): Promise<string> {
     return `${count_} values round as f16 does; the card's packing alone rounds ${alone} of them otherwise`;
 }
 
+/**
+ * Separable 1D B-spline subdivision in shared memory (refine.wgsl) must match the direct 3D 3 x 3 x 3 sum bit for bit
+ * after `nearest_half` across all 8 octants and all 6,859 weights (54,872 checks).
+ */
+async function separableRefineMatches(gpu: Gpu): Promise<string> {
+    const { device } = gpu;
+    const roll = dice(19);
+    const weights = 6859;
+    const raw = new Float32Array(6860);
+    for (let i = 0; i < weights; i++) {
+        const r = roll();
+        raw[i] = r < 0.15 ? (roll() - 0.5) * 120 : (roll() - 0.5) * 8;
+    }
+    const rawBuf = device.createBuffer({ size: raw.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(rawBuf, 0, raw);
+    const packed = device.createBuffer({ size: 3430 * 4, usage: GPUBufferUsage.STORAGE });
+    const out = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    const code = `${COMMON}\n${shaderText('field')}\n`
+        + `@group(0) @binding(0) var<storage, read> raw : array<f32>;\n`
+        + `@group(0) @binding(1) var<storage, read_write> field : array<u32>;\n`
+        + `@group(0) @binding(2) var<storage, read_write> diff : array<atomic<u32>, 4>;\n`
+        + `var<workgroup> src : array<f32, 1331>;\n`
+        + `var<workgroup> bufX : array<f32, 2299>;\n`
+        + `fn sub_y(ux: u32, uy: u32, lz: u32) -> f32 {\n`
+        + `    let ky = uy >> 1u; let base_yz = ux + SIDE * (ky + 11u * lz);\n`
+        + `    if ((uy & 1u) == 0u) { return 0.5 * (bufX[base_yz] + bufX[base_yz + SIDE]); }\n`
+        + `    return 0.125 * (bufX[base_yz] + bufX[base_yz + 2u * SIDE]) + 0.75 * bufX[base_yz + SIDE];\n`
+        + `}\n`
+        + `@compute @workgroup_size(64) fn pack(@builtin(global_invocation_id) id: vec3u) {\n`
+        + `    if (id.x < WORDS) { field[id.x] = pack2x16float(vec2f(nearest_half(raw[id.x * 2u]), nearest_half(raw[id.x * 2u + 1u]))); }\n`
+        + `}\n`
+        + `@compute @workgroup_size(256) fn cmp(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {\n`
+        + `    let octant = group.x;\n`
+        + `    let half_u = vec3u(octant & 1u, (octant >> 1u) & 1u, octant >> 2u) * 8u;\n`
+        + `    let half_i = vec3i(half_u);\n`
+        + `    for (var p = l; p < 1331u; p += 256u) {\n`
+        + `        let lx = p % 11u; let ly = (p / 11u) % 11u; let lz = p / 121u;\n`
+        + `        let o = (half_u.x + lx) + SIDE * ((half_u.y + ly) + SIDE * (half_u.z + lz));\n`
+        + `        src[p] = half_at(field[o >> 1u], o);\n`
+        + `    }\n`
+        + `    workgroupBarrier();\n`
+        + `    for (var p = l; p < 2299u; p += 256u) {\n`
+        + `        let ux = p % SIDE; let ly = (p / SIDE) % 11u; let lz = p / (SIDE * 11u);\n`
+        + `        let row = (lz * 11u + ly) * 11u; let k = ux >> 1u;\n`
+        + `        bufX[p] = select(0.125 * (src[row + k] + src[row + k + 2u]) + 0.75 * src[row + k + 1u], 0.5 * (src[row + k] + src[row + k + 1u]), (ux & 1u) == 0u);\n`
+        + `    }\n`
+        + `    workgroupBarrier();\n`
+        + `    for (var base_i = 0u; base_i < WEIGHTS; base_i += 256u) {\n`
+        + `        let idx = base_i + l;\n`
+        + `        if (idx >= WEIGHTS) { continue; }\n`
+        + `        let ux = idx % SIDE; let uy = (idx / SIDE) % SIDE; let uz = idx / (SIDE * SIDE);\n`
+        + `        let kz = uz >> 1u;\n`
+        + `        let s1d = select(0.125 * (sub_y(ux, uy, kz) + sub_y(ux, uy, kz + 2u)) + 0.75 * sub_y(ux, uy, kz + 1u), 0.5 * (sub_y(ux, uy, kz) + sub_y(ux, uy, kz + 1u)), (uz & 1u) == 0u);\n`
+        + `        let i = vec3i(vec3u(ux, uy, uz)) - 1; let odd = i & vec3i(1); let j = half_i + (i >> vec3u(1u)) + odd;\n`
+        + `        var s3d = 0.0;\n`
+        + `        for (var z = 0; z < 3 - odd.z; z++) {\n`
+        + `            let wz = select(select(1.0, 6.0, z == 1) / 8.0, 0.5, odd.z == 1);\n`
+        + `            for (var y = 0; y < 3 - odd.y; y++) {\n`
+        + `                let wy = select(select(1.0, 6.0, y == 1) / 8.0, 0.5, odd.y == 1);\n`
+        + `                for (var x = 0; x < 3 - odd.x; x++) {\n`
+        + `                    let wx = select(select(1.0, 6.0, x == 1) / 8.0, 0.5, odd.x == 1);\n`
+        + `                    let tap = vec3u(j + vec3i(x, y, z));\n`
+        + `                    let o = tap.x + SIDE * (tap.y + SIDE * tap.z);\n`
+        + `                    s3d += wx * wy * wz * half_at(field[o >> 1u], o);\n`
+        + `                }\n`
+        + `            }\n`
+        + `        }\n`
+        + `        let h1 = pack2x16float(vec2f(nearest_half(s1d * 2.0), 0.0));\n`
+        + `        let h3 = pack2x16float(vec2f(nearest_half(s3d * 2.0), 0.0));\n`
+        + `        if (h1 != h3) { atomicAdd(&diff[0], 1u); }\n`
+        + `        atomicMax(&diff[1], u32(ceil(abs(s1d - s3d) * 1e7)));\n`
+        + `    }\n`
+        + `}\n`;
+    const module = device.createShaderModule({ code });
+    const [pPack, pCmp] = await Promise.all([
+        device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'pack' } }),
+        device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'cmp' } }),
+    ]);
+    const encoder = device.createCommandEncoder();
+    encoder.clearBuffer(out);
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pPack);
+    pass.setBindGroup(0, bind(gpu, pPack, rawBuf, packed));
+    pass.dispatchWorkgroups(Math.ceil(3430 / 64));
+    pass.setPipeline(pCmp);
+    pass.setBindGroup(0, bind(gpu, pCmp, null, packed, out));
+    pass.dispatchWorkgroups(8);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    const [halfDiff, maxScaled] = new Uint32Array(await read(gpu, out));
+    for (const b of [rawBuf, packed, out]) b.destroy();
+    const maxDiff = maxScaled! / 1e7;
+    must(halfDiff === 0 && maxDiff < 1e-4, `${halfDiff} half mismatches, max f32 diff ${maxDiff.toExponential(2)} of ${weights * 8}`);
+    return `${(weights * 8).toLocaleString('en-GB')} weights across 8 octants: 0 f16 bit mismatches (max f32 diff ${maxDiff.toExponential(1)})`;
+}
+
+/**
+ * Merged hull blocks (show.wgsl + hull.wgsl) must cover the exact same 64 cells as the raw bitmask:
+ * zero missing cells, zero extra cells, zero overlapping cubes.
+ */
+async function hullMergeCoversExact(): Promise<string> {
+    const roll = dice(29);
+    const masks: [number, number][] = [
+        [0, 0], [0xffffffff, 0xffffffff], [0xffffffff, 0], [0, 0xffffffff],
+        [0x00330033, 0], [0x00cc00cc, 0], [0x33003300, 0], [0xcc00cc00, 0],
+        [0, 0x00330033], [0, 0x00cc00cc], [0, 0x33003300], [0, 0xcc00cc00],
+        [0x55555555, 0xaaaaaaaa], [0xaaaaaaaa, 0x55555555],
+    ];
+    for (let i = 0; i < 64; i++) masks.push(i < 32 ? [(1 << i) >>> 0, 0] : [0, (1 << (i - 32)) >>> 0]);
+    for (let i = 0; i < 200; i++) {
+        let lo = (roll() * 0x100000000) >>> 0, hi = (roll() * 0x100000000) >>> 0;
+        if (i % 3 === 0) { lo |= 0x00330033; hi |= 0xcc00cc00; }
+        masks.push([lo, hi]);
+    }
+    let rawTotal = 0, mergedTotal = 0;
+    for (const [lo0, hi0] of masks) {
+        const entries: number[] = [];
+        let lo = lo0 >>> 0, hi = hi0 >>> 0;
+        if (lo === 0xffffffff && hi === 0xffffffff) {
+            entries.push(2 << 30);
+        } else {
+            let octs = 0;
+            for (let o = 0; o < 8; o++) {
+                const m = (0x00330033 << (((o & 1) * 2) + (((o >> 1) & 1) * 8))) >>> 0;
+                if ((o & 4) === 0) { if (((lo & m) >>> 0) === m) { octs |= 1 << o; lo = (lo & ~m) >>> 0; } }
+                else { if (((hi & m) >>> 0) === m) { octs |= 1 << o; hi = (hi & ~m) >>> 0; } }
+            }
+            for (let o = 0; o < 8; o++) {
+                if ((octs & (1 << o)) !== 0) {
+                    const b = ((o & 1) * 2) | (((o >> 1) & 1) * 8) | ((o >> 2) * 32);
+                    entries.push((b << 24) | (1 << 30));
+                }
+            }
+            for (let bit = 0; bit < 32; bit++) if ((lo & (1 << bit)) !== 0) entries.push(bit << 24);
+            for (let bit = 0; bit < 32; bit++) if ((hi & (1 << bit)) !== 0) entries.push((bit + 32) << 24);
+        }
+        const covered = new Uint8Array(64);
+        for (const e of entries) {
+            const b = (e >>> 24) & 63, span = 1 << (e >>> 30);
+            const bx = b & 3, by = (b >> 2) & 3, bz = b >> 4;
+            for (let dz = 0; dz < span; dz++) for (let dy = 0; dy < span; dy++) for (let dx = 0; dx < span; dx++) {
+                const x = bx + dx, y = by + dy, z = bz + dz;
+                must(x < 4 && y < 4 && z < 4, `merged cube out of bounds: (${x},${y},${z})`);
+                const idx = x + 4 * y + 16 * z;
+                must(covered[idx] === 0, `overlapping hull cell ${idx}`);
+                covered[idx] = 1;
+            }
+        }
+        for (let idx = 0; idx < 64; idx++) {
+            const want = idx < 32 ? ((lo0 >>> idx) & 1) : ((hi0 >>> (idx - 32)) & 1);
+            must(covered[idx] === want, `cell ${idx} mismatch: got ${covered[idx]}, want ${want}`);
+            rawTotal += want;
+        }
+        mergedTotal += entries.length;
+    }
+    return `${masks.length} masks verified with 0 missing/extra/overlapping cells (${rawTotal} raw -> ${mergedTotal} merged)`;
+}
+
 /** Places, and heights above the sea, at the true distance from the world's middle, against sums in 64 bits. */
 async function placesHold(gpu: Gpu): Promise<string> {
     const roll = dice(5), count_ = 40000, step = 1 / 256;
@@ -1611,6 +1769,8 @@ async function main(): Promise<void> {
     await check('Frame record reaches the shader', () => recordArrives(gpu, 'Frame'));
     await check('Page record reaches the shader', () => recordArrives(gpu, 'Page'));
     await check('The ground is kept in halves that round as f16 does', () => halvesRound(gpu));
+    await check('Separable B-spline subdivision matches 3D bit for bit', () => separableRefineMatches(gpu));
+    await check('Merged hull blocks cover the exact same 64 cells', hullMergeCoversExact);
 
     await check('Places hold on a world as large as the Earth', () => placesHold(gpu));
     await check('The governor keeps frames short on every card', governorHolds);

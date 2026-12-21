@@ -114,7 +114,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     const splitting = { constants: { ...constants, FOR_SPLITS: 1 } };
     const [init, raise, skyline, choose, govern, retire, accept, order, commit, gather, gatherSplits, refine, refineSplits, emit, show] = await Promise.all([
         step('init'), step('raise'), step('skyline_out'), step('choose'), step('govern'), step('retire'), step('accept'), step('order'), step('commit'),
-        computeProgram(gpu, 'gather', { constants }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'refine', { constants }), computeProgram(gpu, 'refine', splitting),
+        computeProgram(gpu, 'gather', { constants }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'refine', { constants }), computeProgram(gpu, 'refine', { constants: { ...constants, LIST_BASE: MOST_FAMILIES * 8 } }),
         computeProgram(gpu, 'emit', { constants }), computeProgram(gpu, 'show', { constants }),
     ]);
 
