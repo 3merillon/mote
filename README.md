@@ -34,13 +34,13 @@ made on the graphics card, from the field that defines the world, at the moment 
 
 - **Made, not trained.** A splat's place, the way it faces, its colour and its roughness are worked out once, when its brick
   is made, never per pixel per frame. What is too small to show is averaged into the colour rather than left out.
-- **One world, from orbit to a pebble.** A planet the size of the Earth (6,371 km round) in 29 levels, from 60,000 km away
-  down to grit 1.4 mm across. Each brick of 16 x 16 x 16 cells is made from its parent's field plus new detail, so a
-  mountain range far away and a pebble at your feet cost the same. Boulders, stones and gravel all come from one rule.
+- **One world, from orbit to a pebble.** A planet the size of the Earth (6,371 km in radius) in 29 levels, from 60,000 km
+  away down to grit 1.4 mm in radius. Each brick of 16 x 16 x 16 cells is made from its parent's field plus new detail, so
+  a mountain range far away and a pebble at your feet cost the same. Boulders, stones and gravel all come from one rule.
 - **No pops, no cracks.** Every splat knows its parent's look and slides from it to its own. The eight children of a brick
   open together, and only once their parent has finished sliding, so fine and coarse ground meet on the same surface.
 - **The card decides.** Which bricks exist, which are made next, which are drawn and which are let go is all worked out in
-  compute shaders. The processor only starts about 60 passes a frame.
+  compute shaders. The processor only writes a few small blocks of uniforms and records 13 to 21 passes a frame.
 - **Nearest wins, no sort.** Each splat writes its nearness and its number in one 64-bit atomic. A hidden hull of solid
   cells hides what is behind it and catches the gaps; a filter blends neighbouring splats at their true positions.
 - **Light every frame.** Sun shadows, sky light and light thrown back by the ground come for each pixel from nested charts
