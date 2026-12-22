@@ -60,6 +60,21 @@ fn ask(@builtin(global_invocation_id) id: vec3u) {
     answers[id.x] = vec4f(free, answers[id.x].y, sky.share, answers[id.x].w);
 }
 
+// Texels of the sun's charts far under all eight round them, on each layer, and from 64 on how much of a layer holds anything. Each
+// is a spot of light in a shadow (`depth` in chart-sun.wgsl closes them).
+@group(0) @binding(13) var<storage, read_write> counts : array<atomic<u32>>;
+@compute @workgroup_size(8, 8)
+fn pinholes(@builtin(global_invocation_id) id: vec3u) {
+    let p = vec2i(id.xy);
+    if (any(p < vec2i(1)) || any(p > vec2i(i32(SUN_SIZE) - 2)) || id.z >= textureNumLayers(depths)) { return; }
+    let here = textureLoad(depths, p, id.z, 0);
+    if (here > 0.0) { atomicAdd(&counts[64u + id.z], 1u); }
+    for (var k = 0; k < 9; k++) {
+        if (k != 4 && textureLoad(depths, p + vec2i(k % 3, k / 3) - 1, id.z, 0) <= here + 4.0 / f32(SUN_SIZE) + 0.00005) { return; }
+    }
+    atomicAdd(&counts[id.z], 1u);
+}
+
 // How buried the sky light took each place to be, how far the highest top of the four texels round it stands over
 // it (in texels of the smallest chart from above that holds it), how far the surface faces up, and its share of sky.
 // Buried with nothing standing over it, or on a vertical wall, the roof was a larger chart's top come down or dilated.

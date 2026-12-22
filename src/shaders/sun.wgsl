@@ -220,6 +220,31 @@ fn eight_round(at: vec2f, layer: u32, z: f32, lean: vec2f, z_cut: f32, reach: f3
     return dot(a + b, vec4f(1.0));
 }
 
+// How high over a place at height `z` stands what shades it, while the sun is off the one its chart was drawn for by `drift`: looked
+// for at three places between here and where something `most` high throws its shadow from. 0: nothing there does.
+//
+// Moved by the height of the highest thing about, the shadow of a low stone goes as far as that of the cliff behind it: with an hour
+// dragged by in a second 1 to 2 of 100 places were off by more than a quarter, and most of what jumped jumped for that. But that
+// height changes evenly, while this one goes from texel to texel. So while only the day goes by, and shadows move by a texel or
+// two between two drawings, they go by the highest thing about: that is the calmer of the two.
+fn caster(at: vec2f, layer: u32, z: f32, drift: vec2f, most: f32) -> f32 {
+    let size = f32(SUN_SIZE);
+    let gone = drift * (most * size);                   // texels
+    let far = length(gone);
+    if (far < 0.25) { return most; }
+    var best = 0.0;
+    for (var j = 0u; j < 3u; j++) {
+        let t = 0.5 * f32(j);
+        let b = vec2i(floor(at * size + gone * t - 0.5));
+        let v = vec4f(textureLoad(depths, b, layer, 0), textureLoad(depths, b + vec2i(1, 0), layer, 0),
+            textureLoad(depths, b + vec2i(0, 1), layer, 0), textureLoad(depths, b + vec2i(1, 1), layer, 0)) - z;
+        // What stands there throws its shadow here, give or take two texels.
+        let fits = select(vec4f(0.0), v, (v > vec4f(1.0 / size)) & (abs(v / most - t) * far <= vec4f(2.0)));
+        best = max(best, max(max(fits.x, fits.y), max(fits.z, fits.w)));
+    }
+    return best;
+}
+
 // How much of the sun is shut out on one chart of a known level, or on the one before it (`was`): among the charts as they are, and
 // as they were. `hollow`: its middle was left out for a smaller one. Lengths are shares of the chart's edge here.
 fn shut_in(k: u32, was: bool, level: u32, hollow: bool, rel: vec3f, n: vec3f, cell: f32, taps: u32) -> vec2f {
@@ -257,9 +282,12 @@ fn shut_in(k: u32, was: bool, level: u32, hollow: bool, rel: vec3f, n: vec3f, ce
     if (near_.y > z_exit + 0.001 && !between) { return vec2f(1.0); }
     let high = textureSampleLevel(tiles, level_, base.xy, c.layer, 0.0).x;
     let lean = -own * facing.xy / max(facing.z, 0.05);
-    let cap = 3.0 / f32(SUN_SIZE);
-    // The sun has moved since the chart was drawn.
-    let middle = base.xy + clamp(unpack2x16snorm(c.drift) * (DRIFT_UNIT * max(0.0, high - z)), vec2f(-cap), vec2f(cap));
+    let cap = 12.0 / f32(SUN_SIZE);
+    // The sun has moved since the chart was drawn, and shadows with it, the further the higher over the place stands what throws them.
+    let drift = unpack2x16snorm(c.drift) * DRIFT_UNIT;
+    var over = max(0.0, high - z);
+    if (F.sun_quick > 0.0 && c.drift != 0u) { over = mix(over, caster(base.xy, c.layer, z, drift, over), F.sun_quick); }
+    let middle = base.xy + clamp(drift * over, vec2f(-cap), vec2f(cap));
     let solar_r = clamp(SUN_WIDTH * max(0.0, high - z) * f32(SUN_SIZE), 0.0, 9.6);
     let reach = max(solar_r, 1.58) / f32(SUN_SIZE);
     let max_lean_r = select(1.5, 9.0, level > 10u) / f32(SUN_SIZE);

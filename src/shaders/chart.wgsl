@@ -59,7 +59,7 @@ struct SunRow {
     layer  : u32,
 }
 fn half_of(level: u32) -> f32 { return bitcast<f32>((level + 126u) << 23u); }       // half a chart's edge: FIRST_HALF times 2 to the level
-const DRIFT_UNIT = 0.015625;
+const DRIFT_UNIT = 0.03125;
 const HELD_BY_NEXT = 0.38;          // of a chart's half: the next smaller chart holds every brick this far from the middle
 const HELD       = 0.92;            // of a chart's half: so near its middle it holds every brick that is not the next smaller one's
 const NO_ROOF = -0.5;       // on a chart from above, a height below all others

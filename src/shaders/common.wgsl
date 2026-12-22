@@ -56,6 +56,7 @@ struct Frame {
     suns_were_hollow : u32,     // the same of the one before
     suns_due  : u32,    // drawn anew in this frame
     tops_due  : u32,
+    sun_quick : f32,    // how much the sun is being dragged, 0 to 1. 0 while it stands or only the day goes by
 }
 
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift

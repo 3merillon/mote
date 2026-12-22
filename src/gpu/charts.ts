@@ -22,7 +22,7 @@ const USUAL = { sun: 2, top: 1 };
 const FEWEST_BATCHES = 1 << 19;     // room in the list of what the charts of one frame draw, at the least: see `attach`
 const WORK_BYTES = 32;
 const ANCHORED = 5000;              // metres the eye may go before the grid is counted from a new point
-const STILL = 240;                  // frames without any change, after which charts are drawn anew only now and then
+const STILL = 60;                   // frames without new ground or a step of the eye, after which charts are drawn anew by age only now and then
 const FADE = 8;                     // frames over which a chart drawn anew comes in from the one before
 const AGED = 3;                     // a chart is drawn anew by age once in this many rounds of all of them
 const LATE = 1.5;                   // what the need of one from above must come to before it is drawn after two of the sun's
@@ -32,11 +32,18 @@ const APART = 0.04;                 // of a smaller chart's half: with its middl
 const HOLDS = 0.3;                  // and with this, it holds all that the next one leaves out
 const NOT_HELD = 0x80000000;        // sun.wgsl
 const RIPE = 0.9;                   // levels the smallest chart may be too small before the next one takes over, once that has come in
-const SNAP = 0.0045;                // radians: a sun turned further than this since the one before shows the new one at once
+const AHEAD = 0.0036;               // radians: while the sun moves, a chart is drawn for where it will stand so much later
+const PAST = 0.0024;                // and is due again when the sun has gone so far beyond that
+const FURTHEST = 0.018;             // so far from the sun a chart was drawn for, shadows are still moved on it (`driftOf`)
+const REST = 0.0012;                // once the sun stands still: how far off it a chart may stay
+const LONG = 48;                    // frames over which a chart comes in at most, while the sun moves
+const PAUSE = 20;                   // frames without a step of the sun, after which it stands still: a hand on the mouse does not move it in each
+const DRAGGED = [0.0005, 0.0012];   // radians a frame: from here on the sun is being dragged a little, and altogether. A day of 24 minutes makes 0.00007
+const SNAP = 0.02;                  // radians: a sun turned further than this since the one before shows the new one at once
 const SLOW = 16;                    // frames over which one drawn by age alone comes in: all that changes then is new ground
 const SPARE = 4;                    // layers kept free for charts the eye or the sun needs, while others come in slowly
 const ARRIVING = 30;                // frames after the ground last made something in which it still counts as changing
-const NOTHING = { tops_sure: 0, tops_new: 0, suns_held: 0, suns_new: 0, suns_two: 0, suns_gone: 0, suns_apart: 0, suns_hollow: 0, suns_were_hollow: 0, suns_due: 0, tops_due: 0 };
+const NOTHING = { tops_sure: 0, tops_new: 0, suns_held: 0, suns_new: 0, suns_two: 0, suns_gone: 0, suns_apart: 0, suns_hollow: 0, suns_were_hollow: 0, suns_due: 0, tops_due: 0, sun_quick: 0 };
 
 /** Where the k-th chart of a frame is drawn in the store of heights, in words: the sun's first. */
 const placeOf = (k: number): number => (k < ROOMS.sun ? k * SUN_SIZE ** 2 : ROOMS.sun * SUN_SIZE ** 2 + (k - ROOMS.sun) * TOP_SIZE ** 2);
@@ -58,7 +65,7 @@ function driftOf(c: Chart, sun: Vec3): [number, number] {
     const ahead = Math.max(dot(sun, c.towards), 0.5);
     const x = dot(sun, c.right) / ahead;
     const y = dot(sun, c.up) / ahead;
-    const t = Math.min(1, Math.max(0, (Math.hypot(x, y) - 0.005) / 0.004));
+    const t = Math.min(1, Math.max(0, (Math.hypot(x, y) - FURTHEST) / 0.004));
     const gentle = 1 - t * t * (3 - 2 * t);
     return [x * gentle, y * gentle];
 }
@@ -134,6 +141,13 @@ export class Charts {
     private readonly pace: number[] = Array.from({ length: ALL }, () => 1 / FADE);
     private readonly bornFade: boolean[] = Array.from({ length: ALL }, () => false);
     private steppedUp = false;
+    /** The mean of the sun's last steps, a frame; all 0 when it stands still. And frames since its last. */
+    private swing: Vec3 = [0, 0, 0];
+    private paused = 0;
+    /** How much the sun is being dragged, 0 to 1. It fades in and out: shadows are moved another way then (`caster`, sun.wgsl). */
+    private quick = 0;
+    /** Frames in which neither the eye moved nor any ground was made. */
+    private settled = 0;
     private programs: Programs | null = null;
     private groups: { cut: GPUBindGroup; finish: GPUBindGroup; splat: GPUBindGroup; depth: GPUBindGroup; each: GPUBindGroup; spread: GPUBindGroup;
         fill: (k: number, above: number) => GPUBindGroup; skyline: (k: number) => GPUBindGroup; rooms: GPUTextureView[] } | null = null;
@@ -142,7 +156,6 @@ export class Charts {
     private above: Vec3 = [0, 1, 0];
     private anchor: Vec3 = [0, 0, 0];
     private turn = 0;
-    private still = 0;
     /** What the ground had made, and the frame in which that last changed. */
     private made = -1;
     private madeAt = -ARRIVING;
@@ -249,13 +262,16 @@ export class Charts {
     /** Chooses the charts of this frame. `deep`: how far the nearest ground is, metres. `made`: bricks the ground has made. */
     plan(eye: Vec3, sun: Vec3, deep: number, made = 0): void {
         this.turn++;
-        const moved = this.last ? Math.hypot(...along(eye, 1, this.last.eye, -1)) + Math.hypot(...along(sun, 1, this.last.sun, -1)) : 1;
         // Ground that is still being made changes the charts as much as a moving eye: with the eye in one place and turning,
         // new stones beyond the kept ring may still be made. Turning alone without new bricks changes no chart.
         if (made !== this.made) { this.made = made; this.madeAt = this.turn; }
-        this.still = moved > 0 || this.turn - this.madeAt < ARRIVING ? 0 : this.still + 1;
         /** Metres the eye has come since the frame before. */
         const stride = this.last ? Math.hypot(...along(eye, 1, this.last.eye, -1)) : 0;
+        const step = this.last ? along(sun, 1, this.last.sun, -1) : [0, 0, 0] as Vec3;
+        const jumped = Math.hypot(...step);
+        this.paused = jumped > 0 ? 0 : this.paused + 1;
+        this.swing = this.paused > PAUSE || jumped > 0.05 || this.hurry > 0 ? [0, 0, 0] : along(this.swing, 0.75, step, 0.25);
+        this.settled = stride === 0 && this.turn - this.madeAt >= ARRIVING ? this.settled + 1 : 0;
         this.last = { eye: [...eye], sun: [...sun] };
         // All the way in when next to nothing is missing: the shaders see a share as 32 bits, where that is 1 already.
         for (let i = 0; i < ALL; i++) { const c = this.come[i]! + this.pace[i]!; this.come[i] = c > 0.999 ? 1 : c; }
@@ -308,7 +324,15 @@ export class Charts {
         this.east = unit(along(this.east, 1, up, -dot(this.east, up)));
         const prior = [...this.charts];
         this.lay = [...this.layer];
-        const suns = this.pick(0, SUN, eye, sun, this.north, sun, ROOMS.sun, USUAL.sun, 0, stride);
+        // Each drawing cuts the edges of shadows into other texels. Drawn anew every 0.0012 radians, 16 frames of a day that runs,
+        // they swayed to and fro six times as far as they went. So while the sun moves its charts are drawn for a place ahead of it,
+        // serve until it has gone as far beyond, shadows moved on them all the while, and come in slowly.
+        const turning = Math.hypot(...this.swing);
+        const quick = Math.max(0, Math.min(1, (turning - DRAGGED[0]!) / (DRAGGED[1]! - DRAGGED[0]!)));
+        this.quick = Math.max(this.quick - 1 / 32, Math.min(this.quick + 1 / 8, quick));
+        const lead = Math.max(AHEAD * (1 + this.quick), Math.min(FURTHEST, 1.5 * turning));
+        const later = turning > 0 ? unit(along(sun, 1, this.swing, lead / turning)) : sun;
+        const suns = this.pick(0, SUN, eye, later, unit(along(this.north, 1, later, -dot(this.north, later))), sun, ROOMS.sun, USUAL.sun, 0, stride);
         const tops = this.sky ? this.pick(SUN, TOP, eye, up, this.east, sun, ROOMS.top, USUAL.top, suns.length, stride) : [];
         this.dueNow = { sun: suns, top: tops };
         this.due = { sun: this.dueNow.sun.length, top: this.dueNow.top.length };
@@ -339,7 +363,7 @@ export class Charts {
             r.set('hole', c.hole, i);
         });
         const { record: r } = this;
-        const known = { ...NOTHING };
+        const known = { ...NOTHING, sun_quick: this.quick };
         write(r, this.charts, this.layer);
         write(this.prior, prior, this.lay);
         // The ones before, while the new ones come in (or while a retired fine sun chart fades out).
@@ -402,6 +426,7 @@ export class Charts {
     /** The charts that need it most: missing ones, then those whose eye or sun has moved furthest, then the oldest. Beyond the
      * `usual` number only those that press. */
     private pick(first: number, count: number, eye: Vec3, towards: Vec3, right: Vec3, sun: Vec3, most: number, usual: number, already: number, stride: number): number[] {
+        const turning = Math.hypot(...this.swing);
         const wants: { i: number; level: number; need: number; pressing: number; must: boolean }[] = [];
         const hadAny = this.charts.slice(first, first + count).some(Boolean);
         for (let level = this.from; level < this.from + count && level <= HIGHEST; level++) {
@@ -415,11 +440,13 @@ export class Charts {
                 const went = Math.hypot(...along(eye, 1, c.eye, -1)) / half;
                 const sunTurned = Math.hypot(...along(sun, 1, c.sun, -1));
                 const fillHole = this.steppedUp && level === this.from;
-                pressing = fillHole ? 500 : went * 10 + sunTurned / (first === 0 ? 0.0012 : 0.0018);
+                const turned = first > 0 ? sunTurned / 0.0018 : turning > 0 ? (dot(along(sun, 1, c.sun, -1), this.swing) > 0 ? sunTurned / (PAST * (1 + this.quick)) : 0)
+                    : sunTurned > SNAP ? sunTurned / REST : Math.min(sunTurned / REST, 1.1);
+                pressing = fillHole ? 500 : went * 10 + turned;
                 // Not while it comes in, unless the sun, a fast-moving eye (`went >= 0.18`, inside `OVERLAP = 0.55`), or a
                 // newly retired inner chart (`fillHole`) needs its middle filled at once.
                 const shown = this.shown(i);
-                if (!fillHole && shown < 1 && sunTurned < 0.003 && went < TOO_FAR && this.hurry === 0) {
+                if (!fillHole && shown < 1 && turned < 1.7 && went < TOO_FAR && this.hurry === 0) {
                     // One that comes in slowly comes in the rest of the way as fast as any other, from where it is: faster, and the
                     // light of the sky jumped while walking.
                     if (pressing >= 0.25 || this.steppedUp) this.pace[i] = Math.max(this.pace[i]!, (1 - shown) / FADE);
@@ -434,7 +461,7 @@ export class Charts {
                 const ring = level - this.from;
                 const arriving = this.turn - this.madeAt < ARRIVING;
                 const span = first === 0 && arriving ? (ring < 6 ? 14 : ring < 10 ? 28 : 80) : AGED * count / usual;
-                const aged = (this.turn - c.turn) * (1 + this.hurry) / (this.still > STILL ? 200 : span);
+                const aged = (this.turn - c.turn) * (1 + this.hurry) / (this.settled > STILL ? 200 : span);
                 need = (this.hurry > 0 ? aged : Math.min(aged, 2)) + pressing;
                 // Not by age: after a long stand all are old at once, and the first step had six and four of them drawn.
                 must = fillHole || went > MUST;
@@ -473,8 +500,11 @@ export class Charts {
             const before = this.was[i];
             const goesOn = before !== null && this.shown(i) < 0.5 && old?.level === before.level && (old.level === level || old.level < this.from) && this.hurry === 0
                 && Math.hypot(...along(sun, 1, before.sun, -1)) < SNAP;
-            // Due by age alone it waits for a layer to come in from: shown at once, a stone's shadow came all at once.
-            if (pressing < 0.9 && sunTurned < 1e-4 && room < 0 && !goesOn && old?.level === level && this.hurry === 0) continue;
+            // Unless the eye has gone too far for it, it waits for a layer to come in from: shown at once, a stone's shadow came all
+            // at once.
+            const waits = first === 0 && turning > 0 ? pressing < 1.8 && Math.hypot(...along(eye, 1, old?.eye ?? eye, -1)) < MUST * FIRST_HALF * 2 ** level
+                : pressing < 0.9 && sunTurned < 1e-4;
+            if (room < 0 && waits && !goesOn && old?.level === level && this.hurry === 0) continue;
             drawn.push(i);
             const texel = FIRST_HALF * 2 ** (level + 1) / (first === 0 ? SUN_SIZE : TOP_SIZE);
             // On a grid that is fixed to the world: the eye may move, the texels do not.
@@ -488,9 +518,8 @@ export class Charts {
                 if (this.was[i]) { this.slot[i] = this.layer[i]!; this.layer[i] = room; }
                 this.bornFade[i] = this.was[i] === null && (!old || old.level > level) && hadAny && this.hurry === 0;
                 // Drawn before movement demands it, only new ground has changed: a stone that came since grows its shadow, rather
-                // than throwing all of it in a few frames. While layers are left over for what the eye or the sun needs; and only
-                // while the sun stands still, or moving shadows would linger for sixteen frames.
-                const frames = first === 0 && sunTurned >= 0.0012 ? 3
+                // than throwing all of it in a few frames. While layers are left over for what the eye or the sun needs.
+                const frames = first === 0 && turning > 0 ? Math.max(1, Math.min(LONG, Math.round(0.75 * (AHEAD + PAST) * (1 + this.quick) / turning)))
                     : first === 0 && pressing < 0.9 && !this.bornFade[i] && sunTurned < 1e-4 && this.freeSlots(first, count) > SPARE ? SLOW : FADE;
                 this.pace[i] = 1 / frames;
                 this.come[i] = this.pace[i]!;
@@ -498,7 +527,7 @@ export class Charts {
             const fIdx = first + (level - 1) % count;
             const finer = level > this.from ? this.charts[fIdx] : null;
             const hole = finer !== null && finer.level === level - 1 && (!this.bornFade[fIdx] || this.shown(fIdx) >= 1) ? 1 : 0;
-            this.charts[i] = { level, hole, middle, eye: [...eye], right: [...right], up, towards: [...towards], sun: [...sun], turn: this.turn };
+            this.charts[i] = { level, hole, middle, eye: [...eye], right: [...right], up, towards: [...towards], sun: first === 0 ? [...towards] : [...sun], turn: this.turn };
         }
         return drawn;
     }

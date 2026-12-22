@@ -10,6 +10,7 @@ import { Records, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { makeAgain, refineElsewhere, wholeNodes } from './again.ts';
 import { hullHoldsTight } from './hull.ts';
+import { chartChecks } from './charts.ts';
 import { lightChecks } from './light.ts';
 import { upscaleChecks } from './upscale.ts';
 import { PAGE_SPLATS, buildMarbles, marbleField, type MarbleSpec, type Marbles } from '../scene/marbles.ts';
@@ -1657,6 +1658,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         settle: () => settle(gpu, renderer, ground, camera), idle: () => idle(gpu),
     };
     await lightChecks(tools);
+    await chartChecks(tools);
     await upscaleChecks(tools);
     ground.destroy();
 

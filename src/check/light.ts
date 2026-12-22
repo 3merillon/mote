@@ -24,10 +24,10 @@ export interface Tools {
 }
 
 const APART = 8;        // check-shade.wgsl
-const PLACE: Vec3 = [0.2, 0.6, -0.8];
+export const PLACE: Vec3 = [0.2, 0.6, -0.8];
 
 /** Points on the ground, and what they see of the sun and the sky. */
-class Followed {
+export class Followed {
     private readonly t: Tools;
     private readonly points: GPUBuffer;
     private readonly answers: GPUBuffer;
@@ -48,10 +48,15 @@ class Followed {
             make('remember'), make('ask'), make('march_there'), make('march_all'), make('buried'), make('lit_at'), make('specks'),
         ]);
         const f = new Followed(t, { remember, ask, march_there, march_all, buried, lit_at, specks });
-        const { renderer } = t;
-        f.run('remember', [renderer.uniform, ...Array<null>(9).fill(null), renderer.smoothed!.createView(), renderer.offsets!.createView(), f.points],
-            Math.ceil(renderer.width / APART / 8), Math.ceil(renderer.height / APART / 8));
+        f.remember();
         return f;
+    }
+
+    /** Takes the points from the picture as it is now. */
+    remember(): void {
+        const { renderer } = this.t;
+        this.run('remember', [renderer.uniform, ...Array<null>(9).fill(null), renderer.smoothed!.createView(), renderer.offsets!.createView(), this.points],
+            Math.ceil(renderer.width / APART / 8), Math.ceil(renderer.height / APART / 8));
     }
 
     private run(name: keyof Followed['programs'], things: (GPUBuffer | GPUTextureView | GPUSampler | null)[], x: number, y = 1): void {
@@ -157,7 +162,7 @@ function apart(a: Float32Array, b: Float32Array, k: number): number[] {
 }
 const at = (sorted: number[], share: number): number => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? NaN;
 const sum = (a: number[]): number => a.reduce((x, y) => x + y, 0);
-const percent = (v: number, digits = 1): string => `${(100 * v).toFixed(digits)} %`;
+export const percent = (v: number, digits = 1): string => `${(100 * v).toFixed(digits)} %`;
 
 export async function lightChecks(t: Tools): Promise<void> {
     const { renderer, camera, check, must, settle, stand, idle } = t;
