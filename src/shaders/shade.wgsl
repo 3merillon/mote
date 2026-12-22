@@ -28,6 +28,7 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 @group(0) @binding(21) var whole : texture_2d_array<f32>;       // the light of the whole sky: air-tables.wgsl
 @group(0) @binding(22) var added : texture_3d<f32>;             // haze.wgsl
 @group(0) @binding(23) var left_ : texture_3d<f32>;
+@group(0) @binding(24) var tints : texture_2d_array<f32>;             // 256x256 sqrt ground albedo charts for coloured bounce
 
 fn near_at(p: vec2i) -> f32 { return bitcast<f32>(seen[u32(p.y) * u32(F.width) + u32(p.x)].y); }
 
@@ -86,6 +87,65 @@ fn settle(p: vec2i) -> vec2u {
 
 const NIGHT = vec3f(0.0013, 0.0019, 0.0034);        // it is never quite dark
 
+// Reads one tint chart layer at `rel` shifted slightly along the horizontal surface normal so vertical faces pick up
+// the colour of the terrain they face. Returns (linear_rgb, coverage).
+fn tint_in(level: u32, look: u32, rel: vec3f, n: vec3f) -> vec4f {
+    let c = chart_from_above(level, look);
+    let horiz = n - c.towards * dot(n, c.towards);
+    let p = on_chart(c, rel + horiz * (8.0 * c.texel));
+    if (any(p.xy < vec2f(0.01)) || any(p.xy > vec2f(0.99))) { return vec4f(0.0); }
+    let tc = textureSampleLevel(tints, level_, p.xy, layer_from_above(level, look), 0.0);
+    if (tc.a <= 0.01) { return vec4f(0.0); }
+    let s = tc.rgb / tc.a;
+    let ball = 1.0 - smoothstep(0.76, 0.88, length(rel + c.offset) / c.half_);
+    return vec4f(s * s, tc.a * ball);
+}
+
+fn tint_up(level: u32, rel: vec3f, n: vec3f) -> vec4f {
+    var l = level;
+    let end = min(F.charts_from + TOP_CHARTS, 27u);
+    while (l < end && out_of_top(l, rel)) { l++; }
+    if (l >= end) { return vec4f(0.0); }
+    let now = tint_in(l, 0u, rel, n);
+    let t = chart_from_above(l, 0u).shown;
+    if (t >= 1.0) { return now; }
+    var old = vec4f(0.0);
+    var has_old = false;
+    if (l + 1u < end && !out_of_top(l + 1u, rel)) {
+        old = tint_in(l + 1u, 0u, rel, n);
+        has_old = old.a > 0.01;
+    }
+    if (looks_of(l) == 2u) {
+        let cw = chart_from_above(l, 1u);
+        let p_was = on_chart(cw, rel);
+        if (all(p_was.xy >= vec2f(0.02)) && all(p_was.xy <= vec2f(0.98)) && length(rel + cw.offset) < 0.88 * cw.half_) {
+            let was = tint_in(l, 1u, rel, n);
+            if (was.a > 0.01) {
+                old = select(was, mix(old, was, clamp(was.a, 0.0, 1.0)), has_old);
+                has_old = true;
+            }
+        }
+    }
+    if (has_old) { return mix(old, now, t); }
+    return now;
+}
+
+// Smoothly blends surrounding ground albedo between adjacent tint levels (single lookup inside ~60 m where `fract(x) == 0`).
+fn tint_between(want: f32, rel: vec3f, n: vec3f, fallback: vec3f) -> vec3f {
+    if (F.sky_charts == 0u || want >= 26.5) { return fallback; }
+    let a = tint_up(u32(want), rel, n);
+    let t = fract(want);
+    var res = a;
+    if (t > 0.0) {
+        let b = tint_up(u32(want) + 1u, rel, n);
+        let ca = a.a * (1.0 - t);
+        let cb = b.a * (1.0 - ca);
+        let w = ca + cb;
+        res = select(vec4f(0.0), vec4f((a.rgb * ca + b.rgb * cb) / w, w), w > 1e-4);
+    }
+    return mix(fallback, res.rgb, smoothstep(0.05, 0.5, res.a));
+}
+
 // Light on a place in the open air. `rel` is seen from the eye, metres.
 fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cell: f32) -> vec3f {
     let from_middle = rel - F.middle;
@@ -107,13 +167,26 @@ fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cel
     // have already been left out of `sky.bounce`, and shaded obstacles reflect the local sky dome rather than the
     // sunset horizon hidden behind the hill, so they never glow warmer than the sky they block. Of that light little comes
     // back (0.45 of it, and from ground no paler than 0.45), so that shade deepens towards the rock that casts it.
-    let tint = mix(colour, vec3f(0.27, 0.24, 0.20), 0.5) * F.bounce;
     let local_sky = mix(max(base + rise * 0.6, NIGHT), sky.light / max(sky.share * PI, 1e-3), smoothstep(0.02, 0.18, sky.share));
-    let ground = tint * open * sky.bounce + min(tint, vec3f(0.45)) * local_sky * (PI * 0.45 * sky.ambient);
+    var ground = vec3f(0.0);
+    var mirrored_ground = vec3f(0.0);
+    if ((F.flags & COLOURED_BOUNCE) != 0u && (sky.bounce + sky.ambient) > 1e-5) {
+        let far_fade = smoothstep(30000.0, 75000.0, max(length(rel), F.deep));
+        let env_col = mix(tint_between(sky.tint_level, rel, n, vec3f(0.27, 0.24, 0.20)), colour, far_fade);
+        let tint = mix(colour, env_col, 0.75) * F.bounce;
+        // Two-surface radiosity multi-bounce on the ambient bounce term only (no double-counting with direct sky.light):
+        // snow-to-snow softens in shade while rock-to-snow contact shadows stay dark.
+        let mb = 1.0 / max(1.0 - colour * env_col * (sky.ambient * 0.45), vec3f(0.35));
+        ground = tint * open * sky.bounce + min(tint, vec3f(0.45)) * local_sky * (PI * 0.45 * sky.ambient) * mb;
+        mirrored_ground = ground * ((1.0 - sky.share) / PI);
+    } else {
+        let tint = mix(colour, vec3f(0.27, 0.24, 0.20), 0.5) * F.bounce;
+        ground = tint * open * sky.bounce + min(tint, vec3f(0.45)) * local_sky * (PI * 0.45 * sky.ambient);
+    }
     let around = (sky.light + ground) / PI;
 
     let m = reflect(view, n);
-    let mirrored = max(base + rise * max(dot(m, up), 0.0) + side * dot(m, sunward), vec3f(0.0)) * sky.share;
+    let mirrored = max(base + rise * max(dot(m, up), 0.0) + side * dot(m, sunward), vec3f(0.0)) * sky.share + mirrored_ground;
     let light = lit_by(colour, n, rough, view, sun, around, mirrored);
 
     // The air between. From far out all of it lies in a thin layer before the ground, too thin for the solid picture:

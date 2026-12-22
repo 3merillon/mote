@@ -756,6 +756,45 @@ export async function lightChecks(t: Tools): Promise<void> {
         }
         return said.join('; ');
     });
+    await check('Coloured bounce reflects terrain colour and keeps boulder contact shade dark', async () => {
+        renderer.resize(1600, 900);
+        camera.look([3351607.225, 3249949.979, -4341352.3], [3351606.58, 3249949.064, -4341351.573]);
+        renderer.deep = 0.26;
+        look.sun = [0.984286778758981, 0.17364817766693033, -0.0320288550095511];
+        look.colouredBounce = false;
+        await settle();
+        await afresh();
+        await afresh();
+        await frames(10);
+        const f = await Followed.here(t);
+        await f.sky();
+        const sky = await f.ask();
+        const offLit = await f.litAt();
+        look.colouredBounce = true;
+        await frames(4);
+        const onLit = await f.litAt();
+        f.destroy();
+        look.colouredBounce = false;
+        let nearN = 0, nearSum = 0, nearRed = 0, farN = 0, farSum = 0, farRed = 0, offFar = 0, changed = 0;
+        for (let i = 0; i < sky.length; i += 32) {
+            if (sky[i]! < 0 || onLit[i]! > 0.01 || onLit[i + 3]! < 0.032) continue;
+            const raySky = sky[i + 3]!;
+            if (Math.abs(onLit[i + 1]! - offLit[i + 1]!) > 1e-4) changed++;
+            if (raySky >= 0.42 && raySky <= 0.62) {
+                nearN++; nearSum += onLit[i + 1]!; nearRed += onLit[i + 2]!;
+            } else if (raySky >= 0.72 && raySky <= 0.88) {
+                farN++; farSum += onLit[i + 1]!; farRed += onLit[i + 2]!; offFar += offLit[i + 1]!;
+            }
+        }
+        const nearMean = nearSum / Math.max(nearN, 1), farMean = farSum / Math.max(farN, 1);
+        const nearR = nearRed / Math.max(nearN, 1), farR = farRed / Math.max(farN, 1);
+        const baseFar = offFar / Math.max(farN, 1);
+        const ratio = farMean / Math.max(baseFar, 1e-4);
+        const report = `near rock (${nearN} pts) ${nearMean.toFixed(4)} (red ${nearR.toFixed(4)}), further out (${farN} pts) ${farMean.toFixed(4)} vs off ${baseFar.toFixed(4)} (${(ratio * 100).toFixed(1)} %), ${changed} shaded points shifted`;
+        must(nearN > 15 && farN > 40 && changed > 20 && nearMean <= farMean * 1.02 && nearR <= farR * 1.15 && ratio > 0.90 && ratio < 1.20, report);
+        return report;
+    });
+
     Object.assign(look, before);
     renderer.resize(800, 450);
 }

@@ -11,6 +11,7 @@
 @group(0) @binding(6) var<storage, read> look : array<vec2u>;
 @group(0) @binding(7) var<uniform> charts : array<Chart, ON_HAND>;
 @group(0) @binding(8) var<storage, read_write> heights : array<atomic<u32>>;
+@group(0) @binding(9) var<storage, read_write> top_hits : array<atomic<vec2u>>;  // top charts: 24-bit colour + 32-bit height
 struct ChartWork { x : u32, y : u32, z : u32, batches : u32 }
 
 const WIDEST = 48.0;        // texels: ground still coarser than this gets its shadow when it is finer
@@ -47,16 +48,38 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     let thinned = near_sun * smoothstep(1.0, 0.45, page.spacing / chart.texel);
     let r0 = min(F.radius * max(page.spacing, chart.texel) / chart.texel, WIDEST);
     let r = min(max(r0, F.radius * max(page.spacing, chart.texel * mix(1.0, 1.25, thinned)) / chart.texel), WIDEST);
-    let lo = max(vec2i(ceil(at - r - 0.5)), vec2i(0));
-    let hi = min(vec2i(floor(at + r - 0.5)), vec2i(i32(size) - 1));
     // Along the plane of the disc: how much higher for a step to the right, and up. On a steep stone or thinned cliff
     // bed a disc projects narrower than a texel and slips between texel centres, leaving pinholes that leak sun specks
     // inside a shadow. Reaching inward by a texel closes them, on charts of less than a kilometre: ridges would grow wider.
     let n_xy = vec2f(dot(normal, chart.right), dot(normal, chart.up));
     let lean = -n_xy / f_pos;
     let lim = r0 * sqrt(max(0.0, 1.0 - f_pos * f_pos));
+    if (!is_sun) {
+        // Exact Sherman-Morrison projected elliptical bounds for `o2 + dot(off, lean)^2 <= r^2`: skips empty steep iterations.
+        let ext = r * sqrt(max(vec2f(0.0), 1.0 - lean * lean / (1.0 + dot(lean, lean)))) + 1e-4;
+        let lo = max(vec2i(ceil(at - ext - 0.5)), vec2i(0));
+        let hi = min(vec2i(floor(at + ext - 0.5)), vec2i(i32(size) - 1));
+        var col_word = words.y & 0xffffffu;
+        if (slide < 1.0) {
+            let own_col = unpack_colour(words.y);
+            col_word = pack_colour(mix(elder_colour(place[elder_from(F) + id], own_col), own_col, slide));
+        }
+        let r2 = r * r;
+        for (var y = lo.y; y <= hi.y; y++) {
+            for (var x = lo.x; x <= hi.x; x++) {
+                let off = vec2f(vec2i(x, y)) + 0.5 - at;
+                let rise = dot(off, lean);
+                if (dot(off, off) + rise * rise > r2) { continue; }
+                let dz = clamp(rise, -lim, lim);
+                atomicStoreMax(&top_hits[chart.room + u32(y) * size + u32(x)], vec2u(col_word, pack_height(p.z + dz / f32(size))));
+            }
+        }
+        return;
+    }
+    let lo = max(vec2i(ceil(at - r - 0.5)), vec2i(0));
+    let hi = min(vec2i(floor(at + r - 0.5)), vec2i(i32(size) - 1));
     let min_minor = mix(0.92, 1.18, thinned) * near_sun;
-    let inward = select(1.0, f_pos / max(f_pos, min(min_minor / max(r, 1.0), 1.0)), is_sun);
+    let inward = f_pos / max(f_pos, min(min_minor / max(r, 1.0), 1.0));
     for (var y = lo.y; y <= hi.y; y++) {
         for (var x = lo.x; x <= hi.x; x++) {
             let off = vec2f(vec2i(x, y)) + 0.5 - at;

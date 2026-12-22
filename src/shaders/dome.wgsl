@@ -336,7 +336,7 @@ fn edges_between(want: f32, rel: vec3f, over: f32) -> RimEdges {
 
 // `buried`: how far under a rock the place looked from above, 0 to 1, for check-shade.wgsl. `bounce` and `ambient`:
 // the sunlit and sky-lit shares of what is not sky, weighted by which way the obstacles around face the sun.
-struct Sky { light : vec3f, share : f32, bounce : f32, buried : f32, ambient : f32 }
+struct Sky { light : vec3f, share : f32, bounce : f32, buried : f32, ambient : f32, tint_level : f32 }
 
 struct Gathered { light : vec3f, seen : f32, lit_ground : f32, ambient_ground : f32 }
 
@@ -416,7 +416,7 @@ fn gather_dome(around: Skyline, edges: mat2x4f, under: f32, high_roof: f32, c: C
 fn sky_on(rel: vec3f, n: vec3f, sunward: vec3f, base: vec3f, rise: vec3f, side: vec3f) -> Sky {
     let up_open = normalize(rel - F.middle);
     let share_open = dot(n, up_open) * 0.5 + 0.5;
-    let open_sky = Sky((base + rise * 0.6 + side * dot(n, sunward) * 0.5) * share_open * 0.5 * TAU, share_open, 0.5 * (1.0 - share_open), 0.0, 1.0 - share_open);
+    let open_sky = Sky((base + rise * 0.6 + side * dot(n, sunward) * 0.5) * share_open * 0.5 * TAU, share_open, 0.5 * (1.0 - share_open), 0.0, 1.0 - share_open, 27.0);
     let far_fade = smoothstep(30000.0, 75000.0, max(length(rel), F.deep));
     // The smallest chart that surely holds the place, and the next one when it lies near the edge. Steep rock walls and
     // undersides step smoothly up to a steady world-space floor (`level >= 6.5`, ~35 cm step out) rather than centimetre top
@@ -468,6 +468,7 @@ fn sky_on(rel: vec3f, n: vec3f, sunward: vec3f, base: vec3f, rise: vec3f, side: 
     var glow = 0.0;
     if (g.lit_ground > 1e-5) { glow = glow_around(max(unburied, wide), own_level, rel, n, dot(n, c.towards) > 0.55 && around.roofed <= 0.01); }
     let inv_pi = 2.0 / TAU;
-    let near_sky = Sky(g.light, g.seen * inv_pi, glow * g.lit_ground * inv_pi, buried_out, g.ambient_ground * inv_pi);
-    return Sky(mix(near_sky.light, open_sky.light, far_fade), mix(near_sky.share, open_sky.share, far_fade), mix(near_sky.bounce, open_sky.bounce, far_fade), near_sky.buried * (1.0 - far_fade), mix(near_sky.ambient, open_sky.ambient, far_fade));
+    let tint_l = clamp(max(unburied + 1.0, 8.0), f32(F.charts_from), f32(end) - 2.0);
+    let near_sky = Sky(g.light, g.seen * inv_pi, glow * g.lit_ground * inv_pi, buried_out, g.ambient_ground * inv_pi, tint_l);
+    return Sky(mix(near_sky.light, open_sky.light, far_fade), mix(near_sky.share, open_sky.share, far_fade), mix(near_sky.bounce, open_sky.bounce, far_fade), near_sky.buried * (1.0 - far_fade), mix(near_sky.ambient, open_sky.ambient, far_fade), select(tint_l, 27.0, far_fade >= 1.0));
 }

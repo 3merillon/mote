@@ -45,6 +45,8 @@ interface Programs {
 export class Charts {
     /** What shade.wgsl binds, in its order. */
     readonly looks: (GPUBuffer | GPUTextureView | GPUSampler)[];
+    /** 256x256 sqrt ground albedo array for coloured bounce in shade.wgsl. */
+    readonly tintsView: GPUTextureView;
     /** Level of the smallest chart. */
     from = 0;
     /** Whether the charts from above are of any use from here. */
@@ -63,6 +65,7 @@ export class Charts {
     private readonly textures: GPUTexture[];
     private readonly buffers: GPUBuffer[];
     private readonly heights: GPUBuffer;
+    private readonly topHits: GPUBuffer;
     private batches: GPUBuffer | null = null;
     /** Lists of batches outgrown by a larger store: let go with the rest, as a frame on its way may still read one. */
     private readonly outgrown: GPUBuffer[] = [];
@@ -113,22 +116,25 @@ export class Charts {
         const some = (bytes: number): number => (real ? bytes : 256);
         this.uniform = own('charts', this.record.bytes.byteLength, UNIFORM | COPY_DST);
         this.before = own('charts before', this.record.bytes.byteLength, UNIFORM | COPY_DST);
-        this.heights = own('chart heights', some((ROOMS.sun * SUN_SIZE ** 2 + ROOMS.top * TOP_SIZE ** 2) * 4), STORAGE | COPY_DST);
+        this.heights = own('chart heights', some(ROOMS.sun * SUN_SIZE ** 2 * 4), STORAGE | COPY_DST);
+        this.topHits = own('chart top hits', some(ROOMS.top * TOP_SIZE ** 2 * 8), STORAGE | COPY_DST);
         this.rough = own('chart tiles', some(ROOMS.sun * (SUN_SIZE / TILE) ** 2 * 4), STORAGE);
         this.work = own('chart work', WORK_BYTES, STORAGE | INDIRECT | COPY_DST | COPY_SRC);
         this.dueList = own('charts due', 32, STORAGE | COPY_DST);
         this.which = Array.from({ length: TOP }, () => own('chart level', 16, UNIFORM | COPY_DST));
-        this.buffers = [this.uniform, this.before, this.heights, this.rough, this.work, this.dueList, ...this.which];
+        this.buffers = [this.uniform, this.before, this.heights, this.topHits, this.rough, this.work, this.dueList, ...this.which];
         // A few more layers than charts: they keep the ones going out, while new ones come in.
         const depths = picture('sun charts', SUN_SIZE, SUN + KEPT.sun, 'depth16unorm', RENDER_ATTACHMENT | FROM | INTO);
         const tiles = picture('sun tiles', SUN_SIZE / TILE, SUN + KEPT.sun, 'rg32float', STORAGE_BINDING | FROM | INTO);
         const tops = picture('mean heights', TOP_SIZE, TOP + KEPT.top, 'rgba16float', STORAGE_BINDING | FROM | INTO);
         const skylines = picture('skylines', TOP_SIZE, 2 * (TOP + KEPT.top), 'rgba8unorm', STORAGE_BINDING | FROM | INTO);
-        this.textures = [depths, tiles, tops, skylines];
+        const tints = picture('ground tints', TOP_SIZE / 4, TOP + KEPT.top, 'rgba8unorm', STORAGE_BINDING | FROM | INTO);
+        this.textures = [depths, tiles, tops, skylines, tints];
         this.smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
         this.nearer = device.createSampler({ magFilter: 'linear', minFilter: 'linear', compare: 'less' });
         const all = (t: GPUTexture): GPUTextureView => t.createView({ dimension: '2d-array' });
         this.looks = [this.uniform, all(depths), all(tiles), all(tops), all(skylines), this.smooth, this.nearer];
+        this.tintsView = all(tints);
     }
 
     async load(): Promise<void> {
@@ -139,7 +145,7 @@ export class Charts {
             depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'always' },
         });
         const [cut, finish, splat, depth_, each, spread, fill, skyline] = await Promise.all([
-            computeProgram(gpu, 'chart-cut'), computeProgram(gpu, 'chart-cut', { entry: 'finish' }), computeProgram(gpu, 'chart-splat'), depth,
+            computeProgram(gpu, 'chart-cut'), computeProgram(gpu, 'chart-cut', { entry: 'finish' }), computeProgram(gpu, 'chart-splat', { enable: ['atomic_vec2u_min_max'] }), depth,
             computeProgram(gpu, 'chart-sun', { entry: 'each' }), computeProgram(gpu, 'chart-sun', { entry: 'spread' }),
             computeProgram(gpu, 'chart-top', { entry: 'fill' }), computeProgram(gpu, 'chart-top', { entry: 'skyline' }),
         ]);
@@ -147,7 +153,7 @@ export class Charts {
     }
 
     attach(scene: Scene, frame: GPUBuffer): void {
-        const { gpu, programs: p, uniform, work, heights, rough, dueList } = this;
+        const { gpu, programs: p, uniform, work, heights, topHits, rough, dueList } = this;
         if (!p || !scene.ground) throw new Error('charts need a ground and their programs');
         // Every brick the charts of a frame take must find a place in this list: one that does not is left out of its
         // chart, and its shadow is missing until the chart is drawn again. Twelve charts in one frame, as while the sun
@@ -162,7 +168,7 @@ export class Charts {
         }
         const { batches } = this;
         const { nodes } = scene.ground;
-        const [depths, tiles, tops, skylines] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture];
+        const [depths, tiles, tops, skylines, tints] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture];
         // The new ones only: those before them lie in the second half of the layers.
         const layer = (t: GPUTexture, k: number, of: number): GPUTextureView => t.createView({ dimension: '2d', baseArrayLayer: k % of, arrayLayerCount: 1 });
         const pair = (k: number): GPUTextureView => skylines.createView({ dimension: '2d-array', baseArrayLayer: (k % TOP) * 2, arrayLayerCount: 2 });
@@ -170,12 +176,13 @@ export class Charts {
         this.groups = {
             cut: bind(gpu, p.cut, frame, scene.pages, nodes, scene.table, uniform, batches, work),
             finish: bind(gpu, p.finish, null, null, null, null, null, batches, work),
-            splat: bind(gpu, p.splat, frame, scene.pages, nodes, batches, work, scene.place, scene.look, uniform, heights),
+            splat: bind(gpu, p.splat, frame, scene.pages, nodes, batches, work, scene.place, scene.look, uniform, heights, topHits),
             depth: bind(gpu, p.depth, uniform, heights),
             each: bind(gpu, p.each, uniform, heights, rough, null, dueList),
             spread: bind(gpu, p.spread, null, null, rough, tilesAll, dueList),
-            fill: Array.from({ length: TOP }, (_, k) => bind(gpu, p.fill, frame, uniform, heights, this.which[k]!, layer(tops, k + TOP - 1, TOP), layer(tops, k, TOP),
-                null, null, layer(tops, k + 1, TOP), null, this.smooth, depths.createView({ dimension: '2d-array' }), tilesAll, this.nearer, this.before)),
+            fill: Array.from({ length: TOP }, (_, k) => bind(gpu, p.fill, frame, uniform, topHits, this.which[k]!, layer(tops, k + TOP - 1, TOP), layer(tops, k, TOP),
+                null, null, layer(tops, k + 1, TOP), null, this.smooth, depths.createView({ dimension: '2d-array' }), tilesAll, this.nearer, this.before,
+                layer(tints, k + TOP - 1, TOP), layer(tints, k, TOP))),
             skyline: Array.from({ length: TOP }, (_, k) => bind(gpu, p.skyline, frame, uniform, null, this.which[k]!, null, null,
                 layer(tops, k, TOP), pair(k + 1), layer(tops, k + 1, TOP), pair(k), this.smooth)),
             rooms: Array.from({ length: SUN }, (_, k) => layer(depths, k, SUN)),
@@ -280,7 +287,7 @@ export class Charts {
             r.set('hole', c.hole, ALL + i);
         }
         this.dueNow.sun.forEach((i, k) => r.set('room', k * SUN_SIZE ** 2, i));
-        this.dueNow.top.forEach((i, k) => r.set('room', ROOMS.sun * SUN_SIZE ** 2 + k * TOP_SIZE ** 2, i));
+        this.dueNow.top.forEach((i, k) => r.set('room', k * TOP_SIZE ** 2, i));
         const { queue } = this.gpu.device;
         queue.writeBuffer(this.uniform, 0, r.bytes);
         queue.writeBuffer(this.before, 0, this.prior.bytes);
@@ -397,7 +404,7 @@ export class Charts {
         const { programs: p, groups: g, dueNow: due } = this;
         if (!p || !g || due.sun.length + due.top.length + this.retiringSun.length === 0) return;
         // What a chart held before it is drawn anew: it is shown a little longer, from the second half of the layers.
-        const [depths, tiles, tops, skylines] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture];
+        const [depths, tiles, tops, skylines, tints] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture];
         const keep = (t: GPUTexture, size: number, from: number, to: number, layers = 1): void => {
             encoder.copyTextureToTexture({ texture: t, origin: [0, 0, from] }, { texture: t, origin: [0, 0, to] }, [size, size, layers]);
         };
@@ -412,10 +419,11 @@ export class Charts {
             const k = i - SUN;
             keep(tops, TOP_SIZE, k, this.slot[i]!);
             keep(skylines, TOP_SIZE, 2 * k, 2 * this.slot[i]!, 2);
+            keep(tints, TOP_SIZE / 4, k, this.slot[i]!);
         }
         encoder.clearBuffer(this.work);
         if (due.sun.length > 0) encoder.clearBuffer(this.heights, 0, due.sun.length * SUN_SIZE ** 2 * 4);
-        if (due.top.length > 0) encoder.clearBuffer(this.heights, ROOMS.sun * SUN_SIZE ** 2 * 4, due.top.length * TOP_SIZE ** 2 * 4);
+        if (due.top.length > 0) encoder.clearBuffer(this.topHits, 0, due.top.length * TOP_SIZE ** 2 * 8);
         const run = (pass: GPUComputePassEncoder, program: GPUComputePipeline, group: GPUBindGroup, x: number, y = 1, z = 1): void => {
             pass.setPipeline(program);
             pass.setBindGroup(0, group);

@@ -60,6 +60,7 @@ const NO_FILTER        = 32u;   // each pixel takes its own splat's colour, unbl
 const NO_SLIDING       = 64u;   // detail switches at once, as before step 3
 const PLAIN_LIGHT      = 256u;  // a sun that nothing hides, and no air: light.wgsl
 const NO_SHADOWS       = 512u;
+const COLOURED_BOUNCE  = 1024u; // real terrain albedo bounce and two-surface multi-bounce sky ambient
 
 // Splats are stored in chunks of 64. A splat's number is its chunk times 64 plus its place there.
 const CHUNK = 64u;
