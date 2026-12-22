@@ -44,6 +44,10 @@ struct Frame {
     bounce  : f32,      // light thrown back by the ground, times what is true
     shift   : vec2f,    // the picture is moved by under a pixel each frame, for the upscaler: pixels
     chunks  : u32,      // the scene's chunks of 64 splats: where the second part of a shared store begins
+    // Of the charts, a bit for each: reading a record by its index costs as much as a sample of a picture.
+    tops_sure : u32,    // from above: it is there, and the eye within a fifth of its half from its middle
+    tops_new  : u32,    // from above: still coming in
+    suns_new  : u32,    // the sun's: still coming in, or one before it is still going out
 }
 
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift

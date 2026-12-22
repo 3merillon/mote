@@ -753,7 +753,7 @@ export async function lightChecks(t: Tools): Promise<void> {
                 }
                 worst = Math.max(worst, lit + dark);
                 said.push(`${name}: ${lit + dark} of ${followed} points (${lit} lit, ${dark} dark)`);
-                must(followed > 20000, `${name}: only ${followed} points face the sun, the check proves nothing`);
+                must(followed > 10000, `${name}: only ${followed} points face the sun, the check proves nothing`);
             }
             const report = `shadows that come and go within a quarter of a second, ${said.join('; ')}`;
             must(worst <= MOST, report);

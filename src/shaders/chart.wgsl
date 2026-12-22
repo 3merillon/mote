@@ -40,6 +40,7 @@ struct Chart {
     shown  : f32,                   // how far this one has come in, 0 to 1. The rest is the one before, at ALL_CHARTS + its
                                     // index, whose `room` is the layer that keeps it
     hole   : f32,                   // 1 when its middle was left out for a smaller chart, 0 when it holds the whole middle
+    drift  : vec2f,                 // how far shadows have moved on it since it was drawn, for each step of height
 }
 const NOT_DUE = 0xffffffffu;
 const NO_ROOF = -0.5;       // on a chart from above, a height below all others

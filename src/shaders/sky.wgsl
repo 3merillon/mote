@@ -6,13 +6,15 @@ fn inset(x: vec2f, size: vec2f) -> vec2f { return (clamp(x, vec2f(0.0), vec2f(1.
 
 // What is left of sunlight at a height, where the sun's cosine with straight up is `mu`. The world itself is in the
 // way of a sun that has set, half of its disc at a time.
+fn horizon(h: f32) -> f32 { return -sqrt(h * (2.0 * SEA + h)) / (SEA + h); }
+fn risen(high: f32, mu: f32) -> f32 { return smoothstep(-0.00465, 0.00465, mu - horizon(max(high, 0.0))); }
 fn sun_through(high: f32, mu: f32) -> vec3f {
     let h = max(high, 0.0);
-    let level = -sqrt(h * (2.0 * SEA + h)) / (SEA + h);
-    let risen = smoothstep(-0.00465, 0.00465, mu - level);
-    if (risen <= 0.0) { return vec3f(0.0); }
+    let level = horizon(h);
+    let part = risen(h, mu);
+    if (part <= 0.0) { return vec3f(0.0); }
     let left = textureSampleLevel(through, level_, inset(through_place(h, max(mu, level + 1e-4)), vec2f(256.0, 64.0)), 0.0).rgb;
-    return left * risen;
+    return left * part;
 }
 fn many_at(high: f32, mu: f32) -> vec3f {
     return textureSampleLevel(many, level_, inset(vec2f(mu * 0.5 + 0.5, sqrt(clamp(high / AIR, 0.0, 1.0))), vec2f(32.0)), 0.0).rgb;

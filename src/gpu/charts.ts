@@ -42,6 +42,16 @@ interface Programs {
     fill: GPUComputePipeline; skyline: GPUComputePipeline;
 }
 
+/** How far shadows have moved on a chart of the sun since it was drawn, for each step of height; nothing once the sun has gone too far. */
+function driftOf(c: Chart, sun: Vec3): [number, number] {
+    const ahead = Math.max(dot(sun, c.towards), 0.5);
+    const x = dot(sun, c.right) / ahead;
+    const y = dot(sun, c.up) / ahead;
+    const t = Math.min(1, Math.max(0, (Math.hypot(x, y) - 0.005) / 0.004));
+    const gentle = 1 - t * t * (3 - 2 * t);
+    return [x * gentle, y * gentle];
+}
+
 export class Charts {
     /** What shade.wgsl binds, in its order. */
     readonly looks: (GPUBuffer | GPUTextureView | GPUSampler)[];
@@ -95,6 +105,8 @@ export class Charts {
     /** What the ground had made, and the frame in which that last changed. */
     private made = -1;
     private madeAt = -ARRIVING;
+    /** What the shaders may know without reading a chart's record, a bit for each: `tops_sure`, `tops_new` and `suns_new` of Frame. */
+    known = { sure: 0, tops: 0, suns: 0 };
     /** Added to how much every chart is needed: the checks have all of them drawn anew with it. */
     hurry = 0;
     private last: { eye: Vec3; sun: Vec3 } | null = null;
@@ -256,8 +268,10 @@ export class Charts {
             r.set('offset', along(eye, 1, c.middle, -1), i);
             r.set('shown', this.shown(i), i);
             r.set('hole', c.hole, i);
+            r.set('drift', driftOf(c, sun), i);
         });
         const { record: r } = this;
+        const known = { sure: 0, tops: 0, suns: 0 };
         write(r, this.charts);
         write(this.prior, prior);
         // The ones before, while the new ones come in (or while a retired fine sun chart fades out).
@@ -268,6 +282,12 @@ export class Charts {
             const on = c !== null && this.shown(i) < 1 && ((same && c.level >= this.from
                 && c.level < this.from + (i < SUN ? SUN : TOP)) || retiring) && (i < SUN || this.sky);
             r.set('half_', on ? FIRST_HALF * 2 ** c.level : 0, ALL + i);
+            if (i < SUN) { if (on || this.shown(i) < 1) known.suns |= 1 << i; } else {
+                const now = this.charts[i];
+                if (this.shown(i) < 1) known.tops |= 1 << (i - SUN);
+                if (now && this.sky && now.level >= this.from && now.level < this.from + TOP
+                    && Math.hypot(...along(eye, 1, now.middle, -1)) < 0.2 * FIRST_HALF * 2 ** now.level) known.sure |= 1 << (i - SUN);
+            }
             if (!on) continue;
             r.set('level', c.level, ALL + i);
             r.set('texel', FIRST_HALF * 2 ** (c.level + 1) / (i < SUN ? SUN_SIZE : TOP_SIZE), ALL + i);
@@ -278,7 +298,9 @@ export class Charts {
             r.set('room', this.slot[i]!, ALL + i);
             r.set('shown', retiring ? 1 - this.shown(i) : 1, ALL + i);
             r.set('hole', c.hole, ALL + i);
+            r.set('drift', driftOf(c, sun), ALL + i);
         }
+        this.known = known;
         this.dueNow.sun.forEach((i, k) => r.set('room', k * SUN_SIZE ** 2, i));
         this.dueNow.top.forEach((i, k) => r.set('room', ROOMS.sun * SUN_SIZE ** 2 + k * TOP_SIZE ** 2, i));
         const { queue } = this.gpu.device;

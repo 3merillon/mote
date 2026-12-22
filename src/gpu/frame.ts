@@ -335,6 +335,9 @@ export class Renderer {
         r.set('exposure', this.exposure);
         r.set('charts_from', this.charts.from);
         r.set('sky_charts', this.charts.sky && look.skyline ? 1 : 0);
+        r.set('tops_sure', this.charts.known.sure);
+        r.set('tops_new', this.charts.known.tops);
+        r.set('suns_new', this.charts.known.suns);
         r.set('radius', look.radius);
         r.set('spacing', look.spacing / finer);
         r.set('widest', look.widest);

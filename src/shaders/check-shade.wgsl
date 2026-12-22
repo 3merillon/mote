@@ -75,11 +75,10 @@ fn buried(@builtin(global_invocation_id) id: vec3u) {
     while (l < end && out_of_top(l, rel)) { l++; }
     var over = -99.0;
     if (l < end) {
-        let c = chart_from_above(l, 0u);
-        let q = on_chart(c, rel);
+        let q = on_chart(charts[top_of(l)], rel);
         let base = vec2i(floor(q.xy * f32(TOP_SIZE) - 0.5));
         for (var i = 0; i < 4; i++) {
-            let t = textureLoad(tops, clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(i32(TOP_SIZE) - 1)), layer_from_above(l, 0u), 0);
+            let t = textureLoad(tops, clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(i32(TOP_SIZE) - 1)), top_of(l) - SUN_CHARTS, 0);
             if (t.y > 0.5) { over = max(over, (t.x / t.y + 0.5 - q.z) * f32(TOP_SIZE)); }
         }
     }

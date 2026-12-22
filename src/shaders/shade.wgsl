@@ -114,22 +114,34 @@ fn ask_for_all(l: u32) {
 
 const NIGHT = vec3f(0.0013, 0.0019, 0.0034);        // it is never quite dark
 
-// Light on a place in the open air. `rel` is seen from the eye, metres.
-fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cell: f32, ask: u32) -> vec3f {
+fn sun_is_up(rel: vec3f) -> bool {
+    let away = rel - F.middle;
+    return risen(max(0.0, length(away) * 0.001 - SEA), dot(F.sun, normalize(away))) > 0.0;
+}
+
+// Light on a place in the open air. `rel` is seen from the eye, metres. In this order: what the charts hold of the sun and of
+// what stands around; then the colour and the light of the sky; then the sunlit ground around, on which the rest waits as two
+// colours; then the air between. The card gives every thread room for the most that any of them holds at once, whichever way
+// it goes, and the less that is the more threads run side by side while others wait for the charts.
+fn in_the_open(rel: vec3f, n: vec3f, cell: f32, ask: u32, splat: u32, slide: f32, at: vec2f) -> vec3f {
+    var free = 1.0;
+    if (dot(n, F.sun) > 0.0 && sun_is_up(rel) && (F.flags & NO_SHADOWS) == 0u) { free = sun_free_of(rel, n, cell, 12u, ask); }
+    let h = horizon_of(rel, n);
+
     let from_middle = rel - F.middle;
     let up = normalize(from_middle);
     let high = max(0.0, length(from_middle) * 0.001 - SEA);
     let sun_mu = dot(F.sun, up);
-    var sun = SUN_POWER * sun_through(high, sun_mu);
-    let open = sun;
-    if (dot(n, F.sun) > 0.0 && sun.x > 0.0 && (F.flags & NO_SHADOWS) == 0u) { sun *= sun_free_of(rel, n, cell, 12u, ask); }
-
-    let at = inset(vec2f((sun_mu + 0.3) / 1.3, sqrt(clamp(high / AIR, 0.0, 1.0))), vec2f(128.0, 16.0));
-    let base = textureSampleLevel(whole, level_, at, 0, 0.0).rgb + NIGHT;
-    let rise = textureSampleLevel(whole, level_, at, 1, 0.0).rgb;
-    let side = textureSampleLevel(whole, level_, at, 2, 0.0).rgb;
+    let it = made_of(splat, slide);
+    let colour = it.rgb;
+    let view = normalize(ray_of(at));
+    let open = SUN_POWER * sun_through(high, sun_mu);
+    let from_ = inset(vec2f((sun_mu + 0.3) / 1.3, sqrt(clamp(high / AIR, 0.0, 1.0))), vec2f(128.0, 16.0));
+    let base = textureSampleLevel(whole, level_, from_, 0, 0.0).rgb + NIGHT;
+    let rise = textureSampleLevel(whole, level_, from_, 1, 0.0).rgb;
+    let side = textureSampleLevel(whole, level_, from_, 2, 0.0).rgb;
     let sunward = normalize(F.sun - up * sun_mu + up * 1e-5);
-    let sky = sky_on(rel, n, sunward, base, rise, side);
+    let sky = sky_light(h, rel, n, sunward, base, rise, side);
     // What the ground around throws back, from where the sun falls on it and from under the sky. Its colour is not
     // known here: half as this place, half as ground is on the whole. Obstacles whose shaded backs face this place
     // have already been left out of `sky.bounce`, and shaded obstacles reflect the local sky dome rather than the
@@ -137,21 +149,21 @@ fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cel
     // back (0.45 of it, and from ground no paler than 0.45), so that shade deepens towards the rock that casts it.
     let tint = mix(colour, vec3f(0.27, 0.24, 0.20), 0.5) * F.bounce;
     let local_sky = mix(max(base + rise * 0.6, NIGHT), sky.light / max(sky.share * PI, 1e-3), smoothstep(0.02, 0.18, sky.share));
-    let ground = tint * open * sky.bounce + min(tint, vec3f(0.45)) * local_sky * (PI * 0.45 * sky.ambient);
-    let around = (sky.light + ground) / PI;
-
+    let around = (sky.light + tint * open * sky.bounce + min(tint, vec3f(0.45)) * local_sky * (PI * 0.45 * sky.ambient)) / PI;
     let m = reflect(view, n);
     let mirrored = max(base + rise * max(dot(m, up), 0.0) + side * dot(m, sunward), vec3f(0.0)) * sky.share;
-    let light = lit_by(colour, n, rough, view, sun, around, mirrored);
+    var light = lit_by(colour, n, it.a, view, open * free, around, mirrored);
+    if (sky.lit > 0.0) { light += colour * tint * open * (sky.lit / PI) * glow_around(h.wide, h.close, rel, n, h.flat_open); }
 
     // The air between. From far out all of it lies in a thin layer before the ground, too thin for the solid picture:
     // its steps showed as rings.
     let away = length(rel) * 0.001;
     if (F.high > 40.0) {
         let up_here = normalize(-F.middle);
-        let mu = dot(view, up_here);
+        let way = normalize(ray_of(at));
+        let mu = dot(way, up_here);
         let air = in_air(F.high, mu);
-        let r = air_along(F.high, mu, dot(F.sun, up_here), dot(view, F.sun), air.x, max(away, air.x), 12u, NO_GLOW, -1);
+        let r = air_along(F.high, mu, dot(F.sun, up_here), dot(way, F.sun), air.x, max(away, air.x), 12u, NO_GLOW, -1);
         return light * r.left + r.light;
     }
     let s = sqrt(clamp((away - F.haze_near) / (F.haze_far - F.haze_near), 0.0, 1.0)) * 32.0;
@@ -180,73 +192,73 @@ fn open_sky(view: vec3f) -> vec3f {
     return r.light + NIGHT * r.left;
 }
 
+// What a splat is made of: its colour, and how rough it is.
+fn made_of(splat: u32, slide: f32) -> vec4f {
+    let words = look[splat];
+    var colour = unpack_colour(words.y);
+    if (slide < 1.0) { colour = mix(elder_colour(place[elder_from(F) + splat], colour), colour, slide); }
+    if ((F.flags & SHOW_PAGES) != 0u) {
+        let k = hash(owners[splat / CHUNK]);
+        colour = vec3f(unit(k), unit(hash(k)), unit(hash(k + 7u))) * 0.8 + 0.1;
+    }
+    return vec4f(colour, unpack_rough(words.x, slide));
+}
+// The light of the first steps, for the marbles and for checks of shape and colour: light.wgsl.
+fn plainly(splat: u32, n: vec3f, slide: f32, at: vec2f, rel: vec3f) -> vec3f {
+    let it = made_of(splat, slide);
+    return lit(it.rgb, n, it.a, normalize(ray_of(at)), normalize(rel - F.middle));
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) l: u32) {
     let inside = id.x < u32(F.width) && id.y < u32(F.height);
     let at = vec2f(id.xy) + 0.5;
-    let view = normalize(ray_of(at));
     var hit = vec2u(0u);
     if (inside) { hit = settle(vec2i(id.xy)); }
     // What the pixel shows is worked out before anything is lit: the group must know where all its places are first.
-    var index = 0u;
     var slide = 1.0;
-    var words = vec2u(0u);
     var n = vec3f(0.0);
-    var colour = vec3f(0.0);
-    var rel = vec3f(0.0);       // the splat's true middle, as seen from the eye
     var lit_at = vec3f(0.0);
     var cell = 0.0;
     if (hit.y != 0u) {
-        words = look[hit.x];
-        index = owners[hit.x / CHUNK];
+        let index = owners[hit.x / CHUNK];
         slide = bitcast<f32>(drawing.list[index].y);
-        let old = place[elder_from(F) + hit.x];
-        let own = unpack_normal(words.x);
-        let way = elder_normal(old, own);
+        let own = unpack_normal(look[hit.x].x);
+        let way = elder_normal(place[elder_from(F) + hit.x], own);
         n = own;
-        colour = unpack_colour(words.y);
-        if (slide < 1.0) {
-            n = normalize(mix(way, own, slide));
-            colour = mix(elder_colour(old, colour), colour, slide);
-        }
-        rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(place[hit.x])
-            + way * (unpack_slide(place[hit.x]) * pages[index].spacing * (1.0 - slide));
+        if (slide < 1.0) { n = normalize(mix(way, own, slide)); }
+        // The splat's true middle, as seen from the eye.
+        let spacing = pages[index].spacing;
+        let where_ = place[hit.x];
+        let rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(where_) + way * (unpack_slide(where_) * spacing * (1.0 - slide));
+        // And from this pixel's middle, in pixels: 12 bits an axis over +-8.
+        let scale = F.focal / max(dot(rel, F.ahead), F.near);
+        let middle = axis_of(F) + vec2f(dot(rel, F.right), -dot(rel, F.up)) * scale;
+        let off = vec2u(round(clamp((middle - at) / 16.0 + 0.5, vec2f(0.0), vec2f(1.0)) * 4095.0));
+        let size = u32(clamp(spacing * scale * 16.0, 0.0, 255.0));
+        textureStore(offsets, id.xy, vec4u(off.x | (off.y << 12u) | (size << 24u), pack4x8snorm(vec4f(n, 0.0)), 0u, 0u));
+        // One pixel in sixteen says what it shows. A brick is some twenty pixels wide.
+        if (((id.x + 4u * id.y) & 15u) == (F.turn & 15u)) { atomicStore(&sight[index], F.clock); }
         // The light is that of the splat's own place, where the filter takes it to be. Coarse ground close by has
         // splats tens of pixels wide: those ask per pixel, or a shadow's edge steps in whole splats until the fine comes.
-        let wide = pages[index].spacing * F.focal * bitcast<f32>(hit.y) > 2.5;
-        lit_at = select(rel, ray_of(at) / bitcast<f32>(hit.y), wide);
-        cell = pages[index].spacing * (2.0 - slide);
+        let nearness = bitcast<f32>(hit.y);
+        lit_at = select(rel, ray_of(at) / nearness, spacing * F.focal * nearness > 2.5);
+        cell = spacing * (2.0 - slide);
         if ((F.flags & (PLAIN_LIGHT | NO_SHADOWS)) == 0u && dot(n, F.sun) > 0.0) { into_the_box(lit_at, cell); }
     }
     workgroupBarrier();
     ask_for_all(l);
     workgroupBarrier();
     if (!inside) { return; }
-    if (hit.y == 0u) {
-        var light = vec3f(0.0);
-        if ((F.flags & PLAIN_LIGHT) != 0u) { light = sky(view); } else { light = open_sky(view); }
-        textureStore(picture, id.xy, vec4f(light, 0.0));
-        textureStore(offsets, id.xy, vec4u(0u));
-        return;
-    }
-    // One pixel in sixteen says what it shows. A brick is some twenty pixels wide.
-    if (((id.x + 4u * id.y) & 15u) == (F.turn & 15u)) { atomicStore(&sight[index], F.clock); }
-    if ((F.flags & SHOW_PAGES) != 0u) {
-        let h = hash(index);
-        colour = vec3f(unit(h), unit(hash(h)), unit(hash(h + 7u))) * 0.8 + 0.1;
-    }
-    let rough = unpack_rough(words.x, slide);
     var light = vec3f(0.0);
-    if ((F.flags & PLAIN_LIGHT) != 0u) {
-        light = lit(colour, n, rough, view, normalize(rel - F.middle));
+    if (hit.y == 0u) {
+        let view = normalize(ray_of(at));
+        if ((F.flags & PLAIN_LIGHT) != 0u) { light = sky(view); } else { light = open_sky(view); }
+        textureStore(offsets, id.xy, vec4u(0u));
+    } else if ((F.flags & PLAIN_LIGHT) != 0u) {
+        light = plainly(hit.x, n, slide, at, lit_at);
     } else {
-        light = in_the_open(lit_at, colour, n, rough, view, cell, atomicLoad(&asked_of));
+        light = in_the_open(lit_at, n, cell, atomicLoad(&asked_of), hit.x, slide, at);
     }
     textureStore(picture, id.xy, vec4f(light, min(bitcast<f32>(hit.y) * F.deep, 60000.0)));
-    // The splat's true middle, as seen from this pixel's middle, in pixels: 12 bits an axis over +-8.
-    let scale = F.focal / max(dot(rel, F.ahead), F.near);
-    let middle = axis_of(F) + vec2f(dot(rel, F.right), -dot(rel, F.up)) * scale;
-    let off = vec2u(round(clamp((middle - at) / 16.0 + 0.5, vec2f(0.0), vec2f(1.0)) * 4095.0));
-    let size = u32(clamp(pages[index].spacing * scale * 16.0, 0.0, 255.0));
-    textureStore(offsets, id.xy, vec4u(off.x | (off.y << 12u) | (size << 24u), pack4x8snorm(vec4f(n, 0.0)), 0u, 0u));
 }
