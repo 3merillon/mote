@@ -206,7 +206,7 @@ export class Charts {
             finish: bind(gpu, p.finish, null, null, null, null, null, batches, work),
             splat: bind(gpu, p.splat, frame, scene.pages, nodes, batches, work, scene.place, scene.look, uniform, heights),
             depth: bind(gpu, p.depth, uniform, heights),
-            each: bind(gpu, p.each, uniform, heights, rough, null, dueList),
+            each: bind(gpu, p.each, uniform, null, rough, null, dueList, depthsAll, gpu.device.createSampler()),
             spread: bind(gpu, p.spread, uniform, null, rough, tilesAll, dueList),
             // Each time anew: which layers they are changes with every drawing. `above`: where the next coarser one lay before.
             fill: (k, above) => bind(gpu, p.fill, frame, uniform, heights, this.which[k]!, top[beside(k, -1)]!, top[beside(k, 0)]!,
@@ -501,11 +501,6 @@ export class Charts {
         cut.setPipeline(p.splat);
         cut.setBindGroup(0, g.splat);
         cut.dispatchWorkgroupsIndirect(this.work, 0);
-        if (due.sun.length > 0) {
-            const across = SUN_SIZE / TILE / 8;
-            run(cut, p.each, g.each, across, across, due.sun.length);
-            run(cut, p.spread, g.spread, across, across, due.sun.length);
-        }
         cut.end();
         due.sun.forEach((i) => {
             const pass = encoder.beginRenderPass({
@@ -517,13 +512,17 @@ export class Charts {
             pass.draw(3, 1, 0, i);
             pass.end();
         });
-        if (due.top.length === 0) return;
+        const rest = encoder.beginComputePass(named('charts'));
+        if (due.sun.length > 0) {
+            const across = SUN_SIZE / TILE / 8;
+            run(rest, p.each, g.each, across, across, due.sun.length);
+            run(rest, p.spread, g.spread, across, across, due.sun.length);
+        }
         // Each fills its middle from the next finer, and takes its far skyline from the next coarser. So all are filled from
         // fine to coarse first, and then the skylines are drawn from coarse to fine.
-        const top = encoder.beginComputePass(named('charts'));
-        for (const i of due.top) run(top, p.fill, g.fill(i - SUN, this.lay[SUN + (i - SUN + 1) % TOP]!), TOP_SIZE / 8, TOP_SIZE / 8);
-        for (const i of [...due.top].reverse()) run(top, p.skyline, g.skyline(i - SUN), TOP_SIZE / 8, TOP_SIZE / 8);
-        top.end();
+        for (const i of due.top) run(rest, p.fill, g.fill(i - SUN, this.lay[SUN + (i - SUN + 1) % TOP]!), TOP_SIZE / 8, TOP_SIZE / 8);
+        for (const i of [...due.top].reverse()) run(rest, p.skyline, g.skyline(i - SUN), TOP_SIZE / 8, TOP_SIZE / 8);
+        rest.end();
     }
 
     destroy(): void {
