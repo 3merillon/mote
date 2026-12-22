@@ -25,12 +25,16 @@ const ANCHORED = 5000;              // metres the eye may go before the grid is 
 const STILL = 240;                  // frames without any change, after which charts are drawn anew only now and then
 const FADE = 8;                     // frames over which a chart drawn anew comes in from the one before
 const AGED = 3;                     // a chart is drawn anew by age once in this many rounds of all of them
+const LATE = 1.5;                   // what the need of one from above must come to before it is drawn after two of the sun's
 const MUST = 0.16;                  // how far from its middle the eye may be, in halves of it, before a chart is drawn whatever else is
 const SNAP = 0.0045;                // radians: a sun turned further than this since the one before shows the new one at once
 const SLOW = 16;                    // frames over which one drawn by age alone comes in: all that changes then is new ground
 const SPARE = 4;                    // layers kept free for charts the eye or the sun needs, while others come in slowly
 const ARRIVING = 30;                // frames after the ground last made something in which it still counts as changing
 const NOTHING = { tops_sure: 0, tops_new: 0, suns_held: 0, suns_new: 0, suns_two: 0, suns_gone: 0, suns_apart: 0, suns_hollow: 0, suns_were_hollow: 0, suns_due: 0, tops_due: 0 };
+
+/** Where the k-th chart of a frame is drawn in the store of heights, in words: the sun's first. */
+const placeOf = (k: number): number => (k < ROOMS.sun ? k * SUN_SIZE ** 2 : ROOMS.sun * SUN_SIZE ** 2 + (k - ROOMS.sun) * TOP_SIZE ** 2);
 
 const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -88,20 +92,25 @@ export class Charts {
     private readonly smooth: GPUSampler;
     private readonly nearer: GPUSampler;
     private readonly charts: (Chart | null)[] = Array.from({ length: ALL }, () => null);
-    /** Each chart as it was before it was last drawn, while the new one comes in; the frame it was drawn; and the layer, among
-     * those after the charts of its kind, that keeps the one before. */
+    /** Each chart as it was before it was last drawn, while the new one comes in; and the frame it was drawn. */
     private readonly was: (Chart | null)[] = Array.from({ length: ALL }, () => null);
     private readonly drawnAt: number[] = Array.from({ length: ALL }, () => -FADE);
+    /** The layers in which the pictures of both lie, among those of their kind. A new one is drawn into a free layer: the ones
+     * before were copied aside instead, a tenth of a millisecond a frame in flight and over two tenths in the slowest. */
+    private readonly layer: number[] = Array.from({ length: ALL }, (_, i) => (i < SUN ? i : i - SUN));
     private readonly slot: number[] = Array.from({ length: ALL }, () => 0);
+    /** For each place in `heights` the number of the last drawing there, 1 to 255 (`height_in`, chart.wgsl), and the places that
+     * have run through all of them and must be wiped. */
+    private readonly drawing = new Uint32Array(ROOMS.sun + ROOMS.top);
+    private readonly worn = new Set<number>();
     /** Frames over which each comes in, and whether that has been cut short already. */
     private readonly fadeOf: number[] = Array.from({ length: ALL }, () => FADE);
     private readonly rushed: boolean[] = Array.from({ length: ALL }, () => false);
     private readonly bornFade: boolean[] = Array.from({ length: ALL }, () => false);
-    private readonly retiringSun: number[] = [];
     private steppedUp = false;
     private programs: Programs | null = null;
     private groups: { cut: GPUBindGroup; finish: GPUBindGroup; splat: GPUBindGroup; depth: GPUBindGroup; each: GPUBindGroup; spread: GPUBindGroup;
-        fill: GPUBindGroup[]; skyline: GPUBindGroup[]; rooms: GPUTextureView[] } | null = null;
+        fill: (k: number, above: number) => GPUBindGroup; skyline: (k: number) => GPUBindGroup; rooms: GPUTextureView[] } | null = null;
     private north: Vec3 = [1, 0, 0];
     private east: Vec3 = [1, 0, 0];
     private above: Vec3 = [0, 1, 0];
@@ -117,13 +126,15 @@ export class Charts {
     hurry = 0;
     private last: { eye: Vec3; sun: Vec3 } | null = null;
     private dueNow: { sun: number[]; top: number[] } = { sun: [], top: [] };
+    /** Where the charts lay before this frame drew any. */
+    private lay: number[] = [];
 
     /** `real`: false makes empty ones, for scenes in plain light. */
     constructor(gpu: Gpu, real: boolean) {
         const { device } = gpu;
         this.gpu = gpu;
         const { STORAGE, COPY_DST, COPY_SRC, INDIRECT, UNIFORM } = GPUBufferUsage;
-        const { STORAGE_BINDING, TEXTURE_BINDING, RENDER_ATTACHMENT, COPY_SRC: FROM, COPY_DST: INTO } = GPUTextureUsage;
+        const { STORAGE_BINDING, TEXTURE_BINDING, RENDER_ATTACHMENT, COPY_DST: INTO } = GPUTextureUsage;
         const own = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
         const picture = (label: string, size: number, layers: number, format: GPUTextureFormat, usage: number): GPUTexture => device.createTexture({
             label, size: real ? [size, size, layers] : [1, 1, 1], format, usage: usage | TEXTURE_BINDING,
@@ -137,11 +148,11 @@ export class Charts {
         this.dueList = own('charts due', 32, STORAGE | COPY_DST);
         this.which = Array.from({ length: TOP }, () => own('chart level', 16, UNIFORM | COPY_DST));
         this.buffers = [this.uniform, this.before, this.heights, this.rough, this.work, this.dueList, ...this.which];
-        // A few more layers than charts: they keep the ones going out, while new ones come in.
-        const depths = picture('sun charts', SUN_SIZE, SUN + KEPT.sun, 'depth16unorm', RENDER_ATTACHMENT | FROM | INTO);
-        const tiles = picture('sun tiles', SUN_SIZE / TILE, SUN + KEPT.sun, 'rg32float', STORAGE_BINDING | FROM | INTO);
-        const tops = picture('mean heights', TOP_SIZE, TOP + KEPT.top, 'rgba16float', STORAGE_BINDING | FROM | INTO);
-        const skylines = picture('skylines', TOP_SIZE, 2 * (TOP + KEPT.top), 'rgba8unorm', STORAGE_BINDING | FROM | INTO);
+        // A few more layers than charts: they hold the ones going out, while new ones come in.
+        const depths = picture('sun charts', SUN_SIZE, SUN + KEPT.sun, 'depth16unorm', RENDER_ATTACHMENT);
+        const tiles = picture('sun tiles', SUN_SIZE / TILE, SUN + KEPT.sun, 'rg32float', STORAGE_BINDING);
+        const tops = picture('mean heights', TOP_SIZE, TOP + KEPT.top, 'rgba16float', STORAGE_BINDING);
+        const skylines = picture('skylines', TOP_SIZE, 2 * (TOP + KEPT.top), 'rgba8unorm', STORAGE_BINDING);
         this.rowsPicture = device.createTexture({ label: 'sun chart rows', size: [3, 2 * SUN], format: 'rgba32uint', usage: TEXTURE_BINDING | INTO });
         this.rows = this.rowsPicture.createView();
         this.textures = [depths, tiles, tops, skylines, this.rowsPicture];
@@ -183,27 +194,31 @@ export class Charts {
         const { batches } = this;
         const { nodes } = scene.ground;
         const [depths, tiles, tops, skylines] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture];
-        // The new ones only: those before them lie in the second half of the layers.
-        const layer = (t: GPUTexture, k: number, of: number): GPUTextureView => t.createView({ dimension: '2d', baseArrayLayer: k % of, arrayLayerCount: 1 });
-        const pair = (k: number): GPUTextureView => skylines.createView({ dimension: '2d-array', baseArrayLayer: (k % TOP) * 2, arrayLayerCount: 2 });
-        const tilesAll = tiles.createView({ dimension: '2d-array' });
+        const each = (t: GPUTexture, layers: number, at_once = 1): GPUTextureView[] => Array.from({ length: layers / at_once }, (_, k) =>
+            t.createView({ dimension: at_once === 1 ? '2d' : '2d-array', baseArrayLayer: k * at_once, arrayLayerCount: at_once }));
+        const top = each(tops, TOP + KEPT.top), pair = each(skylines, 2 * (TOP + KEPT.top), 2);
+        const all = (t: GPUTexture): GPUTextureView => t.createView({ dimension: '2d-array' });
+        const depthsAll = all(depths), tilesAll = all(tiles);
+        // The layer of the chart from above beside one, a level down or up, if there is any.
+        const beside = (k: number, by: number): number => this.layer[SUN + (k + by + TOP) % TOP]!;
         this.groups = {
             cut: bind(gpu, p.cut, frame, scene.pages, nodes, scene.table, uniform, batches, work),
             finish: bind(gpu, p.finish, null, null, null, null, null, batches, work),
             splat: bind(gpu, p.splat, frame, scene.pages, nodes, batches, work, scene.place, scene.look, uniform, heights),
             depth: bind(gpu, p.depth, uniform, heights),
             each: bind(gpu, p.each, uniform, heights, rough, null, dueList),
-            spread: bind(gpu, p.spread, null, null, rough, tilesAll, dueList),
-            fill: Array.from({ length: TOP }, (_, k) => bind(gpu, p.fill, frame, uniform, heights, this.which[k]!, layer(tops, k + TOP - 1, TOP), layer(tops, k, TOP),
-                null, null, layer(tops, k + 1, TOP), null, this.smooth, depths.createView({ dimension: '2d-array' }), tilesAll, this.nearer, this.before, this.rows)),
-            skyline: Array.from({ length: TOP }, (_, k) => bind(gpu, p.skyline, frame, uniform, null, this.which[k]!, null, null,
-                layer(tops, k, TOP), pair(k + 1), layer(tops, k + 1, TOP), pair(k), this.smooth)),
-            rooms: Array.from({ length: SUN }, (_, k) => layer(depths, k, SUN)),
+            spread: bind(gpu, p.spread, uniform, null, rough, tilesAll, dueList),
+            // Each time anew: which layers they are changes with every drawing. `above`: where the next coarser one lay before.
+            fill: (k, above) => bind(gpu, p.fill, frame, uniform, heights, this.which[k]!, top[beside(k, -1)]!, top[beside(k, 0)]!,
+                null, null, top[above]!, null, this.smooth, depthsAll, tilesAll, this.nearer, this.before, this.rows),
+            skyline: (k) => bind(gpu, p.skyline, frame, uniform, null, this.which[k]!, null, null,
+                top[beside(k, 0)]!, pair[beside(k, 1)]!, top[beside(k, 1)]!, pair[beside(k, 0)]!, this.smooth),
+            rooms: each(depths, SUN + KEPT.sun),
         };
     }
 
     /** All charts are of another world now. */
-    forget(): void { this.charts.fill(null); this.was.fill(null); this.bornFade.fill(false); this.retiringSun.length = 0; this.groups = null; }
+    forget(): void { this.charts.fill(null); this.was.fill(null); this.bornFade.fill(false); this.groups = null; }
 
     /** Chooses the charts of this frame. `deep`: how far the nearest ground is, metres. `made`: bricks the ground has made. */
     plan(eye: Vec3, sun: Vec3, deep: number, made = 0): void {
@@ -218,7 +233,6 @@ export class Charts {
         // and every change of the smallest chart changes the shadows close by: so it changes only when it is a whole level off.
         const wish = Math.log2(Math.max(deep, 1e-3) / FIRST_HALF) + 1;
         const was = this.from;
-        this.retiringSun.length = 0;
         if (Math.abs(wish - this.from) > 1.1) {
             const target = Math.max(0, Math.min(HIGHEST - 4, Math.round(wish)));
             // One level a frame while flying in or out, so fine charts fade in and out over `FADE` frames instead of
@@ -235,12 +249,12 @@ export class Charts {
             const room = this.freeSlot(0, SUN);
             if (old && old.level === was && this.hurry === 0 && room >= 0) {
                 this.was[ret] = old;
-                this.slot[ret] = room;
+                this.slot[ret] = this.layer[ret]!;
+                this.layer[ret] = room;     // for the one that will take its place
                 this.drawnAt[ret] = this.turn;
                 this.fadeOf[ret] = FADE;
                 this.rushed[ret] = false;
                 this.bornFade[ret] = false;
-                this.retiringSun.push(ret);
             }
             this.charts[ret] = null;
         }
@@ -257,10 +271,10 @@ export class Charts {
         const up = this.above;
         this.east = unit(along(this.east, 1, up, -dot(this.east, up)));
         const prior = [...this.charts];
-        this.dueNow = {
-            sun: this.pick(0, SUN, eye, sun, this.north, sun, ROOMS.sun, USUAL.sun),
-            top: this.sky ? this.pick(SUN, TOP, eye, up, this.east, sun, ROOMS.top, USUAL.top) : [],
-        };
+        this.lay = [...this.layer];
+        const suns = this.pick(0, SUN, eye, sun, this.north, sun, ROOMS.sun, USUAL.sun, 0);
+        const tops = this.sky ? this.pick(SUN, TOP, eye, up, this.east, sun, ROOMS.top, USUAL.top, suns.length) : [];
+        this.dueNow = { sun: suns, top: tops };
         this.due = { sun: this.dueNow.sun.length, top: this.dueNow.top.length };
 
         // Worked out in full precision here, so a place on a chart is as good as the chart's own numbers.
@@ -273,12 +287,12 @@ export class Charts {
             this.row.set('half_', FIRST_HALF * 2 ** c.level, i);
             this.row.set('layer', layer, i);
         };
-        const write = (r: Records, charts: (Chart | null)[]): void => charts.forEach((c, i) => {
+        const write = (r: Records, charts: (Chart | null)[], layers: number[]): void => charts.forEach((c, i) => {
             const held = c && c.level >= this.from && c.level < this.from + (i < SUN ? SUN : TOP) && (i < SUN || this.sky);
             r.set('half_', held ? FIRST_HALF * 2 ** c.level : 0, i);
             r.set('room', NOT_DUE, i);
             if (!c || !held) return;
-            r.set('level', c.level, i);
+            r.set('lies', c.level | (layers[i]! << 8), i);
             r.set('texel', FIRST_HALF * 2 ** (c.level + 1) / (i < SUN ? SUN_SIZE : TOP_SIZE), i);
             r.set('right', c.right, i);
             r.set('up', c.up, i);
@@ -290,8 +304,8 @@ export class Charts {
         });
         const { record: r } = this;
         const known = { ...NOTHING };
-        write(r, this.charts);
-        write(this.prior, prior);
+        write(r, this.charts, this.layer);
+        write(this.prior, prior, this.lay);
         // The ones before, while the new ones come in (or while a retired fine sun chart fades out).
         for (let i = 0; i < ALL; i++) {
             const c = this.was[i];
@@ -304,7 +318,7 @@ export class Charts {
             const there = now !== null && now.level >= this.from && now.level < this.from + (i < SUN ? SUN : TOP);
             if (i < SUN) {
                 const bit = 1 << i;
-                if (there) { known.suns_held |= bit; row(now, i, i); }
+                if (there) { known.suns_held |= bit; row(now, i, this.layer[i]!); }
                 if (there && now.hole > 0) known.suns_hollow |= bit;
                 if (on || this.shown(i) < 1) known.suns_new |= bit;
                 if (on) { known.suns_two |= bit; row(c, SUN + i, this.slot[i]!); }
@@ -317,13 +331,12 @@ export class Charts {
                 if (there && this.sky && Math.hypot(...along(eye, 1, now.middle, -1)) < 0.2 * FIRST_HALF * 2 ** now.level) known.tops_sure |= bit;
             }
             if (!on) continue;
-            r.set('level', c.level, ALL + i);
+            r.set('lies', c.level | (this.slot[i]! << 8), ALL + i);
             r.set('texel', FIRST_HALF * 2 ** (c.level + 1) / (i < SUN ? SUN_SIZE : TOP_SIZE), ALL + i);
             r.set('right', c.right, ALL + i);
             r.set('up', c.up, ALL + i);
             r.set('towards', c.towards, ALL + i);
             r.set('offset', along(eye, 1, c.middle, -1), ALL + i);
-            r.set('room', this.slot[i]!, ALL + i);
             r.set('shown', retiring ? 1 - this.shown(i) : 1, ALL + i);
             r.set('hole', c.hole, ALL + i);
             r.set('drift', driftOf(c, sun), ALL + i);
@@ -331,8 +344,13 @@ export class Charts {
         for (const i of this.dueNow.sun) known.suns_due |= 1 << i;
         for (const i of this.dueNow.top) known.tops_due |= 1 << (i - SUN);
         this.known = known;
-        this.dueNow.sun.forEach((i, k) => r.set('room', k * SUN_SIZE ** 2, i));
-        this.dueNow.top.forEach((i, k) => r.set('room', ROOMS.sun * SUN_SIZE ** 2 + k * TOP_SIZE ** 2, i));
+        const place = (k: number): number => {
+            this.drawing[k]!++;
+            if (this.drawing[k]! > 255) { this.drawing[k] = 1; this.worn.add(k); }
+            return placeOf(k) + this.drawing[k]!;
+        };
+        this.dueNow.sun.forEach((i, k) => r.set('room', place(k), i));
+        this.dueNow.top.forEach((i, k) => r.set('room', place(ROOMS.sun + k), i));
         const { queue } = this.gpu.device;
         queue.writeBuffer(this.uniform, 0, r.bytes);
         queue.writeTexture({ texture: this.rowsPicture }, this.row.bytes, { bytesPerRow: 48 }, [3, 2 * SUN]);
@@ -343,7 +361,7 @@ export class Charts {
 
     /** The charts that need it most: missing ones, then those whose eye or sun has moved furthest, then the oldest. Beyond the
      * `usual` number only those that press. */
-    private pick(first: number, count: number, eye: Vec3, towards: Vec3, right: Vec3, sun: Vec3, most: number, usual: number): number[] {
+    private pick(first: number, count: number, eye: Vec3, towards: Vec3, right: Vec3, sun: Vec3, most: number, usual: number, already: number): number[] {
         const wants: { i: number; level: number; need: number; pressing: number; must: boolean }[] = [];
         const hadAny = this.charts.slice(first, first + count).some(Boolean);
         for (let level = this.from; level < this.from + count && level <= HIGHEST; level++) {
@@ -380,8 +398,11 @@ export class Charts {
         wants.sort((a, b) => b.need - a.need);
         // Each chart is twice as wide as the one before, so in even flight many fall due in the same frame: six and four at once
         // cost 3 ms that the frames round it did not, and a few frames later they are as good. So after the neediest one each has
-        // to press harder than the one before it, until it must: nothing waits longer or lies further off than it did when
-        // all of them were drawn as soon as the third one pressed.
+        // to press harder than the one before it, until it must: none lies further off than it did when all of them were
+        // drawn as soon as the third one pressed.
+        // And one from above waits after two of the sun's, until it is late: three came in every fifth frame of a calm flight,
+        // and none in the next. The sun's do not wait for each other: 12 to 15 points in the low flight's shade flashed then.
+        if (wants.length === 0 || (already > 1 && wants[0]!.need < LATE && this.hurry === 0)) return [];
         const chosen = wants.splice(0, 1);
         let bar = usual > 1 ? 1 : 1.2;
         for (const w of [...wants].sort((a, b) => b.pressing - a.pressing)) {
@@ -412,8 +433,8 @@ export class Charts {
             // that have all drawn anew at once want them as they are.
             // And only while a layer is free to keep it in; else the new one shows at once, as when flying fast.
             this.was[i] = old && (old.level === level || (first === 0 && old.level < this.from)) && sunTurned < SNAP && this.hurry === 0 && room >= 0 ? old : null;
+            if (this.was[i]) { this.slot[i] = this.layer[i]!; this.layer[i] = room; }
             this.bornFade[i] = this.was[i] === null && (!old || old.level > level) && hadAny && this.hurry === 0;
-            this.slot[i] = room;
             this.drawnAt[i] = this.turn;
             // Drawn before movement demands it, only new ground has changed: a stone that came since grows its shadow, rather
             // than throwing all of it in a few frames. While layers are left over for what the eye or the sun needs; and only
@@ -429,18 +450,19 @@ export class Charts {
         return drawn;
     }
 
-    /** A layer after the charts of a kind that no chart coming in uses, or -1. */
+    /** A layer in which no chart of this kind lies, nor one that is still going out, or -1. */
     private freeSlot(first: number, count: number): number {
         const kept = first === 0 ? KEPT.sun : KEPT.top;
-        for (let room = count; room < count + kept; room++) {
-            let busy = false;
-            for (let i = first; i < first + count && !busy; i++) busy = this.was[i] !== null && this.slot[i] === room && this.shown(i) < 1;
-            if (!busy) return room;
+        let used = 0n;
+        for (let i = first; i < first + count; i++) {
+            used |= 1n << BigInt(this.layer[i]!);
+            if (this.was[i] !== null && this.shown(i) < 1) used |= 1n << BigInt(this.slot[i]!);
         }
+        for (let room = 0; room < count + kept; room++) if (((used >> BigInt(room)) & 1n) === 0n) return room;
         return -1;
     }
 
-    /** Layers after the charts of a kind that no chart coming in uses. */
+    /** How many such layers there are. */
     private freeSlots(first: number, count: number): number {
         const kept = first === 0 ? KEPT.sun : KEPT.top;
         let free = kept;
@@ -466,27 +488,10 @@ export class Charts {
 
     draw(encoder: GPUCommandEncoder, pages: number, named: (label: string) => GPUComputePassDescriptor): void {
         const { programs: p, groups: g, dueNow: due } = this;
-        if (!p || !g || due.sun.length + due.top.length + this.retiringSun.length === 0) return;
-        // What a chart held before it is drawn anew: it is shown a little longer, from the second half of the layers.
-        const [depths, tiles, tops, skylines] = this.textures as [GPUTexture, GPUTexture, GPUTexture, GPUTexture];
-        const keep = (t: GPUTexture, size: number, from: number, to: number, layers = 1): void => {
-            encoder.copyTextureToTexture({ texture: t, origin: [0, 0, from] }, { texture: t, origin: [0, 0, to] }, [size, size, layers]);
-        };
-        for (const i of [...this.retiringSun, ...due.sun]) {
-            if (!this.was[i]) continue;
-            keep(depths, SUN_SIZE, i, this.slot[i]!);
-            keep(tiles, SUN_SIZE / TILE, i, this.slot[i]!);
-        }
-        if (due.sun.length + due.top.length === 0) return;
-        for (const i of due.top) {
-            if (!this.was[i]) continue;
-            const k = i - SUN;
-            keep(tops, TOP_SIZE, k, this.slot[i]!);
-            keep(skylines, TOP_SIZE, 2 * k, 2 * this.slot[i]!, 2);
-        }
+        if (!p || !g || due.sun.length + due.top.length === 0) return;
         encoder.clearBuffer(this.work);
-        if (due.sun.length > 0) encoder.clearBuffer(this.heights, 0, due.sun.length * SUN_SIZE ** 2 * 4);
-        if (due.top.length > 0) encoder.clearBuffer(this.heights, ROOMS.sun * SUN_SIZE ** 2 * 4, due.top.length * TOP_SIZE ** 2 * 4);
+        for (const k of this.worn) encoder.clearBuffer(this.heights, placeOf(k) * 4, (k < ROOMS.sun ? SUN_SIZE : TOP_SIZE) ** 2 * 4);
+        this.worn.clear();
         const run = (pass: GPUComputePassEncoder, program: GPUComputePipeline, group: GPUBindGroup, x: number, y = 1, z = 1): void => {
             pass.setPipeline(program);
             pass.setBindGroup(0, group);
@@ -507,7 +512,7 @@ export class Charts {
         due.sun.forEach((i) => {
             const pass = encoder.beginRenderPass({
                 ...named('charts') as object, colorAttachments: [],
-                depthStencilAttachment: { view: g.rooms[i]!, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+                depthStencilAttachment: { view: g.rooms[this.layer[i]!]!, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
             });
             pass.setPipeline(p.depth);
             pass.setBindGroup(0, g.depth);
@@ -518,8 +523,8 @@ export class Charts {
         // Each fills its middle from the next finer, and takes its far skyline from the next coarser. So all are filled from
         // fine to coarse first, and then the skylines are drawn from coarse to fine.
         const top = encoder.beginComputePass(named('charts'));
-        for (const i of due.top) run(top, p.fill, g.fill[i - SUN]!, TOP_SIZE / 8, TOP_SIZE / 8);
-        for (const i of [...due.top].reverse()) run(top, p.skyline, g.skyline[i - SUN]!, TOP_SIZE / 8, TOP_SIZE / 8);
+        for (const i of due.top) run(top, p.fill, g.fill(i - SUN, this.lay[SUN + (i - SUN + 1) % TOP]!), TOP_SIZE / 8, TOP_SIZE / 8);
+        for (const i of [...due.top].reverse()) run(top, p.skyline, g.skyline(i - SUN), TOP_SIZE / 8, TOP_SIZE / 8);
         top.end();
     }
 

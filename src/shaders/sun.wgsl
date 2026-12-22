@@ -30,10 +30,8 @@ fn sun_free_of(rel: vec3f, n: vec3f, cell: f32, taps: u32, ask: u32) -> f32 {
         var now_k = 1.0;
         for (var turn = select(0u, 1u, gone); turn < select(1u, 2u, two); turn++) {
             let which = select(k, ALL_CHARTS + k, turn == 1u);
-            var layer = k;
-            if (turn == 1u) { layer = charts[which].room; }
             let hollow = ((select(F.suns_hollow, F.suns_were_hollow, turn == 1u) >> k) & 1u) != 0u;
-            let val = free_in(which, layer, level, hollow, rel, n, cell, taps);
+            let val = free_in(which, level, hollow, rel, n, cell, taps);
             if (turn == 0u) {
                 now_k = val;
                 free_now = min(free_now, val);
@@ -100,14 +98,15 @@ fn may_shade(c: SunRow, middle: vec3f, half_box: vec3f, cell: f32) -> bool {
 // The level of the smallest chart that holds bricks with cells this large.
 fn fit_for(cell: f32) -> u32 { return u32(max(0, i32(ceil(log2(max(F.radius * cell * f32(SUN_SIZE) / (96.0 * FIRST_HALF), 1.0)))))); }
 
-// The same on one chart of a known level, kept in `layer`. `hollow`: its middle was left out for a smaller one. Lengths are
+// The same on one chart of a known level. `hollow`: its middle was left out for a smaller one. Lengths are
 // shares of the chart's edge here.
-fn free_in(which: u32, layer: u32, level: u32, hollow: bool, rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 {
+fn free_in(which: u32, level: u32, hollow: bool, rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 {
     let half_ = half_of(level);
     let right = charts[which].right;
     let up = charts[which].up;
     let towards = cross(right, up);         // cheaper than to read it
     let from_ = rel + charts[which].offset;
+    let layer = charts[which].lies >> 8u;
     let base = vec3f(dot(from_, right), dot(from_, up), dot(from_, towards)) / (2.0 * half_) + 0.5;
     if (any(base.xy < vec2f(-0.04)) || any(base.xy > vec2f(1.04)) || base.z >= 1.01) { return 1.0; }
     let facing = vec3f(dot(n, right), dot(n, up), dot(n, towards));

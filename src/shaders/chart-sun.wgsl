@@ -19,7 +19,8 @@ struct Corner { @builtin(position) at : vec4f, @location(0) @interpolate(flat) w
 @fragment
 fn depth(in: Corner) -> @builtin(frag_depth) f32 {
     let p = vec2u(in.at.xy);
-    return f32(heights[charts[in.which].room + p.y * SUN_SIZE + p.x]) / 4294967040.0;
+    let room = charts[in.which].room;
+    return f32(height_in(heights[first_of(room) + p.y * SUN_SIZE + p.x], room)) / FULL_HEIGHT;
 }
 
 @compute @workgroup_size(8, 8)
@@ -28,11 +29,11 @@ fn each(@builtin(global_invocation_id) id: vec3u) {
     var high = 0u;
     var low = 0xffffffffu;
     for (var k = 0u; k < TILE * TILE; k++) {
-        let h = heights[room + (id.y * TILE + k / TILE) * SUN_SIZE + id.x * TILE + k % TILE];
+        let h = height_in(heights[first_of(room) + (id.y * TILE + k / TILE) * SUN_SIZE + id.x * TILE + k % TILE], room);
         high = max(high, h);
         low = min(low, h);
     }
-    rough[(id.z * TILES + id.y) * TILES + id.x] = (min(0xffffu, (high >> 16u) + u32(high > 0u)) << 16u) | (low >> 16u);
+    rough[(id.z * TILES + id.y) * TILES + id.x] = (min(0xffffu, (high >> 8u) + u32(high > 0u)) << 16u) | (low >> 8u);
 }
 
 @compute @workgroup_size(8, 8)
@@ -46,5 +47,5 @@ fn spread(@builtin(global_invocation_id) id: vec3u) {
         high = max(high, w >> 16u);
         low = min(low, w & 0xffffu);
     }
-    textureStore(tiles, id.xy, due[id.z], vec4f(f32(high), f32(low), 0.0, 0.0) / 65535.0);
+    textureStore(tiles, id.xy, charts[due[id.z]].lies >> 8u, vec4f(f32(high), f32(low), 0.0, 0.0) / 65535.0);
 }

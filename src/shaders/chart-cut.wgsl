@@ -65,10 +65,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             let which = chart_of(kind, l);
             if (((due >> (which - first)) & 1u) == 0u) { continue; }
             let c = charts[which];
-            if (c.room == NOT_DUE || c.level != l || !holds(c, rel, page.reach, 1.0)) { continue; }
+            if (c.room == NOT_DUE || level_of(c) != l || !holds(c, rel, page.reach, 1.0)) { continue; }
             if (c.hole > 0.5) {
                 let f = charts[chart_of(kind, l - 1u)];
-                if (f.level == l - 1u && holds(f, rel, page.reach, OVERLAP) && holds(c, rel, page.reach, 0.5 * OVERLAP)) { continue; }
+                if (level_of(f) == l - 1u && holds(f, rel, page.reach, OVERLAP) && holds(c, rel, page.reach, 0.5 * OVERLAP)) { continue; }
             }
             put(index, page, nodes[index].slide, which, c);
         }
@@ -78,7 +78,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             let which = chart_of(kind, u32(fit));
             if (((due >> (which - first)) & 1u) == 0u) { continue; }
             let c = charts[which];
-            if (c.room != NOT_DUE && c.level == u32(fit) && holds(c, rel, page.reach, 1.0)) {
+            if (c.room != NOT_DUE && level_of(c) == u32(fit) && holds(c, rel, page.reach, 1.0)) {
                 put(index, page, nodes[index].slide, which, c);
             }
         }

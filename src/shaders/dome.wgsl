@@ -19,7 +19,7 @@ fn ways_up(w: vec4u) -> vec4f { return vec4f(w & vec4u(0xffffu)) / 65535.0; }
 fn ways_round(w: vec4u) -> vec4f { return vec4f(w >> vec4u(16u)) / 65535.0; }
 const NO_EDGE = vec4u(0xffffffffu);         // no roof: its edge is straight up
 
-// A chart from above is told by its level. Levels go up to 26, so one step back is enough. Its layer is its place among its kind.
+// A chart from above is told by its level. Levels go up to 26, so one step back is enough.
 fn top_of(level: u32) -> u32 { return SUN_CHARTS + select(level, level - TOP_CHARTS, level >= TOP_CHARTS); }
 fn above_all() -> u32 { return min(F.charts_from + TOP_CHARTS, 27u); }
 
@@ -29,13 +29,13 @@ fn out_of_top(level: u32, rel: vec3f) -> bool {
     let k = top_of(level);
     let near_ = SURE_WITHIN * half_of(level);
     if (((F.tops_sure >> (k - SUN_CHARTS)) & 1u) != 0u && dot(rel, rel) < near_ * near_) { return false; }
-    if (charts[k].half_ == 0.0 || charts[k].level != level) { return true; }
+    if (charts[k].half_ == 0.0 || level_of(charts[k]) != level) { return true; }
     return length(rel + charts[k].offset) > 0.88 * charts[k].half_;
 }
 const SURE_WITHIN = 0.679;      // of its half: 0.88 less the 0.2 that the eye may be from its middle, and a little for rounding
 
 // A chart drawn anew comes in from the one before it over a few frames, or the colour of the shade jumped whenever a
-// chart was drawn. The one before is at ALL_CHARTS + its index, and its `room` says in which layer it is kept.
+// chart was drawn. The one before is at ALL_CHARTS + its index.
 fn shown_of(k: u32) -> f32 {
     if (((F.tops_new >> (k - SUN_CHARTS)) & 1u) == 0u) { return 1.0; }
     return min(charts[k].shown, 1.0);
@@ -73,9 +73,9 @@ fn roof_at(xy: vec2f, z_ref: f32, across: f32, layer: u32) -> vec2f {
     return vec2f(select(NO_ROOF, dot(counts, high) / w, w > 1e-4), clamp(w, 0.0, 1.0));
 }
 
-// `k`: the chart; `layer`: where its pictures are kept.
-fn look_in(k: u32, layer: u32, rel: vec3f, n: vec3f, ask_roof: bool) -> Skyline {
+fn look_in(k: u32, rel: vec3f, n: vec3f, ask_roof: bool) -> Skyline {
     let own_p = on_chart(charts[k], rel);
+    let layer = charts[k].lies >> 8u;
     let across = 2.0 * charts[k].half_;
     let facing = vec3f(dot(n, charts[k].right), dot(n, charts[k].up), dot(n, charts[k].towards));
     // Beside a wall, not in it: a texel from above holds a wall's top, so on a steep face it is asked further out. Taken
@@ -116,20 +116,17 @@ fn look_between(want: f32, rel: vec3f, n: vec3f, ask_roof: bool) -> Skyline {
         for (var turn = select(0u, 3u, level >= end); turn < 3u && rest > 0.0; turn++) {
             var weight = rest;
             var k = first;
-            var layer = first - SUN_CHARTS;
             if (turn == 0u) {
                 weight *= shown_of(first);
                 if (weight <= 0.0) { continue; }
             } else if (turn == 1u) {
                 if (!held_before(first, rel, true)) { continue; }
                 k = ALL_CHARTS + first;
-                layer = charts[k].room;
             } else {
                 if (level + 1u >= end || out_of_top(level + 1u, rel)) { continue; }
                 k = top_of(level + 1u);
-                layer = k - SUN_CHARTS;
             }
-            let it = look_in(k, layer, rel, n, ask_roof);
+            let it = look_in(k, rel, n, ask_roof);
             // Where the one before knows little of the ground, the next larger one says the rest, if it holds the place.
             if (turn == 1u && level + 1u < end && !out_of_top(level + 1u, rel)) { weight *= clamp(it.known, 0.0, 1.0); }
             sum.up += weight * it.up;
@@ -147,17 +144,17 @@ fn look_between(want: f32, rel: vec3f, n: vec3f, ask_roof: bool) -> Skyline {
 
 // The same for what is asked of a chart in other ways: which one, and how much its answer counts. `turn`: 0 for the chart of a
 // level that holds the place, 1 for what stands in for it while it comes in.
-struct Look { k : u32, layer : u32, weight : f32 }
+struct Look { k : u32, weight : f32 }
 const UNSEEN = 0xffffu;         // nothing is known from before
 fn one_look(turn: u32, level: u32, share: f32, rel: vec3f, ball: bool) -> Look {
     let k = top_of(level);
     let shown = shown_of(k);
-    if (turn == 0u) { return Look(k, k - SUN_CHARTS, share * shown); }
+    if (turn == 0u) { return Look(k, share * shown); }
     let rest = share * (1.0 - shown);
-    if (rest <= 0.0) { return Look(UNSEEN, 0u, 0.0); }
-    if (held_before(k, rel, ball)) { return Look(ALL_CHARTS + k, charts[ALL_CHARTS + k].room, rest); }
-    if (level + 1u < above_all() && !out_of_top(level + 1u, rel)) { let next = top_of(level + 1u); return Look(next, next - SUN_CHARTS, rest); }
-    return Look(UNSEEN, 0u, rest);
+    if (rest <= 0.0) { return Look(UNSEEN, 0.0); }
+    if (held_before(k, rel, ball)) { return Look(ALL_CHARTS + k, rest); }
+    if (level + 1u < above_all() && !out_of_top(level + 1u, rel)) { return Look(top_of(level + 1u), rest); }
+    return Look(UNSEEN, rest);
 }
 
 // How much sun falls on the ground around, from a few steps away to a few hundred. A cliff sees far, a pebble does
@@ -188,7 +185,7 @@ fn glow_around(want: f32, near_: f32, rel: vec3f, n: vec3f, flat_open: bool) -> 
             let it = one_look(turn, level, share, rel, false);
             if (it.weight <= 0.0) { continue; }
             if (it.k == UNSEEN) { close += it.weight * vec2f(0.5, 1.0); continue; }
-            close += it.weight * glow_ring(it.k, it.layer, rel, flat_open);
+            close += it.weight * glow_ring(it.k, rel, flat_open);
         }
     }
     // Under a wide overhang the ground close by is hidden from above (`close.y == 0`). How much sun reaches the air just
@@ -206,20 +203,21 @@ fn glow_at(level: u32, rel: vec3f, n: vec3f) -> vec2f {
     if (out_of_top(level, rel)) { return vec2f(0.0); }
     let k = top_of(level);
     let at = rel + n * (half_of(level) * (3.0 / f32(TOP_SIZE)));        // a texel and a half off the ground
-    let now = textureSampleLevel(tops, level_, on_chart(charts[k], at).xy, k - SUN_CHARTS, 0.0).zy;
+    let now = textureSampleLevel(tops, level_, on_chart(charts[k], at).xy, charts[k].lies >> 8u, 0.0).zy;
     let shown = shown_of(k);
     if (shown < 1.0 && charts[ALL_CHARTS + k].half_ > 0.0) {
         let p = on_chart(charts[ALL_CHARTS + k], at).xy;
         if (all(p >= vec2f(0.02)) && all(p <= vec2f(0.98))) {
-            return mix(textureSampleLevel(tops, level_, p, charts[ALL_CHARTS + k].room, 0.0).zy, now, shown);
+            return mix(textureSampleLevel(tops, level_, p, charts[ALL_CHARTS + k].lies >> 8u, 0.0).zy, now, shown);
         }
     }
     return now;
 }
 // The same in a ring of four compass steps round `rel`. Each texel of the four around every step is judged by its own
 // height before blending: roof texels standing over `rel` are left out without cutting jagged teeth or normal blotches.
-fn glow_ring(k: u32, layer: u32, rel: vec3f, flat_open: bool) -> vec2f {
+fn glow_ring(k: u32, rel: vec3f, flat_open: bool) -> vec2f {
     let p0 = on_chart(charts[k], rel);
+    let layer = charts[k].lies >> 8u;
     if (any(p0.xy < vec2f(0.01)) || any(p0.xy > vec2f(0.99))) { return vec2f(0.0); }
     let open = flat_open || charts[k].half_ >= 1024.0;
     var sum = vec2f(0.0);
@@ -269,8 +267,9 @@ fn rock_out(layer: u32, here: vec3f, way: vec2f, r: f32) -> f32 {
 // `beside` out to the nearest open ground, read from one chart layer. All lengths are texels here but `over`, metres.
 // Ways where the rock runs on past `max_span` belong to grounded rock or the hill behind an arch, and close smoothly.
 struct RimEdges { ways : vec4u, beside : vec3f, under : f32 }
-fn edges_in(k: u32, layer: u32, rel: vec3f, over: f32) -> RimEdges {
+fn edges_in(k: u32, rel: vec3f, over: f32) -> RimEdges {
     let here = on_chart(charts[k], rel);
+    let layer = charts[k].lies >> 8u;
     let across = 2.0 * charts[k].half_;
     let roof = over / across * f32(TOP_SIZE);
     let under = smoothstep(0.35, 0.85, roof_at(here.xy, here.z, across, layer).y) * smoothstep(3.0, 8.0, roof);
@@ -342,11 +341,11 @@ fn edges_between(want: f32, rel: vec3f, over: f32) -> RimEdges {
         var level = u32(x) + part;
         while (level < end && out_of_top(level, rel)) { level++; }
         for (var turn = 0u; turn < 2u; turn++) {
-            var look = Look(UNSEEN, 0u, select(0.0, share, turn == 0u));
+            var look = Look(UNSEEN, select(0.0, share, turn == 0u));
             if (level < end) { look = one_look(turn, level, share, rel, true); }
             if (look.weight <= 0.0) { continue; }
             var it = RimEdges(NO_EDGE, vec3f(0.0), 0.0);
-            if (look.k != UNSEEN) { it = edges_in(look.k, look.layer, rel, over); }
+            if (look.k != UNSEEN) { it = edges_in(look.k, rel, over); }
             sum.ways = pack_ways(ways_up(sum.ways) + look.weight * ways_up(it.ways), ways_round(sum.ways) + look.weight * ways_round(it.ways));
             sum.beside += look.weight * it.beside;
             sum.under += look.weight * it.under;
