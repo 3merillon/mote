@@ -14,6 +14,7 @@
 @group(0) @binding(11) var offsets : texture_2d<u32>;                   // and which way the ground faces
 @group(0) @binding(12) var<storage, read_write> points : array<Point>;
 @group(0) @binding(13) var<storage, read_write> answers : array<vec4f>;  // sun by chart, sun by ray, sky by chart, sky by rays
+@group(0) @binding(15) var sun_rows : texture_2d<u32>;                  // SunRow of each chart of the sun, then of those before them
 struct Point { at : vec3i, there : u32, rest : vec3f, cell : f32, n : vec3f, px : u32 }
 
 const TALLEST = 0.0;

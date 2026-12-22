@@ -1,4 +1,4 @@
-// WHY: how much of the sun a place sees, read from the charts. Whoever uses this file declares `charts`, `depths`
+// WHY: how much of the sun a place sees, read from the charts. Whoever uses this file declares `charts`, `sun_rows`, `depths`
 // and `tiles`, `level_` (a linear sampler) and `nearer` (a comparing one, 'less').
 
 const TAU = 6.2831853;
@@ -29,9 +29,8 @@ fn sun_free_of(rel: vec3f, n: vec3f, cell: f32, taps: u32, ask: u32) -> f32 {
         if (((F.suns_new >> k) & 1u) != 0u) { shown = charts[select(k, ALL_CHARTS + k, gone)].shown; }
         var now_k = 1.0;
         for (var turn = select(0u, 1u, gone); turn < select(1u, 2u, two); turn++) {
-            let which = select(k, ALL_CHARTS + k, turn == 1u);
             let hollow = ((select(F.suns_hollow, F.suns_were_hollow, turn == 1u) >> k) & 1u) != 0u;
-            let val = free_in(which, level, hollow, rel, n, cell, taps);
+            let val = free_in(k, turn == 1u, level, hollow, rel, n, cell, taps);
             if (turn == 0u) {
                 now_k = val;
                 free_now = min(free_now, val);
@@ -48,7 +47,7 @@ fn sun_free_of(rel: vec3f, n: vec3f, cell: f32, taps: u32, ask: u32) -> f32 {
             } else {
                 // Where the one before left its middle out and the new one's lies elsewhere, that middle has nothing to say.
                 let apart = ((F.suns_apart >> k) & 1u) != 0u;
-                let in_ring = select(1.0, smoothstep(0.20, 0.28, length(rel + charts[which].offset) / half_of(level)), apart);
+                let in_ring = select(1.0, smoothstep(0.20, 0.28, length(rel + charts[ALL_CHARTS + k].offset) / half_of(level)), apart);
                 let was_k = mix(now_k, val, in_ring);
                 w_sum += abs(now_k - was_k) * shown;
                 d_sum += abs(now_k - was_k);
@@ -61,6 +60,12 @@ fn sun_free_of(rel: vec3f, n: vec3f, cell: f32, taps: u32, ask: u32) -> f32 {
     return mix(free_was, free_now, blend);
 }
 
+// `k`: a chart of the sun, or with SUN_CHARTS added the one before it.
+fn sun_row(k: u32) -> SunRow {
+    let last = textureLoad(sun_rows, vec2u(2u, k), 0);
+    return SunRow(bitcast<vec4f>(textureLoad(sun_rows, vec2u(0u, k), 0)), bitcast<vec4f>(textureLoad(sun_rows, vec2u(1u, k), 0)),
+        bitcast<vec2f>(last.xy), bitcast<f32>(last.z), last.w);
+}
 // The level of a chart of the sun, known without its record: they are kept by level, round and round.
 fn sun_level(k: u32) -> u32 {
     let first = F.charts_from % SUN_CHARTS;
@@ -69,16 +74,14 @@ fn sun_level(k: u32) -> u32 {
 
 // Can this chart shut out any light in a box round `middle` that reaches `half_box` each way, metres? A no is certain; a yes
 // may be wrong. What `free_in` answers with 1 for every place in the box is answered here for all of them: off the chart, or
-// nothing on its tiles higher than the lowest place. `cell`: the largest of the ground's cells in the box, for how far
-// `free_in` lifts a place off the ground, which moves it sideways too.
-fn may_shade(c: SunRow, middle: vec3f, half_box: vec3f, cell: f32) -> bool {
+// nothing on its tiles higher than the lowest place. `edge`: of the chart, metres.
+fn may_shade(c: SunRow, edge: f32, middle: vec3f, half_box: vec3f) -> bool {
     let right = c.right.xyz;
     let up = c.up.xyz;
-    let towards = cross(right, up) * (2.0 * c.half_);
+    let towards = cross(right, up) * edge;
     let p = vec3f(dot(middle, right), dot(middle, up), dot(middle, towards)) + vec3f(c.right.w, c.up.w, c.high);
-    let off = max(SUN_BIAS * (1.0 + GRAZE) / f32(SUN_SIZE), OWN_CELLS * cell / (2.0 * c.half_));
     // And a little for rounding: a place is good to about a millionth of a chart.
-    let r = vec3f(dot(half_box, abs(right)), dot(half_box, abs(up)), dot(half_box, abs(towards))) + off + 2e-6;
+    let r = vec3f(dot(half_box, abs(right)), dot(half_box, abs(up)), dot(half_box, abs(towards))) + 2e-6;
     let lo = p - r;
     let hi = p + r;
     if (any(hi.xy < vec2f(0.0)) || any(lo.xy > vec2f(1.0)) || lo.z >= 1.0) { return false; }
@@ -97,43 +100,6 @@ fn may_shade(c: SunRow, middle: vec3f, half_box: vec3f, cell: f32) -> bool {
 
 // The level of the smallest chart that holds bricks with cells this large.
 fn fit_for(cell: f32) -> u32 { return u32(max(0, i32(ceil(log2(max(F.radius * cell * f32(SUN_SIZE) / (96.0 * FIRST_HALF), 1.0)))))); }
-
-// The same on one chart of a known level. `hollow`: its middle was left out for a smaller one. Lengths are
-// shares of the chart's edge here.
-fn free_in(which: u32, level: u32, hollow: bool, rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 {
-    let half_ = half_of(level);
-    let right = charts[which].right;
-    let up = charts[which].up;
-    let towards = cross(right, up);         // cheaper than to read it
-    let from_ = rel + charts[which].offset;
-    let layer = charts[which].lies >> 8u;
-    let base = vec3f(dot(from_, right), dot(from_, up), dot(from_, towards)) / (2.0 * half_) + 0.5;
-    if (any(base.xy < vec2f(-0.04)) || any(base.xy > vec2f(1.04)) || base.z >= 1.01) { return 1.0; }
-    let facing = vec3f(dot(n, right), dot(n, up), dot(n, towards));
-    let cells = OWN_CELLS * cell / (2.0 * half_);
-    // A little off the ground, or it would shade itself: by a texel or so, in the charts that hold the ground here. A chart
-    // holds the bricks of its own ring only, and the ring of a larger one starts further out: from there this place is far
-    // inside, and only throws back what lies further out. Lifted by that chart's texels, a stone rose out of the thin end
-    // of a hill's shadow and shone.
-    let handoff = hollow && level > fit_for(cell);
-    let own = select(1.0, smoothstep(0.35 * 0.25 * OVERLAP, 0.95 * 0.25 * OVERLAP, length(base - 0.5)), handoff);
-    // Where the light grazes a surface, the surface shades its own edge, and by how much depends on the texel. Lifted
-    // further off it there, the edge of light on a stone stays put when the stone goes into a coarser chart.
-    let facing_sun = dot(n, F.sun);
-    let lift = SUN_BIAS * (1.0 + GRAZE * sqrt(max(0.0, 1.0 - facing_sun * facing_sun)));
-    let off = own * max(lift / f32(SUN_SIZE), cells);
-    let lean = -own * facing.xy / max(facing.z, 0.05);
-    let asked = smoothstep(0.15, 0.3, off * f32(SUN_SIZE) * sqrt(max(0.0, 1.0 - facing.z * facing.z)));
-    // Off the ground along its normal; then straight towards the sun, for what the way aside may have missed.
-    let ahead = own * max(SUN_BIAS / f32(SUN_SIZE), cells) / max(facing.z, 0.025);
-    var worst = 0.0;
-    for (var ask = 0u; ask < 2u; ask++) {
-        let p = base + select(facing * off, vec3f(0.0, 0.0, ahead), ask == 1u);
-        worst = max(worst, select(1.0, asked, ask == 1u) * shut_at(which, layer, level, p, lean, taps, handoff, cell));
-        if (worst >= 1.0 || asked <= 0.0) { break; }
-    }
-    return 1.0 - worst;
-}
 
 // One of the card's own compares: over the four texels round a place at once.
 fn tap(at: vec2f, layer: u32, z: f32) -> f32 { return textureSampleCompareLevel(depths, nearer, at, layer, z); }
@@ -216,68 +182,81 @@ fn eight_round(at: vec2f, layer: u32, z: f32, lean: vec2f, z_cut: f32, reach: f3
     return dot(a + b, vec4f(1.0));
 }
 
-fn shut_at(which: u32, layer: u32, level: u32, p: vec3f, lean: vec2f, taps: u32, handoff: bool, cell: f32) -> f32 {
-    if (any(p.xy < vec2f(0.0)) || any(p.xy > vec2f(1.0)) || p.z >= 1.0) { return 0.0; }
+// The same on one chart of a known level, or on the one before it (`was`). `hollow`: its middle was left out for a smaller one.
+// Lengths are shares of the chart's edge here.
+fn free_in(k: u32, was: bool, level: u32, hollow: bool, rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 {
+    let c = sun_row(select(k, SUN_CHARTS + k, was));
+    let edge = 2.0 * half_of(level);
+    let towards = cross(c.right.xyz, c.up.xyz) * edge;
+    let base = vec3f(dot(rel, c.right.xyz), dot(rel, c.up.xyz), dot(rel, towards)) + vec3f(c.right.w, c.up.w, c.high);
+    if (any(base.xy < vec2f(0.0)) || any(base.xy > vec2f(1.0))) { return 1.0; }
+    // A little off the ground, or it would shade itself: by a texel or so, in the charts that hold the ground here. A chart
+    // holds the bricks of its own ring only, and the ring of a larger one starts further out: from there this place is far
+    // inside, and only throws back what lies further out. Lifted by that chart's texels, a stone rose out of the thin end
+    // of a hill's shadow and shone.
+    let handoff = hollow && level > fit_for(cell);
+    let own = select(1.0, smoothstep(0.35 * 0.25 * OVERLAP, 0.95 * 0.25 * OVERLAP, length(base - 0.5)), handoff);
+    // Straight towards the sun, and the further the more the light grazes the ground. A second look from a point moved off along
+    // the ground's normal took as long again and brought the shadows no nearer to those of charts twice as fine.
+    let facing = vec3f(dot(n, c.right.xyz), dot(n, c.up.xyz), dot(n, towards)) * edge;
+    let z = max(base.z + own * max(SUN_BIAS / f32(SUN_SIZE), OWN_CELLS * cell / edge) / max(facing.z, 0.025), 0.00005);
+    if (z >= 1.0) { return 1.0; }
     // The highest and the lowest of the tile it lies in and of those beside it.
-    let near_ = textureLoad(tiles, vec2i(p.xy * f32(SUN_SIZE / TILE)), layer, 0).xy;
-    let z = max(p.z, 0.00005);
-    if (near_.x <= z) { return 0.0; }
+    let near_ = textureLoad(tiles, vec2i(base.xy * f32(SUN_SIZE / TILE)), c.layer, 0).xy;
+    if (near_.x <= z) { return 1.0; }
     // Near or inside the hole in this chart the next smaller one holds every brick, at twice the detail, while bricks that
     // split across the edge of the hole tear the surface this one has. So inside `LEFT_TO_NEXT` only what stands beyond
     // `HELD_BY_NEXT` may shut the light out (`z_exit`), and between the two what stands close fades in.
-    let q = (vec3f(p.xy, z) - 0.5) * 2.0;
+    let q = (vec3f(base.xy, z) - 0.5) * 2.0;
     let r_here = length(q);
     let in_hole = handoff && r_here < HELD_BY_NEXT;
     var z_exit = select(z, max(z, 0.5 + 0.5 * sqrt(max(0.0, HELD_BY_NEXT * HELD_BY_NEXT - dot(q.xy, q.xy)))), in_hole);
     var close = select(1.0, smoothstep(LEFT_TO_NEXT, HELD_BY_NEXT, r_here), in_hole);     // how far what stands nearer counts
     if (r_here > RIM_FROM) {
-        let rim = at_the_rim(which, level, q, r_here, cell);
+        let rim = at_the_rim(select(k, ALL_CHARTS + k, was), level, q, r_here, cell);
         z_exit = max(z, z + rim.x);
         close = rim.y;
     }
-    if (close <= 0.0 && near_.x <= z_exit) { return 0.0; }
-    if (near_.y > z_exit + 0.001) { return 1.0; }
-    let high = textureSampleLevel(tiles, level_, p.xy, layer, 0.0).x;
+    if (close <= 0.0 && near_.x <= z_exit) { return 1.0; }
+    if (near_.y > z_exit + 0.001) { return 0.0; }
+    let high = textureSampleLevel(tiles, level_, base.xy, c.layer, 0.0).x;
+    let lean = -own * facing.xy / max(facing.z, 0.05);
     let cap = 3.0 / f32(SUN_SIZE);
     // The sun has moved since the chart was drawn.
-    let shift = clamp(charts[which].drift * max(0.0, high - z), vec2f(-cap), vec2f(cap));
-    let dz = max(0.0, high - z) * f32(SUN_SIZE);
-    let solar_r = clamp(SUN_WIDTH * dz, 0.0, 9.6);
+    let middle = base.xy + clamp(c.drift * max(0.0, high - z), vec2f(-cap), vec2f(cap));
+    let solar_r = clamp(SUN_WIDTH * max(0.0, high - z) * f32(SUN_SIZE), 0.0, 9.6);
     let reach = max(solar_r, 1.58) / f32(SUN_SIZE);
     let max_lean_r = select(1.5, 9.0, level > 10u) / f32(SUN_SIZE);
+    let z_cut = select(z, z_exit, close <= 0.0);
 
     if (taps < 12u) {
         var s_fast = 0.0;
-        let z_base = select(z, z_exit, close <= 0.0);
         for (var i = 0u; i < taps; i++) {
             let turn = f32(i) * 2.39996;
             let off = vec2f(cos(turn), sin(turn)) * (reach * sqrt((f32(i) + 0.5) / f32(taps)));
             let b_off = off / max(1.0, length(off) / max_lean_r);
-            s_fast += textureSampleCompareLevel(depths, nearer, p.xy + shift + off, layer, max(z + dot(b_off, lean), z_base));
+            s_fast += tap(middle + off, c.layer, max(z + dot(b_off, lean), z_cut));
         }
-        return s_fast / f32(taps);
+        return 1.0 - s_fast / f32(taps);
     }
 
     // Where a hole's edge or a rim takes over, a second time: only what stands beyond `z_exit`.
     let both = close > 0.0 && close < 1.0;
-    let middle = p.xy + shift;
     let w_ring = mix(0.74, 0.90, smoothstep(0.8, 2.2, solar_r));
     // A smooth look-up over 4 x 4 texels (four compares) for sharp edges, and a ring of eight round it for wide ones. Where
     // nothing shuts the light out that ends after 7 compares; else it takes 12 to 15, or 18 where two charts hand over.
-    let z_cut = select(z, z_exit, close <= 0.0);
-    let c0 = cubic_shut(middle, layer, z, lean, z_cut);
+    let c0 = cubic_shut(middle, c.layer, z, lean, z_cut);
     if (!both && solar_r <= 2.4 && c0 <= 0.0) {
-        if (three_round(middle, layer, z, lean, z_cut, reach, max_lean_r) <= 0.0) { return 0.0; }
+        if (three_round(middle, c.layer, z, lean, z_cut, reach, max_lean_r) <= 0.0) { return 1.0; }
     }
-    let shut = c0 * (1.0 - w_ring) + eight_round(middle, layer, z, lean, z_cut, reach, max_lean_r) * (0.125 * w_ring);
-    if (!both || shut <= 0.0) { return shut; }
-    let beyond = cubic_shut(middle, layer, z, lean, z_exit) + round_tap(0u, middle, layer, z, lean, z_exit, reach, max_lean_r)
-        + round_tap(4u, middle, layer, z, lean, z_exit, reach, max_lean_r);
-    return mix(min(shut, beyond * (1.0 / 3.0)), shut, close);
+    let shut = c0 * (1.0 - w_ring) + eight_round(middle, c.layer, z, lean, z_cut, reach, max_lean_r) * (0.125 * w_ring);
+    if (!both || shut <= 0.0) { return 1.0 - shut; }
+    let beyond = cubic_shut(middle, c.layer, z, lean, z_exit) + round_tap(0u, middle, c.layer, z, lean, z_exit, reach, max_lean_r)
+        + round_tap(4u, middle, c.layer, z, lean, z_exit, reach, max_lean_r);
+    return 1.0 - mix(min(shut, beyond * (1.0 / 3.0)), shut, close);
 }
 
-const SUN_BIAS = 1.6;       // texels
-const GRAZE = 2.0;          // times more where the light grazes
+const SUN_BIAS = 1.6;       // texels. With 2.0 the picture on the whole lies nearer to charts twice as fine, but four times as many light spots stand in shadows
 const HELD_BY_NEXT = 0.38;  // of a chart's half: the next smaller chart holds every brick this far from the middle
 const LEFT_TO_NEXT = 0.31;  // and this near the middle what stands close is its business alone
 const RIM_FROM = 0.80;      // of a chart's half: from here towards its rim the next chart takes over

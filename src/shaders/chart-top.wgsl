@@ -93,7 +93,7 @@ fn fill(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
         let q = (vec3f(uv, z) - 0.5) * 2.0 * c.half_;
         lit_at = c.right * q.x + c.up * q.y + c.towards * q.z - c.offset + n * c.texel;
         glow = max(dot(n, F.sun), 0.0);
-        if (glow > 0.0) { into_the_box(lit_at, c.texel); }
+        if (glow > 0.0) { into_the_box(lit_at); }
     }
     workgroupBarrier();
     ask_for_all(l);

@@ -69,7 +69,7 @@ class Followed {
     async ask(ray = false): Promise<Float32Array> {
         const { gpu, renderer, ground, read } = this.t;
         const size = Math.ceil(this.points.size / 48 / 64);
-        this.run('ask', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers], size);
+        this.run('ask', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers, null, renderer.charts.rows], size);
         if (ray) {
             const nodes = await wholeNodes(gpu, ground);
             this.run('march_there', [renderer.uniform, nodes, ground.ground!.field, ...Array<null>(9).fill(null), this.points, this.answers], size);
@@ -99,7 +99,8 @@ class Followed {
      *  over it, how far the ground there faces up, the share of sky. -1: no ground. */
     async buried(): Promise<Float32Array> {
         const { renderer, read } = this.t;
-        this.run('buried', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers], Math.ceil(this.points.size / 48 / 64));
+        this.run('buried', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers, null, renderer.charts.rows],
+            Math.ceil(this.points.size / 48 / 64));
         return new Float32Array(await read(this.answers));
     }
 
@@ -107,7 +108,7 @@ class Followed {
     async litAt(): Promise<Float32Array> {
         const { renderer, read } = this.t;
         const [charts, depths, tiles, , , level, nearer] = renderer.charts.looks;
-        this.run('lit_at', [renderer.uniform, null, null, charts!, depths!, tiles!, null, null, level!, nearer!, renderer.smoothed!.createView(), null, this.points, this.answers],
+        this.run('lit_at', [renderer.uniform, null, null, charts!, depths!, tiles!, null, null, level!, nearer!, renderer.smoothed!.createView(), null, this.points, this.answers, null, renderer.charts.rows],
             Math.ceil(this.points.size / 48 / 64));
         return new Float32Array(await read(this.answers));
     }
@@ -123,7 +124,7 @@ class Followed {
         encoder.clearBuffer(this.answers);
         gpu.device.queue.submit([encoder.finish()]);
         const [charts, depths, tiles, , , level, nearer] = renderer.charts.looks;
-        this.run('specks', [renderer.uniform, nodes, field, charts!, depths!, tiles!, null, null, level!, nearer!, renderer.smoothed!.createView(), renderer.offsets!.createView(), null, this.answers, part],
+        this.run('specks', [renderer.uniform, nodes, field, charts!, depths!, tiles!, null, null, level!, nearer!, renderer.smoothed!.createView(), renderer.offsets!.createView(), null, this.answers, part, renderer.charts.rows],
             Math.ceil((rect[2]! - rect[0]!) / 8), Math.ceil((rect[3]! - rect[1]!) / 8));
         const a = new Float32Array(await read(this.answers));
         part.destroy();

@@ -41,20 +41,19 @@ struct Chart {
                                     // `offset`, which all who look anything up read anyway
     shown  : f32,                   // how far this one has come in, 0 to 1. The rest is the one before, at ALL_CHARTS + its index
     hole   : f32,                   // 1 when its middle was left out for a smaller chart, 0 when it holds the whole middle
-    drift  : vec2f,                 // how far shadows have moved on it since it was drawn, for each step of height
 }
 const NOT_DUE = 0xffffffffu;
 fn level_of(c: Chart) -> u32 { return c.lies & 0xffu; }
 
-// What a group of pixels asks a chart of the sun with (`may_shade` in sun.wgsl): each axis over the chart's edge, and beside it
-// what to add, so a place on the chart is one sum. The third axis follows from the other two. These lie in a small picture, a
-// row of three texels for each chart and then for each of those before them. There every thread asks another chart, and a
-// number read from an array by an index that differs from thread to thread costs as much as three samples of a picture.
+// What the sun's charts are looked up with (sun.wgsl): each axis over the chart's edge, and beside it what to add, so a place on
+// the chart is one sum. The third axis follows from the other two. These lie in a small picture, a row of three texels for each
+// chart and then for each of those before them: three loads cost a third of what ten numbers do that are read from an array by an
+// index, and where every thread asks another chart far less than that.
 struct SunRow {
     right  : vec4f,
     up     : vec4f,
+    drift  : vec2f,                 // how far shadows have moved on it since it was drawn, for each step of height
     high   : f32,                   // what to add to the height
-    half_  : f32,
     layer  : u32,
 }
 fn half_of(level: u32) -> f32 { return bitcast<f32>((level + 126u) << 23u); }       // half a chart's edge: FIRST_HALF times 2 to the level

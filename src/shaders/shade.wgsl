@@ -222,7 +222,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
         let nearness = bitcast<f32>(hit.y);
         lit_at = select(rel, ray_of(at) / nearness, spacing * F.focal * nearness > 2.5);
         cell = spacing * (2.0 - slide);
-        if ((F.flags & (PLAIN_LIGHT | NO_SHADOWS)) == 0u && dot(n, F.sun) > 0.0) { into_the_box(lit_at, cell); }
+        if ((F.flags & (PLAIN_LIGHT | NO_SHADOWS)) == 0u && dot(n, F.sun) > 0.0) { into_the_box(lit_at); }
     }
     workgroupBarrier();
     ask_for_all(l);

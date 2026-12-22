@@ -61,7 +61,7 @@ function driftOf(c: Chart, sun: Vec3): [number, number] {
 export class Charts {
     /** What shade.wgsl binds, in its order. */
     readonly looks: (GPUBuffer | GPUTextureView | GPUSampler)[];
-    /** And after the air's: what a group of pixels asks the charts of the sun with, `SunRow` in chart.wgsl. */
+    /** And after the air's: what the charts of the sun are looked up with, `SunRow` in chart.wgsl. */
     readonly rows: GPUTextureView;
     /** Level of the smallest chart. */
     from = 0;
@@ -283,8 +283,8 @@ export class Charts {
             const off = along(eye, 1, c.middle, -1);
             this.row.set('right', [...along(c.right, s, c.right, 0), dot(off, c.right) * s + 0.5], i);
             this.row.set('up', [...along(c.up, s, c.up, 0), dot(off, c.up) * s + 0.5], i);
+            this.row.set('drift', driftOf(c, sun), i);
             this.row.set('high', dot(off, c.towards) * s + 0.5, i);
-            this.row.set('half_', FIRST_HALF * 2 ** c.level, i);
             this.row.set('layer', layer, i);
         };
         const write = (r: Records, charts: (Chart | null)[], layers: number[]): void => charts.forEach((c, i) => {
@@ -300,7 +300,6 @@ export class Charts {
             r.set('offset', along(eye, 1, c.middle, -1), i);
             r.set('shown', this.shown(i), i);
             r.set('hole', c.hole, i);
-            r.set('drift', driftOf(c, sun), i);
         });
         const { record: r } = this;
         const known = { ...NOTHING };
@@ -339,7 +338,6 @@ export class Charts {
             r.set('offset', along(eye, 1, c.middle, -1), ALL + i);
             r.set('shown', retiring ? 1 - this.shown(i) : 1, ALL + i);
             r.set('hole', c.hole, ALL + i);
-            r.set('drift', driftOf(c, sun), ALL + i);
         }
         for (const i of this.dueNow.sun) known.suns_due |= 1 << i;
         for (const i of this.dueNow.top) known.tops_due |= 1 << (i - SUN);
