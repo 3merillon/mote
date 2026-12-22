@@ -7,7 +7,7 @@
 @group(0) @binding(2) var<storage, read> nodes : array<Node>;
 @group(0) @binding(3) var<storage, read> table : array<u32>;            // the chunks of each page, from chunks_from(F)
 @group(0) @binding(4) var<uniform> charts : array<Chart, ON_HAND>;
-@group(0) @binding(5) var<storage, read_write> batches : array<vec2u>;      // page and chart, chunk and count
+@group(0) @binding(5) var<storage, read_write> batches : array<vec2u>;      // page (26 bits) and chart, chunk and count
 @group(0) @binding(6) var<storage, read_write> work : ChartWork;
 struct ChartWork { x : u32, y : u32, z : u32, batches : atomic<u32>, splats : atomic<u32>, bricks : atomic<u32> }
 
@@ -32,7 +32,7 @@ fn put(index: u32, page: Page, slide: f32, which: u32, chart: Chart) {
     // is drawn again, and which bricks are left out changes from frame to frame: shadows flash.
     if (first + groups > arrayLength(&batches)) { return; }
     for (var j = 0u; j < groups; j++) {
-        batches[first + j] = vec2u(index | (which << 20u), table[chunks_from(F) + index * 8u + j] | ((min(CHUNK, count - j * CHUNK) - 1u) << 24u));
+        batches[first + j] = vec2u(index | (which << 26u), table[chunks_from(F) + index * 8u + j] | ((min(CHUNK, count - j * CHUNK) - 1u) << 24u));
     }
     atomicAdd(&work.splats, count);
     atomicAdd(&work.bricks, 1u);

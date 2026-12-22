@@ -21,8 +21,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     if (batch >= min(work.batches, arrayLength(&batches))) { return; }
     let entry = batches[batch];
     if (i > (entry.y >> 24u)) { return; }
-    let index = entry.x & 0xfffffu;
-    let which = entry.x >> 20u;
+    let index = entry.x & 0x3ffffffu;
+    let which = entry.x >> 26u;
     let chart = charts[which];
     let size = select(TOP_SIZE, SUN_SIZE, which < SUN_CHARTS);
     let page = pages[index];

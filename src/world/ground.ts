@@ -25,21 +25,25 @@ export interface Room { families: number; fields: number; chunks: number }
 // Of the bricks with children, 29 to 34 in a hundred keep their field, wherever the eye is and however it flies (log,
 // 2026-12-21): this leaves a fifth of the fields to spare, so that they are never what runs out.
 export const ROOM: Readonly<Room> = { families: 57344, fields: 24576, chunks: 983040 };
-/** Times `ROOM` the store holds unless asked otherwise (`?room=`): 3.8 GB. At 1.9 GB it was full with the ground in view
+/** Times `ROOM` the store holds unless asked otherwise (`?room=`): 3 GB. At half of that it was full with the ground in view
  * still too coarse, and all of it grew coarser after it had come in. */
 export const ROOM_SHARE = 2;
 
 /** `ROOM` times `share`. */
 export function roomOf(share: number): Room {
-    return { families: Math.round(ROOM.families * share), fields: Math.round(ROOM.fields * share), chunks: Math.round(ROOM.chunks * share) };
+    // In 64s: a pass over all bricks goes 64 at a time, and beyond the last of them it would find the last one again.
+    const times = (n: number): number => Math.round(n * share / 64) * 64;
+    return { families: times(ROOM.families), fields: times(ROOM.fields), chunks: times(ROOM.chunks) };
 }
 
-/** The largest share of `ROOM` this card's buffers hold. The kept fields are the largest buffer by far. */
+/** The largest share of `ROOM` this card's buffers hold: the largest are the two halves of the splats, then the kept fields. And
+ * `init` hands out all the chunks in one dispatch, 64 a group. */
 export function largestRoom(limits: GPUSupportedLimits): number {
     const most = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
     const byFields = (most / FIELD_BYTES - MOST_FAMILIES * 9) / ROOM.fields;
     const bySplats = most / (CHUNK * 8) / ROOM.chunks;
-    return Math.floor(Math.min(byFields, bySplats) * 10) / 10;
+    const byTurns = limits.maxComputeWorkgroupsPerDimension * 64 / ROOM.chunks;
+    return Math.floor(Math.min(byFields, bySplats, byTurns) * 10) / 10;
 }
 
 export interface Stats {
