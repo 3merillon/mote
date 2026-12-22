@@ -1,6 +1,6 @@
 // WHY: most charts have nothing in the way of the sun for any of 64 neighbouring pixels: they lie high above all it holds
 // there, or beside it. So the group asks each chart once, for a box round the places its pixels show, and a pixel then asks
-// only the charts that could shade one of them. The answer is the same: `may_shade` says no only where `free_in` would say 1.
+// only the charts that could shade one of them. The answer is the same: `may_shade` says no only where `shut_in` would say 0.
 // The texels of a chart from above do the same (chart-top.wgsl).
 //
 // First every thread calls `into_the_box`; after a barrier `ask_for_all`; after another one `asked_of` holds the charts.

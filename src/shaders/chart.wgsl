@@ -52,11 +52,16 @@ fn level_of(c: Chart) -> u32 { return c.lies & 0xffu; }
 struct SunRow {
     right  : vec4f,
     up     : vec4f,
-    drift  : vec2f,                 // how far shadows have moved on it since it was drawn, for each step of height
+    drift  : u32,                   // how far shadows have moved on it since it was drawn, for each step of height: twice 16 bits
+    holds  : u32,                   // the ball in which the next smaller chart holds all there is: its middle and how large, 8 bits each.
+                                    // 0: it takes in all of HELD_BY_NEXT
     high   : f32,                   // what to add to the height
     layer  : u32,
 }
 fn half_of(level: u32) -> f32 { return bitcast<f32>((level + 126u) << 23u); }       // half a chart's edge: FIRST_HALF times 2 to the level
+const DRIFT_UNIT = 0.015625;
+const HELD_BY_NEXT = 0.38;          // of a chart's half: the next smaller chart holds every brick this far from the middle
+const HELD       = 0.92;            // of a chart's half: so near its middle it holds every brick that is not the next smaller one's
 const NO_ROOF = -0.5;       // on a chart from above, a height below all others
 
 // On a chart: to the right and up, 0 to 1 over its edge, and height, 0 to 1 over the same length.

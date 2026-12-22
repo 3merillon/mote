@@ -709,7 +709,7 @@ export async function lightChecks(t: Tools): Promise<void> {
     // the ground live the points remembered at the start lie on coarser ground than the one being made). Weighed as the
     // eye sees it: the sun is multiplied by how far the ground faces it, and only points that face it by `SEEN` count.
     // Before, a chart drawn anew spoke for places at its rim, where it holds only the bricks that fit in it whole: 33 such
-    // points flashed flying fast; see `rim_say` in sun.wgsl.
+    // points flashed flying fast; see `sure_of` in sun.wgsl.
     {
         const FLASH = 0.3, WINDOW = 15, FRAMES = 240, SEEN = 0.25, MOST = 8;
         const flashCases = [['walking', 1.7, 4, 16.5, 0.5], ['flying low', 6, 12, 17, 0.5], ['flying fast', 25, 60, 17, 0.5],

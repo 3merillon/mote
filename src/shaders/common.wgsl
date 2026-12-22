@@ -51,7 +51,7 @@ struct Frame {
     suns_new  : u32,    // still coming in, or going out
     suns_two  : u32,    // the one before is still there, going out
     suns_gone : u32,    // and that one alone counts
-    suns_apart : u32,   // the one before left its middle out, and the new one's lies elsewhere
+    suns_apart : u32,   // it lies so far off the next smaller one that some places are near the rim of both (`are_apart`, sun.wgsl)
     suns_hollow : u32,  // its middle was left out for a smaller chart
     suns_were_hollow : u32,     // the same of the one before
     suns_due  : u32,    // drawn anew in this frame

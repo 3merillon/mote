@@ -13,8 +13,7 @@
 
 const CELLS     = 16;
 const SIDE      = 19u;
-const WEIGHTS   = 6859u;        // 19 cubed
-const STRIDE    = 6860u;        // an even number of halves
+const STRIDE    = 6860u;        // 19 cubed, and one more: an even number of halves
 const WORDS     = 3430u;        // STRIDE / 2: the words a brick's weights take
 const ROOT_CELL = 262144.0;     // metres
 const ROOT_LOW  = vec3i(-2, -2, -2);
