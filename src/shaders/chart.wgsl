@@ -41,8 +41,15 @@ struct Chart {
                                     // `offset`, which all who look anything up read anyway
     shown  : f32,                   // how far this one has come in, 0 to 1. The rest is the one before, at ALL_CHARTS + its index
     hole   : f32,                   // 1 when its middle was left out for a smaller chart, 0 when it holds the whole middle
+    // A chart from above is looked up with these alone (dome.wgsl): where the eye is on it, metres from its middle along its own
+    // axes, and in one word its level (NO_TOP: there is none), its layer, and how it leans against the axes all of them share.
+    eye_on : vec3f,
+    top    : u32,                   // 5 bits, 5 bits, and twice 11 bits with a sign
 }
 const NOT_DUE = 0xffffffffu;
+const NO_TOP = 31u;
+const MOST_LEAN = 0.25;             // radians, the most those 11 bits say: 1600 km of flight. Only the two widest charts serve for
+                                    // longer, and on them all that is ever looked up lies within three texels of the eye
 fn level_of(c: Chart) -> u32 { return c.lies & 0xffu; }
 
 // What the sun's charts are looked up with (sun.wgsl): each axis over the chart's edge, and beside it what to add, so a place on

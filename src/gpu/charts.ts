@@ -15,8 +15,10 @@ const SUN = constant('SUN_CHARTS'), TOP = constant('TOP_CHARTS'), ALL = constant
 const SUN_SIZE = constant('SUN_SIZE'), TOP_SIZE = constant('TOP_SIZE'), TILE = constant('TILE');
 const KEPT = { sun: constant('SUN_KEPT'), top: constant('TOP_KEPT') };
 const FIRST_HALF = constant('FIRST_HALF'), HELD = constant('HELD'), HELD_BY_NEXT = constant('HELD_BY_NEXT'), DRIFT_UNIT = constant('DRIFT_UNIT');
+const NO_TOP = constant('NO_TOP'), MOST_LEAN = constant('MOST_LEAN');
 const CHART = structLayout(text, 'Chart'), ROW = structLayout(text, 'SunRow');
-const { right: RIGHT, half_: HALF, up: UP, texel: TEXEL, towards: TOWARDS, room: ROOM, offset: OFFSET, lies: LIES, shown: SHOWN, hole: HOLE } = wordsOf(CHART) as Record<string, number>;
+const { right: RIGHT, half_: HALF, up: UP, texel: TEXEL, towards: TOWARDS, room: ROOM, offset: OFFSET, lies: LIES, shown: SHOWN, hole: HOLE,
+    eye_on: EYE_ON, top: TOP_WORD } = wordsOf(CHART) as Record<string, number>;
 const { right: ROW_RIGHT, up: ROW_UP, drift: ROW_DRIFT, holds: ROW_HOLDS, high: ROW_HIGH, layer: ROW_LAYER } = wordsOf(ROW) as Record<string, number>;
 const HIGHEST = 26;                 // level of a chart that holds the whole world, seen from far out
 const NOT_DUE = 0xffffffff;
@@ -51,7 +53,8 @@ const SNAP = 0.02;                  // radians: a sun turned further than this s
 const SLOW = 16;                    // frames over which one drawn by age alone comes in: all that changes then is new ground
 const SPARE = 4;                    // layers kept free for charts the eye or the sun needs, while others come in slowly
 const ARRIVING = 30;                // frames after the ground last made something in which it still counts as changing
-const NOTHING = { tops_sure: 0, tops_new: 0, suns_held: 0, suns_new: 0, suns_two: 0, suns_gone: 0, suns_apart: 0, suns_hollow: 0, suns_were_hollow: 0, suns_due: 0, tops_due: 0, sun_quick: 0 };
+const NOTHING = { tops_sure: 0, tops_new: 0, suns_held: 0, suns_new: 0, suns_two: 0, suns_gone: 0, suns_apart: 0, suns_hollow: 0, suns_were_hollow: 0, suns_due: 0, tops_due: 0, sun_quick: 0,
+    tops_right: [1, 0, 0] as Vec3, tops_up: [0, 0, -1] as Vec3, tops_towards: [0, 1, 0] as Vec3 };
 
 /** Where the k-th chart of a frame is drawn in the store of heights, in words: the sun's first. */
 const placeOf = (k: number): number => (k < ROOMS.sun ? k * SUN_SIZE ** 2 : ROOMS.sun * SUN_SIZE ** 2 + (k - ROOMS.sun) * TOP_SIZE ** 2);
@@ -152,6 +155,20 @@ function tell(r: Records, k: number, c: Chart | null, layer: number, shown: numb
     u32[at + LIES!] = c.level | layer << 8;
     f32[at + SHOWN!] = shown;
     f32[at + HOLE!] = c.hole;
+}
+
+/** And what one from above is looked up with. `known`: the axes all of them share, against which one drawn before they last
+ * changed leans a little. */
+function lookedDown(r: Records, k: number, c: Chart | null, layer: number, eye: Vec3, known: typeof NOTHING): void {
+    const { f32, u32 } = r;
+    const at = k * r.words;
+    u32[at + TOP_WORD!] = NO_TOP;
+    if (!c) return;
+    f32[at + EYE_ON!] = further(eye, c.middle, c.right);
+    f32[at + EYE_ON! + 1] = further(eye, c.middle, c.up);
+    f32[at + EYE_ON! + 2] = further(eye, c.middle, c.towards);
+    const lean = (along_: Vec3): number => packed(dot(c.towards, along_) / MOST_LEAN, 11);
+    u32[at + TOP_WORD!] = (c.level | layer << 5 | lean(known.tops_right) << 10 | lean(known.tops_up) << 21) >>> 0;
 }
 
 /** And what a chart of the sun is looked up with: worked out in full precision here, so a place on it is as good as its own numbers. */
@@ -414,7 +431,7 @@ export class Charts {
         this.due = { sun: suns.length, top: tops.length };
 
         const { record: r, prior, row } = this;
-        const known = { ...NOTHING, sun_quick: this.quick };
+        const known = { ...NOTHING, sun_quick: this.quick, tops_right: this.east, tops_up: cross(up, this.east), tops_towards: up };
         for (let i = 0; i < ALL; i++) {
             const count = i < SUN ? SUN : TOP;
             const now = this.charts[i]!, before = this.was[i]!;
@@ -427,6 +444,8 @@ export class Charts {
             tell(r, i, there && (i < SUN || this.sky) ? now : null, this.layer[i]!, shown, eye);
             tell(r, ALL + i, on ? before : null, this.slot[i]!, retiring ? 1 - shown : 1, eye);
             if (i >= SUN) {
+                lookedDown(r, i, there && this.sky ? now : null, this.layer[i]!, eye, known);
+                lookedDown(r, ALL + i, on ? before : null, this.slot[i]!, eye, known);
                 const bit = 1 << (i - SUN);
                 if (shown < 1) known.tops_new |= bit;
                 if (there && this.sky && gap(eye, now.middle) < 0.2 * halfOf(now.level)) known.tops_sure |= bit;

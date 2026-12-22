@@ -340,7 +340,7 @@ async function start(loading: Loading): Promise<void> {
             counted = now;
         }
         // Behind the start-up screen nobody sees how the frames follow each other: the card gets the next as soon as it has
-        // done the one before the last, and so never waits. At the pace of the display the first ground took twice as long.
+        // done the one before the last, and so never waits. At the pace of the display the first ground took half as long again.
         if (started || lost) {
             requestAnimationFrame(loop);
         } else {

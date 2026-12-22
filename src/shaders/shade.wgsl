@@ -127,7 +127,7 @@ fn in_the_open(rel: vec3f, n: vec3f, cell: f32, ask: u32, splat: u32, slide: f32
     let m = reflect(view, n);
     let mirrored = max(base + rise * max(dot(m, up), 0.0) + side * dot(m, sunward), vec3f(0.0)) * sky.share;
     var light = lit_by(colour, n, it.a, view, open * free, around, mirrored);
-    if (sky.lit > 0.0) { light += colour * tint * open * (sky.lit / PI) * glow_around(h.wide, h.close, rel, n, h.flat_open); }
+    if (sky.lit > 0.0) { light += colour * tint * open * (sky.lit / PI) * glow_around(h.wide, h.close, rel, n); }
 
     // The air between. From far out all of it lies in a thin layer before the ground, too thin for the solid picture:
     // its steps showed as rings.

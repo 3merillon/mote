@@ -57,6 +57,9 @@ struct Frame {
     suns_due  : u32,    // drawn anew in this frame
     tops_due  : u32,
     sun_quick : f32,    // how much the sun is being dragged, 0 to 1. 0 while it stands or only the day goes by
+    tops_right : vec3f, // the axes the charts from above are drawn along: the same for all of them until the eye has flown
+    tops_up   : vec3f,  // five kilometres. One drawn before that leans a little against them (`on_top`, dome.wgsl)
+    tops_towards : vec3f,
 }
 
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift

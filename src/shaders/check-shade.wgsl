@@ -85,16 +85,18 @@ fn buried(@builtin(global_invocation_id) id: vec3u) {
     if (p.there == 0u) { answers[id.x] = vec4f(-1.0); return; }
     let rel = from_eye(F, p.at) + p.rest;
     let sky = sky_on(rel, p.n, vec3f(1.0, 0.0, 0.0), vec3f(1.0), vec3f(0.0), vec3f(0.0));
+    let at = from_above(rel);
     let size = log2(max(max(length(rel) * 1.3, F.deep * 1.5) / FIRST_HALF, 1.0));
     var l = max(u32(floor(size)) + 1u, F.charts_from);
     let end = min(F.charts_from + TOP_CHARTS, 27u);
-    while (l < end && out_of_top(l, rel)) { l++; }
+    while (l < end && out_of_top(l, at)) { l++; }
     var over = -99.0;
     if (l < end) {
-        let q = on_chart(charts[top_of(l)], rel);
+        let row = top_row(top_of(l));
+        let q = on_top(row, at);
         let base = vec2i(floor(q.xy * f32(TOP_SIZE) - 0.5));
         for (var i = 0; i < 4; i++) {
-            let t = textureLoad(tops, clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(i32(TOP_SIZE) - 1)), top_of(l) - SUN_CHARTS, 0);
+            let t = textureLoad(tops, clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(i32(TOP_SIZE) - 1)), layer_in(row), 0);
             if (t.y > 0.5) { over = max(over, (t.x / t.y + 0.5 - q.z) * f32(TOP_SIZE)); }
         }
     }
