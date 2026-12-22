@@ -21,7 +21,6 @@ const NO_EDGE = vec4u(0xffffffffu);         // no roof: its edge is straight up
 
 // A chart from above is told by its level. Levels go up to 26, so one step back is enough. Its layer is its place among its kind.
 fn top_of(level: u32) -> u32 { return SUN_CHARTS + select(level, level - TOP_CHARTS, level >= TOP_CHARTS); }
-fn half_of(level: u32) -> f32 { return bitcast<f32>((level + 126u) << 23u); }       // FIRST_HALF times 2 to the level
 fn above_all() -> u32 { return min(F.charts_from + TOP_CHARTS, 27u); }
 
 // Is the place outside the ball in which this chart counts, or is there none? For nearly all that is known without its record:

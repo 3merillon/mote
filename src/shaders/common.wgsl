@@ -47,7 +47,13 @@ struct Frame {
     // Of the charts, a bit for each: reading a record by its index costs as much as a sample of a picture.
     tops_sure : u32,    // from above: it is there, and the eye within a fifth of its half from its middle
     tops_new  : u32,    // from above: still coming in
-    suns_new  : u32,    // the sun's: still coming in, or one before it is still going out
+    suns_held : u32,    // the sun's: there is one, or one is still going out with none in its place
+    suns_new  : u32,    // still coming in, or going out
+    suns_two  : u32,    // the one before is still there, going out
+    suns_gone : u32,    // and that one alone counts
+    suns_apart : u32,   // the one before left its middle out, and the new one's lies elsewhere
+    suns_hollow : u32,  // its middle was left out for a smaller chart
+    suns_were_hollow : u32,     // the same of the one before
 }
 
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift

@@ -28,6 +28,7 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 @group(0) @binding(21) var whole : texture_2d_array<f32>;       // the light of the whole sky: air-tables.wgsl
 @group(0) @binding(22) var added : texture_3d<f32>;             // haze.wgsl
 @group(0) @binding(23) var left_ : texture_3d<f32>;
+@group(0) @binding(24) var sun_rows : texture_2d<u32>;          // SunRow of each chart of the sun, then of those before them
 
 fn near_at(p: vec2i) -> f32 { return bitcast<f32>(seen[u32(p.y) * u32(F.width) + u32(p.x)].y); }
 
@@ -105,11 +106,13 @@ fn ask_for_all(l: u32) {
     let top = atomicLoad(&ends[0]);
     if (l >= 2u * SUN_CHARTS || top == 0u) { return; }
     let k = l % SUN_CHARTS;
-    let old = l >= SUN_CHARTS;
-    let c = charts[select(k, ALL_CHARTS + k, old)];
+    if (((select(F.suns_held & ~F.suns_gone, F.suns_two, l >= SUN_CHARTS) >> k) & 1u) == 0u) { return; }
+    let last = textureLoad(sun_rows, vec2u(2u, l), 0);
+    let c = SunRow(bitcast<vec4f>(textureLoad(sun_rows, vec2u(0u, l), 0)), bitcast<vec4f>(textureLoad(sun_rows, vec2u(1u, l), 0)),
+        bitcast<f32>(last.x), bitcast<f32>(last.y), last.z);
     let hi = vec3f(from_order(top), from_order(atomicLoad(&ends[1])), from_order(atomicLoad(&ends[2])));
     let lo = -vec3f(from_order(atomicLoad(&ends[3])), from_order(atomicLoad(&ends[4])), from_order(atomicLoad(&ends[5])));
-    if (may_shade(c, select(k, c.room, old), 0.5 * (lo + hi), 0.5 * (hi - lo), from_order(atomicLoad(&coarsest)))) { atomicOr(&asked_of, 1u << k); }
+    if (may_shade(c, 0.5 * (lo + hi), 0.5 * (hi - lo), from_order(atomicLoad(&coarsest)))) { atomicOr(&asked_of, 1u << k); }
 }
 
 const NIGHT = vec3f(0.0013, 0.0019, 0.0034);        // it is never quite dark

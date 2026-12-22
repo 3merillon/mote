@@ -43,6 +43,19 @@ struct Chart {
     drift  : vec2f,                 // how far shadows have moved on it since it was drawn, for each step of height
 }
 const NOT_DUE = 0xffffffffu;
+
+// What a group of pixels asks a chart of the sun with (`may_shade` in sun.wgsl): each axis over the chart's edge, and beside it
+// what to add, so a place on the chart is one sum. The third axis follows from the other two. These lie in a small picture, a
+// row of three texels for each chart and then for each of those before them. There every thread asks another chart, and a
+// number read from an array by an index that differs from thread to thread costs as much as three samples of a picture.
+struct SunRow {
+    right  : vec4f,
+    up     : vec4f,
+    high   : f32,                   // what to add to the height
+    half_  : f32,
+    layer  : u32,
+}
+fn half_of(level: u32) -> f32 { return bitcast<f32>((level + 126u) << 23u); }       // half a chart's edge: FIRST_HALF times 2 to the level
 const NO_ROOF = -0.5;       // on a chart from above, a height below all others
 
 // On a chart: to the right and up, 0 to 1 over its edge, and height, 0 to 1 over the same length.

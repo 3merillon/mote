@@ -105,7 +105,7 @@ const MOST_WIDE = 1 << 16;
 
 interface Back { readonly buffer: GPUBuffer; busy: boolean }
 interface Groups {
-    cut: GPUBindGroup; finish: GPUBindGroup; hull: GPUBindGroup; splat: GPUBindGroup; wide: GPUBindGroup; shade: GPUBindGroup; filter: GPUBindGroup;
+    empty: GPUBindGroup; cut: GPUBindGroup; finish: GPUBindGroup; hull: GPUBindGroup; splat: GPUBindGroup; wide: GPUBindGroup; shade: GPUBindGroup; filter: GPUBindGroup;
     /** The scene's own cut, if it has one. */
     show: { program: GPUComputePipeline; group: GPUBindGroup } | null;
     feet?: GPUBindGroup;
@@ -259,8 +259,8 @@ export class Renderer {
         this.height = height;
         for (const old of [this.seen, this.picture, this.smoothed, this.offsets, this.hullDepth, this.before]) old?.destroy();
         this.seen = device.createBuffer({
-            label: 'seen', size: width * height * 8,
-            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+            label: 'seen', size: Math.ceil(width * height / 2) * 16,        // empty.wgsl clears two pixels at a time
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
         });
         const { STORAGE_BINDING, TEXTURE_BINDING, COPY_SRC, RENDER_ATTACHMENT } = GPUTextureUsage;
         const own = (label: string, format: GPUTextureFormat, usage: number): GPUTexture => device.createTexture({ label, size: [width, height], format, usage });
@@ -280,13 +280,14 @@ export class Renderer {
         const solid = hullDepth.createView();
         const groups: Groups = {
             show: scene.attach?.({ uniform, drawing, blocks, sight }) ?? null,
+            empty: bind(gpu, p.empty, seen),
             cut: bind(gpu, p.cut, uniform, scene.pages, drawing),
             finish: bind(gpu, p.finish, null, null, drawing),
             hull: bind(gpu, p.hull, uniform, scene.pages, blocks),
             splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide),
             wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid),
             shade: bind(gpu, p.shade, uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
-                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks),
+                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, this.charts.rows),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), smoothed.createView()),
         };
         if (scene.ground) {
@@ -335,9 +336,8 @@ export class Renderer {
         r.set('exposure', this.exposure);
         r.set('charts_from', this.charts.from);
         r.set('sky_charts', this.charts.sky && look.skyline ? 1 : 0);
-        r.set('tops_sure', this.charts.known.sure);
-        r.set('tops_new', this.charts.known.tops);
-        r.set('suns_new', this.charts.known.suns);
+        const { known } = this.charts;
+        for (const name in known) r.set(name, known[name as keyof typeof known]);
         r.set('radius', look.radius);
         r.set('spacing', look.spacing / finer);
         r.set('widest', look.widest);
@@ -406,9 +406,11 @@ export class Renderer {
             };
             encoder.clearBuffer(this.meterBuffer);
             encoder.clearBuffer(this.drawing!, 0, WORK_BYTES);
-            encoder.clearBuffer(this.seen!);
             encoder.copyBufferToBuffer(this.noneWide, 0, this.wide, 0, WIDE_BYTES);
             const cut = encoder.beginComputePass(says('cut'));
+            cut.setPipeline(p.empty);
+            cut.setBindGroup(0, groups.empty);
+            cut.dispatchWorkgroups(256, Math.ceil(width * height / (2 * 64 * 256)));
             cut.setPipeline(groups.show?.program ?? p.cut);
             cut.setBindGroup(0, groups.show?.group ?? groups.cut);
             cut.dispatchWorkgroups(Math.ceil(scene.pageCount / 64));
@@ -535,6 +537,7 @@ export class Renderer {
 }
 
 interface Programs {
+    readonly empty: GPUComputePipeline;
     readonly cut: GPUComputePipeline;
     readonly finish: GPUComputePipeline;
     readonly hull: GPURenderPipeline;
@@ -572,7 +575,8 @@ async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Program
             fragment: { module, entryPoint: 'show', targets: [{ format }] },
         });
     };
-    const [cut, finish, hulls, splat, wides, shade, filter, pops, feet, shown] = await Promise.all([
+    const [empty, cut, finish, hulls, splat, wides, shade, filter, pops, feet, shown] = await Promise.all([
+        computeProgram(gpu, 'empty'),
         computeProgram(gpu, 'cut'),
         computeProgram(gpu, 'cut', { entry: 'finish' }),
         hull(),
@@ -584,5 +588,5 @@ async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Program
         computeProgram(gpu, 'feet'),
         present(),
     ]);
-    return { cut, finish, hull: hulls, splat, wide: wides, shade, filter, pops, feet, present: shown };
+    return { empty, cut, finish, hull: hulls, splat, wide: wides, shade, filter, pops, feet, present: shown };
 }

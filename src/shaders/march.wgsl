@@ -34,6 +34,13 @@ fn leaf_at(p: vec3f) -> Leaf {
     return Leaf(source, of_, level, nodes[node].slide, at, from_eye(F, corner_of(at, level)), edge, node);
 }
 
+// Is p still in this leaf? Then the way down from the root need not be gone again: it is some twenty records, one read after the
+// other, and a ray takes most of its steps, and all of the last ones, inside one brick.
+fn holds(leaf: Leaf, p: vec3f) -> bool {
+    let q = p - leaf.low;
+    return all(q >= vec3f(0.0)) && all(q < vec3f(leaf.edge));
+}
+
 // The field at p of the brick `of_` levels down, the leaf's parent or one further up, as slope and value in cells of the leaf.
 fn coarse(leaf: Leaf, p: vec3f) -> vec4f {
     let h = leaf.edge / 16.0;
@@ -79,9 +86,10 @@ fn march(from_: vec3f, ray: vec3f, first: f32, last: f32, side: f32) -> Hit {
     var t = max(first, enter + 1e-3);
     let end = min(last, leave);
     var old = t;
+    var leaf = Leaf(NONE, 0u, 0u, 1.0, vec3i(0), vec3f(0.0), 0.0, NONE);
     for (var step = 0u; step < PATIENCE && t < end; step++) {
         let p = from_ + ray * t;
-        let leaf = leaf_at(p);
+        if (!holds(leaf, p)) { leaf = leaf_at(p); }
         if (leaf.edge == 0.0) { break; }
         let h = leaf.edge / 16.0;
         // Far from the surface the parent's field is enough: no detail reaches in, no stone stands out so far.
@@ -93,11 +101,12 @@ fn march(from_: vec3f, ray: vec3f, first: f32, last: f32, side: f32) -> Hit {
             for (var k = 0u; k < 9u; k++) {
                 let mid = 0.5 * (lo + hi);
                 let m = from_ + ray * mid;
-                if (exact(leaf_at(m), m).w * side <= 0.0) { hi = mid; } else { lo = mid; }
+                if (!holds(leaf, m)) { leaf = leaf_at(m); }
+                if (exact(leaf, m).w * side <= 0.0) { hi = mid; } else { lo = mid; }
             }
             let m = from_ + ray * hi;
-            let at = leaf_at(m);
-            return Hit(hi, normalize(exact(at, m).xyz + vec3f(0.0, 1e-5, 0.0)), at.edge / 16.0, at.slide);
+            if (!holds(leaf, m)) { leaf = leaf_at(m); }
+            return Hit(hi, normalize(exact(leaf, m).xyz + vec3f(0.0, 1e-5, 0.0)), leaf.edge / 16.0, leaf.slide);
         }
         old = t;
         // Never further than the brick's far side plus a little, where the ground may be finer.

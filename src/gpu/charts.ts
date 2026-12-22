@@ -29,6 +29,7 @@ const SNAP = 0.0045;                // radians: a sun turned further than this s
 const SLOW = 16;                    // frames over which one drawn by age alone comes in: all that changes then is new ground
 const SPARE = 4;                    // layers kept free for charts the eye or the sun needs, while others come in slowly
 const ARRIVING = 30;                // frames after the ground last made something in which it still counts as changing
+const NOTHING = { tops_sure: 0, tops_new: 0, suns_held: 0, suns_new: 0, suns_two: 0, suns_gone: 0, suns_apart: 0, suns_hollow: 0, suns_were_hollow: 0 };
 
 const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -55,6 +56,8 @@ function driftOf(c: Chart, sun: Vec3): [number, number] {
 export class Charts {
     /** What shade.wgsl binds, in its order. */
     readonly looks: (GPUBuffer | GPUTextureView | GPUSampler)[];
+    /** And after the air's: what a group of pixels asks the charts of the sun with, `SunRow` in chart.wgsl. */
+    readonly rows: GPUTextureView;
     /** Level of the smallest chart. */
     from = 0;
     /** Whether the charts from above are of any use from here. */
@@ -68,6 +71,8 @@ export class Charts {
     private readonly record = new Records(structLayout(text, 'Chart'), ON_HAND);
     /** The charts as they stood before this frame drew any: what a chart that is drawn later in the frame still holds. */
     private readonly prior = new Records(structLayout(text, 'Chart'), ON_HAND);
+    private readonly row = new Records(structLayout(text, 'SunRow'), 2 * SUN);
+    private readonly rowsPicture: GPUTexture;
     private readonly uniform: GPUBuffer;
     private readonly before: GPUBuffer;
     private readonly textures: GPUTexture[];
@@ -105,8 +110,8 @@ export class Charts {
     /** What the ground had made, and the frame in which that last changed. */
     private made = -1;
     private madeAt = -ARRIVING;
-    /** What the shaders may know without reading a chart's record, a bit for each: `tops_sure`, `tops_new` and `suns_new` of Frame. */
-    known = { sure: 0, tops: 0, suns: 0 };
+    /** What the shaders know of the charts without reading their records, a bit for each: the fields of Frame by these names. */
+    known = { ...NOTHING };
     /** Added to how much every chart is needed: the checks have all of them drawn anew with it. */
     hurry = 0;
     private last: { eye: Vec3; sun: Vec3 } | null = null;
@@ -136,7 +141,9 @@ export class Charts {
         const tiles = picture('sun tiles', SUN_SIZE / TILE, SUN + KEPT.sun, 'rg32float', STORAGE_BINDING | FROM | INTO);
         const tops = picture('mean heights', TOP_SIZE, TOP + KEPT.top, 'rgba16float', STORAGE_BINDING | FROM | INTO);
         const skylines = picture('skylines', TOP_SIZE, 2 * (TOP + KEPT.top), 'rgba8unorm', STORAGE_BINDING | FROM | INTO);
-        this.textures = [depths, tiles, tops, skylines];
+        this.rowsPicture = device.createTexture({ label: 'sun chart rows', size: [3, 2 * SUN], format: 'rgba32uint', usage: TEXTURE_BINDING | INTO });
+        this.rows = this.rowsPicture.createView();
+        this.textures = [depths, tiles, tops, skylines, this.rowsPicture];
         this.smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
         this.nearer = device.createSampler({ magFilter: 'linear', minFilter: 'linear', compare: 'less' });
         const all = (t: GPUTexture): GPUTextureView => t.createView({ dimension: '2d-array' });
@@ -255,6 +262,16 @@ export class Charts {
         };
         this.due = { sun: this.dueNow.sun.length, top: this.dueNow.top.length };
 
+        // Worked out in full precision here, so a place on a chart is as good as the chart's own numbers.
+        const row = (c: Chart, i: number, layer: number): void => {
+            const s = 1 / (FIRST_HALF * 2 ** (c.level + 1));
+            const off = along(eye, 1, c.middle, -1);
+            this.row.set('right', [...along(c.right, s, c.right, 0), dot(off, c.right) * s + 0.5], i);
+            this.row.set('up', [...along(c.up, s, c.up, 0), dot(off, c.up) * s + 0.5], i);
+            this.row.set('high', dot(off, c.towards) * s + 0.5, i);
+            this.row.set('half_', FIRST_HALF * 2 ** c.level, i);
+            this.row.set('layer', layer, i);
+        };
         const write = (r: Records, charts: (Chart | null)[]): void => charts.forEach((c, i) => {
             const held = c && c.level >= this.from && c.level < this.from + (i < SUN ? SUN : TOP) && (i < SUN || this.sky);
             r.set('half_', held ? FIRST_HALF * 2 ** c.level : 0, i);
@@ -271,7 +288,7 @@ export class Charts {
             r.set('drift', driftOf(c, sun), i);
         });
         const { record: r } = this;
-        const known = { sure: 0, tops: 0, suns: 0 };
+        const known = { ...NOTHING };
         write(r, this.charts);
         write(this.prior, prior);
         // The ones before, while the new ones come in (or while a retired fine sun chart fades out).
@@ -282,11 +299,21 @@ export class Charts {
             const on = c !== null && this.shown(i) < 1 && ((same && c.level >= this.from
                 && c.level < this.from + (i < SUN ? SUN : TOP)) || retiring) && (i < SUN || this.sky);
             r.set('half_', on ? FIRST_HALF * 2 ** c.level : 0, ALL + i);
-            if (i < SUN) { if (on || this.shown(i) < 1) known.suns |= 1 << i; } else {
-                const now = this.charts[i];
-                if (this.shown(i) < 1) known.tops |= 1 << (i - SUN);
-                if (now && this.sky && now.level >= this.from && now.level < this.from + TOP
-                    && Math.hypot(...along(eye, 1, now.middle, -1)) < 0.2 * FIRST_HALF * 2 ** now.level) known.sure |= 1 << (i - SUN);
+            const now = this.charts[i];
+            const there = now !== null && now.level >= this.from && now.level < this.from + (i < SUN ? SUN : TOP);
+            if (i < SUN) {
+                const bit = 1 << i;
+                if (there) { known.suns_held |= bit; row(now, i, i); }
+                if (there && now.hole > 0) known.suns_hollow |= bit;
+                if (on || this.shown(i) < 1) known.suns_new |= bit;
+                if (on) { known.suns_two |= bit; row(c, SUN + i, this.slot[i]!); }
+                if (on && c.hole > 0) known.suns_were_hollow |= bit;
+                if (on && retiring) { known.suns_gone |= bit; known.suns_held |= bit; }
+                if (on && same && c.hole > 0 && Math.hypot(...along(now!.middle, 1, c.middle, -1)) > 0.2 * FIRST_HALF * 2 ** c.level) known.suns_apart |= bit;
+            } else {
+                const bit = 1 << (i - SUN);
+                if (this.shown(i) < 1) known.tops_new |= bit;
+                if (there && this.sky && Math.hypot(...along(eye, 1, now.middle, -1)) < 0.2 * FIRST_HALF * 2 ** now.level) known.tops_sure |= bit;
             }
             if (!on) continue;
             r.set('level', c.level, ALL + i);
@@ -305,6 +332,7 @@ export class Charts {
         this.dueNow.top.forEach((i, k) => r.set('room', ROOMS.sun * SUN_SIZE ** 2 + k * TOP_SIZE ** 2, i));
         const { queue } = this.gpu.device;
         queue.writeBuffer(this.uniform, 0, r.bytes);
+        queue.writeTexture({ texture: this.rowsPicture }, this.row.bytes, { bytesPerRow: 48 }, [3, 2 * SUN]);
         queue.writeBuffer(this.before, 0, this.prior.bytes);
         queue.writeBuffer(this.dueList, 0, new Uint32Array([...this.dueNow.sun, ...Array<number>(8).fill(0)].slice(0, 8)));
         for (const i of this.dueNow.top) queue.writeBuffer(this.which[i - SUN]!, 0, new Uint32Array([this.charts[i]!.level, 0, 0, 0]));
