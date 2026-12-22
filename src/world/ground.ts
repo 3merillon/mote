@@ -112,17 +112,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
         // Behind the kept fields lies room for those of the bricks being made and split.
         field: own('field', (spare.from + spare.places) * FIELD_BYTES),
     };
-    if (await device.popErrorScope()) {
-        for (const buffer of Object.values(b)) buffer.destroy();
-        throw new NoGpu(`The graphics card has no room for the ground store (${(bytes / 2 ** 30).toFixed(1)} GB). A smaller store holds less ground at full detail.`, true);
-    }
-    const lowest = device.createBuffer({ label: 'lowest', size: b.skyline.size, usage: GPUBufferUsage.COPY_SRC, mappedAtCreation: true });
-    new Int32Array(lowest.getMappedRange()).fill(-(2 ** 30));
-    lowest.unmap();
-    // The chunks to fill in a frame, behind the size of the dispatch that fills them: `Queue`, emit.wgsl. Not part of the store.
-    const queue = device.createBuffer({ label: 'chunks to fill', size: 16 + MOST_FAMILIES * 64 * 8, usage: GPUBufferUsage.STORAGE | INDIRECT | COPY_DST, mappedAtCreation: true });
-    new Uint32Array(queue.getMappedRange(0, 16)).set([0, 1, 1, 0]);
-    queue.unmap();
+    const lacking = device.popErrorScope();
 
     const constants = { FAMILIES: families, FIELDS: fields, CHUNKS: chunks, MOST_KIDS: MOST_FAMILIES * 8, MOST_SPLITS: MOST_FAMILIES };
     const shared = device.createBindGroupLayout({
@@ -135,14 +125,29 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     const step = (entry: string): Promise<GPUComputePipeline> => computeProgram(gpu, 'choose', { entry, constants, layout });
     const splitting = { constants: { ...constants, ONE: 1, FOR_SPLITS: 1 } };
     const refining = (how: Record<string, number>): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine', { constants: { ...constants, ...how } });
-    const [init, skyline, choose, govern, retire, accept, resolve, order, commit, gather, gatherSplits, keep, recall, refine, refineSplits, refineAgain, cells, splatter, page, show] = await Promise.all([
-        step('init'), step('skyline_out'), step('choose'), step('govern'), step('retire'), step('accept'), step('resolve'), step('order'), step('commit'),
+    // Asked for before the card has said whether the store fits, those that take longest to compile first.
+    const making = Promise.all([
+        refining({ KEEP_LAND: 1 }), refining({ LIST_BASE: MOST_FAMILIES * 8, HALVES: 1 }), refining({ LIST_BASE: MOST_FAMILIES * 9, HALVES: 1 }),
         computeProgram(gpu, 'gather', { constants }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'gather', { entry: 'keep', constants }),
         computeProgram(gpu, 'gather', { entry: 'recall', constants: { ...constants, RECALLED: MOST_FAMILIES * 9 } }),
-        refining({ KEEP_LAND: 1 }), refining({ LIST_BASE: MOST_FAMILIES * 8, HALVES: 1 }), refining({ LIST_BASE: MOST_FAMILIES * 9, HALVES: 1 }),
         computeProgram(gpu, 'emit', { entry: 'cells', constants }), computeProgram(gpu, 'emit', { entry: 'splats' }), computeProgram(gpu, 'emit', { entry: 'page' }),
+        step('init'), step('skyline_out'), step('choose'), step('govern'), step('retire'), step('accept'), step('resolve'), step('order'), step('commit'),
         computeProgram(gpu, 'show', { constants }),
     ]);
+    making.catch(() => undefined);      // heard below, unless the store does not fit
+    if (await lacking) {
+        for (const buffer of Object.values(b)) buffer.destroy();
+        throw new NoGpu(`The graphics card has no room for the ground store (${(bytes / 2 ** 30).toFixed(1)} GB). A smaller store holds less ground at full detail.`, true);
+    }
+    const lowest = device.createBuffer({ label: 'lowest', size: b.skyline.size, usage: GPUBufferUsage.COPY_SRC, mappedAtCreation: true });
+    new Int32Array(lowest.getMappedRange()).fill(-(2 ** 30));
+    lowest.unmap();
+    // The chunks to fill in a frame, behind the size of the dispatch that fills them: `Queue`, emit.wgsl. Not part of the store.
+    const queue = device.createBuffer({ label: 'chunks to fill', size: 16 + MOST_FAMILIES * 64 * 8, usage: GPUBufferUsage.STORAGE | INDIRECT | COPY_DST, mappedAtCreation: true });
+    new Uint32Array(queue.getMappedRange(0, 16)).set([0, 1, 1, 0]);
+    queue.unmap();
+
+    const [refine, refineSplits, refineAgain, gather, gatherSplits, keep, recall, cells, splatter, page, init, skyline, choose, govern, retire, accept, resolve, order, commit, show] = await making;
 
     let groups: { choose: GPUBindGroup; gather: GPUBindGroup; gatherSplits: GPUBindGroup; keep: GPUBindGroup; recall: GPUBindGroup; again: GPUBindGroup; splits: GPUBindGroup; kids: GPUBindGroup; cells: GPUBindGroup; splatter: GPUBindGroup; page: GPUBindGroup } | null = null;
     let started = false;

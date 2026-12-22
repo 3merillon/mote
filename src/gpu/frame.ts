@@ -5,10 +5,10 @@
 import type { Vec3, View } from '../camera.ts';
 import type { Scene } from '../scene/scene.ts';
 import { Air, exposureFor, hazeRange } from './air.ts';
-import { Charts } from './charts.ts';
+import { Charts, chartPrograms, type ChartPrograms } from './charts.ts';
 import type { Gpu } from './device.ts';
 import { Records, structLayout } from './layout.ts';
-import { COMMON, bind, computeProgram, shaderModule } from './programs.ts';
+import { COMMON, bind, computeProgram, drawProgram } from './programs.ts';
 import { PassTimer } from './timing.ts';
 import { Upscaler } from './upscaler.ts';
 import { MOST_FAMILIES, RADIUS } from '../world/ground.ts';
@@ -200,7 +200,8 @@ export class Renderer {
     charts: Charts;
     /** Under way or done: the programs of the frame, and those of the charts. */
     private frameReady: Promise<void> | null = null;
-    private chartsReady: Promise<void> | null = null;
+    private chartsReady: Promise<ChartPrograms> | null = null;
+    private charted = false;
 
     constructor(gpu: Gpu, format: GPUTextureFormat) {
         const { device } = gpu;
@@ -221,28 +222,31 @@ export class Renderer {
         this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
         this.nearest = device.createSampler();
         this.air = new Air(gpu);
-        this.charts = new Charts(gpu, false);
+        this.charts = new Charts(gpu, null);
         this.upscaler = new Upscaler(gpu, format);
     }
 
     /**
-     * Has every program made, and with `ground` the charts too. `setScene` waits for it; a start asks for it beside
+     * Has every program made, and with `ground` those of the charts too. `setScene` waits for it; a start asks for it beside
      * `buildGround`, so that no program waits for another. One after the other they were five waits in a row.
      */
     async prepare(ground: boolean): Promise<void> {
         this.frameReady ??= Promise.all([loadPrograms(this.gpu, this.format), this.air.load(this.uniform), this.upscaler.load()])
             .then(([programs]) => { this.programs = programs; });
-        if (ground && !this.chartsReady) {
-            this.charts.destroy();
-            this.charts = new Charts(this.gpu, true);
-            this.chartsReady = this.charts.load();
-        }
+        if (ground) this.chartsReady ??= chartPrograms(this.gpu);
         await Promise.all([this.frameReady, this.chartsReady]);
     }
 
     async setScene(scene: Scene): Promise<void> {
         const { device } = this.gpu;
         await this.prepare(!!scene.ground);
+        if (scene.ground && !this.charted) {
+            this.charted = true;
+            // No sooner: where the card has no room for the ground's store the page says so, and charts that found none either would
+            // have written the browser's own words over it.
+            this.charts.destroy();
+            this.charts = new Charts(this.gpu, await this.chartsReady!);
+        }
         this.upscaler.forget();
         this.charts.forget();
         if (scene.ground) this.charts.attach(scene, this.uniform);
@@ -586,44 +590,26 @@ interface Programs {
 
 async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Programs> {
     if (structLayout(COMMON, 'Work').size !== WORK_BYTES) throw new Error('the Work record changed size');
-    const hull = async (): Promise<GPURenderPipeline> => gpu.device.createRenderPipelineAsync({
-        label: 'hull', layout: 'auto',
-        vertex: { module: await shaderModule(gpu, 'hull'), entryPoint: 'corner' },
-        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
-    });
-    const wide = async (): Promise<GPURenderPipeline> => {
-        const module = await shaderModule(gpu, 'wide', ['atomic_vec2u_min_max']);
-        return gpu.device.createRenderPipelineAsync({
-            label: 'wide', layout: 'auto',
-            vertex: { module, entryPoint: 'corner' },
-            fragment: { module, entryPoint: 'show', targets: [] },
-            // No test: a disc leans, and its corner's depth says nothing. The shader asks the hull itself.
-            depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
-        });
-    };
-    const present = async (): Promise<GPURenderPipeline> => {
-        const module = await shaderModule(gpu, 'present');
-        return gpu.device.createRenderPipelineAsync({
-            label: 'present', layout: 'auto',
-            vertex: { module, entryPoint: 'corner' },
-            fragment: { module, entryPoint: 'show', targets: [{ format }] },
-        });
-    };
-    const [empty, cut, finish, hulls, shrink, pick, picked, splat, wides, shade, filter, pops, feet, shown] = await Promise.all([
+    // The shading first: it takes longest to compile by far, and the others find room beside it.
+    const [shade, empty, cut, finish, hull, shrink, pick, picked, splat, wide, filter, pops, feet, present] = await Promise.all([
+        computeProgram(gpu, 'shade'),
         computeProgram(gpu, 'empty'),
         computeProgram(gpu, 'cut'),
         computeProgram(gpu, 'cut', { entry: 'finish' }),
-        hull(),
+        drawProgram(gpu, 'hull', [], () => ({ depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' } })),
         computeProgram(gpu, 'behind', { entry: 'shrink' }),
         computeProgram(gpu, 'behind', { entry: 'pick' }),
         computeProgram(gpu, 'behind', { entry: 'finish' }),
         computeProgram(gpu, 'splat', { enable: ['atomic_vec2u_min_max'] }),
-        wide(),
-        computeProgram(gpu, 'shade'),
+        drawProgram(gpu, 'wide', ['atomic_vec2u_min_max'], (module) => ({
+            fragment: { module, entryPoint: 'show', targets: [] },
+            // No test: a disc leans, and its corner's depth says nothing. The shader asks the hull itself.
+            depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
+        })),
         computeProgram(gpu, 'filter'),
         computeProgram(gpu, 'pops'),
         computeProgram(gpu, 'feet'),
-        present(),
+        drawProgram(gpu, 'present', [], (module) => ({ fragment: { module, entryPoint: 'show', targets: [{ format }] } })),
     ]);
-    return { empty, cut, finish, hull: hulls, shrink, pick, picked, splat, wide: wides, shade, filter, pops, feet, present: shown };
+    return { empty, cut, finish, hull, shrink, pick, picked, splat, wide, shade, filter, pops, feet, present };
 }

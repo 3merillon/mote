@@ -7,7 +7,7 @@ import type { Vec3 } from '../camera.ts';
 import type { Scene } from '../scene/scene.ts';
 import type { Gpu } from './device.ts';
 import { Records, structLayout, wordsOf } from './layout.ts';
-import { bind, computeProgram, shaderModule, shaderText } from './programs.ts';
+import { bind, computeProgram, drawProgram, shaderText } from './programs.ts';
 
 const text = shaderText('chart');
 const constant = (name: string): number => Number(new RegExp(`const ${name}\\s*=\\s*([\\d.]+)`).exec(text)![1]);
@@ -69,10 +69,24 @@ const halfOf = (level: number): number => FIRST_HALF * 2 ** level;
 
 /** `at`: the place it was drawn round, `eye`: where the eye was then. */
 interface Chart { level: number; hole: number; middle: Vec3; at: Vec3; eye: Vec3; right: Vec3; up: Vec3; towards: Vec3; sun: Vec3; turn: number }
-interface Programs {
+export interface ChartPrograms {
     cut: GPUComputePipeline; finish: GPUComputePipeline; splat: GPUComputePipeline;
     depth: GPURenderPipeline; each: GPUComputePipeline; spread: GPUComputePipeline;
     fill: GPUComputePipeline; skyline: GPUComputePipeline;
+}
+
+/** Asked for by themselves, long before the charts take their room. */
+export async function chartPrograms(gpu: Gpu): Promise<ChartPrograms> {
+    const [cut, finish, splat, depth, each, spread, fill, skyline] = await Promise.all([
+        computeProgram(gpu, 'chart-cut'), computeProgram(gpu, 'chart-cut', { entry: 'finish' }), computeProgram(gpu, 'chart-splat'),
+        drawProgram(gpu, 'chart-sun', [], (module) => ({
+            fragment: { module, entryPoint: 'depth', targets: [] },
+            depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'always' },
+        })),
+        computeProgram(gpu, 'chart-sun', { entry: 'each' }), computeProgram(gpu, 'chart-sun', { entry: 'spread' }),
+        computeProgram(gpu, 'chart-top', { entry: 'fill' }), computeProgram(gpu, 'chart-top', { entry: 'skyline' }),
+    ]);
+    return { cut, finish, splat, depth, each, spread, fill, skyline };
 }
 
 /** A share from -1 to 1 as a whole number of so many bits. */
@@ -216,7 +230,7 @@ export class Charts {
     private soon = Infinity;
     /** Frames in which neither the eye moved nor any ground was made. */
     private settled = 0;
-    private programs: Programs | null = null;
+    private readonly programs: ChartPrograms | null;
     private groups: { cut: GPUBindGroup; finish: GPUBindGroup; splat: GPUBindGroup; depth: GPUBindGroup; each: GPUBindGroup; spread: GPUBindGroup;
         fill: (k: number, above: number) => GPUBindGroup; skyline: (k: number) => GPUBindGroup; rooms: GPUTextureView[] } | null = null;
     private north: Vec3 = [1, 0, 0];
@@ -239,10 +253,12 @@ export class Charts {
     private readonly dueWords = new Uint32Array(8);
     private readonly taken = new Uint8Array(ALL + KEPT.sun);
 
-    /** `real`: false makes empty ones, for scenes in plain light. */
-    constructor(gpu: Gpu, real: boolean) {
+    /** Without programs it makes empty ones, for scenes in plain light. */
+    constructor(gpu: Gpu, programs: ChartPrograms | null) {
         const { device } = gpu;
         this.gpu = gpu;
+        this.programs = programs;
+        const real = programs !== null;
         const { STORAGE, COPY_DST, COPY_SRC, INDIRECT, UNIFORM } = GPUBufferUsage;
         const { STORAGE_BINDING, TEXTURE_BINDING, RENDER_ATTACHMENT, COPY_DST: INTO } = GPUTextureUsage;
         const own = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
@@ -270,21 +286,6 @@ export class Charts {
         this.nearer = device.createSampler({ magFilter: 'linear', minFilter: 'linear', compare: 'less' });
         const all = (t: GPUTexture): GPUTextureView => t.createView({ dimension: '2d-array' });
         this.looks = [this.uniform, all(depths), all(tiles), all(tops), all(skylines), this.smooth, this.nearer];
-    }
-
-    async load(): Promise<void> {
-        const { gpu } = this;
-        const module = await shaderModule(gpu, 'chart-sun');
-        const depth = gpu.device.createRenderPipelineAsync({
-            label: 'chart depth', layout: 'auto', vertex: { module, entryPoint: 'corner' }, fragment: { module, entryPoint: 'depth', targets: [] },
-            depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'always' },
-        });
-        const [cut, finish, splat, depth_, each, spread, fill, skyline] = await Promise.all([
-            computeProgram(gpu, 'chart-cut'), computeProgram(gpu, 'chart-cut', { entry: 'finish' }), computeProgram(gpu, 'chart-splat'), depth,
-            computeProgram(gpu, 'chart-sun', { entry: 'each' }), computeProgram(gpu, 'chart-sun', { entry: 'spread' }),
-            computeProgram(gpu, 'chart-top', { entry: 'fill' }), computeProgram(gpu, 'chart-top', { entry: 'skyline' }),
-        ]);
-        this.programs = { cut, finish, splat, depth: depth_, each, spread, fill, skyline };
     }
 
     attach(scene: Scene, frame: GPUBuffer): void {

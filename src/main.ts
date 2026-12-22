@@ -77,8 +77,10 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const { look } = renderer;
     // The store's size is a setting: more room on the card, more ground held at full detail. A buffer may be 2 GB at most.
     const share = Math.min(number('room', ROOM_SHARE), largestRoom(gpu.device.limits));
-    // The ground asks for its store first: the check that the card has room for it must not see the charts.
-    const [scene]: [Ground, void] = await Promise.all([buildGround(gpu, roomOf(share)), renderer.prepare(true)]);
+    // The programs of the frame are asked for first: the shading takes longest to compile. Then comes the ground's store. The
+    // charts themselves come last, in `setScene`: the check that the card has room for the store must not see them.
+    const frame = renderer.prepare(false);
+    const [scene]: [Ground, void, void] = await Promise.all([buildGround(gpu, roomOf(share)), renderer.prepare(true), frame]);
     await renderer.setScene(scene);
     camera.round = true;
     renderer.round = true;
@@ -291,12 +293,16 @@ async function start(loading: Loading): Promise<void> {
     const began = last;
     let started = false;
     let settled = 0;
+    let done: Promise<unknown> = Promise.resolve();     // the card's work up to the last frame, until `started`
+    let lost = false;           // a card that is gone is always done at once: the page would run round and never show why
+    void gpu.device.lost.then(() => { lost = true; });
     const loop = (now: number): void => {
         const gap = Math.min(0.1, Math.max(0, (now - last) / 1000));
         const seconds = steady.next(gap);
         last = now;
         camera.step(seconds);
-        stage.step(seconds, gap);
+        // Behind the start-up screen frames follow the card's pace: the governor must not take that for the screen's.
+        stage.step(seconds, started ? gap : 0);
         renderer.watch = panel.visible;
         renderer.frame(camera.view(), context.getCurrentTexture().createView());
 
@@ -333,9 +339,18 @@ async function start(loading: Loading): Promise<void> {
             frames = 0;
             counted = now;
         }
-        requestAnimationFrame(loop);
+        // Behind the start-up screen nobody sees how the frames follow each other: the card gets the next as soon as it has
+        // done the one before the last, and so never waits. At the pace of the display the first ground took twice as long.
+        if (started || lost) {
+            requestAnimationFrame(loop);
+        } else {
+            const before = done;
+            done = gpu.device.queue.onSubmittedWorkDone();
+            void before.then(() => { loop(performance.now()); });
+        }
     };
-    requestAnimationFrame(loop);
+    // At once, seen or not: a page opened in the background has its ground when somebody turns to it.
+    loop(last);
 }
 
 declare global {
