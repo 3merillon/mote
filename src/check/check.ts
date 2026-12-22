@@ -9,6 +9,7 @@ import { DEFAULT_LOOK, Renderer, type Pops } from '../gpu/frame.ts';
 import { Records, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { makeAgain, wholeNodes } from './again.ts';
+import { hullHoldsTight } from './hull.ts';
 import { lightChecks } from './light.ts';
 import { upscaleChecks } from './upscale.ts';
 import { PAGE_SPLATS, buildMarbles, marbleField, type MarbleSpec, type Marbles } from '../scene/marbles.ts';
@@ -255,68 +256,6 @@ async function separableRefineMatches(gpu: Gpu): Promise<string> {
     const maxDiff = maxScaled! / 1e7;
     must(halfDiff === 0 && maxDiff < 1e-4, `${halfDiff} half mismatches, max f32 diff ${maxDiff.toExponential(2)} of ${weights * 8}`);
     return `${(weights * 8).toLocaleString('en-GB')} weights across 8 octants: 0 f16 bit mismatches (max f32 diff ${maxDiff.toExponential(1)})`;
-}
-
-/**
- * Merged hull blocks (show.wgsl + hull.wgsl) must cover the exact same 64 cells as the raw bitmask:
- * zero missing cells, zero extra cells, zero overlapping cubes.
- */
-async function hullMergeCoversExact(): Promise<string> {
-    const roll = dice(29);
-    const masks: [number, number][] = [
-        [0, 0], [0xffffffff, 0xffffffff], [0xffffffff, 0], [0, 0xffffffff],
-        [0x00330033, 0], [0x00cc00cc, 0], [0x33003300, 0], [0xcc00cc00, 0],
-        [0, 0x00330033], [0, 0x00cc00cc], [0, 0x33003300], [0, 0xcc00cc00],
-        [0x55555555, 0xaaaaaaaa], [0xaaaaaaaa, 0x55555555],
-    ];
-    for (let i = 0; i < 64; i++) masks.push(i < 32 ? [(1 << i) >>> 0, 0] : [0, (1 << (i - 32)) >>> 0]);
-    for (let i = 0; i < 200; i++) {
-        let lo = (roll() * 0x100000000) >>> 0, hi = (roll() * 0x100000000) >>> 0;
-        if (i % 3 === 0) { lo |= 0x00330033; hi |= 0xcc00cc00; }
-        masks.push([lo, hi]);
-    }
-    let rawTotal = 0, mergedTotal = 0;
-    for (const [lo0, hi0] of masks) {
-        const entries: number[] = [];
-        let lo = lo0 >>> 0, hi = hi0 >>> 0;
-        if (lo === 0xffffffff && hi === 0xffffffff) {
-            entries.push(2 << 30);
-        } else {
-            let octs = 0;
-            for (let o = 0; o < 8; o++) {
-                const m = (0x00330033 << (((o & 1) * 2) + (((o >> 1) & 1) * 8))) >>> 0;
-                if ((o & 4) === 0) { if (((lo & m) >>> 0) === m) { octs |= 1 << o; lo = (lo & ~m) >>> 0; } }
-                else { if (((hi & m) >>> 0) === m) { octs |= 1 << o; hi = (hi & ~m) >>> 0; } }
-            }
-            for (let o = 0; o < 8; o++) {
-                if ((octs & (1 << o)) !== 0) {
-                    const b = ((o & 1) * 2) | (((o >> 1) & 1) * 8) | ((o >> 2) * 32);
-                    entries.push((b << 24) | (1 << 30));
-                }
-            }
-            for (let bit = 0; bit < 32; bit++) if ((lo & (1 << bit)) !== 0) entries.push(bit << 24);
-            for (let bit = 0; bit < 32; bit++) if ((hi & (1 << bit)) !== 0) entries.push((bit + 32) << 24);
-        }
-        const covered = new Uint8Array(64);
-        for (const e of entries) {
-            const b = (e >>> 24) & 63, span = 1 << (e >>> 30);
-            const bx = b & 3, by = (b >> 2) & 3, bz = b >> 4;
-            for (let dz = 0; dz < span; dz++) for (let dy = 0; dy < span; dy++) for (let dx = 0; dx < span; dx++) {
-                const x = bx + dx, y = by + dy, z = bz + dz;
-                must(x < 4 && y < 4 && z < 4, `merged cube out of bounds: (${x},${y},${z})`);
-                const idx = x + 4 * y + 16 * z;
-                must(covered[idx] === 0, `overlapping hull cell ${idx}`);
-                covered[idx] = 1;
-            }
-        }
-        for (let idx = 0; idx < 64; idx++) {
-            const want = idx < 32 ? ((lo0 >>> idx) & 1) : ((hi0 >>> (idx - 32)) & 1);
-            must(covered[idx] === want, `cell ${idx} mismatch: got ${covered[idx]}, want ${want}`);
-            rawTotal += want;
-        }
-        mergedTotal += entries.length;
-    }
-    return `${masks.length} masks verified with 0 missing/extra/overlapping cells (${rawTotal} raw -> ${mergedTotal} merged)`;
 }
 
 /** Places, and heights above the sea, at the true distance from the world's middle, against sums in 64 bits. */
@@ -1049,6 +988,19 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
             return text;
         });
     }
+    await check('The hull leaves out only faces that nobody can see', async () => {
+        const said: string[] = [];
+        for (const [name, place, above, side, pitch] of [views[0]!, views[3]!, views[4]!]) {
+            await stand(place, above, side, pitch);
+            await settle(gpu, renderer, ground, camera);
+            const t = await hullHoldsTight(renderer, ground, camera.view(), (buffer, bytes) => read(gpu, buffer, bytes));
+            const text = `${name}: ${count(t.cubes)} cubes of ${count(t.bricks)} bricks, ${count(t.drawn)} faces drawn, ${count(t.hidden)} left out, ${count(t.spare)} drawn for nothing`;
+            must(t.cubes > 5000 && t.hidden > t.drawn, `${text}: the check proves nothing`);
+            must(t.holes === 0 && t.loose === 0, `${text}; ${t.holes} faces neither drawn nor hidden, ${t.loose} blocks where the ground is not solid`);
+            said.push(text);
+        }
+        return `${said.join('; ')}; none missing`;
+    });
     // Where the owner saw the sky through a cliff, in streaks along its beds, and its edge against the sky ragged.
     await check('Ground against the exact picture, where beds cut holes', async () => {
         const said: string[] = [];
@@ -1786,7 +1738,6 @@ async function main(): Promise<void> {
     await check('Page record reaches the shader', () => recordArrives(gpu, 'Page'));
     await check('The ground is kept in halves that round as f16 does', () => halvesRound(gpu));
     await check('Separable B-spline subdivision matches 3D bit for bit', () => separableRefineMatches(gpu));
-    await check('Merged hull blocks cover the exact same 64 cells', hullMergeCoversExact);
 
     await check('Places hold on a world as large as the Earth', () => placesHold(gpu));
     await check('The governor keeps frames short on every card', governorHolds);

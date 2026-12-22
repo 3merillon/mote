@@ -94,7 +94,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
         control: own('control', CONTROL_BYTES + (families + fields + chunks) * 4, COPY_SRC),
         pages: own('pages', nodeCount * size('common', 'Page')),
         // The page of each chunk, the chunks of each page (8 a page), and its solid blocks (8 bytes a page): common.wgsl.
-        table: own('chunk table', chunks * 4 + nodeCount * 32 + nodeCount * 8),
+        table: own('chunk table', chunks * 4 + nodeCount * 32 + nodeCount * 8, COPY_SRC),
         // Behind the skyline a bit for each family, 16 to a word: is its parent's field being made again in this frame?
         skyline: own('skyline', 2 * WAYS * 64 * 4 + Math.ceil(families / 16) * 4, COPY_DST),
         // For each brick being made, then each being split, then each whose field is made again: its job, and the stones that

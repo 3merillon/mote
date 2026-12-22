@@ -204,7 +204,7 @@ export class Renderer {
         this.meterBuffer = own('meter', METER_BYTES, STORAGE | COPY_DST | COPY_SRC);
         this.heights = own('heights', HEIGHTS * 4, STORAGE | COPY_SRC);
         this.steps = own('steps', STEPS_BYTES, STORAGE | COPY_DST | COPY_SRC);
-        this.blocks = own('blocks', MOST_BLOCKS * 4, STORAGE);
+        this.blocks = own('blocks', MOST_BLOCKS * 4, STORAGE | COPY_SRC);
         this.wide = own('wide', WIDE_BYTES + MOST_WIDE * 4, STORAGE | INDIRECT | COPY_DST | COPY_SRC);
         this.noneWide = own('none wide', WIDE_BYTES, COPY_SRC | COPY_DST);
         device.queue.writeBuffer(this.noneWide, 0, new Uint32Array([6, 0, 0, 0]));
