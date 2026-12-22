@@ -54,6 +54,8 @@ struct Frame {
     suns_apart : u32,   // the one before left its middle out, and the new one's lies elsewhere
     suns_hollow : u32,  // its middle was left out for a smaller chart
     suns_were_hollow : u32,     // the same of the one before
+    suns_due  : u32,    // drawn anew in this frame
+    tops_due  : u32,
 }
 
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift

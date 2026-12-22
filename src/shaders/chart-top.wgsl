@@ -1,4 +1,4 @@
-//! uses chart sun
+//! uses chart sun asked
 // WHY: makes a finished chart from above ready to be looked up. First its middle is filled from the next smaller
 // chart, halved, so each knows the mean height of the ground at its own size. Then the skyline around each of its
 // texels is worked out: a few looks nearby, and the rest is taken over from the next larger chart, which has done
@@ -22,6 +22,7 @@
 @group(0) @binding(12) var tiles : texture_2d_array<f32>;
 @group(0) @binding(13) var nearer : sampler_comparison;
 @group(0) @binding(14) var<uniform> before : array<Chart, ON_HAND>;    // as they stood before this frame drew any
+@group(0) @binding(15) var sun_rows : texture_2d<u32>;          // SunRow of each chart of the sun, then of those before them
 
 // The same place on another chart, its height as well.
 fn across(from_: Chart, to: Chart, p: vec3f) -> vec3f {
@@ -34,7 +35,7 @@ fn inside(p: vec3f) -> bool { return all(p.xy > vec2f(0.002)) && all(p.xy < vec2
 const SEEN = 0.75;
 
 @compute @workgroup_size(8, 8)
-fn fill(@builtin(global_invocation_id) id: vec3u) {
+fn fill(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) l: u32) {
     let c = charts[SUN_CHARTS + which.x % TOP_CHARTS];
     let h = heights[c.room + id.y * TOP_SIZE + id.x];
     let uv = (vec2f(id.xy) + 0.5) / f32(TOP_SIZE);
@@ -80,15 +81,25 @@ fn fill(@builtin(global_invocation_id) id: vec3u) {
     // What this chart saw itself may stand over what the finer one saw: then its own light belongs to that top, not to
     // the ground below it.
     let z = f32(h) / 4294967040.0;
-    if (h != 0u && (r.y == 0.0 || z - 0.5 > r.x + 6.0 / f32(TOP_SIZE))) {
+    let topmost = h != 0u && (r.y == 0.0 || z - 0.5 > r.x + 6.0 / f32(TOP_SIZE));
+    var n = vec3f(0.0);
+    var lit_at = vec3f(0.0);
+    var glow = 0.0;
+    if (topmost) {
         // How much sun falls here, for the light the ground throws back. The way it faces is read from its neighbours.
         let a = around(c.room, vec2i(id.xy), vec2i(1, 0), h) / 4294967040.0 * f32(TOP_SIZE);
         let b = around(c.room, vec2i(id.xy), vec2i(0, 1), h) / 4294967040.0 * f32(TOP_SIZE);
-        let n = normalize(c.towards - c.right * a - c.up * b);
+        n = normalize(c.towards - c.right * a - c.up * b);
         let q = (vec3f(uv, z) - 0.5) * 2.0 * c.half_;
-        let rel = c.right * q.x + c.up * q.y + c.towards * q.z - c.offset;
-        var glow = max(dot(n, F.sun), 0.0);
-        if (glow > 0.0) { glow *= sun_free(rel + n * c.texel, n, c.texel, 3u); }
+        lit_at = c.right * q.x + c.up * q.y + c.towards * q.z - c.offset + n * c.texel;
+        glow = max(dot(n, F.sun), 0.0);
+        if (glow > 0.0) { into_the_box(lit_at, c.texel); }
+    }
+    workgroupBarrier();
+    ask_for_all(l);
+    workgroupBarrier();
+    if (topmost) {
+        if (glow > 0.0) { glow *= sun_free_of(lit_at, n, c.texel, 3u, atomicLoad(&asked_of)); }
         r = vec4f(z - 0.5, 1.0, glow, 0.0);
     }
     r.w = NO_ROOF;

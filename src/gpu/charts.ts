@@ -29,7 +29,7 @@ const SNAP = 0.0045;                // radians: a sun turned further than this s
 const SLOW = 16;                    // frames over which one drawn by age alone comes in: all that changes then is new ground
 const SPARE = 4;                    // layers kept free for charts the eye or the sun needs, while others come in slowly
 const ARRIVING = 30;                // frames after the ground last made something in which it still counts as changing
-const NOTHING = { tops_sure: 0, tops_new: 0, suns_held: 0, suns_new: 0, suns_two: 0, suns_gone: 0, suns_apart: 0, suns_hollow: 0, suns_were_hollow: 0 };
+const NOTHING = { tops_sure: 0, tops_new: 0, suns_held: 0, suns_new: 0, suns_two: 0, suns_gone: 0, suns_apart: 0, suns_hollow: 0, suns_were_hollow: 0, suns_due: 0, tops_due: 0 };
 
 const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -194,7 +194,7 @@ export class Charts {
             each: bind(gpu, p.each, uniform, heights, rough, null, dueList),
             spread: bind(gpu, p.spread, null, null, rough, tilesAll, dueList),
             fill: Array.from({ length: TOP }, (_, k) => bind(gpu, p.fill, frame, uniform, heights, this.which[k]!, layer(tops, k + TOP - 1, TOP), layer(tops, k, TOP),
-                null, null, layer(tops, k + 1, TOP), null, this.smooth, depths.createView({ dimension: '2d-array' }), tilesAll, this.nearer, this.before)),
+                null, null, layer(tops, k + 1, TOP), null, this.smooth, depths.createView({ dimension: '2d-array' }), tilesAll, this.nearer, this.before, this.rows)),
             skyline: Array.from({ length: TOP }, (_, k) => bind(gpu, p.skyline, frame, uniform, null, this.which[k]!, null, null,
                 layer(tops, k, TOP), pair(k + 1), layer(tops, k + 1, TOP), pair(k), this.smooth)),
             rooms: Array.from({ length: SUN }, (_, k) => layer(depths, k, SUN)),
@@ -327,6 +327,8 @@ export class Charts {
             r.set('hole', c.hole, ALL + i);
             r.set('drift', driftOf(c, sun), ALL + i);
         }
+        for (const i of this.dueNow.sun) known.suns_due |= 1 << i;
+        for (const i of this.dueNow.top) known.tops_due |= 1 << (i - SUN);
         this.known = known;
         this.dueNow.sun.forEach((i, k) => r.set('room', k * SUN_SIZE ** 2, i));
         this.dueNow.top.forEach((i, k) => r.set('room', ROOMS.sun * SUN_SIZE ** 2 + k * TOP_SIZE ** 2, i));
