@@ -1,0 +1,108 @@
+/**
+ * WHY: a field that was let go must come back the same to the bit (check-again.wgsl). Makes every field again that the
+ * store still holds and whose parent's it holds too, and counts what differs. And it makes those that were let go, for
+ * the exact picture, which would otherwise see the ground coarser than it is drawn.
+ */
+import type { Gpu } from '../gpu/device.ts';
+import { structLayout } from '../gpu/layout.ts';
+import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
+import { FIELD_BYTES, type Ground } from '../world/ground.ts';
+
+const PART = 2048;      // nodes at a time
+
+const listSize = (): number => structLayout(shaderText('forest'), 'Job').size + 16 + structLayout(shaderText('stones'), 'Stone').size * 80;
+
+export interface Again { bricks: number; words: number; wrong: number; lost: number; most: number; levels: number[] }
+
+/** `bare`: leaves the stones out they were made with. Then many must differ, or this proves nothing. */
+export async function makeAgain(gpu: Gpu, ground: Ground, bare = false): Promise<Again> {
+    const { device } = gpu;
+    const { nodes, field, stock } = ground.ground!;
+    const listBytes = listSize();
+    const { STORAGE, COPY_SRC, COPY_DST, INDIRECT, UNIFORM, MAP_READ } = GPUBufferUsage;
+    const own = (size: number, usage: number): GPUBuffer => device.createBuffer({ size, usage });
+    const which = own(16, UNIFORM | COPY_DST), found = own(4, STORAGE), tally = own(192, STORAGE | COPY_SRC | INDIRECT);
+    const nobody = own(48, STORAGE);        // `whole` in the shader, which this does not use
+    const lists = own(PART * listBytes, STORAGE), again = own(PART * FIELD_BYTES, STORAGE), order = own(12, INDIRECT | COPY_DST);
+    const [main, count, compare, recall, refine] = await Promise.all([
+        computeProgram(gpu, 'check-again'), computeProgram(gpu, 'check-again', { entry: 'order' }), computeProgram(gpu, 'check-again', { entry: 'compare' }),
+        computeProgram(gpu, 'gather', { entry: 'recall' }),
+        // It reads the parent's field in the store and writes elsewhere, so it needs a second binding.
+        computeProgram(gpu, 'refine', { change: (text) => text
+            .replace('@group(0) @binding(1) var<storage, read_write> field', '@group(0) @binding(1) var<storage, read> field')
+            .replace('// Mountains, and how rocky', '@group(0) @binding(5) var<storage, read_write> fresh : array<u32>;\n// Mountains, and how rocky')
+            .replace('field[job.target_ * WORDS', 'fresh[job.target_ * WORDS') }),
+    ]);
+    for (let first = 0; first < ground.pageCount; first += PART) {
+        device.queue.writeBuffer(which, 0, new Uint32Array([first, PART, 0, 0]));
+        const encoder = device.createCommandEncoder();
+        const run = (pass: GPUComputePassEncoder, program: GPUComputePipeline, group: GPUBindGroup, size: number | null): void => {
+            pass.setPipeline(program);
+            pass.setBindGroup(0, group);
+            if (size === null) pass.dispatchWorkgroupsIndirect(order, 0); else pass.dispatchWorkgroups(size);
+        };
+        const list = encoder.beginComputePass();
+        run(list, main, bind(gpu, main, which, nodes, lists, tally, null, null, found, stock, null, nobody), PART / 64);
+        run(list, count, bind(gpu, count, null, null, null, tally, null, null, found), 1);
+        list.end();
+        encoder.copyBufferToBuffer(tally, 0, order, 0, 12);
+        const make = encoder.beginComputePass();
+        if (!bare) run(make, recall, bind(gpu, recall, lists, nodes, null, null, stock), null);
+        run(make, refine, bind(gpu, refine, lists, field, null, null, null, again), null);
+        run(make, compare, bind(gpu, compare, null, nodes, lists, tally, field, again), null);
+        make.end();
+        device.queue.submit([encoder.finish()]);
+        if (first % (PART * 32) === 0) await device.queue.onSubmittedWorkDone();
+    }
+    const back = own(192, MAP_READ | COPY_DST);
+    const encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(tally, 0, back, 0, 192);
+    device.queue.submit([encoder.finish()]);
+    await back.mapAsync(GPUMapMode.READ);
+    const w = new Uint32Array(back.getMappedRange().slice(0));
+    for (const buffer of [which, found, tally, lists, again, order, back, nobody]) buffer.destroy();
+    return { bricks: w[3]!, words: w[4]!, wrong: w[5]!, lost: w[7]!, most: w[6]!, levels: [...w.subarray(8, 40)] };
+}
+
+const AT_ONCE = 16384;  // nodes
+
+/** The nodes as they are, but each brick with children has its field. Those let go are made in the ground's `spare` room. */
+export async function wholeNodes(gpu: Gpu, ground: Ground): Promise<GPUBuffer> {
+    const { device } = gpu;
+    const { nodes, field, stock } = ground.ground!;
+    const { STORAGE, COPY_SRC, COPY_DST, INDIRECT, UNIFORM, MAP_READ } = GPUBufferUsage;
+    const own = (size: number, usage: number): GPUBuffer => device.createBuffer({ size, usage });
+    const parts = Math.ceil(ground.pageCount / AT_ONCE);
+    const whole = own(nodes.size, STORAGE | COPY_DST), found = own(4, STORAGE), tally = own(192, STORAGE | COPY_SRC | INDIRECT);
+    const lists = own(AT_ONCE * listSize(), STORAGE), which = own(parts * 256, UNIFORM | COPY_DST), back = own(192, MAP_READ | COPY_DST);
+    const [main, count, recall, refine] = await Promise.all([
+        computeProgram(gpu, 'check-again', { constants: { MISSING: 1 } }), computeProgram(gpu, 'check-again', { entry: 'order' }),
+        computeProgram(gpu, 'gather', { entry: 'recall' }), computeProgram(gpu, 'refine'),
+    ]);
+    const { from, places } = ground.spare;
+    for (let k = 0; k < parts; k++) device.queue.writeBuffer(which, k * 256, new Uint32Array([k * AT_ONCE, AT_ONCE, from, places]));
+    const encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(nodes, 0, whole, 0, nodes.size);
+    const pass = encoder.beginComputePass();
+    const run = (program: GPUComputePipeline, group: GPUBindGroup, size: number | null): void => {
+        pass.setPipeline(program);
+        pass.setBindGroup(0, group);
+        if (size === null) pass.dispatchWorkgroupsIndirect(tally, 0); else pass.dispatchWorkgroups(size);
+    };
+    const counted = bind(gpu, count, null, null, null, tally, null, null, found);
+    const recalled = bind(gpu, recall, lists, nodes, null, null, stock), made = bind(gpu, refine, lists, field);
+    for (let k = 0; k < parts; k++) {
+        run(main, bind(gpu, main, { buffer: which, offset: k * 256, size: 16 }, nodes, lists, tally, null, null, found, stock, null, whole), AT_ONCE / 64);
+        run(count, counted, 1);
+        run(recall, recalled, null);
+        run(refine, made, null);
+    }
+    pass.end();
+    encoder.copyBufferToBuffer(tally, 0, back, 0, 192);
+    device.queue.submit([encoder.finish()]);
+    await back.mapAsync(GPUMapMode.READ);
+    const [, , , missing, , , , lost] = new Uint32Array(back.getMappedRange().slice(0));
+    for (const buffer of [found, tally, lists, which, back]) buffer.destroy();
+    if (lost! > 0 || missing! > places) throw new Error(`${lost} fields could not be made again, as their parents had none; ${missing} were let go, and the checks have room for ${places}`);
+    return whole;
+}

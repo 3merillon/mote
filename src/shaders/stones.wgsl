@@ -38,6 +38,23 @@ struct List {                   // of one brick being made: the job that makes i
     stones : array<Stone, ROOM_>,
 }
 
+// What a brick keeps of its stones once it is split, so that nobody needs its field for them (field.wgsl).
+const ON_IT = 28u;              // room for those that stand on it. The most counted was 23
+const GROWN = 5u;               // and for those its field was made with. In 0.9 million fields it was never more than 4
+struct Stand {                  // one that stands on its ground, of the class one level finer. In cells of the class
+    at    : vec3f,              // where, from the corner of its grid cell
+    r     : f32,                // its radius
+    n     : vec3f,              // the way the ground faces there
+    power : f32,
+}
+struct Stock {                  // of a family's parent
+    there : vec2u,              // which of its 64 grid cells hold one, in the order they are kept
+    grown : u32,
+    lost  : u32,                // for want of room
+    stands : array<Stand, ON_IT>,        // not packed: rounded to 16 bits, 41 holes at your feet where these leave 28
+    stones : array<Stone, GROWN>,       // as they were in the list its field was made with
+}
+
 // Distance to a stone in cells, and the way out.
 fn stone_at(s: Stone, p: vec3f) -> vec4f {
     let d = p - s.at;

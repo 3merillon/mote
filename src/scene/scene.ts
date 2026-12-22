@@ -31,6 +31,6 @@ export interface Scene {
     /** Called once the frame was submitted. */
     submitted?(): void;
     /** What a ray marches through to find the ground under the eye, and what the charts are drawn from. */
-    readonly ground?: { readonly nodes: GPUBuffer; readonly field: GPUBuffer };
+    readonly ground?: { readonly nodes: GPUBuffer; readonly field: GPUBuffer; readonly stock: GPUBuffer };
     destroy(): void;
 }

@@ -8,6 +8,7 @@ import { Governor } from '../gpu/governor.ts';
 import { DEFAULT_LOOK, Renderer, type Pops } from '../gpu/frame.ts';
 import { Records, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
+import { makeAgain, wholeNodes } from './again.ts';
 import { lightChecks } from './light.ts';
 import { upscaleChecks } from './upscale.ts';
 import { PAGE_SPLATS, buildMarbles, marbleField, type MarbleSpec, type Marbles } from '../scene/marbles.ts';
@@ -800,14 +801,18 @@ async function openRays(gpu: Gpu): Promise<Rays> {
     };
 }
 
+interface Remade { slots: GPUBuffer; nodes: GPUBuffer; destroy(): void }
+
 /**
  * The finest bricks keep no field. This makes the field of every brick in view again, by the passes that made its
- * splats, and says for each node where its field went (from 1; 0 for none).
+ * splats, and says for each node where its field went (from 1; 0 for none). They are made from their parents', and most of
+ * those were let go too: `nodes` has every one of them.
  */
-async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<GPUBuffer> {
+async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<Remade> {
     const r = byRay ??= await openRays(gpu);
     const { device } = gpu;
-    const { nodes, field } = ground.ground!;
+    const { field, stock } = ground.ground!;
+    const nodes = await wholeNodes(gpu, ground);
     const slots = device.createBuffer({ label: 'check slots', size: ground.pageCount * 4, usage: GPUBufferUsage.STORAGE });
     const encoder = device.createCommandEncoder();
     encoder.clearBuffer(r.found);
@@ -824,7 +829,7 @@ async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<GPU
     const hanging = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     for (let part = 0; part * PART * LIST_BYTES < r.lists.size; part++) {
         const lists = { buffer: r.lists, offset: part * PART * LIST_BYTES };
-        run(r.gather, bind(gpu, r.gather, lists, nodes, field, renderer.uniform), null, part * 24);
+        run(r.gather, bind(gpu, r.gather, lists, nodes, field, renderer.uniform, stock), null, part * 24);
         run(r.refine, bind(gpu, r.refine, lists, field, null, null, r.fresh), null, part * 24 + 12);
         run(r.missed, bind(gpu, r.missed, lists, ground.pages, r.fresh, null, tally), null, part * 24);
         const count_ = liftStones ? r.lifted : r.hanging;
@@ -840,14 +845,15 @@ async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<GPU
     hung = { stones: stones!, hanging: hangs!, widest: widest! / 1000 };
     const [found] = new Uint32Array(await read(gpu, r.found)).subarray(4);
     must(found! <= r.lists.size / LIST_BYTES, `${found} bricks on screen are too many for the exact picture`);
-    return slots;
+    return { slots, nodes, destroy() { slots.destroy(); nodes.destroy(); } };
 }
 
 /** How far each place (as seen from the eye) lies from the ground as drawn, in the frame just drawn; below zero inside it. */
 async function truthAt(gpu: Gpu, renderer: Renderer, ground: Ground, places: Vec3[]): Promise<{ metres: number; known: boolean; level: number }[]> {
-    const slots = await remake(gpu, renderer, ground);
+    const remade = await remake(gpu, renderer, ground);
     const r = byRay!;
-    const { nodes, field } = ground.ground!;
+    const { slots, nodes } = remade;
+    const { field } = ground.ground!;
     const out = gpu.device.createBuffer({ size: places.length * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     gpu.device.queue.writeBuffer(out, 0, new Float32Array(places.flatMap((p) => [...p, 0])));
     const encoder = gpu.device.createCommandEncoder();
@@ -859,17 +865,18 @@ async function truthAt(gpu: Gpu, renderer: Renderer, ground: Ground, places: Vec
     gpu.device.queue.submit([encoder.finish()]);
     const all = new Float32Array(await read(gpu, out));
     out.destroy();
-    slots.destroy();
+    remade.destroy();
     return places.map((_, i) => ({ metres: all[i * 4]!, known: all[i * 4 + 1]! > 0, level: all[i * 4 + 2]! }));
 }
 
 /** The same moment by rays. It uses the frame's own record, so camera, light and bricks are those just drawn. */
 async function byRays(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<Seen> {
-    const slots = await remake(gpu, renderer, ground);
+    const remade = await remake(gpu, renderer, ground);
     const r = byRay!;
     const { device } = gpu;
     const { width, height } = renderer;
-    const { nodes, field } = ground.ground!;
+    const { slots, nodes } = remade;
+    const { field } = ground.ground!;
     const target = device.createTexture({ size: [width, height], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC });
     // In strips: one long pass would hold up the whole computer.
     const top = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -888,7 +895,7 @@ async function byRays(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<See
     }
     const seen = await picture(gpu, target);
     target.destroy();
-    slots.destroy();
+    remade.destroy();
     top.destroy();
     return seen;
 }
@@ -987,7 +994,7 @@ async function treeHolds(gpu: Gpu, ground: Ground): Promise<string> {
 }
 
 async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
-    const ground = await buildGround(gpu);
+    const ground = await buildGround(gpu, undefined, true);
     await renderer.setScene(ground);
     const camera = new Camera();
     camera.round = true;
@@ -1169,8 +1176,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
             for (const [name, place, above, side, pitch] of places) {
                 await stand(place, above, side, pitch);
                 await settle(gpu, renderer, ground, camera);
-                const slots = await remake(gpu, renderer, ground);
-                slots.destroy();
+                (await remake(gpu, renderer, ground)).destroy();
                 all += hung.stones;
                 hanging += hung.hanging;
                 if (hung.hanging > 0) said.push(`${name}: ${hung.hanging} of ${count(hung.stones)}, by up to ${hung.widest.toFixed(1)} cells`);
@@ -1683,6 +1689,16 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         return report;
     });
     await check('After all that flying every brick still knows its family', () => treeHolds(gpu, ground));
+    // A field is let go and made again, and what stands on the first one must fit what is made from the second.
+    await check('Fields made again are the same to the bit', async () => {
+        await stand(under(0, 6, 1.5), 1.7, 0.7, -0.4);       // among boulders
+        await settle(gpu, renderer, ground, camera);
+        const a = await makeAgain(gpu, ground), bare = await makeAgain(gpu, ground, true);
+        const report = `${count(a.bricks)} fields made again, ${count(a.wrong)} of them different, in ${count(a.words)} words (${count(bare.wrong)} with their stones left out); `
+            + `${a.most} stones on one brick, ${a.lost} lost for want of room`;
+        must(a.bricks > 1000 && a.words === 0 && bare.wrong > 20 && a.lost === 0, report);
+        return report;
+    });
     await check('Detail slides in without a pop', async () => {
         const fall = async (slide: boolean): Promise<{ middle: number; worst: number; single: number; largest: number }> => {
             renderer.look.slide = slide;
@@ -1728,7 +1744,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
 
     // Walks and turns with room for far too little, so that bricks are let go and made again all the time.
     await check('Turning with a full store leaves no holes', async () => {
-        const small = await buildGround(gpu, { families: 3000, fields: 2500, chunks: 40000 });
+        const small = await buildGround(gpu, { families: 2500, fields: 1075, chunks: 40000 }, true);
         await renderer.setScene(small);
         let open = 0, full = 0, strain = 0;
         try {

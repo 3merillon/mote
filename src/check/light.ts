@@ -8,6 +8,7 @@ import type { Renderer } from '../gpu/frame.ts';
 import { bind, computeProgram } from '../gpu/programs.ts';
 import { Day } from '../world/day.ts';
 import type { Ground } from '../world/ground.ts';
+import { wholeNodes } from './again.ts';
 
 export interface Tools {
     gpu: Gpu; renderer: Renderer; ground: Ground; camera: Camera;
@@ -66,24 +67,28 @@ class Followed {
 
     /** Four numbers a point: how much of the sun is free, the same by a ray, the share of sky, the same by rays. -1: no ground. */
     async ask(ray = false): Promise<Float32Array> {
-        const { renderer, ground, read } = this.t;
-        const { nodes, field } = ground.ground!;
+        const { gpu, renderer, ground, read } = this.t;
         const size = Math.ceil(this.points.size / 48 / 64);
         this.run('ask', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers], size);
-        if (ray) this.run('march_there', [renderer.uniform, nodes, field, ...Array<null>(9).fill(null), this.points, this.answers], size);
+        if (ray) {
+            const nodes = await wholeNodes(gpu, ground);
+            this.run('march_there', [renderer.uniform, nodes, ground.ground!.field, ...Array<null>(9).fill(null), this.points, this.answers], size);
+            nodes.destroy();
+        }
         return new Float32Array(await read(this.answers));
     }
 
     /** Share of sky by charts and by rays, for one point in eight. */
     async sky(): Promise<[number, number][]> {
         const { gpu, renderer, ground, idle } = this.t;
-        const { nodes, field } = ground.ground!;
+        const nodes = await wholeNodes(gpu, ground), { field } = ground.ground!;
         const part = gpu.device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
         for (let k = 0; k < 6; k++) {       // in parts, or the whole computer would wait for one long pass
             gpu.device.queue.writeBuffer(part, 0, new Uint32Array([k, 0, 0, 0]));
             this.run('march_all', [renderer.uniform, nodes, field, ...Array<null>(9).fill(null), this.points, this.answers, part], Math.ceil(this.points.size / 48 / 512));
             await idle();
         }
+        nodes.destroy();
         const a = await this.ask();
         const pairs: [number, number][] = [];
         for (let i = 0; i < a.length; i += 32) if (a[i]! >= 0) pairs.push([a[i + 2]!, a[i + 3]!]);
@@ -110,7 +115,7 @@ class Followed {
     /** How many tiles of 4 x 4 pixels inside `box` (`x0, y0, x1, y1`) hold a speck of sun where a ray says none arrives. */
     async specks(box?: [number, number, number, number]): Promise<number> {
         const { gpu, renderer, ground, read } = this.t;
-        const { nodes, field } = ground.ground!;
+        const nodes = await wholeNodes(gpu, ground), { field } = ground.ground!;
         const rect = box ?? [20, 20, Math.floor(renderer.width * 0.88), renderer.height - 20];
         const part = gpu.device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
         gpu.device.queue.writeBuffer(part, 0, new Uint32Array(rect));
@@ -122,6 +127,7 @@ class Followed {
             Math.ceil((rect[2]! - rect[0]!) / 8), Math.ceil((rect[3]! - rect[1]!) / 8));
         const a = new Float32Array(await read(this.answers));
         part.destroy();
+        nodes.destroy();
         let count = 0;
         for (let i = 0; i < a.length; i += 4) if (a[i]! > 0.5) count++;
         return count;
@@ -747,7 +753,7 @@ export async function lightChecks(t: Tools): Promise<void> {
                 }
                 worst = Math.max(worst, lit + dark);
                 said.push(`${name}: ${lit + dark} of ${followed} points (${lit} lit, ${dark} dark)`);
-                must(followed > 10000, `${name}: only ${followed} points face the sun, the check proves nothing`);
+                must(followed > 20000, `${name}: only ${followed} points face the sun, the check proves nothing`);
             }
             const report = `shadows that come and go within a quarter of a second, ${said.join('; ')}`;
             must(worst <= MOST, report);

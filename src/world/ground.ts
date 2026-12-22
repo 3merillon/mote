@@ -15,14 +15,16 @@ export const FIELD_BYTES = Number(/const WORDS\s*=\s*(\d+)/.exec(shaderText('fie
 const CHUNK = 64;
 export const MOST_FAMILIES = 384;   // made in one frame, at most
 const ROOT_COUNT = 64;
-const CONTROL_BYTES = 48 + 64 * 4;  // Control before its stacks, forest.wgsl
-const ORDERS_BYTES = 48;            // the orders before the plans, choose.wgsl
+const CONTROL_BYTES = 48 + 64 * 4 + 16;  // Control before its stacks, forest.wgsl
+const ORDERS_BYTES = 64;            // the orders before the plans, choose.wgsl
 const STATS = 5;
 const WAYS = 512;                   // of the skyline, choose.wgsl
 
 /** Room on the card, in families of eight bricks, kept fields, and chunks of 64 splats. */
 export interface Room { families: number; fields: number; chunks: number }
-export const ROOM: Readonly<Room> = { families: 57344, fields: 57344, chunks: 983040 };
+// Of the bricks with children, 29 to 34 in a hundred keep their field, wherever the eye is and however it flies (log,
+// 2026-12-21): this leaves a fifth of the fields to spare, so that they are never what runs out.
+export const ROOM: Readonly<Room> = { families: 57344, fields: 24576, chunks: 983040 };
 /** Times `ROOM` the store holds unless asked otherwise (`?room=`): 3.8 GB. At 1.9 GB it was full with the ground in view
  * still too coarse, and all of it grew coarser after it had come in. */
 export const ROOM_SHARE = 2;
@@ -35,7 +37,7 @@ export function roomOf(share: number): Room {
 /** The largest share of `ROOM` this card's buffers hold. The kept fields are the largest buffer by far. */
 export function largestRoom(limits: GPUSupportedLimits): number {
     const most = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
-    const byFields = (most / FIELD_BYTES - MOST_FAMILIES * 8) / ROOM.fields;
+    const byFields = (most / FIELD_BYTES - MOST_FAMILIES * 9) / ROOM.fields;
     const bySplats = most / (CHUNK * 8) / ROOM.chunks;
     return Math.floor(Math.min(byFields, bySplats) * 10) / 10;
 }
@@ -57,11 +59,15 @@ export interface Ground extends Scene {
     stats: Stats;
     readonly bytes: number;
     readonly room: Room;
+    /** Behind the kept fields: places nobody hands out, for the checks. */
+    readonly spare: { from: number; places: number };
 }
 
-export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SHARE, largestRoom(gpu.device.limits)))): Promise<Ground> {
+export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SHARE, largestRoom(gpu.device.limits))), whole = false): Promise<Ground> {
+    // `whole`: with room for the field of every brick. The checks make those there that were let go.
     const { device } = gpu;
     const { families, fields, chunks } = room;
+    const spare = { from: fields + MOST_FAMILIES * 9, places: whole ? Math.round(families * 0.75) : 0 };
     const nodeCount = families * 8;
     const splats = chunks * CHUNK;
     const stones = shaderText('stones');
@@ -72,26 +78,33 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
         return device.createBuffer({ label, size: length, usage: GPUBufferUsage.STORAGE | usage });
     };
     const { COPY_SRC, COPY_DST, INDIRECT, MAP_READ } = GPUBufferUsage;
-    const list = size('forest', 'Job') + 16 + structLayout(stones, 'Stone').size * 80;      // List, stones.wgsl
+    const stone = structLayout(stones, 'Stone').size;
+    const list = size('forest', 'Job') + 16 + stone * 80;      // List, stones.wgsl
+    const room_ = (name: string): number => Number(new RegExp(`const ${name}\\s*=\\s*(\\d+)u`).exec(stones)![1]);
+    const stockBytes = 16 + structLayout(stones, 'Stand').size * room_('ON_IT') + stone * room_('GROWN');
     // A card without room for the store says so here, rather than as a lost device later.
     device.pushErrorScope('out-of-memory');
     const b = {
-        nodes: own('nodes', nodeCount * size('forest', 'Node')),
+        nodes: own('nodes', nodeCount * size('forest', 'Node'), COPY_SRC),
         // The sizes of the dispatches that make bricks, read straight from here, then a plan for each brick.
+        // What each split brick keeps of its stones: `Stock`, stones.wgsl.
+        stock: own('stock', families * stockBytes),
         plans: own('plans', ORDERS_BYTES + nodeCount * 8, INDIRECT),
         // The counts, then the stacks of free families, fields and chunks.
         control: own('control', CONTROL_BYTES + (families + fields + chunks) * 4, COPY_SRC),
         pages: own('pages', nodeCount * size('common', 'Page')),
         // The page of each chunk, the chunks of each page (8 a page), and its solid blocks (8 bytes a page): common.wgsl.
         table: own('chunk table', chunks * 4 + nodeCount * 32 + nodeCount * 8),
-        skyline: own('skyline', 2 * WAYS * 64 * 4, COPY_DST),
-        // For each brick being made, and then each being split: its job, and the stones that touch it.
-        lists: own('lists', MOST_FAMILIES * 9 * list),
+        // Behind the skyline a bit for each family, 16 to a word: is its parent's field being made again in this frame?
+        skyline: own('skyline', 2 * WAYS * 64 * 4 + Math.ceil(families / 16) * 4, COPY_DST),
+        // For each brick being made, then each being split, then each whose field is made again: its job, and the stones that
+        // touch it.
+        lists: own('lists', MOST_FAMILIES * 11 * list),
         // Where each splat lies, then how its parent looked.
         place: own('place', splats * 8),
         look: own('look', splats * 8),
-        // Behind the kept fields lies room for those of the bricks being made.
-        field: own('field', (fields + MOST_FAMILIES * 8) * FIELD_BYTES),
+        // Behind the kept fields lies room for those of the bricks being made and split.
+        field: own('field', (spare.from + spare.places) * FIELD_BYTES),
     };
     if (await device.popErrorScope()) {
         for (const buffer of Object.values(b)) buffer.destroy();
@@ -102,7 +115,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     lowest.unmap();
     const returns = Array.from({ length: STATS }, () => ({ buffer: device.createBuffer({ label: 'stats', size: 48, usage: MAP_READ | COPY_DST }), busy: false }));
 
-    const constants = { FAMILIES: families, FIELDS: fields, CHUNKS: chunks, MOST_KIDS: MOST_FAMILIES * 8 };
+    const constants = { FAMILIES: families, FIELDS: fields, CHUNKS: chunks, MOST_KIDS: MOST_FAMILIES * 8, MOST_SPLITS: MOST_FAMILIES };
     const shared = device.createBindGroupLayout({
         label: 'choose',
         entries: Array.from({ length: 9 }, (_, binding) => ({
@@ -112,21 +125,23 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     const layout = device.createPipelineLayout({ label: 'choose', bindGroupLayouts: [shared] });
     const step = (entry: string): Promise<GPUComputePipeline> => computeProgram(gpu, 'choose', { entry, constants, layout });
     const splitting = { constants: { ...constants, FOR_SPLITS: 1 } };
-    const [init, raise, skyline, choose, govern, retire, accept, order, commit, gather, gatherSplits, refine, refineSplits, emit, show] = await Promise.all([
-        step('init'), step('raise'), step('skyline_out'), step('choose'), step('govern'), step('retire'), step('accept'), step('order'), step('commit'),
-        computeProgram(gpu, 'gather', { constants }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'refine', { constants }), computeProgram(gpu, 'refine', { constants: { ...constants, LIST_BASE: MOST_FAMILIES * 8 } }),
+    const [init, raise, skyline, choose, govern, retire, accept, resolve, order, commit, gather, gatherSplits, keep, recall, refine, refineSplits, refineAgain, emit, show] = await Promise.all([
+        step('init'), step('raise'), step('skyline_out'), step('choose'), step('govern'), step('retire'), step('accept'), step('resolve'), step('order'), step('commit'),
+        computeProgram(gpu, 'gather', { constants }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'gather', { entry: 'keep', constants }),
+        computeProgram(gpu, 'gather', { entry: 'recall', constants: { ...constants, RECALLED: MOST_FAMILIES * 9 } }), computeProgram(gpu, 'refine', { constants }), computeProgram(gpu, 'refine', { constants: { ...constants, LIST_BASE: MOST_FAMILIES * 8 } }),
+        computeProgram(gpu, 'refine', { constants: { ...constants, LIST_BASE: MOST_FAMILIES * 9 } }),
         computeProgram(gpu, 'emit', { constants }), computeProgram(gpu, 'show', { constants }),
     ]);
 
-    let groups: { choose: GPUBindGroup; gather: GPUBindGroup; gatherSplits: GPUBindGroup; splits: GPUBindGroup; kids: GPUBindGroup; emit: GPUBindGroup } | null = null;
+    let groups: { choose: GPUBindGroup; gather: GPUBindGroup; gatherSplits: GPUBindGroup; keep: GPUBindGroup; recall: GPUBindGroup; again: GPUBindGroup; splits: GPUBindGroup; kids: GPUBindGroup; emit: GPUBindGroup } | null = null;
     let started = false;
     let sent: typeof returns[number] | null = null;
     const wide = Math.ceil(nodeCount / 64);
 
     const ground: Ground = {
-        pageCount: nodeCount, unit: STEP, splatCount: splats, chunkCount: chunks, room, bytes,
+        pageCount: nodeCount, unit: STEP, splatCount: splats, chunkCount: chunks, room, bytes, spare,
         pages: b.pages, place: b.place, look: b.look, table: b.table,
-        ground: { nodes: b.nodes, field: b.field },
+        ground: { nodes: b.nodes, field: b.field, stock: b.stock },
         stats: { waiting: 1, made: 0, full: 0, bricks: 0, strain: 1, keep: 0 },
         attach(desk) {
             groups = {
@@ -135,8 +150,11 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
                     entries: [desk.uniform, b.nodes, b.plans, b.control, b.pages, b.table, b.lists, b.skyline, desk.sight]
                         .map((buffer, binding) => ({ binding, resource: { buffer } })),
                 }),
-                gather: bind(gpu, gather, b.lists, b.nodes, b.field, desk.uniform),
-                gatherSplits: bind(gpu, gatherSplits, b.lists, b.nodes, b.field, desk.uniform),
+                gather: bind(gpu, gather, b.lists, b.nodes, b.field, desk.uniform, b.stock),
+                gatherSplits: bind(gpu, gatherSplits, b.lists, b.nodes, b.field, desk.uniform, b.stock),
+                keep: bind(gpu, keep, b.lists, b.nodes, b.field, null, b.stock),
+                recall: bind(gpu, recall, b.lists, b.nodes, null, null, b.stock),
+                again: bind(gpu, refineAgain, b.lists, b.field),
                 splits: bind(gpu, refineSplits, b.lists, b.field),
                 kids: bind(gpu, refine, b.lists, b.field),
                 emit: bind(gpu, emit, b.lists, b.field, b.pages, b.place, b.look, b.table, b.nodes, b.control, desk.uniform),
@@ -160,6 +178,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
                 run(govern, 1);
                 run(retire, wide);
                 run(accept, wide);
+                run(resolve, Math.ceil(MOST_FAMILIES / 64));
             } else {
                 run(init, Math.ceil(Math.max(families, fields, chunks) / 64));
                 started = true;
@@ -168,13 +187,23 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
             p.end();
 
             const made = encoder.beginComputePass(describe('build'));
+            // First the fields let go that are needed again: from here on they are as if they had always been there.
+            made.setPipeline(recall);
+            made.setBindGroup(0, groups.recall);
+            made.dispatchWorkgroupsIndirect(b.plans, 48);
+            made.setPipeline(refineAgain);
+            made.setBindGroup(0, groups.again);
+            made.dispatchWorkgroupsIndirect(b.plans, 48);
             made.setPipeline(gatherSplits);
             made.setBindGroup(0, groups.gatherSplits);
             made.dispatchWorkgroupsIndirect(b.plans, 36);
             made.setPipeline(refineSplits);
             made.setBindGroup(0, groups.splits);
             made.dispatchWorkgroupsIndirect(b.plans, 0);
-            // The children's stones stand on the fields just made.
+            // Every brick beside them takes the stones that stand on the fields just made from what is kept here.
+            made.setPipeline(keep);
+            made.setBindGroup(0, groups.keep);
+            made.dispatchWorkgroupsIndirect(b.plans, 0);
             made.setPipeline(gather);
             made.setBindGroup(0, groups.gather);
             made.dispatchWorkgroupsIndirect(b.plans, 24);

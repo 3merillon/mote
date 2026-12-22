@@ -9,10 +9,12 @@
 struct Plan { wish : u32, next : u32 }      // bucket + 1, or 0; then flags
 // The bricks are made by dispatches whose sizes are written here by `order` and read straight from here. Nothing that
 // makes bricks binds this store: a dispatch may not be read from a store that the same dispatch writes to.
-struct Plans { orders : array<u32, 12>, each : array<Plan> }
+struct Plans { orders : array<u32, 16>, each : array<Plan> }
 const PLAN_OPEN = 1u;
 const PLAN_DROP = 2u;
 const PLAN_HIDDEN = 4u;
+const PLAN_LET_GO = 8u;         // of the field only
+const PLAN_FOOT = 16u;
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read_write> nodes : array<Node>;
@@ -33,6 +35,33 @@ const KEEP_MOST  = 2.0;         // and ground out of view below this, at most, b
                                 // too coarse. At 6, turning round in a short store found ground behind the eye far too
                                 // coarse, and holes at rest. Where the store is short for good, it wants more room
 const SEEN_FIRST = 24u;         // buckets ground in view is served before ground out of view: 16 times its need
+
+// Will a walker ask for the ground here (feet.wgsl)? It looks down round the feet, and along the way for the next 0.8 s. Its
+// answers come from the field of the bricks whose children are drawn, so those bricks keep it.
+fn under_foot(centre: vec3f, half_: f32) -> bool {
+    let below = F.feet + F.down * max(0.0, dot(centre - F.feet, F.down));
+    let way = 0.8 * (F.course * F.arc * length(F.middle) - F.down * F.rise);
+    let along = dot(way, way);
+    let next = 0.03 * sqrt(along);      // how far it all moves until these fields are asked for
+    if (length(max(abs(below - centre) - half_, vec3f(0.0))) < 0.8 + next) { return true; }
+    let near_ = way * clamp(dot(centre, way) / max(along, 1e-6), 0.0, 1.0);
+    return length(max(abs(near_ - centre) - half_, vec3f(0.0))) < 0.2 + next;
+}
+
+// A place for the field of `e`, which is made again there. All it needs is kept: a brick with children has a parent that keeps
+// its field. `most` lists are free for this.
+fn again(e: u32, most: u32) {
+    let n = nodes[e];
+    let i = atomicAdd(&control.again, 1u);
+    if (i >= most) { return; }
+    let top = atomicSub(&control.fields, 1);
+    if (top <= 0) { atomicAdd(&control.fields, 1); lists[MOST_KIDS + MOST_SPLITS + i].job = Job(FIELDS, NONE, 0u, 0u, n.at, NONE); return; }     // into a place that is made anew after
+    let field = control.stacks[FAMILIES + u32(top - 1)];
+    let source = select(NONE, nodes[n.parent].field, n.parent != NONE);
+    lists[MOST_KIDS + MOST_SPLITS + i].job = Job(field, source, octant_of(n), n.level, n.at, e);
+    nodes[e].field = field;
+}
+fn octant_of(n: Node) -> u32 { return u32(n.at.x & 1) | (u32(n.at.y & 1) << 1u) | (u32(n.at.z & 1) << 2u); }
 
 fn roots_first(e: u32) -> vec3i {
     return vec3i(vec3u(e % 4u, (e / 4u) % 4u, e / 16u)) + ROOT_LOW;
@@ -214,10 +243,17 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     } else if (n.kids != NONE && now > 1.0 && need >= keep && n.slide >= 0.999) {
         open = n.parent == NONE || (nodes[n.parent].state & OPEN) != 0u;
     }
-    var flags = select(0u, PLAN_OPEN, open) | select(0u, PLAN_HIDDEN, need < before);
-    if (n.kids != NONE && !open && !was_open && need < keep) {
-        atomicAdd(&control.dropping, 1u);
-        if (!grandkids) { flags |= PLAN_DROP; }
+    let foot = under_foot(centre, 8.0 * h);
+    var flags = select(0u, PLAN_OPEN, open) | select(0u, PLAN_HIDDEN, need < before) | select(0u, PLAN_FOOT, foot);
+    if (n.kids != NONE) {
+        let unwanted = !open && !was_open && need < keep;
+        if (unwanted) { atomicAdd(&control.dropping, 1u); }
+        // Its family goes, or its field comes back, or its field goes: never two of them. A place taken for the field of a brick that
+        // `retire` lets go in the same frame went straight to the next one, and two bricks were made into it at once: slabs of
+        // other ground stood in a meadow on the way of a fast flight.
+        if (unwanted && !grandkids) { flags |= PLAN_DROP; }
+        else if (n.field == NONE) { if (foot) { again(e, MOST_SPLITS); } }
+        else if (!grandkids && !foot) { flags |= PLAN_LET_GO; }
     }
 
     var wish = 0u;
@@ -266,7 +302,9 @@ fn govern() {
 
     // Half speed in the last four per cent while old off-screen trees are still peeling off one level a frame;
     // full speed once they are gone so settling finishes promptly.
-    let spare = max(0, min(atomicLoad(&control.families), min(atomicLoad(&control.fields), atomicLoad(&control.chunks) / 64)));
+    // A split may take two fields: its parent's, made again, and its own where a walker comes.
+    let spare = max(0, min(atomicLoad(&control.families), min(atomicLoad(&control.fields) / 2, atomicLoad(&control.chunks) / 64)));
+    atomicStore(&control.again, min(atomicLoad(&control.again), MOST_SPLITS));
     let pace = select(i32(F.budget), max(32, i32(F.budget) / 2), room < 0.04 && (control.keep < KEEP_MOST - 0.01 || dropping > 32));
     let budget = max(0, min(pace, spare));
     var bar = 64u;
@@ -296,11 +334,16 @@ fn give_back(at: i32, base: u32, value: u32) {
 @compute @workgroup_size(64)
 fn retire(@builtin(global_invocation_id) id: vec3u) {
     let e = id.x;
-    if ((plans.each[e].next & PLAN_DROP) == 0u) { return; }
+    if ((plans.each[e].next & (PLAN_DROP | PLAN_LET_GO)) == 0u) { return; }
     let family = nodes[e].kids;
     // Not while one of them asks for children of its own, which it may where its parent counts as hidden and it
     // does not. Its place would be given away and filled in the same frame.
     for (var o = 0u; o < 8u; o++) { if (plans.each[family * 8u + o].wish != 0u) { return; } }
+    if (nodes[e].field != NONE) {
+        give_back(atomicAdd(&control.fields, 1), FAMILIES, nodes[e].field);
+        nodes[e].field = NONE;
+    }
+    if ((plans.each[e].next & PLAN_DROP) == 0u) { return; }
     for (var o = 0u; o < 8u; o++) {
         let kid = family * 8u + o;
         let chunks = (pages[kid].count + CHUNK - 1u) / CHUNK;
@@ -308,10 +351,8 @@ fn retire(@builtin(global_invocation_id) id: vec3u) {
         pages[kid].count = 0u;
         nodes[kid].state = 0u;
     }
-    give_back(atomicAdd(&control.fields, 1), FAMILIES, nodes[e].field);
     give_back(atomicAdd(&control.families, 1), 0u, family);
     nodes[e].kids = NONE;
-    nodes[e].field = NONE;
 }
 
 @compute @workgroup_size(64)
@@ -322,12 +363,21 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
     if (wish - 1u == control.bar && atomicSub(&control.left, 1) <= 0) { return; }
     let n = nodes[e];
     let family = control.stacks[u32(atomicSub(&control.families, 1) - 1)];
-    let field = control.stacks[FAMILIES + u32(atomicSub(&control.fields, 1) - 1)];
+    let turn = atomicAdd(&control.splits, 1u);
+    // Its field serves its children, made in this frame, from a place of its own behind theirs. It is kept only for a walker.
+    var field = FIELDS + MOST_KIDS + turn;
+    if ((plans.each[e].next & PLAN_FOOT) != 0u) {
+        field = control.stacks[FAMILIES + u32(atomicSub(&control.fields, 1) - 1)];
+        nodes[e].field = field;
+    }
     nodes[e].kids = family;
-    nodes[e].field = field;
-    let source = select(NONE, nodes[n.parent].field, n.parent != NONE);
-    let octant = u32(n.at.x & 1) | (u32(n.at.y & 1) << 1u) | (u32(n.at.z & 1) << 2u);
-    lists[MOST_KIDS + atomicAdd(&control.splits, 1u)].job = Job(field, source, octant, n.level, n.at, e);
+    // It is made from its parent's, which is made again where it was let go. Up to eight of a family split at once: the
+    // first one here sees to it. `resolve` then says where it lies.
+    if (n.parent != NONE && nodes[n.parent].field == NONE) {
+        let bit = 1i << ((e >> 3u) & 15u);
+        if ((atomicOr(&skyline[2u * WAYS * RINGS + (e >> 7u)], bit) & bit) == 0) { again(n.parent, 2u * MOST_SPLITS); }
+    }
+    lists[MOST_KIDS + turn].job = Job(field, NONE, octant_of(n), n.level, n.at, e);
     for (var o = 0u; o < 8u; o++) {
         let kid = family * 8u + o;
         let at = n.at * 2 + vec3i(vec3u(o & 1u, (o >> 1u) & 1u, o >> 2u));
@@ -342,6 +392,13 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
     }
 }
 
+@compute @workgroup_size(64)
+fn resolve(@builtin(global_invocation_id) id: vec3u) {
+    if (id.x >= atomicLoad(&control.splits)) { return; }
+    let parent = nodes[lists[MOST_KIDS + id.x].job.node].parent;
+    if (parent != NONE) { lists[MOST_KIDS + id.x].job.source = nodes[parent].field; }
+}
+
 @compute @workgroup_size(1)
 fn order() {
     let splits_now = atomicLoad(&control.splits);
@@ -350,6 +407,8 @@ fn order() {
     plans.orders[3] = kids_now; plans.orders[4] = 1u; plans.orders[5] = 1u;
     plans.orders[6] = kids_now; plans.orders[7] = 1u; plans.orders[8] = 1u;
     plans.orders[9] = splits_now; plans.orders[10] = 1u; plans.orders[11] = 1u;
+    plans.orders[12] = min(atomicLoad(&control.again), 2u * MOST_SPLITS); plans.orders[13] = 1u; plans.orders[14] = 1u;
+    atomicStore(&control.again, 0u);
     control.made += splits_now;
     atomicStore(&control.dropping, 0u);
     for (var b = 0u; b < 64u; b++) { atomicStore(&control.wish[b], 0u); }
