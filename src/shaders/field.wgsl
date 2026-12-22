@@ -77,13 +77,15 @@ fn altitude(spot: Spot) -> f32 {
 fn corner_hash(c: vec3i, seed: u32) -> u32 {
     return hash((u32(c.x) * 73856093u) ^ (u32(c.y) * 19349663u) ^ (u32(c.z) * 83492791u) ^ (seed * 2654435761u));
 }
-fn slope_at(c: vec3i, seed: u32, f: vec3f) -> f32 {
-    let h = corner_hash(c, seed);
-    let k = h % 12u;
+// One of twelve ways a wave slopes at a lattice point, in two parts: so whoever asks for a point often can keep the first.
+fn slope_of(c: vec3i, seed: u32) -> u32 { let h = corner_hash(c, seed); return (h % 12u) | (h & 48u); }
+fn along_slope(way: u32, f: vec3f) -> f32 {
+    let k = way & 15u;
     let u = select(f.y, f.x, k < 8u);
     let v = select(select(f.x, f.z, k >= 4u), f.y, k < 4u);
-    return select(u, -u, (h & 16u) != 0u) + select(v, -v, (h & 32u) != 0u);
+    return select(u, -u, (way & 16u) != 0u) + select(v, -v, (way & 32u) != 0u);
 }
+fn slope_at(c: vec3i, seed: u32, f: vec3f) -> f32 { return along_slope(slope_of(c, seed), f); }
 // Gradient noise at cell c plus fraction f, about -0.9 to 0.9.
 fn noise(c: vec3i, f: vec3f, seed: u32) -> f32 {
     let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
@@ -142,11 +144,7 @@ fn octave(n: f32, steep: vec2f) -> f32 {
     let ridge = 0.34 - abs(n) * 1.5;
     return 8.0 * steep.x * mix(n, ridge, steep.y);
 }
-// The octave a level adds, in cells, at lattice point i of a brick. Its waves are 8 cells long: shorter ones
-// would not survive on this lattice.
-fn detail(level: u32, at: vec3i, i: vec3i, steep: vec2f) -> f32 {
-    return octave(noise(at * 2 + (i >> vec3u(3u)), vec3f(i & vec3i(7)) / 8.0, 200u + level), steep);
-}
+// The octave a level adds is worked out in refine.wgsl. Its waves are 8 cells long: shorter ones would not survive on its lattice.
 const DETAIL_REACH = 1.60;      // cells: no octave moves the surface further
 
 const KEEP = 4.0;       // cells: colour waves shorter than this are left out, and twice as long ones are whole

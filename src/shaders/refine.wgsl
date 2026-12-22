@@ -17,6 +17,12 @@ var<workgroup> made : array<f32, 256>;         // the weights, for the even poin
 // then subdivided along X into 19 x 11 x 11 (`bufX`), and along Y and Z when each weight is made (15.4 KB total).
 var<workgroup> src : array<f32, 1331>;
 var<workgroup> bufX : array<f32, 2299>;
+// Of the stones on the list, a bit each: those that become ground here, and those the beds are kept off. Asked once for the
+// brick: for each weight, the way through the whole list took a third of this pass.
+var<workgroup> joining : array<atomic<u32>, 2>;     // by their place from the front
+var<workgroup> in_beds : array<atomic<u32>, 3>;     // by their turn: from the front, then from the back
+// The slopes of the detail's waves, at the 5 x 5 x 5 points of its lattice that a brick meets. Its waves are 8 cells long.
+var<workgroup> waves : array<u32, 125>;
 const RELIEF_SMOOTH = 10u;      // a brick is 4 km wide, the shortest wave 33
 const FOLD_BITS = ROOT_BITS + 6u;       // as in emit.wgsl
 const ROCK_SMOOTH = 22u;        // a brick is a metre wide, the shortest wave 8
@@ -32,6 +38,15 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         corners[l] = vec2f(relief, 0.0);
         if (job.level >= ROCK_SMOOTH) { corners[l].y = rockiness(spot, relief); }
         if (ledge_level(job.level) >= 0) { kinds[l] = vec4f(rock_kind(spot), folds(spot, FOLD_BITS - job.level, 99u)); }
+    }
+    if (l < 125u) { waves[l] = slope_of(job.at * 2 + vec3i(vec3u(l % 5u, (l / 5u) % 5u, l / 25u)) - 1, 200u + job.level); }
+    let near = lists[list].near;
+    if (l < near + lists[list].far) {
+        let s = lists[list].stones[select(ROOM_ - 1u - (l - near), l, l < near)];
+        if (l < near && s.size + SWALLOWED == job.level) { atomicOr(&joining[l >> 5u], 1u << (l & 31u)); }
+        let gap = s.at - clamp(s.at, vec3f(-1.0), vec3f(17.0));
+        let most = s.bound + 4.01;
+        if (s.size + SWALLOWED < job.level && dot(gap, gap) < most * most) { atomicOr(&in_beds[l >> 5u], 1u << (l & 31u)); }
     }
     if (job.source != NONE) {
         let half_ = vec3u(job.octant & 1u, (job.octant >> 1u) & 1u, job.octant >> 2u) * 8u;
@@ -73,6 +88,22 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         }
         workgroupBarrier();
     }
+}
+
+// The octave a level adds, at lattice point i of a brick, before its steepness: `noise` (field.wgsl) with the slopes kept in
+// `waves`, which are the same for all of a brick's weights. The same sums.
+fn wave_at(i: vec3i) -> f32 {
+    let f = vec3f(i & vec3i(7)) / 8.0;
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let c = vec3u((i >> vec3u(3u)) + 1);
+    let first = c.x + 5u * (c.y + 5u * c.z);
+    var v : array<f32, 4>;
+    for (var k = 0u; k < 4u; k++) {
+        let o = vec3f(0.0, f32(k & 1u), f32(k >> 1u));
+        let at = first + 5u * (k & 1u) + 25u * (k >> 1u);
+        v[k] = mix(along_slope(waves[at], f - o), along_slope(waves[at + 1u], f - o - vec3f(1.0, 0.0, 0.0)), w.x);
+    }
+    return mix(mix(v[0], v[1], w.y), mix(v[2], v[3], w.y), w.z);
 }
 
 fn sub_y(ux: u32, uy: u32, lz: u32) -> f32 {
@@ -120,7 +151,7 @@ fn weight(index: u32, list: u32, job: Job) -> f32 {
         // Far from the surface no detail will ever matter.
         let near_ = abs(sum) < 4.0 || job.level < 14u;
         value = sum * 2.0;
-        if (near_) { value += detail(job.level, job.at, i, steepness(job.level, land.x, land.y, high)); }     // the child's cells are half as long
+        if (near_) { value += octave(wave_at(i), steepness(job.level, land.x, land.y, high)); }     // the child's cells are half as long
         let k = ledge_level(job.level);
         if (k >= 0 && near_) {
             let kind = mix(mix(mix(kinds[0], kinds[1], f.x), mix(kinds[2], kinds[3], f.x), f.y),
@@ -128,12 +159,14 @@ fn weight(index: u32, list: u32, job: Job) -> f32 {
             // Stones came from elsewhere: the beds of the hill do not go on in them. Those the ground has swallowed are
             // ground by now, so they must be asked for.
             var apart = 1.0;
-            for (var j = 0u; j < lists[list].near + lists[list].far; j++) {
-                let s = lists[list].stones[select(ROOM_ - 1u - (j - lists[list].near), j, j < lists[list].near)];
-                if (s.size + SWALLOWED >= job.level) { continue; }
-                let off = vec3f(i) - s.at;
-                let most = s.bound + 4.0;
-                if (dot(off, off) < most * most) { apart = min(apart, smoothstep(1.0, 3.5, stone_at(s, vec3f(i)).w)); }
+            for (var word = 0u; word < 3u; word++) {
+                for (var bits = atomicLoad(&in_beds[word]); bits != 0u; bits &= bits - 1u) {
+                    let j = 32u * word + firstTrailingBit(bits);
+                    let s = lists[list].stones[select(ROOM_ - 1u - (j - lists[list].near), j, j < lists[list].near)];
+                    let off = vec3f(i) - s.at;
+                    let most = s.bound + 4.0;
+                    if (dot(off, off) < most * most) { apart = min(apart, smoothstep(1.0, 3.5, stone_at(s, vec3f(i)).w)); }
+                }
             }
             if (kind.x * apart > 0.0) {
                 let spot = Spot(corner_of(job.at, job.level), vec3f(i) * cell_size(job.level));
@@ -144,9 +177,13 @@ fn weight(index: u32, list: u32, job: Job) -> f32 {
         }
         if (job.level == LIFTED) { value -= lift(land.x) / cell_size(LIFTED); }
         // The stones that have grown large enough become ground.
-        for (var k = 0u; k < lists[list].near; k++) {
-            let s = lists[list].stones[k];
-            if (s.size + SWALLOWED == job.level) { value = min(value, stone_at(s, vec3f(i)).w); }
+        for (var word = 0u; word < 2u; word++) {
+            for (var bits = atomicLoad(&joining[word]); bits != 0u; bits &= bits - 1u) {
+                let k = 32u * word + firstTrailingBit(bits);
+                let off = vec3f(i) - lists[list].stones[k].at;
+                let most = stone_within(lists[list].stones[k].bound, value);
+                if (most > 0.0 && dot(off, off) < most * most) { value = min(value, stone_at(lists[list].stones[k], vec3f(i)).w); }
+            }
         }
     }
     return clamp(value, -60.0, 60.0);

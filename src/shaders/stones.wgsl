@@ -52,6 +52,11 @@ fn stone_at(s: Stone, p: vec3f) -> vec4f {
     return vec4f(out / l, (k - 1.0) / l);
 }
 
+// How far from its centre a stone can still be nearer than `than`: beyond this `stone_at` need not be asked, and it is the
+// dearest thing in making ground. Its distance is how far p lies past the surface, times how squarely the surface faces p.
+// Over 48 million shapes and ways the surface never lay further out than 1.13 bounds, and that was never less than 0.579.
+fn stone_within(bound: f32, than: f32) -> f32 { return 1.14 * bound + 0.01 + select(than, 1.75 * than, than > 0.0); }
+
 // How sharply a stone bends at a point of its surface, 1 / radius in cells: the sharper of its two ways.
 fn stone_bend(s: Stone, p: vec3f) -> f32 {
     let n = stone_at(s, p).xyz;

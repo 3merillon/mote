@@ -28,6 +28,8 @@ var<workgroup> chunks : array<u32, 8>;
 var<workgroup> octants : atomic<u32>;
 var<workgroup> solid : array<atomic<u32>, 2>;
 var<workgroup> normals : array<u32, MOST>;
+// For each block of 4 x 4 x 4 cells a bit for each of the first 32 stones that a splat of the block can meet.
+var<workgroup> touching : array<u32, 64>;
 // The wide waves of the land at the brick's corners: relief, dryness, colour. See `land_between`.
 var<workgroup> lands : array<vec4f, 8>;
 var<workgroup> kinds : array<vec3f, 8>;
@@ -57,27 +59,51 @@ fn sample(base: u32, p: vec3f) -> vec4f {
     return r;
 }
 
-// The surface as it is drawn at a level: the ground, or a stone that stands out of it. `on` is that stone.
+// The surface as it is drawn at a level: the ground, or a stone that stands out of it. `on` is that stone. Going through the
+// whole list for every point and splat took two fifths of this pass, and most stones lie nowhere near. So only those of
+// `some` are asked, the bits of the block that p lies in, and those past the 32nd, of which there are seldom any. The
+// others would be passed over here.
 struct Surface { field : vec4f, on : i32 }
-fn with_stones(list: u32, ground: vec4f, p: vec3f, level: u32) -> Surface {
+const STONE_REACH = 3.0;
+fn with_stones(list: u32, some: u32, near: u32, ground: vec4f, p: vec3f, level: u32) -> Surface {
     var r = Surface(ground, -1);
-    for (var k = 0u; k < lists[list].near; k++) {
-        let s = lists[list].stones[k];
-        if (s.size > level || s.size + SWALLOWED <= level) { continue; }
-        let off = p - s.at;
-        let most = s.bound + 3.0;
-        if (dot(off, off) > most * most) { continue; }
-        let d = stone_at(s, p);
+    var bits = some;
+    var next = 32u;
+    while (bits != 0u || next < near) {
+        var k = next;
+        if (bits != 0u) { k = firstTrailingBit(bits); bits &= bits - 1u; } else { next++; }
+        let size = lists[list].stones[k].size;
+        if (size > level || size + SWALLOWED <= level) { continue; }
+        let off = p - lists[list].stones[k].at;
+        let bound = lists[list].stones[k].bound;
+        let most = min(bound + STONE_REACH, stone_within(bound, r.field.w));
+        if (most <= 0.0 || dot(off, off) > most * most) { continue; }
+        let d = stone_at(lists[list].stones[k], p);
         if (d.w < r.field.w) { r = Surface(d, i32(k)); }
     }
     return r;
 }
+// The bits of the stones that reach a block, or `margin` beyond it.
+fn stones_near(list: u32, near: u32, block: vec3u, margin: f32) -> u32 {
+    let low = vec3f(block * 4u) - margin;
+    let high = vec3f(block * 4u + 4u) + margin;
+    var bits = 0u;
+    for (var k = 0u; k < min(near, 32u); k++) {
+        let at = lists[list].stones[k].at;
+        let most = lists[list].stones[k].bound + STONE_REACH + 0.01;       // and a little for rounding
+        let gap = at - clamp(at, low, high);
+        if (dot(gap, gap) <= most * most) { bits |= 1u << k; }
+    }
+    return bits;
+}
+fn block_of(c: vec3u) -> u32 { let b = min(c >> vec3u(2u), vec3u(3u)); return b.x + 4u * (b.y + 4u * b.z); }
+
 // The parent's surface, in cells of the child. Beyond the parent's edge it goes straight on.
-fn elder_at(list: u32, job: Job, p: vec3f) -> Surface {
+fn elder_at(list: u32, some: u32, near: u32, job: Job, p: vec3f) -> Surface {
     let q = vec3f(vec3u(job.octant & 1u, (job.octant >> 1u) & 1u, job.octant >> 2u)) * 16.0 + p;
     let c = clamp(q, vec3f(0.0), vec3f(31.998));
     let v = sample(job.source * STRIDE, c * 0.5);
-    return with_stones(list, vec4f(v.xyz, 2.0 * v.w + dot(v.xyz, q - c)), p, job.level - 1u);
+    return with_stones(list, some, near, vec4f(v.xyz, 2.0 * v.w + dot(v.xyz, q - c)), p, job.level - 1u);
 }
 
 // Where a brick is small beside a wave, its corners say enough for all splats between. Levels from LAND_SMOOTH
@@ -121,6 +147,15 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         lands[l] = vec4f(relief_at(spot), arid_at(spot), wide_tone(spot, ROOT_BITS + 3u - job.level), folds(spot, FOLD_BITS - job.level, 99u));
         if (job.level >= 14u) { kinds[l] = rock_kind(spot); }
     }
+    // Which stones each block of cells can meet: itself, in `cell_at`, which is not needed before the cells are; and with
+    // all the way a splat of it may be pulled and slide.
+    let near = lists[list].near;
+    if (l < 64u) {
+        let block = vec3u(l & 3u, (l >> 2u) & 3u, l >> 4u);
+        cell_at[l] = stones_near(list, near, block, 0.0);
+        touching[l] = stones_near(list, near, block, 0.25 + SLIDE);
+    }
+    workgroupBarrier();
 
     // The field at the 17 x 17 x 17 corners of the cells.
     for (var i = l; i < 4913u; i += 256u) {
@@ -133,7 +168,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
                 s += select(1.0, 4.0, y == 1u) * select(1.0, 4.0, z == 1u) * (h.x + 4.0 * h.y + h.z);
             }
         }
-        point[i] = with_stones(list, vec4f(0.0, 0.0, 0.0, s / 216.0), vec3f(c), job.level).field.w;
+        point[i] = with_stones(list, cell_at[block_of(c)], near, vec4f(0.0, 0.0, 0.0, s / 216.0), vec3f(c), job.level).field.w;
     }
     workgroupBarrier();
 
@@ -148,7 +183,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         // A small stone can look out between the corners. Without those cells it was an arc or a few specks.
         var crossed = lo < 0.0 && hi >= 0.0;
         if (!crossed && lo < 1.0 && hi > -1.0) {
-            let d = with_stones(list, vec4f(0.0, 0.0, 0.0, 0.5 * (lo + hi)), vec3f(c) + 0.5, job.level);
+            let d = with_stones(list, cell_at[block_of(c)], near, vec4f(0.0, 0.0, 0.0, 0.5 * (lo + hi)), vec3f(c) + 0.5, job.level);
             crossed = d.on >= 0 && abs(d.field.w) < 0.45 * dot(abs(d.field.xyz), vec3f(1.0));
         }
         if (crossed) {
@@ -201,16 +236,18 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     let count = min(crossed, MOST);
     for (var i = l; i < count; i += 256u) {
         let id = cell_at[i];
-        let c = vec3f(vec3u(id & 15u, (id >> 4u) & 15u, id >> 8u));
+        let cell = vec3u(id & 15u, (id >> 4u) & 15u, id >> 8u);
+        let c = vec3f(cell);
+        let some = touching[block_of(cell)];
         let dice = hash2(seed, id);
         var p = c + 0.1 + 0.8 * vec3f(unit(dice), unit(hash(dice)), unit(hash(dice + 1u)));
         for (var step = 0u; step < 3u; step++) {
-            let s = with_stones(list, sample(base, p), p, job.level).field;
+            let s = with_stones(list, some, near, sample(base, p), p, job.level).field;
             let pull = s.xyz * (s.w / max(dot(s.xyz, s.xyz), 0.05));
             p = clamp(p - pull, c - 0.25, c + 1.25);
             p = clamp(p, vec3f(0.0), vec3f(15.998));
         }
-        let end = with_stones(list, sample(base, p), p, job.level);
+        let end = with_stones(list, some, near, sample(base, p), p, job.level);
         let n = normalize(end.field.xyz + vec3f(0.0, 1e-5, 0.0));
         let spot = Spot(corner, p * h);
         let place_ = place_at(spot, h, land_between(spot, p, job.level), select(end.field.w * h, 0.0, end.on >= 0));
@@ -230,7 +267,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             var way = n;
             var there : Surface;
             for (var step = 0u; step < 3u; step++) {
-                there = elder_at(list, job, p + way * slide);
+                there = elder_at(list, some, near, job, p + way * slide);
                 let turned = normalize(there.field.xyz + vec3f(0.0, 1e-5, 0.0));
                 if (step == 0u) { way = turned; }
                 slide = clamp(slide - there.field.w / max(dot(there.field.xyz, way), 0.35), -SLIDE, SLIDE);
@@ -243,7 +280,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             elder_bend = 0.0;
             if (there.on >= 0) { elder_bend = stone_bend(lists[list].stones[there.on], q); }
             way = elder_normal(old, unpack_normal(packed.x));
-            there = elder_at(list, job, p + way * slide);
+            there = elder_at(list, some, near, job, p + way * slide);
             slide = clamp(slide - there.field.w / max(dot(there.field.xyz, way), 0.35), -SLIDE, SLIDE);
         }
         let splat = chunks[i / CHUNK] * CHUNK + i % CHUNK;
