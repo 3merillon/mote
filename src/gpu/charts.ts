@@ -6,7 +6,7 @@
 import type { Vec3 } from '../camera.ts';
 import type { Scene } from '../scene/scene.ts';
 import type { Gpu } from './device.ts';
-import { Records, structLayout } from './layout.ts';
+import { Records, structLayout, wordsOf } from './layout.ts';
 import { bind, computeProgram, shaderModule, shaderText } from './programs.ts';
 
 const text = shaderText('chart');
@@ -15,6 +15,9 @@ const SUN = constant('SUN_CHARTS'), TOP = constant('TOP_CHARTS'), ALL = constant
 const SUN_SIZE = constant('SUN_SIZE'), TOP_SIZE = constant('TOP_SIZE'), TILE = constant('TILE');
 const KEPT = { sun: constant('SUN_KEPT'), top: constant('TOP_KEPT') };
 const FIRST_HALF = constant('FIRST_HALF'), HELD = constant('HELD'), HELD_BY_NEXT = constant('HELD_BY_NEXT'), DRIFT_UNIT = constant('DRIFT_UNIT');
+const CHART = structLayout(text, 'Chart'), ROW = structLayout(text, 'SunRow');
+const { right: RIGHT, half_: HALF, up: UP, texel: TEXEL, towards: TOWARDS, room: ROOM, offset: OFFSET, lies: LIES, shown: SHOWN, hole: HOLE } = wordsOf(CHART) as Record<string, number>;
+const { right: ROW_RIGHT, up: ROW_UP, drift: ROW_DRIFT, holds: ROW_HOLDS, high: ROW_HIGH, layer: ROW_LAYER } = wordsOf(ROW) as Record<string, number>;
 const HIGHEST = 26;                 // level of a chart that holds the whole world, seen from far out
 const NOT_DUE = 0xffffffff;
 const ROOMS = { sun: 6, top: 4 };   // charts drawn in one frame, at most: all of the sun's in a few frames while it is dragged
@@ -57,6 +60,12 @@ const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const along = (a: Vec3, s: number, b: Vec3, t: number): Vec3 => [a[0] * s + b[0] * t, a[1] * s + b[1] * t, a[2] * s + b[2] * t];
 const unit = (a: Vec3): Vec3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+/** How far apart two places are. This and the functions below run for dozens of charts in every frame: no small arrays in them. */
+const gap = (a: Vec3, b: Vec3): number => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
+/** How far `a` lies from `b` along `c`. */
+const further = (a: Vec3, b: Vec3, c: Vec3): number => (a[0] - b[0]) * c[0] + (a[1] - b[1]) * c[1] + (a[2] - b[2]) * c[2];
+/** Half the edge of a chart, metres. */
+const halfOf = (level: number): number => FIRST_HALF * 2 ** level;
 
 /** `at`: the place it was drawn round, `eye`: where the eye was then. */
 interface Chart { level: number; hole: number; middle: Vec3; at: Vec3; eye: Vec3; right: Vec3; up: Vec3; towards: Vec3; sun: Vec3; turn: number }
@@ -66,52 +75,84 @@ interface Programs {
     fill: GPUComputePipeline; skyline: GPUComputePipeline;
 }
 
+/** A share from -1 to 1 as a whole number of so many bits. */
+const packed = (share: number, bits: number): number => Math.round(Math.max(-1, Math.min(1, share)) * (2 ** (bits - 1) - 1)) & (2 ** bits - 1);
+
 /** How far shadows have moved on a chart of the sun since it was drawn, for each step of height; nothing once the sun has gone too far. */
-function driftOf(c: Chart, sun: Vec3): [number, number] {
+function driftOf(c: Chart, sun: Vec3): number {
     const ahead = Math.max(dot(sun, c.towards), 0.5);
     const x = dot(sun, c.right) / ahead;
     const y = dot(sun, c.up) / ahead;
-    const t = Math.min(1, Math.max(0, (Math.hypot(x, y) - FURTHEST) / 0.004));
-    const gentle = 1 - t * t * (3 - 2 * t);
-    return [x * gentle, y * gentle];
+    const t = Math.min(1, Math.max(0, (Math.sqrt(x * x + y * y) - FURTHEST) / 0.004));
+    const gentle = (1 - t * t * (3 - 2 * t)) / DRIFT_UNIT;
+    return (packed(x * gentle, 16) | packed(y * gentle, 16) << 16) >>> 0;
 }
 
 /** How far the eye has strayed from the stretch between where it was when a chart was drawn and the place that was drawn round, metres. */
 function strayed(c: Chart, eye: Vec3): number {
-    const way = along(c.at, 1, c.eye, -1);
-    const gone = along(eye, 1, c.eye, -1);
-    const share = Math.max(0, Math.min(1, dot(gone, way) / Math.max(1e-9, dot(way, way))));
-    return Math.hypot(...along(gone, 1, way, -share));
+    const x = c.at[0] - c.eye[0], y = c.at[1] - c.eye[1], z = c.at[2] - c.eye[2];
+    const share = Math.max(0, Math.min(1, (x * (eye[0] - c.eye[0]) + y * (eye[1] - c.eye[1]) + z * (eye[2] - c.eye[2])) / Math.max(1e-9, x * x + y * y + z * z)));
+    return Math.sqrt((eye[0] - c.eye[0] - x * share) ** 2 + (eye[1] - c.eye[1] - y * share) ** 2 + (eye[2] - c.eye[2] - z * share) ** 2);
 }
 
 /** How far the eye has come past the place a chart was drawn round, metres: less than nothing while it still lies ahead. */
 function past(c: Chart, eye: Vec3, course: Vec3): number {
-    const off = along(eye, 1, c.at, -1);
-    const pace = Math.hypot(...course);
-    return pace > 0 ? dot(off, course) / pace : Math.hypot(...off);
+    const pace = Math.sqrt(dot(course, course));
+    return pace > 0 ? further(eye, c.at, course) / pace : gap(eye, c.at);
 }
 
-/** Fractions of `unit` as whole numbers of so many bits, side by side. */
-const packed = (v: readonly number[], unit: number, bits: number): number =>
-    v.reduce((all, x, i) => all | (Math.round(Math.max(-1, Math.min(1, x / unit)) * (2 ** (bits - 1) - 1)) & (2 ** bits - 1)) << (i * bits), 0) >>> 0;
-
-/** The ball in which the next smaller charts hold all there is, seen on `c`: its middle from that of `c`, and how large, in halves of
- * `c`. Of two, for one that counts beside the new and beside the old: a ball that lies in both. */
-function ballOf(c: Chart, finer: (Chart | null)[]): number {
-    const half = FIRST_HALF * 2 ** c.level;
-    const there = finer.filter((f): f is Chart => f !== null && f.level === c.level - 1);
-    if (there.length === 0) return packed([0, 0, -1, 0], 1, 8);        // no ball at all: everything counts
-    const off = there.map((f) => along(f.middle, 1 / half, c.middle, -1 / half));
-    const [a, b] = [off[0]!, off[off.length - 1]!];
-    const mid = along(a, 0.5, b, 0.5);
-    const large = 0.5 * HELD - 0.5 * Math.hypot(...along(a, 1, b, -1)) - 0.0054;       // less what the few bits lose at most
-    if (Math.hypot(...mid) + HELD_BY_NEXT <= large) return 0;
-    return packed([dot(mid, c.right), dot(mid, c.up), dot(mid, c.towards), Math.max(0, large)], 0.5, 8);
+/** The ball in which the next smaller chart holds all there is, as `holds` in the shader's `SunRow` wants it: in both of its
+ * drawings, while a new one comes in. */
+function ballOf(c: Chart, now: Chart | null, then: Chart | null): number {
+    const a = now?.level === c.level - 1 ? now : then;
+    const b = then?.level === c.level - 1 ? then : a;
+    if (a?.level !== c.level - 1 || !b) return packed(-1, 8) << 16;       // no ball at all: everything counts
+    const s = 1 / halfOf(c.level);
+    const x = (0.5 * (a.middle[0] + b.middle[0]) - c.middle[0]) * s;
+    const y = (0.5 * (a.middle[1] + b.middle[1]) - c.middle[1]) * s;
+    const z = (0.5 * (a.middle[2] + b.middle[2]) - c.middle[2]) * s;
+    const large = 0.5 * HELD - 0.5 * gap(a.middle, b.middle) * s - 0.0054;      // less what the few bits lose at most
+    if (Math.sqrt(x * x + y * y + z * z) + HELD_BY_NEXT <= large) return 0;
+    const share = (v: Vec3): number => packed((x * v[0] + y * v[1] + z * v[2]) / 0.5, 8);
+    return (share(c.right) | share(c.up) << 8 | share(c.towards) << 16 | packed(Math.max(0, large) / 0.5, 8) << 24) >>> 0;
 }
 
 /** How far a chart lies from the next smaller one, in halves of that; 0 when it left nothing out for it. */
 const apart = (finer: Chart | null, c: Chart): number => (c.hole === 0 ? 0 : finer?.level !== c.level - 1 ? 9
-    : Math.hypot(...along(finer.middle, 1, c.middle, -1)) / (FIRST_HALF * 2 ** finer.level));
+    : gap(finer.middle, c.middle) / halfOf(finer.level));
+
+/** Writes what the shaders are told of a chart, `k` its place among them and those before. */
+function tell(r: Records, k: number, c: Chart | null, layer: number, shown: number, eye: Vec3): void {
+    const { f32, u32 } = r;
+    const at = k * r.words;
+    f32[at + HALF!] = c ? halfOf(c.level) : 0;
+    u32[at + ROOM!] = NOT_DUE;
+    if (!c) return;
+    for (let j = 0; j < 3; j++) {
+        f32[at + RIGHT! + j] = c.right[j]!;
+        f32[at + UP! + j] = c.up[j]!;
+        f32[at + TOWARDS! + j] = c.towards[j]!;
+        f32[at + OFFSET! + j] = eye[j]! - c.middle[j]!;
+    }
+    f32[at + TEXEL!] = 2 * halfOf(c.level) / (k % ALL < SUN ? SUN_SIZE : TOP_SIZE);
+    u32[at + LIES!] = c.level | layer << 8;
+    f32[at + SHOWN!] = shown;
+    f32[at + HOLE!] = c.hole;
+}
+
+/** And what a chart of the sun is looked up with: worked out in full precision here, so a place on it is as good as its own numbers. */
+function lookedUp(r: Records, k: number, c: Chart, layer: number, eye: Vec3, sun: Vec3, finer: Chart | null, then: Chart | null): void {
+    const { f32, u32 } = r;
+    const at = k * r.words;
+    const s = 0.5 / halfOf(c.level);
+    for (let j = 0; j < 3; j++) { f32[at + ROW_RIGHT! + j] = c.right[j]! * s; f32[at + ROW_UP! + j] = c.up[j]! * s; }
+    f32[at + ROW_RIGHT! + 3] = further(eye, c.middle, c.right) * s + 0.5;
+    f32[at + ROW_UP! + 3] = further(eye, c.middle, c.up) * s + 0.5;
+    u32[at + ROW_DRIFT!] = driftOf(c, sun);
+    u32[at + ROW_HOLDS!] = c.hole > 0 ? ballOf(c, finer, then) : 0;
+    f32[at + ROW_HIGH!] = further(eye, c.middle, c.towards) * s + 0.5;
+    u32[at + ROW_LAYER!] = layer;
+}
 
 export class Charts {
     /** What shade.wgsl binds, in its order. */
@@ -128,10 +169,10 @@ export class Charts {
     due = { sun: 0, top: 0 };
 
     private readonly gpu: Gpu;
-    private readonly record = new Records(structLayout(text, 'Chart'), ON_HAND);
+    private readonly record = new Records(CHART, ON_HAND);
     /** The charts as they stood before this frame drew any: what a chart that is drawn later in the frame still holds. */
-    private readonly prior = new Records(structLayout(text, 'Chart'), ON_HAND);
-    private readonly row = new Records(structLayout(text, 'SunRow'), 2 * SUN);
+    private readonly prior = new Records(CHART, ON_HAND);
+    private readonly row = new Records(ROW, 2 * SUN);
     private readonly rowsPicture: GPUTexture;
     private readonly uniform: GPUBuffer;
     private readonly before: GPUBuffer;
@@ -192,8 +233,11 @@ export class Charts {
     hurry = 0;
     private last: { eye: Vec3; sun: Vec3 } | null = null;
     private dueNow: { sun: number[]; top: number[] } = { sun: [], top: [] };
-    /** Where the charts lay before this frame drew any. */
-    private lay: number[] = [];
+    /** The charts before this frame drew any, and where they lay. */
+    private readonly earlier: (Chart | null)[] = Array.from({ length: ALL }, () => null);
+    private readonly lay: number[] = Array.from({ length: ALL }, () => 0);
+    private readonly dueWords = new Uint32Array(8);
+    private readonly taken = new Uint8Array(ALL + KEPT.sun);
 
     /** `real`: false makes empty ones, for scenes in plain light. */
     constructor(gpu: Gpu, real: boolean) {
@@ -354,8 +398,7 @@ export class Charts {
         this.north = unit(along(this.north, 1, sun, -dot(this.north, sun)));
         const up = this.above;
         this.east = unit(along(this.east, 1, up, -dot(this.east, up)));
-        const prior = [...this.charts];
-        this.lay = [...this.layer];
+        for (let i = 0; i < ALL; i++) { this.earlier[i] = this.charts[i]!; this.lay[i] = this.layer[i]!; }
         // Each drawing cuts the edges of shadows into other texels. Drawn anew every 0.0012 radians, 16 frames of a day that runs,
         // they swayed to and fro six times as far as they went. So while the sun moves its charts are drawn for a place ahead of it,
         // serve until it has gone as far beyond, shadows moved on them all the while, and come in slowly.
@@ -367,92 +410,77 @@ export class Charts {
         const suns = this.pick(0, SUN, eye, later, unit(along(this.north, 1, later, -dot(this.north, later))), sun, ROOMS.sun, USUAL.sun, 0, stride);
         const tops = this.sky ? this.pick(SUN, TOP, eye, up, this.east, sun, ROOMS.top, USUAL.top, suns.length, stride) : [];
         this.dueNow = { sun: suns, top: tops };
-        this.due = { sun: this.dueNow.sun.length, top: this.dueNow.top.length };
+        this.due = { sun: suns.length, top: tops.length };
 
-        // Worked out in full precision here, so a place on a chart is as good as the chart's own numbers.
-        const row = (c: Chart, i: number, layer: number, finer: (Chart | null)[]): void => {
-            const s = 1 / (FIRST_HALF * 2 ** (c.level + 1));
-            const off = along(eye, 1, c.middle, -1);
-            this.row.set('right', [...along(c.right, s, c.right, 0), dot(off, c.right) * s + 0.5], i);
-            this.row.set('up', [...along(c.up, s, c.up, 0), dot(off, c.up) * s + 0.5], i);
-            this.row.set('drift', packed(driftOf(c, sun), DRIFT_UNIT, 16), i);
-            this.row.set('holds', c.hole > 0 ? ballOf(c, finer) : 0, i);
-            this.row.set('high', dot(off, c.towards) * s + 0.5, i);
-            this.row.set('layer', layer, i);
-        };
-        const write = (r: Records, charts: (Chart | null)[], layers: number[]): void => charts.forEach((c, i) => {
-            const held = c && c.level >= this.from && c.level < this.from + (i < SUN ? SUN : TOP) && (i < SUN || this.sky);
-            r.set('half_', held ? FIRST_HALF * 2 ** c.level : 0, i);
-            r.set('room', NOT_DUE, i);
-            if (!c || !held) return;
-            r.set('lies', c.level | (layers[i]! << 8), i);
-            r.set('texel', FIRST_HALF * 2 ** (c.level + 1) / (i < SUN ? SUN_SIZE : TOP_SIZE), i);
-            r.set('right', c.right, i);
-            r.set('up', c.up, i);
-            r.set('towards', c.towards, i);
-            r.set('offset', along(eye, 1, c.middle, -1), i);
-            r.set('shown', this.shown(i), i);
-            r.set('hole', c.hole, i);
-        });
-        const { record: r } = this;
+        const { record: r, prior, row } = this;
         const known = { ...NOTHING, sun_quick: this.quick };
-        write(r, this.charts, this.layer);
-        write(this.prior, prior, this.lay);
-        // The ones before, while the new ones come in (or while a retired fine sun chart fades out).
         for (let i = 0; i < ALL; i++) {
-            const c = this.was[i];
-            const same = c !== null && this.charts[i]?.level === c.level;
-            const retiring = i < SUN && c !== null && !same && c.level < this.from;
-            const on = c !== null && this.shown(i) < 1 && ((same && c.level >= this.from
-                && c.level < this.from + (i < SUN ? SUN : TOP)) || retiring) && (i < SUN || this.sky);
-            r.set('half_', on ? FIRST_HALF * 2 ** c.level : 0, ALL + i);
-            const now = this.charts[i];
-            const there = now !== null && now.level >= this.from && now.level < this.from + (i < SUN ? SUN : TOP);
-            if (i < SUN) {
-                const bit = 1 << i;
-                // The next smaller one, as it is and as it was before the new ones came in.
-                const j = (i + SUN - 1) % SUN;
-                const then = this.was[j] !== null && this.shown(j) < 1 ? this.was[j]! : this.bornFade[j] && this.shown(j) < 1 ? null : this.charts[j]!;
-                if (there) { known.suns_held |= bit; row(now, i, this.layer[i]!, [this.charts[j]!, then]); }
-                if (there && now.hole > 0) known.suns_hollow |= bit;
-                if (on || this.shown(i) < 1) known.suns_new |= bit;
-                if (on) { known.suns_two |= bit; row(c, SUN + i, this.slot[i]!, [this.charts[j]!, then]); }
-                if (on && c.hole > 0) known.suns_were_hollow |= bit;
-                if (on && retiring) { known.suns_gone |= bit; known.suns_held |= bit; }
-                const off = Math.max(there ? apart(this.charts[j]!, now) : 0, on ? apart(then, c) : there && this.shown(i) >= 1 ? apart(then, now) : 0);
-                if (off > APART) known.suns_apart |= bit;
-                if (off > HOLDS) known.suns_apart |= NOT_HELD;
-            } else {
+            const count = i < SUN ? SUN : TOP;
+            const now = this.charts[i]!, before = this.was[i]!;
+            const shown = this.shown(i);
+            const there = now !== null && now.level >= this.from && now.level < this.from + count;
+            // The one before, while the new one comes in, or while a small one of the sun's that is done with goes out.
+            const same = before !== null && now?.level === before.level;
+            const retiring = i < SUN && before !== null && !same && before.level < this.from;
+            const on = before !== null && shown < 1 && ((same && before.level >= this.from && before.level < this.from + count) || retiring) && (i < SUN || this.sky);
+            tell(r, i, there && (i < SUN || this.sky) ? now : null, this.layer[i]!, shown, eye);
+            tell(r, ALL + i, on ? before : null, this.slot[i]!, retiring ? 1 - shown : 1, eye);
+            if (i >= SUN) {
                 const bit = 1 << (i - SUN);
-                if (this.shown(i) < 1) known.tops_new |= bit;
-                if (there && this.sky && Math.hypot(...along(eye, 1, now.middle, -1)) < 0.2 * FIRST_HALF * 2 ** now.level) known.tops_sure |= bit;
+                if (shown < 1) known.tops_new |= bit;
+                if (there && this.sky && gap(eye, now.middle) < 0.2 * halfOf(now.level)) known.tops_sure |= bit;
+                continue;
             }
-            if (!on) continue;
-            r.set('lies', c.level | (this.slot[i]! << 8), ALL + i);
-            r.set('texel', FIRST_HALF * 2 ** (c.level + 1) / (i < SUN ? SUN_SIZE : TOP_SIZE), ALL + i);
-            r.set('right', c.right, ALL + i);
-            r.set('up', c.up, ALL + i);
-            r.set('towards', c.towards, ALL + i);
-            r.set('offset', along(eye, 1, c.middle, -1), ALL + i);
-            r.set('shown', retiring ? 1 - this.shown(i) : 1, ALL + i);
-            r.set('hole', c.hole, ALL + i);
+            const bit = 1 << i;
+            // The next smaller one, as it is and as it was before the new ones came in.
+            const j = (i + SUN - 1) % SUN;
+            const finer = this.charts[j]!;
+            const then = this.shown(j) >= 1 ? finer : this.was[j] !== null ? this.was[j]! : this.bornFade[j] ? null : finer;
+            if (there) {
+                known.suns_held |= bit;
+                if (now.hole > 0) known.suns_hollow |= bit;
+                lookedUp(row, i, now, this.layer[i]!, eye, sun, finer, then);
+            }
+            if (on) {
+                known.suns_two |= bit;
+                if (before.hole > 0) known.suns_were_hollow |= bit;
+                if (retiring) { known.suns_gone |= bit; known.suns_held |= bit; }
+                lookedUp(row, SUN + i, before, this.slot[i]!, eye, sun, finer, then);
+            }
+            if (on || shown < 1) known.suns_new |= bit;
+            const off = Math.max(there ? apart(finer, now) : 0, on ? apart(then, before) : there && shown >= 1 ? apart(then, now) : 0);
+            if (off > APART) known.suns_apart |= bit;
+            if (off > HOLDS) known.suns_apart |= NOT_HELD;
         }
-        for (const i of this.dueNow.sun) known.suns_due |= 1 << i;
-        for (const i of this.dueNow.top) known.tops_due |= 1 << (i - SUN);
+        for (const i of suns) known.suns_due |= 1 << i;
+        for (const i of tops) known.tops_due |= 1 << (i - SUN);
         this.known = known;
+        const { queue } = this.gpu.device;
+        // Each chart from above that is drawn asks what the next larger one held before this frame.
+        if (tops.length > 0) {
+            prior.u32.set(r.u32);
+            for (const i of tops) {
+                const c = this.earlier[i]!;
+                tell(prior, i, c !== null && c.level >= this.from && c.level < this.from + TOP ? c : null, this.lay[i]!, 1, eye);
+                this.dueWords.fill(0);
+                this.dueWords[0] = this.charts[i]!.level;
+                queue.writeBuffer(this.which[i - SUN]!, 0, this.dueWords, 0, 4);
+            }
+            queue.writeBuffer(this.before, 0, prior.bytes);
+        }
+        if (suns.length > 0) {
+            suns.forEach((i, k) => { this.dueWords[k] = i; });
+            queue.writeBuffer(this.dueList, 0, this.dueWords);
+        }
         const place = (k: number): number => {
             this.drawing[k]!++;
             if (this.drawing[k]! > 255) { this.drawing[k] = 1; this.worn.add(k); }
             return placeOf(k) + this.drawing[k]!;
         };
-        this.dueNow.sun.forEach((i, k) => r.set('room', place(k), i));
-        this.dueNow.top.forEach((i, k) => r.set('room', place(ROOMS.sun + k), i));
-        const { queue } = this.gpu.device;
+        suns.forEach((i, k) => { r.u32[i * r.words + ROOM!] = place(k); });
+        tops.forEach((i, k) => { r.u32[i * r.words + ROOM!] = place(ROOMS.sun + k); });
         queue.writeBuffer(this.uniform, 0, r.bytes);
-        queue.writeTexture({ texture: this.rowsPicture }, this.row.bytes, { bytesPerRow: 48 }, [3, 2 * SUN]);
-        queue.writeBuffer(this.before, 0, this.prior.bytes);
-        queue.writeBuffer(this.dueList, 0, new Uint32Array([...this.dueNow.sun, ...Array<number>(8).fill(0)].slice(0, 8)));
-        for (const i of this.dueNow.top) queue.writeBuffer(this.which[i - SUN]!, 0, new Uint32Array([this.charts[i]!.level, 0, 0, 0]));
+        queue.writeTexture({ texture: this.rowsPicture }, row.bytes, { bytesPerRow: 48 }, [3, 2 * SUN]);
     }
 
     /** The charts that need it most: missing ones, then those whose eye or sun has moved furthest, then the oldest. Beyond the
@@ -460,19 +488,20 @@ export class Charts {
     private pick(first: number, count: number, eye: Vec3, towards: Vec3, right: Vec3, sun: Vec3, most: number, usual: number, already: number, stride: number): number[] {
         const turning = Math.hypot(...this.swing);
         const wants: { i: number; level: number; need: number; pressing: number; must: boolean }[] = [];
-        const hadAny = this.charts.slice(first, first + count).some(Boolean);
+        let hadAny = false;
+        for (let i = first; i < first + count; i++) hadAny ||= this.charts[i] !== null;
         for (let level = this.from; level < this.from + count && level <= HIGHEST; level++) {
             const i = first + level % count;
             const c = this.charts[i];
-            const half = FIRST_HALF * 2 ** level;
+            const half = halfOf(level);
             let need = 1000 - level;
             let pressing = need;
             let must = true;
             if (c && c.level === level) {
-                const went = Math.hypot(...along(eye, 1, c.at, -1)) / half;
-                const sunTurned = Math.hypot(...along(sun, 1, c.sun, -1));
+                const went = gap(eye, c.at) / half;
+                const sunTurned = gap(sun, c.sun);
                 const fillHole = this.steppedUp && level === this.from;
-                const turned = first > 0 ? sunTurned / 0.0018 : turning > 0 ? (dot(along(sun, 1, c.sun, -1), this.swing) > 0 ? sunTurned / (PAST * (1 + this.quick)) : 0)
+                const turned = first > 0 ? sunTurned / 0.0018 : turning > 0 ? (further(sun, c.sun, this.swing) > 0 ? sunTurned / (PAST * (1 + this.quick)) : 0)
                     : sunTurned > SNAP ? sunTurned / REST : Math.min(sunTurned / REST, 1.1);
                 pressing = fillHole ? 500 : strayed(c, eye) / half * 10 + turned;
                 // Not while it comes in, unless the sun, a fast-moving eye (`went >= 0.18`, inside `OVERLAP = 0.55`), or a
@@ -528,28 +557,28 @@ export class Charts {
         const drawn: number[] = [];
         for (const { i, level, pressing } of chosen) {
             const old = this.charts[i];
-            const sunTurned = old ? Math.hypot(...along(sun, 1, old.sun, -1)) : 0;
+            const sunTurned = old ? gap(sun, old.sun) : 0;
             const room = this.freeSlot(first, count);
             // Drawn again though little of the last drawing shows yet: the one going out stays, and the new one takes the place of
             // the last.
             const before = this.was[i];
             const goesOn = before !== null && old?.level === before.level && this.shown(i) < (old.level < this.from ? KEPT_BEFORE : 0.5)
                 && (old.level === level || old.level < this.from) && this.hurry === 0
-                && Math.hypot(...along(sun, 1, before.sun, -1)) < SNAP;
+                && gap(sun, before.sun) < SNAP;
             // Unless the eye has gone too far for it, it waits for a layer to come in from: shown at once, a stone's shadow came all
             // at once.
-            const waits = first === 0 && turning > 0 ? pressing < 1.8 && Math.hypot(...along(eye, 1, old?.at ?? eye, -1)) < MUST * FIRST_HALF * 2 ** level
+            const waits = first === 0 && turning > 0 ? pressing < 1.8 && gap(eye, old?.at ?? eye) < MUST * halfOf(level)
                 : pressing < 0.9 && sunTurned < 1e-4;
             if (room < 0 && waits && !goesOn && old?.level === level && this.hurry === 0) continue;
             drawn.push(i);
-            const texel = FIRST_HALF * 2 ** (level + 1) / (first === 0 ? SUN_SIZE : TOP_SIZE);
+            const texel = 2 * halfOf(level) / (first === 0 ? SUN_SIZE : TOP_SIZE);
             // Laid a little ahead of an eye that flies, a chart serves half as long again. Not up into the air: the ground is what it holds.
             const top = unit(eye);
             const ahead = along(this.course, 1, top, -Math.max(0, dot(this.course, top)));
             const pace = Math.hypot(...ahead);
-            const at = along(eye, 1, ahead, pace > 0 ? Math.min(SOON, EARLY * FIRST_HALF * 2 ** level / pace) : 0);
+            const at = along(eye, 1, ahead, pace > 0 ? Math.min(SOON, EARLY * halfOf(level) / pace) : 0);
             // On a grid that is fixed to the world: the eye may move, the texels do not.
-            const snap = (axis: Vec3): number => { const a = dot(along(at, 1, this.anchor, -1), axis); return Math.round(a / texel) * texel - a; };
+            const snap = (axis: Vec3): number => { const a = further(at, this.anchor, axis); return Math.round(a / texel) * texel - a; };
             const middle = along(along(along(at, 1, right, snap(right)), 1, up, snap(up)), 1, towards, snap(towards));
             // The one before comes along, unless the sun has gone so far since that its light lies elsewhere. The checks
             // that have all drawn anew at once want them as they are.
@@ -576,12 +605,12 @@ export class Charts {
     /** A layer in which no chart of this kind lies, nor one that is still going out, or -1. */
     private freeSlot(first: number, count: number): number {
         const kept = first === 0 ? KEPT.sun : KEPT.top;
-        let used = 0n;
+        this.taken.fill(0);
         for (let i = first; i < first + count; i++) {
-            used |= 1n << BigInt(this.layer[i]!);
-            if (this.was[i] !== null && this.shown(i) < 1) used |= 1n << BigInt(this.slot[i]!);
+            this.taken[this.layer[i]!] = 1;
+            if (this.was[i] !== null && this.shown(i) < 1) this.taken[this.slot[i]!] = 1;
         }
-        for (let room = 0; room < count + kept; room++) if (((used >> BigInt(room)) & 1n) === 0n) return room;
+        for (let room = 0; room < count + kept; room++) if (this.taken[room] === 0) return room;
         return -1;
     }
 
