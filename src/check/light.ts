@@ -37,7 +37,7 @@ class Followed {
         this.programs = programs;
         const count = Math.floor(t.renderer.width / APART) * Math.floor(t.renderer.height / APART);
         const { STORAGE, COPY_SRC, COPY_DST } = GPUBufferUsage;
-        this.points = t.gpu.device.createBuffer({ size: count * 48, usage: STORAGE });
+        this.points = t.gpu.device.createBuffer({ size: count * 48, usage: STORAGE | COPY_SRC });
         this.answers = t.gpu.device.createBuffer({ size: count * 16, usage: STORAGE | COPY_SRC | COPY_DST });
     }
 
@@ -125,6 +125,18 @@ class Followed {
         let count = 0;
         for (let i = 0; i < a.length; i += 4) if (a[i]! > 0.5) count++;
         return count;
+    }
+
+    /** How far each point faces the sun, or -1 where there is none. */
+    async facing(sun: Vec3): Promise<Float32Array> {
+        const raw = await this.t.read(this.points);
+        const u32 = new Uint32Array(raw), f32 = new Float32Array(raw);
+        const out = new Float32Array(raw.byteLength / 48);
+        for (let k = 0; k < out.length; k++) {
+            const b = k * 12;       // check-shade.wgsl `Point`: there at word 3, the normal at words 8 to 10
+            out[k] = u32[b + 3] ? f32[b + 8]! * sun[0] + f32[b + 9]! * sun[1] + f32[b + 10]! * sun[2] : -1;
+        }
+        return out;
     }
 
     destroy(): void { this.points.destroy(); this.answers.destroy(); }
@@ -680,6 +692,65 @@ export async function lightChecks(t: Tools): Promise<void> {
             // What is left is mostly the sky's change of detail: a stone that goes from one chart into the next, coarser one.
             const mean = (d: number[]): number => d.reduce((x, y) => x + y, 0) / d.length;
             must(whole.length > 10000 && mean(back) < 0.01 && at(back, 0.99) < 0.12 && mean(backSky) < 0.015 && at(backSky, 0.99) < 0.12, report);
+            return report;
+        });
+    }
+
+    // A shadow that comes and goes again while the eye moves on: the sun on a point goes one way by `FLASH` or more and
+    // comes back within a quarter of a second. Charts are drawn anew while the eye moves, and each comes in over a few
+    // frames, so what one changes may come in, never come and go. The ground is held, so only the light is judged (with
+    // the ground live the points remembered at the start lie on coarser ground than the one being made). Weighed as the
+    // eye sees it: the sun is multiplied by how far the ground faces it, and only points that face it by `SEEN` count.
+    // Before, a chart drawn anew spoke for places at its rim, where it holds only the bricks that fit in it whole: 33 such
+    // points flashed flying fast; see `rim_say` in sun.wgsl.
+    {
+        const FLASH = 0.3, WINDOW = 15, FRAMES = 240, SEEN = 0.25, MOST = 8;
+        const flashCases = [['walking', 1.7, 4, 16.5, 0.5], ['flying low', 6, 12, 17, 0.5], ['flying fast', 25, 60, 17, 0.5],
+            ['into the sun', 6, 12, 17, 3.5], ['flying high', 300, 150, 17, 0.5]] as const;
+        await check('Shadows do not flash while the eye moves', async () => {
+            renderer.resize(2560, 1440);
+            const said: string[] = [];
+            let worst = 0;
+            for (const [name, above, speed, hours, side] of flashCases) {
+                camera.heading = [0, 0, 1];
+                await stand(PLACE, above, side, -0.25);
+                look.sun = new Day(PLACE, hours).sun;
+                await settle();
+                await frames(40);
+                const f = await Followed.here(t);
+                const nl = await f.facing(look.sun);
+                const { prepare } = t.ground;
+                t.ground.prepare = undefined;
+                const series: Float32Array[] = [];
+                for (let i = 0; i < FRAMES; i++) {
+                    camera.eye = camera.eye.map((v, k) => v + camera.heading[k]! * speed / 60) as Vec3;
+                    await frames(1);
+                    const a = await f.ask();
+                    const s = new Float32Array(a.length / 4);
+                    for (let k = 0; k < s.length; k++) s[k] = a[k * 4]!;
+                    series.push(s);
+                }
+                t.ground.prepare = prepare;
+                f.destroy();
+                let followed = 0, lit = 0, dark = 0;
+                for (let k = 0; k < nl.length; k++) {
+                    if (nl[k]! < SEEN || series.some((s) => s[k]! < 0)) continue;
+                    followed++;
+                    for (let i = 1; i < FRAMES - 1; i++) {
+                        let loB = 1, loA = 1, hiB = 0, hiA = 0;
+                        for (let j = Math.max(0, i - WINDOW); j <= i; j++) { loB = Math.min(loB, series[j]![k]!); hiB = Math.max(hiB, series[j]![k]!); }
+                        for (let j = i; j <= Math.min(FRAMES - 1, i + WINDOW); j++) { loA = Math.min(loA, series[j]![k]!); hiA = Math.max(hiA, series[j]![k]!); }
+                        const v = series[i]![k]!;
+                        if (v - Math.max(loB, loA) >= FLASH) { lit++; break; }
+                        if (Math.min(hiB, hiA) - v >= FLASH) { dark++; break; }
+                    }
+                }
+                worst = Math.max(worst, lit + dark);
+                said.push(`${name}: ${lit + dark} of ${followed} points (${lit} lit, ${dark} dark)`);
+                must(followed > 10000, `${name}: only ${followed} points face the sun, the check proves nothing`);
+            }
+            const report = `shadows that come and go within a quarter of a second, ${said.join('; ')}`;
+            must(worst <= MOST, report);
             return report;
         });
     }
