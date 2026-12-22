@@ -21,12 +21,16 @@ function counted<T>(making: Promise<T>): Promise<T> {
     return making.finally(() => { compiling.made++; });
 }
 
-/** A file may start with `//! uses a b`: those files go in front of it, after common.wgsl. `read` fails with its mistakes. */
+/**
+ * A file may start with `//! uses a b`: those files go in front of it, after common.wgsl. `nearest` is the one of nearest64.wgsl
+ * and nearest32.wgsl that the card can run. `read` fails with its mistakes.
+ */
 function shaderModule(gpu: Gpu, file: string, enable: readonly string[] = [], change = (text: string): string => text): { module: GPUShaderModule; read: Promise<void> } {
     const own = change(shaderText(file));
-    const uses = /^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? [];
+    const uses = (/^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? []).map((name) => (name === 'nearest' ? `nearest${gpu.atomics64 ? 64 : 32}` : name));
+    const needs = uses.includes('nearest64') ? [...enable, 'atomic_vec2u_min_max'] : enable;
     const parts = [
-        { name: 'enable', text: enable.map((name) => `enable ${name};\n`).join('') },
+        { name: 'enable', text: needs.map((name) => `enable ${name};\n`).join('') },
         ...['common', ...uses, file].map((name) => ({ name: `${name}.wgsl`, text: name === file ? own : shaderText(name) })),
     ];
     const module = gpu.device.createShaderModule({ label: file, code: parts.map((p) => p.text).join('') });

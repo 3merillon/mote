@@ -3,6 +3,64 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-22: cards without 64-bit atomics
+
+Measured on an M1 Max (32 cores, macOS 27.3), with the desktop and one browser window open behind it. What
+64-bit cards and `?atomics=32` cost on the RTX 3080 was measured by the owner and stands in
+[#9](https://github.com/3merillon/mote/issues/9).
+
+**Nearest wins in two 32-bit words** (`nearest32.wgsl`, `ties.wgsl`). Apple's M1 has no `atomic-vec2u-min-max`. The plan was
+against a slower second path; this is the same pass with another last step, and draws the same picture bit for bit. A splat reads
+the number in the pixel, wins on nearness with a 32-bit maximum, and exchanges the number only for the one it read. Splats
+exactly as near as another go on a list, and the largest number gets the pixel, as with the 64-bit maximum. Cards with 64-bit
+atomics run what they ran before (`nearest64.wgsl`).
+
+Held against two exact passes, nearness first and then the number, on the seven views of "Ground against the exact picture" at
+800 x 450: no pixel differs, in depth or in colour. Two mistakes on the way, both worth knowing:
+
+- **Pixels that only help.** At a triangle's edge the card also runs pixels outside it and throws their writes away. In
+  `wide.wgsl` one of those tried for ever to put its number in. Now they leave at once (`sample_mask`), and the loop has an end.
+- **Splat 0** looked like an empty pixel, and one farther away could take its place. Every number put in now carries a mark, bit
+  31, and readers take it off (`NUMBER` in `common.wgsl`). The first test had started counting at 1 and could not see it.
+
+**The hint about a second card** showed only when a card was turned away. Intel and AMD cards without 64-bit atomics now run, so
+the panel says it there (`slowCardHint`). Not on Apple's: no Mac with an M1 has a second card. Seen on the M1 (nothing shown) and
+with the card's maker changed to Intel by hand (shown); not tried on a real Intel or AMD card.
+
+**What an M1 Max does**, `npm run bench`, one run each, before and after the performance pass below. Whole frames on a 4K screen, ms:
+
+| View | Drawn | Before | Now |
+| --- | --- | ---: | ---: |
+| Standing at the start | every pixel | 67.0 | 36.7 |
+| | 1440 lines, upscaled | 34.3 | 20.6 |
+| 60 m up | every pixel | 101.1 | 51.8 |
+| | 1440 lines, upscaled | 49.9 | 28.1 |
+
+Shade at 2560 x 1440: 21.4 to 6.6 standing at the start, 31.2 to 9.8 at your feet, 28.8 to 10.6 at 60 m up. The most ground a frame
+can make: 25.0 to 9.5.
+
+**Cold starts.** Nine, each with a new profile, six of them with the shaders changed by a hair so that macOS compiled them again.
+From opening the page to flying, s: 3.9 and 3.8 at 1280 x 720 (2.2 with the shaders known), 7.9 and 7.4 at 2560 x 1440 (5.7), 16.3
+and 17.5 at 3840 x 2160 (16.8). None hung, and the console stayed silent.
+
+**Checks.** Two new ones: "Nearest wins in two 32-bit words as it does in 64 bits", which goes red for a store without the exchange,
+for ties left alone and for splat 0, and "A slow built-in card is pointed out, and no other". `scripts/check.ts` and
+`scripts/bench.ts` wait longer, for the whole run takes 18 minutes on this card.
+
+On the M1 Max 85 of 89 pass. Four are red, every time and with two exact passes in place of `nearest32.wgsl` as well, so it is not the
+atomics. The first three passed here before the performance pass; the fourth came with it. Why this card differs is not known yet:
+
+| Check | On the M1 Max | Allowed |
+| --- | --- | --- |
+| Ground against the exact picture, ground at a shallow angle | 7 holes in 232,961 pixels, none to the sky | 6 |
+| Fast flight, under an overhang from all sides | at side 3 the eye gets 1.4 m into the rock | never |
+| The shade of a boulder has no specks | 28 to 36 tiles with specks at the cliff, none at the boulder | 3 in all |
+| Shadows do not sway while the day goes by | 6.9 % to and fro in the evening, 1.1 % in the afternoon | 4.5 % |
+
+**By hand.** On a card with 64-bit atomics open the page with and without `?atomics=32`, stand at the start, look at your feet, fly low
+over stones: the two must look the same. Failure is a speck of the ground behind on a stone's edge, or a pixel that flickers while the
+eye is still. On an M1: the page starts, and no line about another graphics card stands on the panel.
+
 ## 2026-12-22: a performance pass over the whole engine
 
 Every pass, every store, the start and the processor's side, one piece at a time, each against main. A frame in flight takes

@@ -12,7 +12,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   for the owner carries no co-author line and no tool's name or branding: the message says what changed, nothing else.
 - **Each step ends with a test the owner does by hand.** Their eyes decide, not a number. Say where to fly, what to press, and
   what failure looks like.
-- **No slower second path** for browsers without 64-bit atomics. They get a plain message.
+- **One path.** Cards without 64-bit atomics run the same passes. Only how a splat wins its pixel differs, `nearest64.wgsl` or
+  `nearest32.wgsl`, and the picture is the same bit for bit. Browsers without the other features get a plain message.
 - **Never time anything while the card is busy.** `npm run bench` looks first. Do not go round it.
 
 ## How it fits together
@@ -101,7 +102,8 @@ first. Read both before changing anything, and add to the log when a step ends.
 - Small files, each with a header that says WHY it exists. British spelling, plain words, no em dashes.
 - A splat's number is `chunk * 64 + index`; the start of the chunk table (`table`) says which page a chunk belongs to. Nearness (1 / depth) sits in the high word, the number in the low word, and the
   buffer is cleared to zero, so a missing splat is infinitely far away.
-- The 64-bit atomics have no load and return nothing, so a splat can never react to another splat in the same pass.
+- The 64-bit atomics have no load and return nothing, so a splat can never react to another splat in the same pass. The 32-bit
+  ones can (`nearest32.wgsl`), but only to settle who has the pixel. There a number in `seen` carries a mark: read it with `NUMBER`.
 - No shader binds more than 8 storage buffers, the WebGPU default, and the device asks for no more, so a ninth fails on the
   owner's card first. Stores read together share one buffer in parts, found from `F.chunks` and `F.pages` (`elder_from`,
   `chunks_from`, `hull_from` in `common.wgsl`). A dispatch or draw is never sized from a store the same pass writes: WebGPU

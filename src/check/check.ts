@@ -3,7 +3,7 @@
  * every pixel the true surface, owner and depth are known, and a hole cannot hide in a nice picture.
  */
 import { Camera, type Vec3 } from '../camera.ts';
-import { openGpu, type Gpu } from '../gpu/device.ts';
+import { openGpu, slowCardHint, type Gpu } from '../gpu/device.ts';
 import { Governor } from '../gpu/governor.ts';
 import { DEFAULT_LOOK, Renderer, type Pops } from '../gpu/frame.ts';
 import { Records, structLayout } from '../gpu/layout.ts';
@@ -229,6 +229,115 @@ async function refinesExactly(gpu: Gpu): Promise<string> {
     }
     must(wrong === 0, `${wrong} weights are wrong, the first of them ${first}`);
     return `${(kids * side ** 3).toLocaleString('en-GB')} weights in all 8 octants, by both programs`;
+}
+
+/** On a laptop with two cards the browser may draw on the slow one: the panel says so for Intel and AMD without 64-bit atomics. */
+function slowCardIsNamed(): string {
+    for (const vendor of ['intel', 'amd']) {
+        const text = slowCardHint(vendor, true, false);
+        must(text.includes('built-in one') && text.includes('High performance'), `${vendor} without 64-bit atomics, on Windows: "${text}"`);
+        const elsewhere = slowCardHint(vendor, false, false);
+        must(elsewhere.includes('built-in one') && !elsewhere.includes('Windows'), `${vendor} without 64-bit atomics, elsewhere: "${elsewhere}"`);
+        must(slowCardHint(vendor, true, true) === '', `${vendor} with 64-bit atomics is called slow`);
+    }
+    for (const vendor of ['apple', 'nvidia', 'qualcomm', '']) must(slowCardHint(vendor, true, false) === '', `"${vendor}" is taken for a built-in card`);
+    return 'Intel and AMD without 64-bit atomics, with the way to change it on Windows; not Apple, not NVIDIA';
+}
+
+/**
+ * nearest32.wgsl and ties.wgsl, as they are, must leave in every pixel what a 64-bit maximum would: the nearest splat, and of
+ * equally near ones the largest number. A million writers at once on few pixels, from a loop as in splat.wgsl and from
+ * triangles as in wide.wgsl. Runs on every card, so a card with 64-bit atomics watches over those without.
+ */
+async function nearestInTwoWords(gpu: Gpu): Promise<string> {
+    const { device } = gpu;
+    const { STORAGE, UNIFORM, COPY_SRC, COPY_DST } = GPUBufferUsage;
+    const side = 64, pixels = side * side, groups = 4096, each = 4, loops = groups * 64 * each, squares = 256, room = 1 << 16;
+    const code = `
+@group(0) @binding(0) var<storage, read_write> seen : array<Pixel>;
+@group(0) @binding(1) var<uniform> job : vec4u;      // seed, how many depths, how many pixels are fought over
+${shaderText('nearest32')}
+fn hash(x: u32) -> u32 { let v = (x ^ (x >> 16u)) * 0x45d9f3bu; let w = (v ^ (v >> 16u)) * 0x45d9f3bu; return w ^ (w >> 16u); }
+// Number 0 is the nearest of all: a pixel that holds it must not look like an empty one.
+fn near(id: u32) -> f32 { return bitcast<f32>(0x3f000000u + select(hash(id ^ job.x) % job.y, job.y, id == 0u)); }
+@compute @workgroup_size(64) fn loops(@builtin(global_invocation_id) g: vec3u) {
+    for (var k = 0u; k < ${each}u; k++) { let id = g.x * ${each}u + k; offer(hash(id + job.x) % job.z, id, near(id)); }
+}
+struct Square { @builtin(position) at : vec4f, @location(0) @interpolate(flat) id : u32 }
+@vertex fn corner(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Square {
+    let q = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0))[v];
+    return Square(vec4f(q, 0.5, 1.0), ${loops}u + i);
+}
+@fragment fn show(in: Square, @builtin(sample_mask) covered: u32) {
+    if (covered == 0u) { return; }
+    let p = vec2u(in.at.xy);
+    offer(p.y * ${side}u + p.x, in.id, near(in.id));
+}`;
+    const module = device.createShaderModule({ code });
+    const [byLoop, bySquare, even] = await Promise.all([
+        device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'loops' } }),
+        device.createRenderPipelineAsync({
+            layout: 'auto', vertex: { module, entryPoint: 'corner' },
+            fragment: { module, entryPoint: 'show', targets: [{ format: 'r8unorm', writeMask: 0 }] },
+        }),
+        computeProgram(gpu, 'ties'),
+    ]);
+    const own = (size: number, usage: number): GPUBuffer => device.createBuffer({ size, usage });
+    const seen = own(pixels * 8, STORAGE | COPY_SRC | COPY_DST), job = own(16, UNIFORM | COPY_DST), ties = own(4 + room * 12, STORAGE | COPY_SRC | COPY_DST);
+    const target = device.createTexture({ size: [side, side], format: 'r8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const none = Array.from({ length: 7 }, () => null);
+    const loopGroup = bind(gpu, byLoop, seen, job, ...none, ties), squareGroup = bind(gpu, bySquare, seen, job, ...none, ties), evenGroup = bind(gpu, even, seen, ties);
+
+    const hash = (x: number): number => {
+        const v = Math.imul(x ^ (x >>> 16), 0x45d9f3b), w = Math.imul(v ^ (v >>> 16), 0x45d9f3b);
+        return (w ^ (w >>> 16)) >>> 0;
+    };
+    const roll = dice(64);
+    let further = 0, other = 0, listed = 0;
+    const cases = [...Array.from({ length: 40 }, () => [1 << 24, 1]), [1 << 24, 16], [1 << 24, pixels], [1 << 12, pixels], [1 << 12, pixels]] as [number, number][];
+    for (const [depths, fought] of cases) {
+        const seed = Math.floor(roll() * 2 ** 32);
+        device.queue.writeBuffer(job, 0, new Uint32Array([seed, depths, fought, 0]));
+        const encoder = device.createCommandEncoder();
+        encoder.clearBuffer(seen);
+        encoder.clearBuffer(ties);
+        const loop = encoder.beginComputePass();
+        loop.setPipeline(byLoop);
+        loop.setBindGroup(0, loopGroup);
+        loop.dispatchWorkgroups(groups);
+        loop.end();
+        const draw = encoder.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'discard' }] });
+        draw.setPipeline(bySquare);
+        draw.setBindGroup(0, squareGroup);
+        draw.draw(6, squares);
+        draw.end();
+        const last = encoder.beginComputePass();
+        last.setPipeline(even);
+        last.setBindGroup(0, evenGroup);
+        last.dispatchWorkgroups(room / 64);
+        last.end();
+        device.queue.submit([encoder.finish()]);
+
+        const near = new Uint32Array(pixels), number = new Uint32Array(pixels);
+        const offer = (pixel: number, id: number): void => {
+            const key = 0x3f000000 + (id === 0 ? depths : hash(id ^ seed) % depths);
+            if (key > near[pixel]! || (key === near[pixel] && id > number[pixel]!)) { near[pixel] = key; number[pixel] = id; }
+        };
+        for (let id = 0; id < loops; id++) offer(hash(id + seed) % fought, id);
+        for (let i = 0; i < squares; i++) for (let p = 0; p < pixels; p++) offer(p, loops + i);
+        const got = new Uint32Array(await read(gpu, seen));
+        for (let p = 0; p < pixels; p++) {
+            if (got[p * 2 + 1] !== near[p]) further++;
+            else if ((got[p * 2]! & 0x7fffffff) !== number[p]) other++;
+        }
+        const [count_] = new Uint32Array(await read(gpu, ties, 4));
+        must(count_! <= room, `${count_} ties do not fit the check's list of ${room}`);
+        listed += count_!;
+    }
+    for (const b of [seen, job, ties, target]) b.destroy();
+    const report = `${further} pixels with the wrong depth, ${other} with the wrong splat, ${listed.toLocaleString('en-GB')} ties, in ${cases.length} rounds of ${(loops + squares * pixels).toLocaleString('en-GB')} writes`;
+    must(further === 0 && other === 0 && listed > 0, report);
+    return report;
 }
 
 /** Places, and heights above the sea, at the true distance from the world's middle, against sums in 64 bits. */
@@ -497,7 +606,8 @@ async function matchesSpheres(gpu: Gpu, renderer: Renderer, scene: Marbles, spla
             if (inner) {
                 solid++;
                 if (!hit) { holes++; continue; }
-                if (splats.owner[Math.floor(words[o * 2]! / PAGE_SPLATS)] !== owner) { wrong++; continue; }
+                const number = words[o * 2]! & 0x7fffffff;      // without the mark of the 32-bit path (`NUMBER`)
+                if (splats.owner[Math.floor(number / PAGE_SPLATS)] !== owner) { wrong++; continue; }
                 errors.push(Math.abs(1 / floats[o * 2 + 1]! - truth.depth[o]!) / truth.depth[o]!);
             } else if (clear) {
                 empty++;
@@ -1774,6 +1884,8 @@ async function main(): Promise<void> {
     await check('Page record reaches the shader', () => recordArrives(gpu, 'Page'));
     await check('The ground is kept in halves that round as f16 does', () => halvesRound(gpu));
     await check('A brick is its parent refined, to the bit', () => refinesExactly(gpu));
+    await check('Nearest wins in two 32-bit words as it does in 64 bits', () => nearestInTwoWords(gpu));
+    await check('A slow built-in card is pointed out, and no other', async () => slowCardIsNamed());
 
     await check('Places hold on a world as large as the Earth', () => placesHold(gpu));
     await check('The governor keeps frames short on every card', governorHolds);

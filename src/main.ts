@@ -255,6 +255,7 @@ async function start(loading: Loading): Promise<void> {
         { label: 'Draw two thirds of the lines', key: 'I', state: () => lines > 0, act: () => { lines = lines > 0 ? 0 : Math.round(canvas.height * 2 / 3); fit(); } },
         { label: 'Back to the start', key: 'R', act: stage.home },
     ], stage.slides);
+    panel.note(gpu.hint);
 
     const lever = <K extends 'radius' | 'spacing' | 'widest' | 'blend' | 'detail' | 'build' | 'bounce' | 'exposure'>(name: K) => (value?: number): number => {
         if (value !== undefined && value > 0) look[name] = value;

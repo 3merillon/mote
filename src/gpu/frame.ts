@@ -105,11 +105,14 @@ const BACK_BYTES = AT_COUNTS + COUNT_BYTES;
 const READBACKS = 6;
 const MOST_BLOCKS = 1 << 20;
 const MOST_WIDE = 1 << 16;
+/** Splats exactly as near as another, a frame. At 4K up to 33,000 were counted; beyond the list the first one keeps the pixel. */
+const MOST_TIES = 1 << 16;
 
 interface Back { readonly buffer: GPUBuffer; busy: boolean }
 interface Groups {
     empty: GPUBindGroup; cut: GPUBindGroup; finish: GPUBindGroup; hull: GPUBindGroup; shrink: GPUBindGroup; pick: GPUBindGroup; picked: GPUBindGroup;
     splat: GPUBindGroup; wide: GPUBindGroup; shade: GPUBindGroup; filter: GPUBindGroup;
+    ties: GPUBindGroup | null;
     /** The scene's own cut, if it has one. */
     show: { program: GPUComputePipeline; group: GPUBindGroup } | null;
     feet?: GPUBindGroup;
@@ -170,6 +173,8 @@ export class Renderer {
     private readonly blocks: GPUBuffer;
     private readonly wide: GPUBuffer;
     private readonly noneWide: GPUBuffer;
+    /** For cards without 64-bit atomics: nearest32.wgsl. */
+    private readonly ties: GPUBuffer | null;
     private readonly backs: Back[];
     private readonly sampler: GPUSampler;
     private readonly nearest: GPUSampler;
@@ -218,6 +223,7 @@ export class Renderer {
         this.wide = own('wide', WIDE_BYTES + MOST_WIDE * 4, STORAGE | INDIRECT | COPY_DST | COPY_SRC);
         this.noneWide = own('none wide', WIDE_BYTES, COPY_SRC | COPY_DST);
         device.queue.writeBuffer(this.noneWide, 0, new Uint32Array([6, 0, 0, 0]));
+        this.ties = gpu.atomics64 ? null : own('ties', 4 + MOST_TIES * 12, STORAGE | COPY_DST);
         this.backs = Array.from({ length: READBACKS }, () => ({ buffer: own('back', BACK_BYTES, MAP_READ | COPY_DST), busy: false }));
         this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
         this.nearest = device.createSampler();
@@ -307,8 +313,9 @@ export class Renderer {
             shrink: bind(gpu, p.shrink, null, solid, ...[0, 1, 2, 3].map((k) => least.createView({ baseMipLevel: k, mipLevelCount: 1 })), null, null, null, null, null, this.nearest),
             pick: bind(gpu, p.pick, uniform, null, null, null, null, null, least.createView(), scene.pages, inPicture, scene.table, drawing),
             picked: bind(gpu, p.picked, null, null, null, null, null, null, null, null, null, null, drawing),
-            splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide),
-            wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid),
+            splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide, null, this.ties),
+            wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid, this.ties),
+            ties: p.ties && bind(gpu, p.ties, seen, this.ties),
             shade: bind(gpu, p.shade, uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
                 drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, this.charts.rows, this.air.sky),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), smoothed.createView()),
@@ -430,6 +437,7 @@ export class Renderer {
             encoder.clearBuffer(this.meterBuffer);
             encoder.clearBuffer(this.drawing!, 0, WORK_BYTES);
             encoder.copyBufferToBuffer(this.noneWide, 0, this.wide, 0, WIDE_BYTES);
+            if (this.ties) encoder.clearBuffer(this.ties, 0, 4);
             const cut = encoder.beginComputePass(says('cut'));
             cut.setPipeline(p.empty);
             cut.setBindGroup(0, groups.empty);
@@ -474,6 +482,7 @@ export class Renderer {
             wide.setBindGroup(0, groups.wide);
             wide.drawIndirect(this.wide, 0);
             wide.end();
+            if (p.ties && groups.ties) one('ties', p.ties, groups.ties, MOST_TIES / 64);
             one('shade', p.shade, groups.shade, ...tiles);
             one('filter', p.filter, groups.filter, ...tiles);
         };
@@ -581,6 +590,7 @@ interface Programs {
     readonly picked: GPUComputePipeline;
     readonly splat: GPUComputePipeline;
     readonly wide: GPURenderPipeline;
+    readonly ties: GPUComputePipeline | null;
     readonly shade: GPUComputePipeline;
     readonly filter: GPUComputePipeline;
     readonly pops: GPUComputePipeline;
@@ -591,7 +601,7 @@ interface Programs {
 async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Programs> {
     if (structLayout(COMMON, 'Work').size !== WORK_BYTES) throw new Error('the Work record changed size');
     // The shading first: it takes longest to compile by far, and the others find room beside it.
-    const [shade, empty, cut, finish, hull, shrink, pick, picked, splat, wide, filter, pops, feet, present] = await Promise.all([
+    const [shade, empty, cut, finish, hull, shrink, pick, picked, splat, wide, ties, filter, pops, feet, present] = await Promise.all([
         computeProgram(gpu, 'shade'),
         computeProgram(gpu, 'empty'),
         computeProgram(gpu, 'cut'),
@@ -600,16 +610,17 @@ async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Program
         computeProgram(gpu, 'behind', { entry: 'shrink' }),
         computeProgram(gpu, 'behind', { entry: 'pick' }),
         computeProgram(gpu, 'behind', { entry: 'finish' }),
-        computeProgram(gpu, 'splat', { enable: ['atomic_vec2u_min_max'] }),
-        drawProgram(gpu, 'wide', ['atomic_vec2u_min_max'], (module) => ({
+        computeProgram(gpu, 'splat'),
+        drawProgram(gpu, 'wide', [], (module) => ({
             fragment: { module, entryPoint: 'show', targets: [] },
             // No test: a disc leans, and its corner's depth says nothing. The shader asks the hull itself.
             depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
         })),
+        gpu.atomics64 ? null : computeProgram(gpu, 'ties'),
         computeProgram(gpu, 'filter'),
         computeProgram(gpu, 'pops'),
         computeProgram(gpu, 'feet'),
         drawProgram(gpu, 'present', [], (module) => ({ fragment: { module, entryPoint: 'show', targets: [{ format }] } })),
     ]);
-    return { empty, cut, finish, hull, shrink, pick, picked, splat, wide, shade, filter, pops, feet, present };
+    return { empty, cut, finish, hull, shrink, pick, picked, splat, wide, ties, shade, filter, pops, feet, present };
 }
