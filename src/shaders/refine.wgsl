@@ -12,7 +12,6 @@ override LIST_BASE : u32 = 0u;
 // is enough for all points between: asking at each of them took twice as long as all the rest.
 var<workgroup> corners : array<vec2f, 8>;
 var<workgroup> kinds : array<vec4f, 8>;        // of the rock, and its long folds: only where ledges are cut
-var<workgroup> made : array<f32, 256>;         // the weights, for the even points to write in pairs
 // One workgroup makes the whole brick: the 11 x 11 x 11 parent weights needed are loaded once into shared memory,
 // then subdivided along X into 19 x 11 x 11 (`bufX`), and along Y and Z when each weight is made (15.4 KB total).
 var<workgroup> src : array<f32, 1331>;
@@ -75,18 +74,15 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         }
     }
     workgroupBarrier();
-    for (var base_i = 0u; base_i < STRIDE; base_i += 256u) {
-        let index = base_i + l;
-        var value = 0.0;
-        if (index < WEIGHTS) { value = weight(index, list, job); }
-        made[l] = value;
-        workgroupBarrier();
-        // Two weights to a word, which is all a card without 16-bit floats can write: each even point writes its own
-        // and the next one's. The second half of a brick's last word is padding.
-        if ((l & 1u) == 0u && index < STRIDE) {
-            field[job.target_ * WORDS + (index >> 1u)] = pack2x16float(vec2f(nearest_half(made[l]), nearest_half(made[l + 1u])));
+    // Two weights to a word, which is all a card without 16-bit floats can write, so each thread makes both of a word. With one
+    // weight a thread they had to be passed on, and all 256 waited for each other 54 times a brick. The second half of a
+    // brick's last word is padding.
+    for (var word = l; word < WORDS; word += 256u) {
+        var two = vec2f(0.0);
+        for (var k = 0u; k < 2u; k++) {
+            if (2u * word + k < WEIGHTS) { two[k] = nearest_half(weight(2u * word + k, list, job)); }
         }
-        workgroupBarrier();
+        field[job.target_ * WORDS + word] = pack2x16float(two);
     }
 }
 
