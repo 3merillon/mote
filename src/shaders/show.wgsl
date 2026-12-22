@@ -4,11 +4,12 @@
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
-@group(0) @binding(2) var<storage, read_write> drawing : Drawing;      // footprint in metres and slide of each page, then the batches
+@group(0) @binding(2) var<storage, read_write> drawing : Drawing;      // footprint in metres and slide of each page
 @group(0) @binding(3) var<storage, read_write> blocks : array<u32>;     // the hull's cubes: `hang`
 @group(0) @binding(4) var<storage, read> nodes : array<Node>;
 @group(0) @binding(5) var<storage, read> table : array<u32>;            // the chunks of each page, and its solid blocks
 @group(0) @binding(6) var<storage, read_write> control : Control;
+@group(0) @binding(7) var<storage, read_write> in_picture : InPicture;
 
 // A brick's solid blocks go on a list of their own. They are drawn first, as depth nobody sees. What that costs is the ground
 // they cover, over and over: some fifty layers of them lie behind each other. But most of their faces have another solid block
@@ -169,12 +170,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let count = clamp(u32(ceil(share * f32(page.count))), 1u, page.count);
     let footprint = F.radius * page.spacing * sqrt(f32(page.count) / f32(count));
     drawing.list[index] = vec2u(bitcast<u32>(footprint), bitcast<u32>(n.slide));
-
-    let groups = (count + CHUNK - 1u) / CHUNK;
-    let first = F.pages + atomicAdd(&drawing.work.batches, groups);
-    for (var k = 0u; k < groups; k++) {
-        drawing.list[first + k] = pack_batch(index, table[chunks_from(F) + index * 8u + k], min(CHUNK, count - k * CHUNK));
-    }
+    // `reach` as emit.wgsl has it, less what it adds for the width of a splat, and for the slide as far as that is over.
+    let middles = page.reach - page.spacing * (1.0 + SLIDE * n.slide);
+    in_picture.list[atomicAdd(&drawing.work.pages, 1u)] = pack_in_picture(index, count, middles);
     atomicAdd(&drawing.work.splats, count);
-    atomicAdd(&drawing.work.pages, 1u);
 }

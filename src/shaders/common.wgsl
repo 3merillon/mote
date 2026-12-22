@@ -140,6 +140,12 @@ struct WorkRead {
 struct Drawing { work : Work, list : array<vec2u> }
 struct DrawingRead { work : WorkRead, list : array<vec2u> }
 
+// The pages in the picture, before those behind the hull are left out (behind.wgsl): each a page in 22 bits, above it the
+// number of its splats to draw, less one; and how far from the page's middle the middles of its splats lie at most, metres.
+// The pass that goes through them is dispatched from the head.
+struct InPicture { x : u32, y : u32, z : u32, count : u32, list : array<vec2u> }
+fn pack_in_picture(page: u32, count: u32, reach: f32) -> vec2u { return vec2u(page | ((count - 1u) << 22u), bitcast<u32>(reach)); }
+
 // A batch is a page, and a chunk with the number of its splats to draw (less one) above it.
 fn pack_batch(page: u32, chunk: u32, live: u32) -> vec2u { return vec2u(page, chunk | ((live - 1u) << 24u)); }
 

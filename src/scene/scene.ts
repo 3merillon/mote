@@ -6,6 +6,8 @@ export interface Desk {
     /** The Work of the frame, then the pages drawn, then the batches of chunks: `Drawing`, common.wgsl. */
     readonly drawing: GPUBuffer;
     readonly blocks: GPUBuffer;
+    /** The pages in the picture, before those behind the hull are left out: `InPicture`, common.wgsl. */
+    readonly inPicture: GPUBuffer;
     /** When each page was last on screen. */
     readonly sight: GPUBuffer;
 }
@@ -22,7 +24,7 @@ export interface Scene {
      * (a scene whose pages never slide leaves that out). */
     readonly place: GPUBuffer;
     readonly look: GPUBuffer;
-    /** The page of each chunk. A scene that makes its own pages keeps more behind it: `table`, common.wgsl. */
+    /** The page of each chunk, then the chunks of each page. A scene that makes its own pages keeps more behind it: `table`, common.wgsl. */
     readonly table: GPUBuffer;
     /** Called when the renderer has (new) buffers. A scene with its own cut returns it. */
     attach?(desk: Desk): { program: GPUComputePipeline; group: GPUBindGroup };
