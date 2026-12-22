@@ -3,6 +3,39 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-23: the coarsest ground is rounded alike on every card
+
+Measured on an M1 Max (32 cores, macOS 27.3). Four checks were red there after the performance pass (the table in the next entry).
+One cause for all four: `root_at` in `refine.wgsl`, which makes the coarsest ground, in cells of 262 km.
+
+**What went wrong.** A weight there is kept as a half, and its last bit is worth up to 500 m. It was worked out as a difference of
+radii in metres, where a 32-bit number is good to half a metre at best. Which way such a weight rounds hung on the order in which
+the compiler puts the sum. Since the performance pass Apple's puts it in another order, and in places the ground lay 9 to 13 m
+off: at the cliff and at the slope of the shallow angle, not at the start or at the boulder. So those checks stood in another
+landscape than the one they were written for. The passes that were red had done nothing wrong.
+
+**Now** it is worked out in cells, and nothing large is taken from anything nearly as large but in whole numbers. Of the 99,824
+weights near the surface every one is the half nearest to the truth. Worked out with every root and quotient up to three units
+off in the last place, none came out otherwise. A new check, "The world is as round on every card", asks for just that. With the
+old `root_at` it is red on the M1 Max: 222 weights wrong, by up to 64 m.
+
+**On other cards the ground may move a little, once.** Not tried on one. Worked out for a card that adds up in the order written:
+of 200,000 places one in eight moves by more than 10 cm, one in 45 by more than a metre, none by more than 2.4 m. Of the places the
+checks use only one moves, in the hills, by 14 cm.
+
+**Checks.** All 90 pass on the M1 Max, in 20.5 minutes. The four that were red: no hole at the shallow angle, never closer to the
+rock than 0.47 m under the overhang, no speck at the boulder or the cliff, and shadows that go to and fro by 1.5 % in the
+afternoon and 2.7 % in the evening.
+
+**Times** are as in the next entry or a little better, for the ground in view is no longer quite the same. Whole frames on a 4K
+screen: 34.3 ms standing at the start and 50.6 at 60 m up with every pixel, 19.6 and 27.4 with 1440 lines. Nine more cold starts,
+six with the shaders compiled again, all clean: 3.6 and 3.4 s at 1280 x 720, 6.9 and 6.7 at 2560 x 1440, 17.7 and 17.8 at 3840 x
+2160.
+
+**By hand.** Open the start, then fly to places you know. They must look as they did, though the ground may lie up to two metres
+higher or lower. Failure is a step or a gap in the ground, seen best from orbit and on the way down, or an eye that starts inside
+rock.
+
 ## 2026-12-22: cards without 64-bit atomics
 
 Measured on an M1 Max (32 cores, macOS 27.3), with the desktop and one browser window open behind it. What
@@ -48,7 +81,8 @@ for ties left alone and for splat 0, and "A slow built-in card is pointed out, a
 `scripts/bench.ts` wait longer, for the whole run takes 18 minutes on this card.
 
 On the M1 Max 85 of 89 pass. Four are red, every time and with two exact passes in place of `nearest32.wgsl` as well, so it is not the
-atomics. The first three passed here before the performance pass; the fourth came with it. Why this card differs is not known yet:
+atomics. The first three passed here before the performance pass; the fourth came with it. The cause was found a day later and
+stands in the entry above; since then all pass:
 
 | Check | On the M1 Max | Allowed |
 | --- | --- | --- |
