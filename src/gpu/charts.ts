@@ -25,6 +25,7 @@ const ANCHORED = 5000;              // metres the eye may go before the grid is 
 const STILL = 240;                  // frames without any change, after which charts are drawn anew only now and then
 const FADE = 8;                     // frames over which a chart drawn anew comes in from the one before
 const AGED = 3;                     // a chart is drawn anew by age once in this many rounds of all of them
+const MUST = 0.16;                  // how far from its middle the eye may be, in halves of it, before a chart is drawn whatever else is
 const SNAP = 0.0045;                // radians: a sun turned further than this since the one before shows the new one at once
 const SLOW = 16;                    // frames over which one drawn by age alone comes in: all that changes then is new ground
 const SPARE = 4;                    // layers kept free for charts the eye or the sun needs, while others come in slowly
@@ -340,9 +341,10 @@ export class Charts {
         for (const i of this.dueNow.top) queue.writeBuffer(this.which[i - SUN]!, 0, new Uint32Array([this.charts[i]!.level, 0, 0, 0]));
     }
 
-    /** The charts that need it most: missing ones, then those whose eye or sun has moved furthest, then the oldest. */
+    /** The charts that need it most: missing ones, then those whose eye or sun has moved furthest, then the oldest. Beyond the
+     * `usual` number only those that press. */
     private pick(first: number, count: number, eye: Vec3, towards: Vec3, right: Vec3, sun: Vec3, most: number, usual: number): number[] {
-        const wants: { i: number; level: number; need: number; pressing: number }[] = [];
+        const wants: { i: number; level: number; need: number; pressing: number; must: boolean }[] = [];
         const hadAny = this.charts.slice(first, first + count).some(Boolean);
         for (let level = this.from; level < this.from + count && level <= HIGHEST; level++) {
             const i = first + level % count;
@@ -350,6 +352,7 @@ export class Charts {
             const half = FIRST_HALF * 2 ** level;
             let need = 1000 - level;
             let pressing = need;
+            let must = true;
             if (c && c.level === level) {
                 const went = Math.hypot(...along(eye, 1, c.eye, -1)) / half;
                 const sunTurned = Math.hypot(...along(sun, 1, c.sun, -1));
@@ -369,11 +372,27 @@ export class Charts {
                 const span = first === 0 && arriving ? (ring < 6 ? 14 : ring < 10 ? 28 : 80) : AGED * count / usual;
                 const aged = (this.turn - c.turn) * (1 + this.hurry) / (this.still > STILL ? 200 : span);
                 need = (this.hurry > 0 ? aged : Math.min(aged, 2)) + pressing;
+                // Not by age: after a long stand all are old at once, and the first step had six and four of them drawn.
+                must = fillHole || went > MUST;
             }
-            if (need >= 0.99) wants.push({ i, level, need, pressing });
+            if (need >= 0.99) wants.push({ i, level, need, pressing, must });
         }
         wants.sort((a, b) => b.need - a.need);
-        const chosen = wants.slice(0, (wants[usual]?.pressing ?? 0) >= 1.0 || (wants[usual]?.need ?? 0) > 2.5 ? most : usual);
+        // Each chart is twice as wide as the one before, so in even flight many fall due in the same frame: six and four at once
+        // cost 3 ms that the frames round it did not, and a few frames later they are as good. So after the neediest one each has
+        // to press harder than the one before it, until it must: nothing waits longer or lies further off than it did when
+        // all of them were drawn as soon as the third one pressed.
+        const chosen = wants.splice(0, 1);
+        let bar = usual > 1 ? 1 : 1.2;
+        for (const w of [...wants].sort((a, b) => b.pressing - a.pressing)) {
+            if (chosen.length === most) break;
+            if (!w.must && this.hurry === 0) {
+                if (w.pressing < bar) continue;
+                bar += 0.2;
+            }
+            chosen.push(w);
+        }
+        for (const w of wants) if (chosen.length < usual && !chosen.includes(w)) chosen.push(w);
         // From above, finer ones first: each fills its middle from the next finer.
         chosen.sort((a, b) => a.level - b.level);
         const up = cross(towards, right);
