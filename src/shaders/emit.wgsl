@@ -22,13 +22,14 @@ const SINK   = 1.3;             // cells: the hull stays this far below, so it n
 var<workgroup> point : array<f32, 4913>;
 var<workgroup> mask : array<atomic<u32>, 128>;      // the cells that give a splat, by rank
 var<workgroup> before : array<u32, 128>;
-var<workgroup> cell_at : array<u32, MOST>;
 var<workgroup> total : u32;
 var<workgroup> chunks : array<u32, 8>;
 var<workgroup> octants : atomic<u32>;
 var<workgroup> solid : array<atomic<u32>, 2>;
 var<workgroup> normals : array<u32, MOST>;
-// For each block of 4 x 4 x 4 cells a bit for each of the first 32 stones that a splat of the block can meet.
+// For each block of 4 x 4 x 4 cells a bit for each of the first 32 stones that the block can meet; and that a splat of it can,
+// with all the way it may be pulled and slide.
+var<workgroup> meeting : array<u32, 64>;
 var<workgroup> touching : array<u32, 64>;
 // The wide waves of the land at the brick's corners: relief, dryness, colour. See `land_between`.
 var<workgroup> lands : array<vec4f, 8>;
@@ -134,6 +135,35 @@ fn rank_of(c: vec3u, seed: u32) -> u32 {
     return rank;
 }
 
+// The cell that has this rank.
+fn cell_of(rank: u32, seed: u32) -> vec3u {
+    var path = seed;
+    var c = vec3u(0u);
+    for (var l = 0u; l < 4u; l++) {
+        let o = ((rank >> (3u * l)) & 7u) ^ (hash(path) >> 29u);
+        c = c * 2u + (vec3u(o, o >> 1u, o >> 2u) & vec3u(1u));
+        path = hash2(path, o + 1u);
+    }
+    return c;
+}
+
+// The three rows of weights round a corner in one layer, each summed along x.
+fn rows_at(base: u32, foot: vec2u, z: u32) -> vec3f {
+    var r : vec3f;
+    for (var y = 0u; y < 3u; y++) {
+        let o = base + foot.x + SIDE * (foot.y + y + SIDE * z);
+        let h = three_at(field[o >> 1u], field[(o >> 1u) + 1u], o);
+        r[y] = h.x + 4.0 * h.y + h.z;
+    }
+    return r;
+}
+// The least and the most of the four corners of a cell in one layer.
+fn level_at(foot: vec2u, z: u32) -> vec2f {
+    let o = foot.x + POINTS * (foot.y + POINTS * z);
+    let v = vec4f(point[o], point[o + 1u], point[o + POINTS], point[o + POINTS + 1u]);
+    return vec2f(min(min(v.x, v.y), min(v.z, v.w)), max(max(v.x, v.y), max(v.z, v.w)));
+}
+
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
     let job = lists[group.x].job;
@@ -147,50 +177,63 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         lands[l] = vec4f(relief_at(spot), arid_at(spot), wide_tone(spot, ROOT_BITS + 3u - job.level), folds(spot, FOLD_BITS - job.level, 99u));
         if (job.level >= 14u) { kinds[l] = rock_kind(spot); }
     }
-    // Which stones each block of cells can meet: itself, in `cell_at`, which is not needed before the cells are; and with
-    // all the way a splat of it may be pulled and slide.
     let near = lists[list].near;
     if (l < 64u) {
         let block = vec3u(l & 3u, (l >> 2u) & 3u, l >> 4u);
-        cell_at[l] = stones_near(list, near, block, 0.0);
+        meeting[l] = stones_near(list, near, block, 0.0);
         touching[l] = stones_near(list, near, block, 0.25 + SLIDE);
     }
     workgroupBarrier();
 
-    // The field at the 17 x 17 x 17 corners of the cells.
-    for (var i = l; i < 4913u; i += 256u) {
-        let c = vec3u(i % POINTS, (i / POINTS) % POINTS, i / (POINTS * POINTS));
-        var s = 0.0;
-        for (var z = 0u; z < 3u; z++) {
-            for (var y = 0u; y < 3u; y++) {
-                let o = base + c.x + SIDE * (c.y + y + SIDE * (c.z + z));
-                let h = three_at(field[o >> 1u], field[(o >> 1u) + 1u], o);
-                s += select(1.0, 4.0, y == 1u) * select(1.0, 4.0, z == 1u) * (h.x + 4.0 * h.y + h.z);
-            }
+    // The field at the 17 x 17 x 17 corners of the cells. Each thread takes a column of them: going up, a corner shares two of
+    // its three layers of weights with the one before.
+    for (var i = l; i < POINTS * POINTS; i += 256u) {
+        let foot = vec2u(i % POINTS, i / POINTS);
+        var a = rows_at(base, foot, 0u);
+        var b = rows_at(base, foot, 1u);
+        for (var z = 0u; z < POINTS; z++) {
+            let d = rows_at(base, foot, z + 2u);
+            let s = a.x + 4.0 * a.y + a.z + 4.0 * b.x + 16.0 * b.y + 4.0 * b.z + d.x + 4.0 * d.y + d.z;
+            let c = vec3u(foot, z);
+            point[i + POINTS * POINTS * z] = with_stones(list, meeting[block_of(c)], near, vec4f(0.0, 0.0, 0.0, s / 216.0), vec3f(c), job.level).field.w;
+            a = b;
+            b = d;
         }
-        point[i] = with_stones(list, cell_at[block_of(c)], near, vec4f(0.0, 0.0, 0.0, s / 216.0), vec3f(c), job.level).field.w;
     }
     workgroupBarrier();
 
-    for (var i = l; i < 4096u; i += 256u) {
-        let c = vec3u(i & 15u, (i >> 4u) & 15u, i >> 8u);
-        var lo = 1e9; var hi = -1e9;
-        for (var q = 0u; q < 8u; q++) {
-            let v = point[c.x + (q & 1u) + POINTS * (c.y + ((q >> 1u) & 1u) + POINTS * (c.z + (q >> 2u)))];
-            lo = min(lo, v); hi = max(hi, v);
-        }
-        if (lo < STANDS && hi > -BAND) { atomicOr(&octants, 1u << ((c.x >> 3u) | ((c.y >> 3u) << 1u) | ((c.z >> 3u) << 2u))); }
-        // A small stone can look out between the corners. Without those cells it was an arc or a few specks.
-        var crossed = lo < 0.0 && hi >= 0.0;
-        if (!crossed && lo < 1.0 && hi > -1.0) {
-            let d = with_stones(list, cell_at[block_of(c)], near, vec4f(0.0, 0.0, 0.0, 0.5 * (lo + hi)), vec3f(c) + 0.5, job.level);
-            crossed = d.on >= 0 && abs(d.field.w) < 0.45 * dot(abs(d.field.xyz), vec3f(1.0));
-        }
-        if (crossed) {
-            let rank = rank_of(c, seed);
-            atomicOr(&mask[rank >> 5u], 1u << (rank & 31u));
-        }
+    // Which cells the surface crosses, a column a thread. What only some cells need is asked after the whole column, one after
+    // the other: asked on the way, all 32 columns that run together waited in every cell where one of them had to.
+    let foot = vec2u(l & 15u, l >> 4u);
+    var crossings = 0u;
+    var close = 0u;
+    var worth = 0u;
+    var under = level_at(foot, 0u);
+    for (var z = 0u; z < 16u; z++) {
+        let over = level_at(foot, z + 1u);
+        let lo = min(under.x, over.x);
+        let hi = max(under.y, over.y);
+        if (lo < STANDS && hi > -BAND) { worth |= 1u << (z >> 3u); }
+        if (lo < 0.0 && hi >= 0.0) { crossings |= 1u << z; }
+        else if (lo < 1.0 && hi > -1.0) { close |= 1u << z; }
+        under = over;
     }
+    // A small stone can look out between the corners. Without those cells it was an arc or a few specks.
+    for (; close != 0u; close &= close - 1u) {
+        let c = vec3u(foot, firstTrailingBit(close));
+        let some = meeting[block_of(c)];
+        if (some == 0u && near <= 32u) { continue; }
+        let a = level_at(foot, c.z);
+        let b = level_at(foot, c.z + 1u);
+        let d = with_stones(list, some, near, vec4f(0.0, 0.0, 0.0, 0.5 * (min(a.x, b.x) + max(a.y, b.y))), vec3f(c) + 0.5, job.level);
+        if (d.on >= 0 && abs(d.field.w) < 0.45 * dot(abs(d.field.xyz), vec3f(1.0))) { crossings |= close & (~close + 1u); }
+    }
+    for (; crossings != 0u; crossings &= crossings - 1u) {
+        let rank = rank_of(vec3u(foot, firstTrailingBit(crossings)), seed);
+        atomicOr(&mask[rank >> 5u], 1u << (rank & 31u));
+    }
+    let eighth = (foot.x >> 3u) | ((foot.y >> 3u) << 1u);
+    if (worth != 0u) { atomicOr(&octants, ((worth & 1u) << eighth) | ((worth >> 1u) << (eighth + 4u))); }
     if (l < 64u) {
         let b = vec3u(l & 3u, (l >> 2u) & 3u, l >> 4u) * 4u;
         var top = -1e9;
@@ -221,22 +264,16 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     }
     workgroupBarrier();
 
-    for (var i = l; i < 4096u; i += 256u) {
-        let c = vec3u(i & 15u, (i >> 4u) & 15u, i >> 8u);
-        let rank = rank_of(c, seed);
-        let word = atomicLoad(&mask[rank >> 5u]);
-        let bit = 1u << (rank & 31u);
-        if ((word & bit) == 0u) { continue; }
-        let turn = before[rank >> 5u] + countOneBits(word & (bit - 1u));
-        if (turn < MOST) { cell_at[turn] = i; }
-    }
-    workgroupBarrier();
-
     let crossed = workgroupUniformLoad(&total);
     let count = min(crossed, MOST);
     for (var i = l; i < count; i += 256u) {
-        let id = cell_at[i];
-        let cell = vec3u(id & 15u, (id >> 4u) & 15u, id >> 8u);
+        // The cell whose turn it is: the word of the mask that holds its bit, the bit, and from that rank back to the cell.
+        var word = 0u;
+        for (var half_ = 64u; half_ != 0u; half_ >>= 1u) { if (before[word + half_] <= i) { word += half_; } }
+        var bits = atomicLoad(&mask[word]);
+        for (var k = before[word]; k < i; k++) { bits &= bits - 1u; }
+        let cell = cell_of(32u * word + firstTrailingBit(bits), seed);
+        let id = cell.x | (cell.y << 4u) | (cell.z << 8u);
         let c = vec3f(cell);
         let some = touching[block_of(cell)];
         let dice = hash2(seed, id);
