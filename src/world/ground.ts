@@ -17,8 +17,7 @@ export const MOST_FAMILIES = 384;   // made in one frame, at most
 const ROOT_COUNT = 64;
 const CONTROL_BYTES = 48 + 64 * 4 + 16;  // Control before its stacks, forest.wgsl
 const ORDERS_BYTES = 96;            // the orders before the plans, choose.wgsl
-const STATS = 5;
-const MADE_BYTES = 1808;            // `Made`, stones.wgsl
+export const MADE_BYTES = 1808;     // `Made`, stones.wgsl
 const WAYS = 512;                   // of the skyline, choose.wgsl
 
 /** Room on the card, in families of eight bricks, kept fields, and chunks of 64 splats. */
@@ -82,7 +81,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
         bytes += length;
         return device.createBuffer({ label, size: length, usage: GPUBufferUsage.STORAGE | usage });
     };
-    const { COPY_SRC, COPY_DST, INDIRECT, MAP_READ } = GPUBufferUsage;
+    const { COPY_SRC, COPY_DST, INDIRECT } = GPUBufferUsage;
     const stone = structLayout(stones, 'Stone').size;
     const list = size('forest', 'Job') + 16 + stone * 80;      // List, stones.wgsl
     const room_ = (name: string): number => Number(new RegExp(`const ${name}\\s*=\\s*(\\d+)u`).exec(stones)![1]);
@@ -91,9 +90,9 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     device.pushErrorScope('out-of-memory');
     const b = {
         nodes: own('nodes', nodeCount * size('forest', 'Node'), COPY_SRC),
-        // The sizes of the dispatches that make bricks, read straight from here, then a plan for each brick.
         // What each split brick keeps of its stones: `Stock`, stones.wgsl.
         stock: own('stock', families * stockBytes),
+        // The sizes of the dispatches that make bricks, read straight from here, then a plan for each brick.
         plans: own('plans', ORDERS_BYTES + nodeCount * 4, INDIRECT),
         // The counts, then the stacks of free families, fields and chunks.
         control: own('control', CONTROL_BYTES + (families + fields + chunks) * 4, COPY_SRC),
@@ -124,7 +123,6 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     const queue = device.createBuffer({ label: 'chunks to fill', size: 16 + MOST_FAMILIES * 64 * 8, usage: GPUBufferUsage.STORAGE | INDIRECT | COPY_DST, mappedAtCreation: true });
     new Uint32Array(queue.getMappedRange(0, 16)).set([0, 1, 1, 0]);
     queue.unmap();
-    const returns = Array.from({ length: STATS }, () => ({ buffer: device.createBuffer({ label: 'stats', size: 48, usage: MAP_READ | COPY_DST }), busy: false }));
 
     const constants = { FAMILIES: families, FIELDS: fields, CHUNKS: chunks, MOST_KIDS: MOST_FAMILIES * 8, MOST_SPLITS: MOST_FAMILIES };
     const shared = device.createBindGroupLayout({
@@ -148,7 +146,6 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
 
     let groups: { choose: GPUBindGroup; gather: GPUBindGroup; gatherSplits: GPUBindGroup; keep: GPUBindGroup; recall: GPUBindGroup; again: GPUBindGroup; splits: GPUBindGroup; kids: GPUBindGroup; cells: GPUBindGroup; splatter: GPUBindGroup; page: GPUBindGroup } | null = null;
     let started = false;
-    let sent: typeof returns[number] | null = null;
     const wide = Math.ceil(nodeCount / 64);
 
     const ground: Ground = {
@@ -179,7 +176,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
                 group: bind(gpu, show, desk.uniform, b.pages, desk.drawing, desk.blocks, b.nodes, b.table, b.control, desk.inPicture, b.skyline),
             };
         },
-        prepare(encoder, describe, watch) {
+        prepare(encoder, describe) {
             if (!groups) throw new Error('attach the ground before drawing it');
             const p = encoder.beginComputePass(describe('choose'));
             p.setBindGroup(0, groups.choose);
@@ -242,28 +239,19 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
             last.end();
             // Nothing is as low as this: 32-bit whole numbers below zero. `show` raises it again.
             encoder.copyBufferToBuffer(lowest, 0, b.skyline, 0, b.skyline.size);
-
-            sent = watch ? returns.find((r) => !r.busy) ?? null : null;
-            if (sent) encoder.copyBufferToBuffer(b.control, 0, sent.buffer, 0, 48);
         },
-        submitted() {
-            const back = sent;
-            sent = null;
-            if (!back) return;
-            back.busy = true;
-            back.buffer.mapAsync(GPUMapMode.READ).then(() => {
-                const copy = back.buffer.getMappedRange().slice(0);
-                back.buffer.unmap();
-                back.busy = false;
-                const i = new Int32Array(copy), f = new Float32Array(copy);
-                ground.stats = {
-                    waiting: i[7]!, keep: f[8]!, strain: f[9]!, made: i[10]!,
-                    bricks: (families - i[0]!) * 8,
-                    full: 1 - Math.min(i[0]! / families, i[1]! / fields, i[2]! / chunks),
-                };
-            }, () => undefined);
+        // Whether anybody looks at them or not: the governor and the charts go by them. Read only while the readouts were shown, they
+        // stood still with the panel hidden, and the shadows of new stones came late.
+        counts: { buffer: b.control, bytes: 48 },
+        hear(counts, at) {
+            const i = new Int32Array(counts, at, 12), f = new Float32Array(counts, at, 12);
+            ground.stats = {
+                waiting: i[7]!, keep: f[8]!, strain: f[9]!, made: i[10]!,
+                bricks: (families - i[0]!) * 8,
+                full: 1 - Math.min(i[0]! / families, i[1]! / fields, i[2]! / chunks),
+            };
         },
-        destroy() { for (const buffer of [...Object.values(b), lowest, queue, ...returns.map((r) => r.buffer)]) buffer.destroy(); },
+        destroy() { for (const buffer of [...Object.values(b), lowest, queue]) buffer.destroy(); },
     };
     if (ROOT_COUNT > nodeCount) throw new Error('room for too few bricks');
     return ground;

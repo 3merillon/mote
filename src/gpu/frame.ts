@@ -98,7 +98,10 @@ const RAYS = 25;                    // answers of feet.wgsl, four numbers each: 
 const HEIGHTS = 64 * 4;
 const STEPS_BYTES = 2048;
 const WIDE_BYTES = 16;
-const BACK_BYTES = WORK_BYTES + METER_BYTES + HEIGHTS * 4 + STEPS_BYTES + WIDE_BYTES;
+const COUNT_BYTES = 48;             // a scene's own, at most
+// Where each of these lies in what is read back.
+const AT_METER = WORK_BYTES, AT_HEIGHTS = AT_METER + METER_BYTES, AT_STEPS = AT_HEIGHTS + HEIGHTS * 4, AT_WIDE = AT_STEPS + STEPS_BYTES, AT_COUNTS = AT_WIDE + WIDE_BYTES;
+const BACK_BYTES = AT_COUNTS + COUNT_BYTES;
 const READBACKS = 6;
 const MOST_BLOCKS = 1 << 20;
 const MOST_WIDE = 1 << 16;
@@ -126,7 +129,7 @@ export class Renderer {
     readonly upscaler: Upscaler;
     /** What the eye is used to, times the lever: as the last frame was drawn. */
     exposure = 1;
-    /** What the card chose to draw, and what it found, a few frames ago. Kept up to date while `watch` is on. */
+    /** What the card chose to draw, and what it found, a few frames ago. */
     drawn: Drawn = { splats: 0, pages: 0, blocks: 0, wide: 0, late: 0, worst: 0 };
     meter: Meter = { gaps: 0, open: 0 };
     popped: Pops = { patch: 0, p999: 0, largest: 0 };
@@ -342,7 +345,7 @@ export class Renderer {
         const away = Math.hypot(...view.eye);
         const high = Math.max(0.001, (away - RADIUS) / 1000);
         const [hazeNear, hazeFar] = hazeRange(high);
-        if (real) this.charts.plan(view.eye, sun, this.deep, (this.scene as { stats?: { made: number } } | null)?.stats?.made ?? 0);
+        if (real) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0);
         r.set('high', high);
         r.set('haze', look.haze);
         r.set('haze_near', hazeNear);
@@ -486,14 +489,15 @@ export class Renderer {
             draw(false);
             encoder.copyTextureToTexture({ texture: this.smoothed! }, { texture: this.before }, [width, height]);
         }
-        scene.prepare?.(encoder, named, this.watch);
+        scene.prepare?.(encoder, named);
         draw(true);
         if (pops) {
             encoder.clearBuffer(this.steps);
             run('pop meter', p.pops, this.popGroup!, ...tiles);
         }
         if (upscale) this.upscaler.gather(encoder, named('upscale'), this.uniform, this.smoothed!, view, 0.5 * height / Math.tan(view.fov * 0.5), this.exposure);
-        const back = this.watch || this.feet ? this.backs.find((b) => !b.busy) : undefined;
+        const { counts } = scene;
+        const back = this.watch || this.feet || counts ? this.backs.find((b) => !b.busy) : undefined;
         const feet = back && this.feet && groups.feet ? this.feet : null;
         if (feet) run('feet', p.feet, groups.feet!, 1);
 
@@ -514,32 +518,32 @@ export class Renderer {
         timer.end(encoder);
         if (back) {
             encoder.copyBufferToBuffer(this.drawing!, 0, back.buffer, 0, WORK_BYTES);
-            encoder.copyBufferToBuffer(this.meterBuffer, 0, back.buffer, WORK_BYTES, METER_BYTES);
-            encoder.copyBufferToBuffer(this.heights, 0, back.buffer, WORK_BYTES + METER_BYTES, HEIGHTS * 4);
-            if (pops) encoder.copyBufferToBuffer(this.steps, 0, back.buffer, WORK_BYTES + METER_BYTES + HEIGHTS * 4, STEPS_BYTES);
-            encoder.copyBufferToBuffer(this.wide, 0, back.buffer, BACK_BYTES - WIDE_BYTES, WIDE_BYTES);
+            encoder.copyBufferToBuffer(this.meterBuffer, 0, back.buffer, AT_METER, METER_BYTES);
+            if (feet) encoder.copyBufferToBuffer(this.heights, 0, back.buffer, AT_HEIGHTS, HEIGHTS * 4);
+            if (pops) encoder.copyBufferToBuffer(this.steps, 0, back.buffer, AT_STEPS, STEPS_BYTES);
+            encoder.copyBufferToBuffer(this.wide, 0, back.buffer, AT_WIDE, WIDE_BYTES);
+            if (counts) encoder.copyBufferToBuffer(counts.buffer, 0, back.buffer, AT_COUNTS, Math.min(counts.bytes, COUNT_BYTES));
         }
         device.queue.submit([encoder.finish()]);
         timer.collect();
-        scene.submitted?.();
-        if (back) this.readBack(back, feet, pops);
+        if (back) this.readBack(back, scene, feet, pops);
     }
 
-    private readBack(back: Back, feet: Feet | null, pops: boolean): void {
+    private readBack(back: Back, scene: Scene, feet: Feet | null, pops: boolean): void {
         back.busy = true;
         back.buffer.mapAsync(GPUMapMode.READ).then(() => {
-            const copy = back.buffer.getMappedRange().slice(0);
-            back.buffer.unmap();
-            back.busy = false;
-            const w = new Uint32Array(copy);
-            this.drawn = { splats: w[4]!, pages: w[5]!, blocks: w[7]!, wide: w[(BACK_BYTES - WIDE_BYTES) / 4 + 1]!, late: w[10]!, worst: w[11]! / 100 };
-            this.meter = { gaps: w[WORK_BYTES / 4]!, open: w[WORK_BYTES / 4 + 1]! };
+            const all = back.buffer.getMappedRange();
+            const w = new Uint32Array(all);
+            this.drawn = { splats: w[4]!, pages: w[5]!, blocks: w[7]!, wide: w[AT_WIDE / 4 + 1]!, late: w[10]!, worst: w[11]! / 100 };
+            this.meter = { gaps: w[AT_METER / 4]!, open: w[AT_METER / 4 + 1]! };
+            scene.hear?.(all, AT_COUNTS);
             if (feet) {
-                const all = new Float32Array(copy, WORK_BYTES + METER_BYTES, HEIGHTS);
-                this.onFeet?.(feet, Float32Array.from({ length: RAYS }, (_, i) => all[i * 4]!), all.slice(RAYS * 4));
+                const found = new Float32Array(all, AT_HEIGHTS, HEIGHTS), heights = new Float32Array(RAYS);
+                for (let i = 0; i < RAYS; i++) heights[i] = found[i * 4]!;
+                this.onFeet?.(feet, heights, found.slice(RAYS * 4));
             }
             if (pops) {
-                const first = (WORK_BYTES + METER_BYTES) / 4 + HEIGHTS;
+                const first = AT_STEPS / 4;
                 // The value that all but one in a thousand stay below, and the largest.
                 const read = (at: number): [number, number] => {
                     const steps = w.subarray(at, at + 256);
@@ -557,6 +561,8 @@ export class Renderer {
                 this.popped = { patch, p999, largest };
                 this.onPops?.(this.popped);
             }
+            back.buffer.unmap();
+            back.busy = false;
         }, () => { back.busy = false; });
     }
 }

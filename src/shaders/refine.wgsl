@@ -44,7 +44,6 @@ var<workgroup> in_beds : array<atomic<u32>, 3>;     // by their turn: from the f
 var<workgroup> waves : array<u32, 175>;
 const SMOOTH = 18u;
 const RUNS = array<vec2u, 7>(vec2u(0u), vec2u(12u, 91u), vec2u(11u, 92u), vec2u(17u, 61u), vec2u(14u, 62u), vec2u(12u, 63u), vec2u(10u, 33u));
-const RELIEF_SMOOTH = 10u;      // a brick is 4 km wide, the shortest wave 33
 const FOLD_BITS = ROOT_BITS + 6u;       // as in emit.wgsl
 const ROCK_SMOOTH = 22u;        // a brick is a metre wide, the shortest wave 8
 
@@ -57,7 +56,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     let origin = corner_of(job.at, job.level);
     // The wide waves at the corners of the brick, a thread for each. With one thread a corner the other 184 waited until these eight
     // had asked for them all, one after the other, and then for the same once more in emit.wgsl.
-    if (job.level >= RELIEF_SMOOTH && l < 174u) {
+    if (job.level >= LAND_SMOOTH && l < 174u) {
         var at = corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, (l >> 2u) & 1u)), job.level);
         var wave = l >> 3u;
         if (l >= 168u) {
@@ -102,10 +101,14 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         atomicOr(&meets, sides_);
     }
     workgroupBarrier();
-    if (job.level >= RELIEF_SMOOTH) {
+    if (job.level >= LAND_SMOOTH) {
         if (l < 8u) { corner(list, job, l); }
         if (k >= 0 && l >= 32u && l < 32u + 3u * TABLED) { lay(job, u32(k), l - 32u); }
-        if (k >= 0 && l == 96u) { ask_rock(u32(k)); }
+        if (k >= 0 && l == 96u) { rock = rock_of(u32(k)); }
+        if (KEEP_LAND && l == 97u) {        // the colours show beds of every size, and the thickest have the widest faults
+            made[list].rock = rock_of(0u);
+            made[list].deep = deep_of(job);
+        }
     }
     workgroupBarrier();
 
@@ -260,7 +263,7 @@ fn ground_row(job: Job, origin: vec3i, first: u32, yz: vec2u, busy: bool, rocky:
     return close;
 }
 
-// The same for a coarse brick, where only the wide waves can be told from the corners, and below `RELIEF_SMOOTH` none.
+// The same for a coarse brick, where only the wide waves can be told from the corners, and below `LAND_SMOOTH` none.
 fn rough_row(job: Job, origin: vec3i, first: u32, yz: vec2u, busy: bool) -> u32 {
     let steps = 1 << (ROOT_BITS - 4u - job.level);
     let f = (vec2f(yz) - 1.0) / 16.0;
@@ -283,7 +286,7 @@ fn rough_row(job: Job, origin: vec3i, first: u32, yz: vec2u, busy: bool) -> u32 
                 close |= 1u << x;
                 var land = mix(land_a, land_b, (f32(x) - 1.0) / 16.0);
                 var high = 0.0;
-                if (job.level < RELIEF_SMOOTH) { land = vec2f(relief_at(Spot(at, vec3f(0.0))), 0.0); }
+                if (job.level < LAND_SMOOTH) { land = vec2f(relief_at(Spot(at, vec3f(0.0))), 0.0); }
                 if (job.level < 14u) { high = altitude(Spot(at, vec3f(0.0))) - value * cell_size(job.level); }
                 if (rocky) { land.y = rockiness_of(vec2f(between(rock_a.run, u.x), between(rock_b.run, u.y)), land.x); }
                 value += octave(own_at(own, x), steepness(job.level, land.x, land.y, high));
@@ -426,13 +429,17 @@ var<workgroup> lowest : array<i32, 3>;
 var<workgroup> rock : u32;                      // 1: has beds. 2: with a fault in them. From bit 8: else how far they have slipped, half metres
 fn middle_of(job: Job) -> vec3i { return corner_of(job.at, job.level) + (1 << (ROOT_BITS - 1u - job.level)); }
 fn slipped(y: f32, z: f32) -> f32 { return select(0.0, SLIPS.x, y > 0.06) + select(0.0, SLIPS.y, z > -0.05); }
-fn lay(job: Job, k: u32, l: u32) {
-    let slot = l / TABLED;
-    let size = select(slot, k, slot == 2u);
+fn deep_of(job: Job) -> f32 {
     // The weight in the middle, if it lies near the surface: only such are asked.
     let value = clamp(2.0 * unpack2x16float(src[362]).y, -8.0, 8.0);
     var d = altitude(Spot(middle_of(job), vec3f(0.0))) - value * cell_size(job.level) + slipped(wide[168], wide[169]);
     for (var j = 0u; j < 4u; j++) { d += FOLDS[j].y * wide[170u + j]; }
+    return d;
+}
+fn lay(job: Job, k: u32, l: u32) {
+    let slot = l / TABLED;
+    let size = select(slot, k, slot == 2u);
+    let d = deep_of(job);
     let low = i32(floor(d / thickness(size))) - i32(TABLED / 2u);
     let here = bed_of(low + i32(l % TABLED), 70u + size);
     let there = bed_of(low + i32(l % TABLED) + 1, 70u + size);
@@ -441,7 +448,7 @@ fn lay(job: Job, k: u32, l: u32) {
     if (l % TABLED == 0u) { lowest[slot] = low; }
 }
 // Has the rock beds here, and does a fault run through the brick? A weight lies up to a cell outside the corners.
-fn ask_rock(k: u32) {
+fn rock_of(k: u32) -> u32 {
     var bedded = 0.0;
     var least = vec2f(1e9);
     var most = vec2f(-1e9);
@@ -453,7 +460,7 @@ fn ask_rock(k: u32) {
     }
     let zone = fault_zone(k) + 0.25 * (most - least);
     let clear = (least > zone) | (most < -zone);
-    rock = select(0u, 1u, bedded > 0.0) | select(2u, 0u, all(clear)) | (u32(2.0 * slipped(wide[56], wide[64])) << 8u);
+    return select(0u, 1u, bedded > 0.0) | select(2u, 0u, all(clear)) | (u32(2.0 * slipped(wide[56], wide[64])) << 8u);
 }
 fn bed_here(d: f32, slot: u32, size: u32, low: i32, soft: f32) -> f32 {
     let t = d / thickness(size);
@@ -480,10 +487,14 @@ fn corner(list: u32, job: Job, l: u32) {
     kinds[l] = vec4f(kind, fold);
     if (KEEP_LAND) {
         let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
+        let least = land_from(job.level);
         var tone = 0.0;
-        for (var j = 0u; j < 6u; j++) { if (WIDE[15u + j].x >= ROOT_BITS + 3u - job.level) { tone += wide[120u + 8u * j + l]; } }
+        for (var j = 0u; j < 6u; j++) { if (WIDE[15u + j].x >= least) { tone += wide[120u + 8u * j + l]; } }
+        fold = 0.0;
+        for (var j = 0u; j < 4u; j++) { if (u32(FOLDS[j].x) >= folds_from(job.level)) { fold += FOLDS[j].y * wide[88u + 8u * j + l]; } }
+        let rocky = select(0.0, wide[72u + l], WIDE[9].x >= least) + 0.4 * select(0.0, wide[80u + l], WIDE[10].x >= least);
         made[list].lands[l] = vec4f(relief, arid_of(spot, vec2f(wide[24u + l], wide[32u + l])), tone, fold);
-        made[list].kinds[l] = vec4f(kind, 0.0);
+        made[list].kinds[l] = vec4f(kind, rocky);
     }
 }
 

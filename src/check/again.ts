@@ -6,11 +6,19 @@
 import type { Gpu } from '../gpu/device.ts';
 import { structLayout } from '../gpu/layout.ts';
 import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
-import { FIELD_BYTES, type Ground } from '../world/ground.ts';
+import { FIELD_BYTES, MADE_BYTES, type Ground } from '../world/ground.ts';
 
 const PART = 2048;      // nodes at a time
 
 const listSize = (): number => structLayout(shaderText('forest'), 'Job').size + 16 + structLayout(shaderText('stones'), 'Stone').size * 80;
+
+/** The pass that refines, but the fields it makes go to a store of their own, binding 4. */
+export const refineElsewhere = (gpu: Gpu, constants: Record<string, number> = {}): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine', { constants, change: (text) => {
+    const changed = text.replaceAll('field[job.target_', 'fresh[job.target_')
+        .replace('\n@compute', '\n@group(0) @binding(4) var<storage, read_write> fresh : array<u32>;\n@compute');
+    if (changed.split('fresh[job.target_').length < 3 || !changed.includes('> fresh :')) throw new Error('refine.wgsl changed: the checks cannot make fields elsewhere');
+    return changed;
+} });
 
 export interface Again { bricks: number; words: number; wrong: number; lost: number; most: number; levels: number[] }
 
@@ -23,15 +31,11 @@ export async function makeAgain(gpu: Gpu, ground: Ground, bare = false): Promise
     const own = (size: number, usage: number): GPUBuffer => device.createBuffer({ size, usage });
     const which = own(16, UNIFORM | COPY_DST), found = own(4, STORAGE), tally = own(192, STORAGE | COPY_SRC | INDIRECT);
     const nobody = own(48, STORAGE);        // `whole` in the shader, which this does not use
+    const made = own(MADE_BYTES, STORAGE);  // nor does `refine` here: it is for bricks that get splats
     const lists = own(PART * listBytes, STORAGE), again = own(PART * FIELD_BYTES, STORAGE), order = own(12, INDIRECT | COPY_DST);
     const [main, count, compare, recall, refine] = await Promise.all([
         computeProgram(gpu, 'check-again'), computeProgram(gpu, 'check-again', { entry: 'order' }), computeProgram(gpu, 'check-again', { entry: 'compare' }),
-        computeProgram(gpu, 'gather', { entry: 'recall' }),
-        // It reads the parent's field in the store and writes elsewhere, so it needs a second binding.
-        computeProgram(gpu, 'refine', { change: (text) => text
-            .replace('@group(0) @binding(1) var<storage, read_write> field', '@group(0) @binding(1) var<storage, read> field')
-            .replace('// Mountains, and how rocky', '@group(0) @binding(5) var<storage, read_write> fresh : array<u32>;\n// Mountains, and how rocky')
-            .replace('field[job.target_ * WORDS', 'fresh[job.target_ * WORDS') }),
+        computeProgram(gpu, 'gather', { entry: 'recall' }), refineElsewhere(gpu),
     ]);
     for (let first = 0; first < ground.pageCount; first += PART) {
         device.queue.writeBuffer(which, 0, new Uint32Array([first, PART, 0, 0]));
@@ -48,7 +52,7 @@ export async function makeAgain(gpu: Gpu, ground: Ground, bare = false): Promise
         encoder.copyBufferToBuffer(tally, 0, order, 0, 12);
         const make = encoder.beginComputePass();
         if (!bare) run(make, recall, bind(gpu, recall, lists, nodes, null, null, stock), null);
-        run(make, refine, bind(gpu, refine, lists, field, null, null, null, again), null);
+        run(make, refine, bind(gpu, refine, lists, field, null, made, again), null);
         run(make, compare, bind(gpu, compare, null, nodes, lists, tally, field, again), null);
         make.end();
         device.queue.submit([encoder.finish()]);
@@ -60,7 +64,7 @@ export async function makeAgain(gpu: Gpu, ground: Ground, bare = false): Promise
     device.queue.submit([encoder.finish()]);
     await back.mapAsync(GPUMapMode.READ);
     const w = new Uint32Array(back.getMappedRange().slice(0));
-    for (const buffer of [which, found, tally, lists, again, order, back, nobody]) buffer.destroy();
+    for (const buffer of [which, found, tally, lists, again, order, back, nobody, made]) buffer.destroy();
     return { bricks: w[3]!, words: w[4]!, wrong: w[5]!, lost: w[7]!, most: w[6]!, levels: [...w.subarray(8, 40)] };
 }
 
@@ -74,6 +78,7 @@ export async function wholeNodes(gpu: Gpu, ground: Ground): Promise<GPUBuffer> {
     const own = (size: number, usage: number): GPUBuffer => device.createBuffer({ size, usage });
     const parts = Math.ceil(ground.pageCount / AT_ONCE);
     const whole = own(nodes.size, STORAGE | COPY_DST), found = own(4, STORAGE), tally = own(192, STORAGE | COPY_SRC | INDIRECT);
+    const unused = own(MADE_BYTES, STORAGE);        // `made` in refine.wgsl: for bricks that get splats
     const lists = own(AT_ONCE * listSize(), STORAGE), which = own(parts * 256, UNIFORM | COPY_DST), back = own(192, MAP_READ | COPY_DST);
     const [main, count, recall, refine] = await Promise.all([
         computeProgram(gpu, 'check-again', { constants: { MISSING: 1 } }), computeProgram(gpu, 'check-again', { entry: 'order' }),
@@ -90,7 +95,7 @@ export async function wholeNodes(gpu: Gpu, ground: Ground): Promise<GPUBuffer> {
         if (size === null) pass.dispatchWorkgroupsIndirect(tally, 0); else pass.dispatchWorkgroups(size);
     };
     const counted = bind(gpu, count, null, null, null, tally, null, null, found);
-    const recalled = bind(gpu, recall, lists, nodes, null, null, stock), made = bind(gpu, refine, lists, field);
+    const recalled = bind(gpu, recall, lists, nodes, null, null, stock), made = bind(gpu, refine, lists, field, null, unused);
     for (let k = 0; k < parts; k++) {
         run(main, bind(gpu, main, { buffer: which, offset: k * 256, size: 16 }, nodes, lists, tally, null, null, found, stock, null, whole), AT_ONCE / 64);
         run(count, counted, 1);
@@ -102,7 +107,7 @@ export async function wholeNodes(gpu: Gpu, ground: Ground): Promise<GPUBuffer> {
     device.queue.submit([encoder.finish()]);
     await back.mapAsync(GPUMapMode.READ);
     const [, , , missing, , , , lost] = new Uint32Array(back.getMappedRange().slice(0));
-    for (const buffer of [found, tally, lists, which, back]) buffer.destroy();
+    for (const buffer of [found, tally, lists, which, back, unused]) buffer.destroy();
     if (lost! > 0 || missing! > places) throw new Error(`${lost} fields could not be made again, as their parents had none; ${missing} were let go, and the checks have room for ${places}`);
     return whole;
 }

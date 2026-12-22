@@ -39,18 +39,24 @@ struct List {                   // of one brick being made: the job that makes i
 }
 
 struct Part { lean : array<i32, 3>, low : array<i32, 3>, high : array<i32, 3> }     // of a chunk: its normals summed up, and how far its splats reach
+const BEDS_KEPT = 16u;          // of each kind, round the one that the ground cuts in the brick's middle
 struct Made {                   // what refine.wgsl and the steps of emit.wgsl leave for each other, of each brick being made
-    lands : array<vec4f, 8>,    // the wide waves of the land at its corners: relief, dryness, tone, folds. See `land_between`, emit.wgsl
+    // The waves of the land that are long beside the brick, at its corners. See `Land`, field.wgsl: relief, dryness, tone, folds; the
+    // kind of rock, and how rocky; blotches, moss, ripples, patches of stones.
+    lands : array<vec4f, 8>,
     kinds : array<vec4f, 8>,
-    chunks : array<u32, 8>,
+    tints : array<vec4f, 8>,
+    beds  : array<u32, 144>,    // `bed_in`, emit.wgsl
     // For each block of 4 x 4 x 4 cells a bit for each of the first 32 stones that a splat of it can meet, with all the way it
-    // may be pulled and slide.
-    touching : array<u32, 64>,
+    // may be pulled and slide: of those with a shape of their own, then of the larger ones. Two threads write the two halves, and
+    // one part of a vector cannot be written alone on every card.
+    touching : array<array<u32, 2>, 64>,
+    chunks : array<u32, 8>,
     parts : array<Part, 8>,
     count : u32,                // of its splats
-    spare0 : u32,
-    spare1 : u32,
-    spare2 : u32,
+    rock  : u32,                // 1: has beds. 2: with a fault in them
+    deep  : f32,                // how deep the ground in its middle lies in the beds, metres
+    spare : u32,
 }
 // What a brick keeps of its stones once it is split, so that nobody needs its field for them (field.wgsl).
 const ON_IT = 28u;              // room for those that stand on it. The most counted was 23
@@ -99,17 +105,20 @@ fn stone_bend(s: Stone, p: vec3f) -> f32 {
 }
 
 // How many of the places of a class are taken, by the kind of ground. Moss hides small ones, snow all but the largest.
-fn stone_share(size: u32, rock: f32, sand: f32, snow: f32) -> f32 {
-    let i = f32(size);
-    let common_ = smoothstep(14.5, 24.0, i);
+// In two steps, for the first is the same for every class: how much of the ground is moss, what the bare part of it holds of
+// any class, and how much is snow.
+fn stone_grounds(rock: f32, sand: f32, snow: f32) -> vec3f {
     let white = smoothstep(0.80, 1.05, snow);
-    let green = mix(0.30 * (1.0 - smoothstep(24.5, 27.5, i)), 0.75, rock);
-    return common_ * mix(mix(green, 0.22, sand), 0.35 * (1.0 - smoothstep(19.5, 22.5, i)), white);
+    return vec3f((1.0 - white) * (1.0 - sand) * (1.0 - rock), (1.0 - white) * mix(0.75 * rock, 0.22, sand), white);
 }
+fn stone_kinds(size: u32) -> vec3f {
+    let i = f32(size);
+    return smoothstep(14.5, 24.0, i) * vec3f(0.30 * (1.0 - smoothstep(24.5, 27.5, i)), 1.0, 0.35 * (1.0 - smoothstep(19.5, 22.5, i)));
+}
+fn stone_share(size: u32, rock: f32, sand: f32, snow: f32) -> f32 { return dot(stone_kinds(size), stone_grounds(rock, sand, snow)); }
 // No kind of ground has more of them than this. A thousandth is added for rounding: what this refuses, `stone_share` would.
 fn most_share(size: u32) -> f32 { return 0.75075 * smoothstep(14.5, 24.0, f32(size)); }
 // Stones lie in patches.
 const PATCH_BITS = ROOT_BITS + 2u;
-fn stone_patch(s: Spot, size: u32) -> f32 {        // in waves of 64 of its cells
-    return clamp(1.0 + 1.6 * noise_in(s, PATCH_BITS - size, 400u + size), 0.0, 2.0);
-}
+fn patch_of(n: f32) -> f32 { return clamp(1.0 + 1.6 * n, 0.0, 2.0); }
+fn stone_patch(s: Spot, size: u32) -> f32 { return patch_of(noise_in(s, PATCH_BITS - size, 400u + size)); }       // in waves of 64 of its cells

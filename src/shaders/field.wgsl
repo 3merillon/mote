@@ -168,15 +168,9 @@ struct Place {
     grain : vec2f,
 }
 
-// The wide waves of the colour, from 16 km to 16 m, each a quarter of the one before: those at least `least`
-// steps long. In a small brick they are asked for its corners only.
+// The wide waves of the colour, from 16 km to 16 m, each a quarter of the one before. In steps, as the power of two.
 const WIDEST_TONE = 22u;
 const LAST_TONE   = 12u;
-fn wide_tone(s: Spot, least: u32) -> f32 {
-    var sum = 0.0;
-    for (var bits = WIDEST_TONE; bits >= max(least, LAST_TONE); bits -= 2u) { sum += noise_in(s, bits, 300u + bits); }
-    return sum;
-}
 
 // Layers of rock. They were laid down level, each as thick as it happened to be, and then tilted, folded and
 // broken. So `depth` is not height, but how high a place lay before all that. Not all rock has layers: whole
@@ -197,9 +191,10 @@ fn folds(s: Spot, least: u32, most: u32) -> f32 {
 // zeros are faults, where one side has slipped against the other.
 fn kind_of(n: vec4f) -> vec3f { return vec3f(smoothstep(-0.02, 0.16, n.x + 0.55 * n.y), n.z - 0.06, n.w + 0.05); }
 fn rock_kind(s: Spot) -> vec3f { return kind_of(vec4f(noise_in(s, 21u, 71u), noise_in(s, 18u, 72u), noise_in(s, 19u, 73u), noise_in(s, 17u, 74u))); }
+// From this level on a brick is small beside all waves of the land, and asks for them at its corners only.
+const LAND_SMOOTH = 10u;        // it is 4 km wide, the shortest wave 33
 // Every wave a brick may ask for at its corners: how long it is, in bits, and its seed. In this order: relief, dryness, the kind of
 // rock, how rocky, the folds, the wide tones.
-const WAVES_WIDE = 21u;
 const WIDE = array<vec2u, 21>(vec2u(27u, 11u), vec2u(25u, 12u), vec2u(23u, 15u), vec2u(28u, 13u), vec2u(24u, 14u),
     vec2u(21u, 71u), vec2u(18u, 72u), vec2u(19u, 73u), vec2u(17u, 74u), vec2u(12u, 91u), vec2u(11u, 92u),
     vec2u(20u, 60u), vec2u(17u, 61u), vec2u(14u, 62u), vec2u(12u, 63u),
@@ -251,40 +246,49 @@ fn banded(d: f32, k: u32) -> f32 {
     return show;
 }
 
+// The beds in the colours. `depth`: see `folds`. Small ripples along every line, or the thin ones look ruled.
 struct Beds { tone : vec2f, rust : vec2f }
-fn beds_at(s: Spot, high: f32, bent: f32, kind: vec3f, h: f32) -> Beds {
-    var r = Beds(vec2f(0.0), vec2f(0.0));
-    if (h > 16.0) { return r; }
-    // Rock of one piece is blotched, not banded.
-    let blotch = noise_in(s, 15u, 38u) + 0.6 * noise_in(s, 13u, 37u);
-    let whole = kept(32.0, h);
-    r.tone = whole * 0.55 * blotch * (1.0 - kind.x);
-    r.rust = whole * 1.1 * (blotch - 0.4) * (1.0 - kind.x);
-    if (kind.x <= 0.0) { return r; }
-    // Small ripples along every line, or the thin ones look ruled.
-    let d = high + bent + RIPPLE * noise_in(s, 10u, 33u) + 0.05 * noise_in(s, 7u, 35u);
-    // They show where the rock was laid bare lately, and drown in dust and cracks elsewhere.
-    let bare = kind.x * mix(0.35, 1.0, smoothstep(-0.35, 0.20, blotch));
-    var weight = 0.50;
+fn blotch_at(s: Spot, land: Land) -> f32 { return land.blotch + rest(s, land, 15u, 38u) + 0.6 * rest(s, land, 13u, 37u); }
+fn depth_at(s: Spot, high: f32, land: Land, h: f32) -> f32 {
+    var d = high + land.fold + folds(s, 0u, land.folds_from) + land.ripple;
+    if (10u <= land.from_) { d += RIPPLE * noise_in(s, 10u, 33u); }
+    if (7u <= land.from_ && h < 0.1) { d += RIPPLE_FINE * noise_in(s, 7u, 35u); }
+    return d;
+}
+fn blotched(blotch: f32, bedded: f32, h: f32) -> Beds {        // rock of one piece is blotched, not banded
+    let whole = kept(32.0, h) * (1.0 - bedded);
+    return Beds(whole * 0.55 * blotch, whole * 1.1 * (blotch - 0.4));
+}
+// They show where the rock was laid bare lately, and drown in dust and cracks elsewhere.
+fn laid_bare(blotch: f32, bedded: f32) -> f32 { return bedded * mix(0.35, 1.0, smoothstep(-0.35, 0.20, blotch)); }
+fn beds_kept(k: u32, h: f32) -> vec2f { return kept(1.6 * thickness(k), h); }
+fn beds_at(s: Spot, high: f32, land: Land, h: f32) -> Beds {
+    if (h > 16.0) { return Beds(vec2f(0.0), vec2f(0.0)); }
+    let blotch = blotch_at(s, land);
+    var r = blotched(blotch, land.kind.x, h);
+    if (land.kind.x <= 0.0) { return r; }
+    let d = depth_at(s, high, land, h);
+    var weight = 0.50 * laid_bare(blotch, land.kind.x);
     for (var k = 0u; k < BEDS; k++) {
         let thick = thickness(k);
-        let keep = kept(1.6 * thick, h);
+        let keep = beds_kept(k, h);
         if (keep.x <= 0.0) { break; }
-        let past = across_faults(kind, k);
+        let past = across_faults(land.kind, k);
         var tone = 0.0;
         var rust = 0.0;
         for (var j = 0u; j < 4u; j++) {
             let side = side_of(past, j);
             if (side.y <= 0.0) { continue; }
             tone += side.y * bed((d + side.x) / thick, 70u + k, 0.03).x * banded(d + side.x, k);
-            if (k < 2u) { rust += side.y * bed((d + side.x) / thick + 7.3, 80u + k, 0.08).x; }
+            if (k < 2u) { rust += side.y * bed((d + side.x) / thick + RUST_LAG, 80u + k, 0.08).x; }
         }
-        r.tone += keep * weight * bare * tone;
-        r.rust += keep * 0.6 * kind.x * rust;
+        r.tone += keep * weight * tone;
+        r.rust += keep * 0.6 * land.kind.x * rust;
         weight *= 0.88;
     }
     return r;
 }
+const RUST_LAG = 7.3;           // beds
 // How far the beds stand out of the rock at one level, in its cells. Each size of bed is cut into the rock
 // once, at the first level whose cells can hold it.
 fn ledge_level(level: u32) -> i32 {
@@ -307,9 +311,34 @@ fn ledge_at(d: f32, kind: vec3f, k: u32) -> f32 {
 }
 const LEDGES = array<f32, 5>(0.85, 0.80, 0.70, 0.60, 0.50);
 const RIPPLE = 0.30;            // metres
+const RIPPLE_FINE = 0.05;
 
-struct Land { relief : f32, arid : f32, tone : f32, fold : f32, kind : vec3f, from_ : u32, folds_from : u32 }       // `tone` holds the waves of 2^from_ steps and more, `fold` those of 2^folds_from
-fn land_at(s: Spot) -> Land { return Land(relief_at(s), arid_at(s), 0.0, 0.0, rock_kind(s), 99u, 99u); }
+// The land at a spot. A small brick asks for the waves that are long beside it at its corners only, and the sums here hold those:
+// all of at least 2^from_ steps, the folds from 2^folds_from. The shorter ones are added where they are needed (`rest`).
+struct Land {
+    relief : f32,
+    arid   : f32,
+    kind   : vec3f,             // of rock: `rock_kind`
+    tone   : f32,
+    fold   : f32,
+    rock   : f32,               // how rocky, before `rockiness_of`
+    blotch : f32,
+    moss   : f32,
+    ripple : f32,               // metres, only of those twice as long
+    patch_ : f32,               // of the stones of the brick's own class
+    from_  : u32,
+    folds_from : u32,
+}
+fn land_at(s: Spot) -> Land { return Land(relief_at(s), arid_at(s), rock_kind(s), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 99u, 99u); }
+fn rest(s: Spot, land: Land, bits: u32, seed: u32) -> f32 {
+    if (bits >= land.from_) { return 0.0; }
+    return noise_in(s, bits, seed);
+}
+// At four bricks long a wave bends by a thirteenth at most between the corners, which no colour shows. The folds move the beds by metres:
+// they must be sixteen bricks long.
+fn land_from(level: u32) -> u32 { return ROOT_BITS + 2u - level; }
+const LEAST_TONE = 5u;
+fn folds_from(level: u32) -> u32 { return ROOT_BITS + 4u - level; }
 
 fn snow_on(up: vec3f, high: f32) -> f32 {
     return high / 3200.0 + 1.5 * smoothstep(0.60, 1.0, abs(up.y));     // more than 1: all white
@@ -317,35 +346,44 @@ fn snow_on(up: vec3f, high: f32) -> f32 {
 
 // Every wave keeps its strength whatever the size of the cells, or the contrast would change on the way.
 //
-// `above` is how far the spot lies above the ground, in metres. A splat may miss the ground by a tenth of its cell.
-// From orbit that is six kilometres, and such splats shone white, in dotted rings where bricks meet.
-fn place_at(s: Spot, h: f32, land: Land, above: f32) -> Place {
-    var r : Place;
-    r.up = normalize(metres(s));
-    r.relief = land.relief;
-    let high = altitude(s) - above;
-    r.grain = vec2f(land.tone);
+// A place is worked out in steps, each from the waves it needs and no others: a splat asks for them one after the other (emit.wgsl).
+fn grain_at(s: Spot, h: f32, land: Land) -> vec2f {
+    var grain = vec2f(land.tone);
     for (var bits = WIDEST_TONE; bits >= LAST_TONE; bits -= 2u) {
         if (bits >= land.from_) { continue; }
         let keep = kept(f32(1u << bits) * STEP, h);
         if (keep.x <= 0.0) { break; }
-        r.grain += keep * noise_in(s, bits, 300u + bits);
+        grain += keep * noise_in(s, bits, 300u + bits);
     }
-    for (var bits = 9u; bits < 10u; bits--) {           // 2 m down to 4 mm. After 0 it wraps round
+    // 2 m down to 4 mm. After 0 it wraps round. The sums hold none shorter than 2^5 steps (`FINE`, emit.wgsl), though at the two finest
+    // levels one or two more are long beside a brick: those were in neither, and a sixth of the rock's pattern went out as you knelt.
+    for (var bits = min(9u, max(land.from_, LEAST_TONE) - 1u); bits < 10u; bits--) {
         let keep = kept(f32(1u << bits) * STEP, h);
         if (keep.x <= 0.0) { break; }
-        r.grain += keep * noise_in(s, bits, 300u + bits);
+        grain += keep * noise_in(s, bits, 300u + bits);
     }
-    r.grain = clamp(r.grain * 0.28, vec2f(-1.0), vec2f(1.0));
-    r.rock = vec2f(rocky_on_the_whole(land.relief));
-    let rocky = kept(16.0, h);
-    if (rocky.x > 0.0) { r.rock = mix(r.rock, vec2f(rockiness(s, land.relief)), rocky); }
-    let fine = kept(3.0, h);
-    r.moss = vec2f(0.5);
-    if (fine.x > 0.0) { r.moss += fine * 0.5 * noise_in(s, 10u, 34u); }
-    var bent = land.fold;
-    if (h <= 16.0) { bent += folds(s, 0u, land.folds_from); }
-    let beds = beds_at(s, high, bent, land.kind, h);
+    return clamp(grain * 0.28, vec2f(-1.0), vec2f(1.0));
+}
+fn bareness_at(s: Spot, h: f32, land: Land) -> vec2f {
+    let rock = vec2f(rocky_on_the_whole(land.relief));
+    let keep = kept(16.0, h);
+    if (keep.x <= 0.0) { return rock; }
+    return mix(rock, vec2f(rockiness_of(vec2f(land.rock + rest(s, land, 12u, 91u), rest(s, land, 11u, 92u)), land.relief)), keep);
+}
+fn moss_at(s: Spot, h: f32, land: Land) -> vec2f {
+    let keep = kept(3.0, h);
+    if (keep.x <= 0.0) { return vec2f(0.5); }
+    return 0.5 + keep * 0.5 * (land.moss + rest(s, land, 10u, 34u));
+}
+// `high`: how high the ground lies at the spot, in metres. Not the spot itself, which may miss the ground by a part of its cell: from
+// orbit that is kilometres, and such splats shone white, in dotted rings where bricks meet.
+fn place_of(s: Spot, h: f32, land: Land, high: f32, grain: vec2f, rock: vec2f, moss: vec2f, beds: Beds) -> Place {
+    var r : Place;
+    r.up = normalize(metres(s));
+    r.relief = land.relief;
+    r.grain = grain;
+    r.rock = rock;
+    r.moss = moss;
     r.beds = beds.tone;
     r.rust = beds.rust;
     r.sand = land.arid * (1.0 - 0.8 * land.relief);
@@ -356,6 +394,11 @@ fn place_at(s: Spot, h: f32, land: Land, above: f32) -> Place {
     r.alpine = smoothstep(1300.0, 2600.0, high);
     r.peaks = land.relief * 9.5 * sqrt(vec2f(h, 2.0 * h)) / 3200.0;
     return r;
+}
+// All of it, from the waves themselves.
+fn place_at(s: Spot, h: f32, high: f32) -> Place {
+    let land = land_at(s);
+    return place_of(s, h, land, high, grain_at(s, h, land), bareness_at(s, h, land), moss_at(s, h, land), beds_at(s, high, land, h));
 }
 
 // Colour in linear light, for the splat itself (0) or for its parent (1).

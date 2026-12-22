@@ -133,7 +133,9 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const governor = new Governor(MOST_FAMILIES);
     let governed = true;
     renderer.timer.onWhole = (ms) => {
-        if (governed) governor.hear(ms, MOST_FAMILIES, scene.stats.waiting > 0, renderer.drawn.late / Math.max(1, renderer.drawn.pages), renderer.timer.mean.get('build'));
+        // Each pass is timed only while the readouts are shown. What was measured last says nothing of the ground made since.
+        const making = renderer.watch ? renderer.timer.mean.get('build') : undefined;
+        if (governed) governor.hear(ms, MOST_FAMILIES, scene.stats.waiting > 0, renderer.drawn.late / Math.max(1, renderer.drawn.pages), making);
         renderer.share = governed ? governor.families / MOST_FAMILIES : 1;
         whole = Math.max(whole, ms);
     };
