@@ -328,6 +328,9 @@ fn how_much(k: u32, was: bool, level: u32, rel: vec3f, cell: f32, over: f32) -> 
     let at_rim = r_here > RIM_FROM;
     var part = vec2f(sure_of(r_here, true, are_apart(level + 1u)));
     if (are_apart(select(level, level + 1u, at_rim))) { part /= max(sure_beside(select(level - 1u, level + 1u, at_rim), rel, cell), max(part, vec2f(1e-4))); }
+    // One that goes out is judged by a neighbour that is itself still coming in as far as that one has come, which is what was seen
+    // the frame before. Judged by the neighbour as it was, light jumped the moment this one was drawn anew.
+    if (was) { part.y = mix(part.y, part.x, beside_shown); }
     return max(part, vec2f(clamp((over - not_its_own(select(k, ALL_CHARTS + k, was), level, q, c.holds, ways)) * 50.0 + 0.5, 0.0, 1.0)));
 }
 
