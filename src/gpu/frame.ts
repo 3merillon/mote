@@ -189,7 +189,9 @@ export class Renderer {
     readonly air: Air;
     /** Made when a scene first stands in real light. Until then, empty ones. */
     charts: Charts;
-    private charted = false;
+    /** Under way or done: the programs of the frame, and those of the charts. */
+    private frameReady: Promise<void> | null = null;
+    private chartsReady: Promise<void> | null = null;
 
     constructor(gpu: Gpu, format: GPUTextureFormat) {
         const { device } = gpu;
@@ -213,20 +215,25 @@ export class Renderer {
         this.upscaler = new Upscaler(gpu, format);
     }
 
-    async setScene(scene: Scene): Promise<void> {
-        const { device } = this.gpu;
-        if (!this.programs) {
-            this.programs = await loadPrograms(this.gpu, this.format);
-            await this.air.load(this.uniform);
-            await this.upscaler.load();
-        }
-        this.upscaler.forget();
-        if (scene.ground && !this.charted) {
-            this.charted = true;
+    /**
+     * Has every program made, and with `ground` the charts too. `setScene` waits for it; a start asks for it beside
+     * `buildGround`, so that no program waits for another. One after the other they were five waits in a row.
+     */
+    async prepare(ground: boolean): Promise<void> {
+        this.frameReady ??= Promise.all([loadPrograms(this.gpu, this.format), this.air.load(this.uniform), this.upscaler.load()])
+            .then(([programs]) => { this.programs = programs; });
+        if (ground && !this.chartsReady) {
             this.charts.destroy();
             this.charts = new Charts(this.gpu, true);
-            await this.charts.load();
+            this.chartsReady = this.charts.load();
         }
+        await Promise.all([this.frameReady, this.chartsReady]);
+    }
+
+    async setScene(scene: Scene): Promise<void> {
+        const { device } = this.gpu;
+        await this.prepare(!!scene.ground);
+        this.upscaler.forget();
         this.charts.forget();
         if (scene.ground) this.charts.attach(scene, this.uniform);
         this.scene = scene;

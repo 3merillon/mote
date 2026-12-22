@@ -77,7 +77,8 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const { look } = renderer;
     // The store's size is a setting: more room on the card, more ground held at full detail. A buffer may be 2 GB at most.
     const share = Math.min(number('room', ROOM_SHARE), largestRoom(gpu.device.limits));
-    const scene: Ground = await buildGround(gpu, roomOf(share));
+    // The ground asks for its store first: the check that the card has room for it must not see the charts.
+    const [scene]: [Ground, void] = await Promise.all([buildGround(gpu, roomOf(share)), renderer.prepare(true)]);
     await renderer.setScene(scene);
     camera.round = true;
     renderer.round = true;
