@@ -258,18 +258,30 @@ async function separableRefineMatches(gpu: Gpu): Promise<string> {
 
 /**
  * Merged hull blocks (show.wgsl + hull.wgsl) must cover the exact same 64 cells as the raw bitmask:
- * zero missing cells, zero extra cells, zero overlapping cubes.
+ * zero missing cells, zero extra cells, zero overlapping boxes.
  */
 async function hullMergeCoversExact(): Promise<string> {
+    const SPAN: [number, number][] = [
+        [0, 1], [0, 2], [0, 3], [0, 4], [1, 1], [1, 2], [1, 3], [2, 1], [2, 2], [3, 1],
+    ];
+    const packSpan = (start: number, len: number): number => ((start * (9 - start)) >> 1) + len - 1;
     const roll = dice(29);
     const masks: [number, number][] = [
         [0, 0], [0xffffffff, 0xffffffff], [0xffffffff, 0], [0, 0xffffffff],
-        [0x00330033, 0], [0x00cc00cc, 0], [0x33003300, 0], [0xcc00cc00, 0],
-        [0, 0x00330033], [0, 0x00cc00cc], [0, 0x33003300], [0, 0xcc00cc00],
+        [0x0000ffff, 0], [0xffffffff, 0x0000ffff], [0x5a5aa5a5, 0x5a5aa5a5], [0xa5a55a5a, 0xa5a55a5a],
         [0x55555555, 0xaaaaaaaa], [0xaaaaaaaa, 0x55555555],
     ];
-    for (let i = 0; i < 64; i++) masks.push(i < 32 ? [(1 << i) >>> 0, 0] : [0, (1 << (i - 32)) >>> 0]);
-    for (let i = 0; i < 200; i++) {
+    // All 1,000 valid single boxes in 4x4x4 (each must collapse to exactly 1 box with matching code).
+    for (let ix = 0; ix < 10; ix++) for (let iy = 0; iy < 10; iy++) for (let iz = 0; iz < 10; iz++) {
+        const [x0, sx] = SPAN[ix]!, [y0, sy] = SPAN[iy]!, [z0, sz] = SPAN[iz]!;
+        let lo = 0, hi = 0;
+        for (let z = z0; z < z0 + sz; z++) for (let y = y0; y < y0 + sy; y++) for (let x = x0; x < x0 + sx; x++) {
+            const idx = x + 4 * y + 16 * z;
+            if (idx < 32) lo = (lo | (1 << idx)) >>> 0; else hi = (hi | (1 << (idx - 32))) >>> 0;
+        }
+        masks.push([lo, hi]);
+    }
+    for (let i = 0; i < 250; i++) {
         let lo = (roll() * 0x100000000) >>> 0, hi = (roll() * 0x100000000) >>> 0;
         if (i % 3 === 0) { lo |= 0x00330033; hi |= 0xcc00cc00; }
         masks.push([lo, hi]);
@@ -277,32 +289,50 @@ async function hullMergeCoversExact(): Promise<string> {
     let rawTotal = 0, mergedTotal = 0;
     for (const [lo0, hi0] of masks) {
         const entries: number[] = [];
-        let lo = lo0 >>> 0, hi = hi0 >>> 0;
-        if (lo === 0xffffffff && hi === 0xffffffff) {
-            entries.push(2 << 30);
+        let rx = lo0 >>> 0, ry = hi0 >>> 0;
+        if (rx === 0xffffffff && ry === 0xffffffff) {
+            entries.push(333 << 22);
         } else {
-            let octs = 0;
-            for (let o = 0; o < 8; o++) {
-                const m = (0x00330033 << (((o & 1) * 2) + (((o >> 1) & 1) * 8))) >>> 0;
-                if ((o & 4) === 0) { if (((lo & m) >>> 0) === m) { octs |= 1 << o; lo = (lo & ~m) >>> 0; } }
-                else { if (((hi & m) >>> 0) === m) { octs |= 1 << o; hi = (hi & ~m) >>> 0; } }
+            while ((rx | ry) !== 0) {
+                const h = rx !== 0 ? 0 : 1;
+                const w = h === 0 ? rx : ry;
+                const bit = 31 - Math.clz32(w & -w);
+                const x0 = bit & 3, y0 = (bit >> 2) & 3, z0 = (bit >> 4) + 2 * h;
+                const row = (w >>> (bit & 28)) & 0xf;
+                const inv = (~(row >>> x0)) >>> 0;
+                const sx = 31 - Math.clz32(inv & -inv);
+                const mx = ((1 << sx) - 1) << x0;
+                const slice0 = (w >>> ((z0 & 1) * 16)) & 0xffff;
+                const miss = (mx * 0x1111) & (~slice0 & 0xffff);
+                const badY = (miss | (miss >>> 1) | (miss >>> 2) | (miss >>> 3)) & 0x1111;
+                const mShift = (badY | 0x10000) >>> (y0 * 4);
+                const sy = (31 - Math.clz32(mShift & -mShift)) >>> 2;
+                const mxy = (mx * (0x1111 >>> ((4 - sy) * 4))) << (y0 * 4);
+                const b0 = ((rx & mxy) >>> 0) === mxy ? 0 : 1;
+                const b1 = (((rx >>> 16) & mxy) >>> 0) === mxy ? 0 : 2;
+                const b2 = ((ry & mxy) >>> 0) === mxy ? 0 : 4;
+                const b3 = (((ry >>> 16) & mxy) >>> 0) === mxy ? 0 : 8;
+                const badZ = (b0 | b1 | b2 | b3 | 16) >>> z0;
+                const sz = 31 - Math.clz32(badZ & -badZ);
+                const zBits = ((1 << sz) - 1) << z0;
+                const maskLo = ((zBits & 1) ? mxy : 0) | ((zBits & 2) ? (mxy << 16) : 0);
+                const maskHi = ((zBits & 4) ? mxy : 0) | ((zBits & 8) ? (mxy << 16) : 0);
+                rx = (rx & ~maskLo) >>> 0;
+                ry = (ry & ~maskHi) >>> 0;
+                const code = packSpan(x0, sx) + packSpan(y0, sy) * 10 + packSpan(z0, sz) * 100;
+                must(code >= 0 && code < 1000, `hull box code out of range: ${code}`);
+                entries.push((code << 22) >>> 0);
             }
-            for (let o = 0; o < 8; o++) {
-                if ((octs & (1 << o)) !== 0) {
-                    const b = ((o & 1) * 2) | (((o >> 1) & 1) * 8) | ((o >> 2) * 32);
-                    entries.push((b << 24) | (1 << 30));
-                }
-            }
-            for (let bit = 0; bit < 32; bit++) if ((lo & (1 << bit)) !== 0) entries.push(bit << 24);
-            for (let bit = 0; bit < 32; bit++) if ((hi & (1 << bit)) !== 0) entries.push((bit + 32) << 24);
         }
+        must(entries.length <= 32, `too many merged hull boxes: ${entries.length}`);
         const covered = new Uint8Array(64);
         for (const e of entries) {
-            const b = (e >>> 24) & 63, span = 1 << (e >>> 30);
-            const bx = b & 3, by = (b >> 2) & 3, bz = b >> 4;
-            for (let dz = 0; dz < span; dz++) for (let dy = 0; dy < span; dy++) for (let dx = 0; dx < span; dx++) {
+            const code = e >>> 22;
+            const iz = Math.floor(code / 100), rem = code - iz * 100, iy = Math.floor(rem / 10), ix = rem - iy * 10;
+            const [bx, sx] = SPAN[ix]!, [by, sy] = SPAN[iy]!, [bz, sz] = SPAN[iz]!;
+            for (let dz = 0; dz < sz; dz++) for (let dy = 0; dy < sy; dy++) for (let dx = 0; dx < sx; dx++) {
                 const x = bx + dx, y = by + dy, z = bz + dz;
-                must(x < 4 && y < 4 && z < 4, `merged cube out of bounds: (${x},${y},${z})`);
+                must(x < 4 && y < 4 && z < 4, `merged box out of bounds: (${x},${y},${z})`);
                 const idx = x + 4 * y + 16 * z;
                 must(covered[idx] === 0, `overlapping hull cell ${idx}`);
                 covered[idx] = 1;

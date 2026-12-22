@@ -10,38 +10,64 @@
 @group(0) @binding(5) var<storage, read> table : array<u32>;            // the chunks of each page, and its solid blocks
 @group(0) @binding(6) var<storage, read_write> control : Control;
 
+// Maps a non-empty 1D interval [start, start + len) inside 0..3 to 0..9 (10^3 = 1000 < 2^10 boxes in 4x4x4).
+fn pack_span(start: u32, len: u32) -> u32 { return ((start * (9u - start)) >> 1u) + len - 1u; }
+
 // A brick's solid blocks go on a list of their own. They are drawn first, as depth nobody sees.
-// Bits 30..31 of each entry hold the cube's scale (0: 1x1x1, 1: 2x2x2, 2: 4x4x4), merging full octants.
+// Bits 22..31 of each entry hold a 10-bit mixed-radix box code (ix + 10*iy + 100*iz, 0..999), leaving 22 bits for
+// the page index (up to 4,194,304 pages, 0 extra VRAM). Greedy 3D merging uses branchless SWAR across X, Y and Z.
 fn hang_hull(index: u32, page: Page, keep: vec2u) {
-    var solid = vec2u(table[hull_from(F) + 2u * index], table[hull_from(F) + 2u * index + 1u]) & keep;
-    if ((solid.x | solid.y) == 0u || !in_view(F, from_eye(F, page.origin) + page.size * 0.5, page.size * 0.8661)) { return; }
-    if (solid.x == 0xffffffffu && solid.y == 0xffffffffu) {
+    var rem = vec2u(table[hull_from(F) + 2u * index], table[hull_from(F) + 2u * index + 1u]) & keep;
+    if ((rem.x | rem.y) == 0u || !in_view(F, from_eye(F, page.origin) + page.size * 0.5, page.size * 0.8661)) { return; }
+    if (rem.x == 0xffffffffu && rem.y == 0xffffffffu) {
         let at = atomicAdd(&drawing.work.hull_blocks, 1u);
-        if (at < arrayLength(&blocks)) { blocks[at] = index | (2u << 30u); }
+        if (at < arrayLength(&blocks)) { blocks[at] = index | (333u << 22u); }
         return;
     }
-    var octs = 0u;
-    for (var o = 0u; o < 8u; o++) {
-        let m = 0x00330033u << (((o & 1u) * 2u) + (((o >> 1u) & 1u) * 8u));
-        let w = select(solid.y, solid.x, (o & 4u) == 0u);
-        if ((w & m) == m) {
-            octs |= 1u << o;
-            if ((o & 4u) == 0u) { solid.x &= ~m; } else { solid.y &= ~m; }
+    var packed : array<u32, 11>;
+    var count = 0u;
+    while ((rem.x | rem.y) != 0u) {
+        let h = select(1u, 0u, rem.x != 0u);
+        let w = select(rem.y, rem.x, h == 0u);
+        let bit = firstTrailingBit(w);
+        let x0 = bit & 3u;
+        let y0 = (bit >> 2u) & 3u;
+        let z0 = (bit >> 4u) + 2u * h;
+        let row = (w >> (bit & 28u)) & 0xfu;
+        let sx = firstTrailingBit(~(row >> x0));
+        let mx = ((1u << sx) - 1u) << x0;
+        let slice0 = (w >> ((z0 & 1u) * 16u)) & 0xffffu;
+        let miss = (mx * 0x1111u) & (~slice0 & 0xffffu);
+        let bad_y = (miss | (miss >> 1u) | (miss >> 2u) | (miss >> 3u)) & 0x1111u;
+        let sy = firstTrailingBit((bad_y | 0x10000u) >> (y0 * 4u)) >> 2u;
+        let mxy = (mx * (0x1111u >> ((4u - sy) * 4u))) << (y0 * 4u);
+        let b0 = select(1u, 0u, (rem.x & mxy) == mxy);
+        let b1 = select(2u, 0u, ((rem.x >> 16u) & mxy) == mxy);
+        let b2 = select(4u, 0u, (rem.y & mxy) == mxy);
+        let b3 = select(8u, 0u, ((rem.y >> 16u) & mxy) == mxy);
+        let sz = firstTrailingBit((b0 | b1 | b2 | b3 | 16u) >> z0);
+        let z_bits = ((1u << sz) - 1u) << z0;
+        let mask_lo = select(0u, mxy, (z_bits & 1u) != 0u) | select(0u, mxy << 16u, (z_bits & 2u) != 0u);
+        let mask_hi = select(0u, mxy, (z_bits & 4u) != 0u) | select(0u, mxy << 16u, (z_bits & 8u) != 0u);
+        rem.x &= ~mask_lo;
+        rem.y &= ~mask_hi;
+        let code = pack_span(x0, sx) + pack_span(y0, sy) * 10u + pack_span(z0, sz) * 100u;
+        if (count == 0u && (rem.x | rem.y) == 0u) {
+            let at = atomicAdd(&drawing.work.hull_blocks, 1u);
+            if (at < arrayLength(&blocks)) { blocks[at] = index | (code << 22u); }
+            return;
         }
+        let slot = count / 3u;
+        let shift = (count - slot * 3u) * 10u;
+        if (shift == 0u) { packed[slot] = code; } else { packed[slot] |= code << shift; }
+        count++;
     }
-    let count = countOneBits(octs) + countOneBits(solid.x) + countOneBits(solid.y);
     var at = atomicAdd(&drawing.work.hull_blocks, count);
-    for (var bits = octs; bits != 0u; bits &= bits - 1u) {
-        let o = firstTrailingBit(bits);
-        let b = ((o & 1u) * 2u) | (((o >> 1u) & 1u) * 8u) | ((o >> 2u) * 32u);
-        if (at < arrayLength(&blocks)) { blocks[at] = index | (b << 24u) | (1u << 30u); }
+    for (var k = 0u; k < count; k++) {
+        let slot = k / 3u;
+        let code = (packed[slot] >> ((k - slot * 3u) * 10u)) & 1023u;
+        if (at < arrayLength(&blocks)) { blocks[at] = index | (code << 22u); }
         at++;
-    }
-    for (var half_ = 0u; half_ < 2u; half_++) {
-        for (var bits = solid[half_]; bits != 0u; bits &= bits - 1u) {
-            if (at < arrayLength(&blocks)) { blocks[at] = index | ((firstTrailingBit(bits) + 32u * half_) << 24u); }
-            at++;
-        }
     }
 }
 

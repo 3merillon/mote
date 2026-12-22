@@ -92,7 +92,7 @@ export interface Meter {
  */
 export interface Pops { patch: number; p999: number; largest: number }
 
-const WORK_BYTES = 48;
+const WORK_BYTES = 56;
 const METER_BYTES = 8;
 const RAYS = 25;                    // answers of feet.wgsl, four numbers each: rays down, then probes along the way
 const HEIGHTS = 64 * 4;
@@ -164,6 +164,7 @@ export class Renderer {
     private popGroup: GPUBindGroup | null = null;
     private readonly began = performance.now();
     private readonly blocks: GPUBuffer;
+    private readonly hullIndex: GPUBuffer;
     private readonly wide: GPUBuffer;
     private readonly noneWide: GPUBuffer;
     private readonly backs: Back[];
@@ -203,6 +204,9 @@ export class Renderer {
         this.heights = own('heights', HEIGHTS * 4, STORAGE | COPY_SRC);
         this.steps = own('steps', STEPS_BYTES, STORAGE | COPY_DST | COPY_SRC);
         this.blocks = own('blocks', MOST_BLOCKS * 4, STORAGE);
+        const hullIndices = new Uint16Array([0, 2, 3, 0, 3, 1, 0, 1, 5, 0, 5, 4, 0, 4, 6, 0, 6, 2]);
+        this.hullIndex = own('hull index', hullIndices.byteLength, GPUBufferUsage.INDEX | COPY_DST);
+        device.queue.writeBuffer(this.hullIndex, 0, hullIndices);
         this.wide = own('wide', WIDE_BYTES + MOST_WIDE * 4, STORAGE | INDIRECT | COPY_DST | COPY_SRC);
         this.noneWide = own('none wide', WIDE_BYTES, COPY_SRC | COPY_DST);
         device.queue.writeBuffer(this.noneWide, 0, new Uint32Array([6, 0, 0, 0]));
@@ -413,7 +417,8 @@ export class Renderer {
             });
             hull.setPipeline(p.hull);
             hull.setBindGroup(0, groups.hull);
-            hull.drawIndirect(this.drawing!, 24);
+            hull.setIndexBuffer(this.hullIndex, 'uint16');
+            hull.drawIndexedIndirect(this.drawing!, 24);
             hull.end();
 
             const splat = encoder.beginComputePass(says('splat'));
@@ -495,7 +500,7 @@ export class Renderer {
             back.buffer.unmap();
             back.busy = false;
             const w = new Uint32Array(copy);
-            this.drawn = { splats: w[4]!, pages: w[5]!, blocks: w[7]!, wide: w[(BACK_BYTES - WIDE_BYTES) / 4 + 1]!, late: w[10]!, worst: w[11]! / 100 };
+            this.drawn = { splats: w[4]!, pages: w[5]!, blocks: w[7]!, wide: w[(BACK_BYTES - WIDE_BYTES) / 4 + 1]!, late: w[11]!, worst: w[12]! / 100 };
             this.meter = { gaps: w[WORK_BYTES / 4]!, open: w[WORK_BYTES / 4 + 1]! };
             if (feet) {
                 const all = new Float32Array(copy, WORK_BYTES + METER_BYTES, HEIGHTS);
@@ -542,6 +547,7 @@ async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Program
     const hull = async (): Promise<GPURenderPipeline> => gpu.device.createRenderPipelineAsync({
         label: 'hull', layout: 'auto',
         vertex: { module: await shaderModule(gpu, 'hull'), entryPoint: 'corner' },
+        primitive: { cullMode: 'back' },
         depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
     });
     const wide = async (): Promise<GPURenderPipeline> => {

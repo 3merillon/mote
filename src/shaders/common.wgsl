@@ -113,17 +113,19 @@ struct Work {
     batches : atomic<u32>,      // chunks, or parts of one, to draw
     splats  : atomic<u32>,
     pages   : atomic<u32>,
-    hull_corners : u32,         // indirect draw of the hull
+    hull_corners : u32,         // indirect indexed draw of the hull (5 words)
     hull_blocks  : atomic<u32>,
     hull_first   : u32,
     hull_base    : u32,
+    hull_inst    : u32,
     late    : atomic<u32>,      // pages on screen whose cells are too large by more than a tenth
     worst   : atomic<u32>,      // how many times too large the worst one is, in hundredths
+    hull_pad : u32,             // keeps Drawing.list (array<vec2u>) 8-byte aligned
 }
 // The same, for the passes after the cut, which only read it.
 struct WorkRead {
     x : u32, y : u32, z : u32, batches : u32, splats : u32, pages : u32,
-    hull_corners : u32, hull_blocks : u32, hull_first : u32, hull_base : u32, late : u32, worst : u32,
+    hull_corners : u32, hull_blocks : u32, hull_first : u32, hull_base : u32, hull_inst : u32, late : u32, worst : u32, hull_pad : u32,
 }
 // What the cut decides, in one store: `Work`, then in `list` the footprint and slide of each page, from 0, and the
 // batches to draw, from F.pages. The splat pass and the hull are dispatched and drawn from `Work` itself.
