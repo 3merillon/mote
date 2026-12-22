@@ -192,7 +192,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
     let inside = id.x < u32(F.width) && id.y < u32(F.height);
     let at = vec2f(id.xy) + 0.5;
     var hit = vec2u(0u);
-    if (inside) { hit = settle(vec2i(id.xy)); }
+    if (inside) { hit = settle(vec2i(id.xy)) & vec2u(NUMBER, 0xffffffffu); }
     // What the pixel shows is worked out before anything is lit: the group must know where all its places are first.
     var slide = 1.0;
     var n = vec3f(0.0);

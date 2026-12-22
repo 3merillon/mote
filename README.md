@@ -41,7 +41,8 @@ made on the graphics card, from the field that defines the world, at the moment 
   open together, and only once their parent has finished sliding, so fine and coarse ground meet on the same surface.
 - **The card decides.** Which bricks exist, which are made next, which are drawn and which are let go is all worked out in
   compute shaders. The processor only writes a few small blocks of uniforms and records 13 to 19 passes a frame.
-- **Nearest wins, no sort.** Each splat writes its nearness and its number in one 64-bit atomic. A hidden hull of solid
+- **Nearest wins, no sort.** Each splat writes its nearness and its number in one 64-bit atomic, or in two 32-bit ones
+  on cards that have no others, such as Apple's M1: the same picture, bit for bit, still in one pass. A hidden hull of solid
   cells hides what is behind it and catches the gaps; a filter blends neighbouring splats at their true positions.
 - **Light every frame.** Sun shadows, sky light and light thrown back by the ground come for each pixel from nested charts
   of the ground, drawn a few at a time. The air gives the sky, the colour of the sun and the haze through a day of 24 minutes.
@@ -66,8 +67,9 @@ Not built yet: crisp solids such as houses, trees, water, digging, and character
 ## Requirements
 
 - **Browser:** Chrome or Edge 157 or newer, on a desktop computer. No slower path is built for others.
-- **WebGPU features:** `atomic-vec2u-min-max` (64-bit atomics), `subgroups`, `texture-formats-tier1` and
-  `float32-filterable`. `timestamp-query` is used when it is there, to time the passes on the panel.
+- **WebGPU features:** `subgroups`, `texture-formats-tier1` and `float32-filterable`. `atomic-vec2u-min-max` (64-bit atomics)
+  is used when it is there, and so is `timestamp-query`, to time the passes on the panel. `?atomics=32` draws without the
+  64-bit ones on a card that has them.
 - **No `shader-f16` needed.** The ground's fields are 16-bit floats kept two to a 32-bit word, so every card gets the
   same world and the same store. Gerry ([@gerrywastaken](https://github.com/gerrywastaken)) made half precision optional
   in [#1](https://github.com/3merillon/mote/pull/1) and ran mote on a GTX 1080 Ti.

@@ -79,6 +79,7 @@ const NO_SHADOWS       = 512u;
 
 // Splats are stored in chunks of 64. A splat's number is its chunk times 64 plus its place there.
 const CHUNK = 64u;
+const NUMBER = 0x7fffffffu;     // a splat's number in the picture, without the mark nearest32.wgsl puts on it
 
 // No pass binds more than eight storage buffers, which every card offers, so things that are read together share a
 // store, each in a part of its own that starts at a fixed place. Where it lies by splat or chunk comes first, so the

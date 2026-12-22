@@ -64,8 +64,8 @@ the host makes about 60 GPU calls a frame, so the host language costs almost not
   WASM comes in later, for physics.
 - **Why not native:** in the one direct test found, Chrome matched native at this kind of work. A desktop app can ship
   the same code in Electron 46, now in beta. Native would add async compute and hardware ray tracing; nothing here needs them.
-- **Needs** Chrome or Edge 157 or newer with `atomic-vec2u-min-max`, `subgroups`, `shader-f16` and
-  `texture-formats-tier1`. Other browsers get a plain message. No slower second path is built.
+- **Needs** Chrome or Edge 157 or newer with `subgroups` and `texture-formats-tier1`. Other browsers get a plain message. No
+  slower second path is built. (`atomic-vec2u-min-max` was needed too until `nearest32.wgsl` drew the same picture without it.)
 
 ## How a frame works
 
