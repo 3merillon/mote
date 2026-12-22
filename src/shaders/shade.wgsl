@@ -84,17 +84,45 @@ fn settle(p: vec2i) -> vec2u {
     return hit;
 }
 
+// Most charts have nothing in the way of the sun for any of 64 neighbouring pixels: they lie high above all it holds there, or
+// beside it. So the group asks each chart once, for a box round the places its pixels show, and a pixel then asks only the
+// charts that could shade one of them. The answer is the same: `may_shade` says no only where `free_in` would say 1.
+// The box is kept as its highest ends, each way and the other way, in whole numbers that sort as the fractions do.
+var<workgroup> ends : array<atomic<u32>, 6>;
+var<workgroup> coarsest : atomic<u32>;      // of the ground's cells in it
+var<workgroup> asked_of : atomic<u32>;      // a bit for each sun chart
+fn in_order(x: f32) -> u32 { let b = bitcast<u32>(x); return select(b | 0x80000000u, ~b, (b >> 31u) == 1u); }
+fn from_order(u: u32) -> f32 { return bitcast<f32>(select(~u, u & 0x7fffffffu, (u >> 31u) == 1u)); }
+fn into_the_box(rel: vec3f, cell: f32) {
+    for (var k = 0u; k < 3u; k++) {
+        atomicMax(&ends[k], in_order(rel[k]));
+        atomicMax(&ends[k + 3u], in_order(-rel[k]));
+    }
+    atomicMax(&coarsest, in_order(cell));
+}
+// One look at one chart: those of now, then those going out. No pixel of the group faces the sun: the box is empty.
+fn ask_for_all(l: u32) {
+    let top = atomicLoad(&ends[0]);
+    if (l >= 2u * SUN_CHARTS || top == 0u) { return; }
+    let k = l % SUN_CHARTS;
+    let old = l >= SUN_CHARTS;
+    let c = charts[select(k, ALL_CHARTS + k, old)];
+    let hi = vec3f(from_order(top), from_order(atomicLoad(&ends[1])), from_order(atomicLoad(&ends[2])));
+    let lo = -vec3f(from_order(atomicLoad(&ends[3])), from_order(atomicLoad(&ends[4])), from_order(atomicLoad(&ends[5])));
+    if (may_shade(c, select(k, c.room, old), 0.5 * (lo + hi), 0.5 * (hi - lo), from_order(atomicLoad(&coarsest)))) { atomicOr(&asked_of, 1u << k); }
+}
+
 const NIGHT = vec3f(0.0013, 0.0019, 0.0034);        // it is never quite dark
 
 // Light on a place in the open air. `rel` is seen from the eye, metres.
-fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cell: f32) -> vec3f {
+fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cell: f32, ask: u32) -> vec3f {
     let from_middle = rel - F.middle;
     let up = normalize(from_middle);
     let high = max(0.0, length(from_middle) * 0.001 - SEA);
     let sun_mu = dot(F.sun, up);
     var sun = SUN_POWER * sun_through(high, sun_mu);
     let open = sun;
-    if (dot(n, F.sun) > 0.0 && sun.x > 0.0 && (F.flags & NO_SHADOWS) == 0u) { sun *= sun_free(rel, n, cell, 12u); }
+    if (dot(n, F.sun) > 0.0 && sun.x > 0.0 && (F.flags & NO_SHADOWS) == 0u) { sun *= sun_free_of(rel, n, cell, 12u, ask); }
 
     let at = inset(vec2f((sun_mu + 0.3) / 1.3, sqrt(clamp(high / AIR, 0.0, 1.0))), vec2f(128.0, 16.0));
     let base = textureSampleLevel(whole, level_, at, 0, 0.0).rgb + NIGHT;
@@ -153,11 +181,47 @@ fn open_sky(view: vec3f) -> vec3f {
 }
 
 @compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) id: vec3u) {
-    if (id.x >= u32(F.width) || id.y >= u32(F.height)) { return; }
+fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) l: u32) {
+    let inside = id.x < u32(F.width) && id.y < u32(F.height);
     let at = vec2f(id.xy) + 0.5;
     let view = normalize(ray_of(at));
-    let hit = settle(vec2i(id.xy));
+    var hit = vec2u(0u);
+    if (inside) { hit = settle(vec2i(id.xy)); }
+    // What the pixel shows is worked out before anything is lit: the group must know where all its places are first.
+    var index = 0u;
+    var slide = 1.0;
+    var words = vec2u(0u);
+    var n = vec3f(0.0);
+    var colour = vec3f(0.0);
+    var rel = vec3f(0.0);       // the splat's true middle, as seen from the eye
+    var lit_at = vec3f(0.0);
+    var cell = 0.0;
+    if (hit.y != 0u) {
+        words = look[hit.x];
+        index = owners[hit.x / CHUNK];
+        slide = bitcast<f32>(drawing.list[index].y);
+        let old = place[elder_from(F) + hit.x];
+        let own = unpack_normal(words.x);
+        let way = elder_normal(old, own);
+        n = own;
+        colour = unpack_colour(words.y);
+        if (slide < 1.0) {
+            n = normalize(mix(way, own, slide));
+            colour = mix(elder_colour(old, colour), colour, slide);
+        }
+        rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(place[hit.x])
+            + way * (unpack_slide(place[hit.x]) * pages[index].spacing * (1.0 - slide));
+        // The light is that of the splat's own place, where the filter takes it to be. Coarse ground close by has
+        // splats tens of pixels wide: those ask per pixel, or a shadow's edge steps in whole splats until the fine comes.
+        let wide = pages[index].spacing * F.focal * bitcast<f32>(hit.y) > 2.5;
+        lit_at = select(rel, ray_of(at) / bitcast<f32>(hit.y), wide);
+        cell = pages[index].spacing * (2.0 - slide);
+        if ((F.flags & (PLAIN_LIGHT | NO_SHADOWS)) == 0u && dot(n, F.sun) > 0.0) { into_the_box(lit_at, cell); }
+    }
+    workgroupBarrier();
+    ask_for_all(l);
+    workgroupBarrier();
+    if (!inside) { return; }
     if (hit.y == 0u) {
         var light = vec3f(0.0);
         if ((F.flags & PLAIN_LIGHT) != 0u) { light = sky(view); } else { light = open_sky(view); }
@@ -165,37 +229,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         textureStore(offsets, id.xy, vec4u(0u));
         return;
     }
-    let words = look[hit.x];
-    let index = owners[hit.x / CHUNK];
-    let slide = bitcast<f32>(drawing.list[index].y);
     // One pixel in sixteen says what it shows. A brick is some twenty pixels wide.
     if (((id.x + 4u * id.y) & 15u) == (F.turn & 15u)) { atomicStore(&sight[index], F.clock); }
-    var colour = unpack_colour(words.y);
-    let own = unpack_normal(words.x);
-    var n = own;
-    if (slide < 1.0) {
-        let old = place[elder_from(F) + hit.x];
-        n = normalize(mix(elder_normal(old, own), own, slide));
-        colour = mix(elder_colour(old, colour), colour, slide);
-    }
     if ((F.flags & SHOW_PAGES) != 0u) {
         let h = hash(index);
         colour = vec3f(unit(h), unit(hash(h)), unit(hash(h + 7u))) * 0.8 + 0.1;
     }
-    // The splat's true middle, as seen from this pixel's middle, in pixels: 12 bits an axis over +-8.
-    let rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(place[hit.x])
-            + elder_normal(place[elder_from(F) + hit.x], own) * (unpack_slide(place[hit.x]) * pages[index].spacing * (1.0 - slide));
     let rough = unpack_rough(words.x, slide);
     var light = vec3f(0.0);
     if ((F.flags & PLAIN_LIGHT) != 0u) {
         light = lit(colour, n, rough, view, normalize(rel - F.middle));
     } else {
-        // The light is that of the splat's own place, where the filter takes it to be. Coarse ground close by has
-        // splats tens of pixels wide: those ask per pixel, or a shadow's edge steps in whole splats until the fine comes.
-        let wide = pages[index].spacing * F.focal * bitcast<f32>(hit.y) > 2.5;
-        light = in_the_open(select(rel, ray_of(at) / bitcast<f32>(hit.y), wide), colour, n, rough, view, pages[index].spacing * (2.0 - slide));
+        light = in_the_open(lit_at, colour, n, rough, view, cell, atomicLoad(&asked_of));
     }
     textureStore(picture, id.xy, vec4f(light, min(bitcast<f32>(hit.y) * F.deep, 60000.0)));
+    // The splat's true middle, as seen from this pixel's middle, in pixels: 12 bits an axis over +-8.
     let scale = F.focal / max(dot(rel, F.ahead), F.near);
     let middle = axis_of(F) + vec2f(dot(rel, F.right), -dot(rel, F.up)) * scale;
     let off = vec2u(round(clamp((middle - at) / 16.0 + 0.5, vec2f(0.0), vec2f(1.0)) * 4095.0));

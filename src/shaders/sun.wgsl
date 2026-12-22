@@ -6,7 +6,11 @@ const TAU = 6.2831853;
 // How much of the sun's disc is free, 0 to 1. `rel` is seen from the eye, `n` is the way the ground faces there, `cell` how
 // large the ground's own cells are there, metres. A chart may be a few frames older than the ground: whatever has become
 // finer or coarser since lies up to a cell or two off what the chart holds, and must not shade itself.
-fn sun_free(rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 {
+fn sun_free(rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 { return sun_free_of(rel, n, cell, taps, ALL_SUN_CHARTS); }
+const ALL_SUN_CHARTS = (1u << SUN_CHARTS) - 1u;
+
+// The same, asking only the charts whose bit is set in `ask`. The others must be known to leave the place free (`may_shade`).
+fn sun_free_of(rel: vec3f, n: vec3f, cell: f32, taps: u32, ask: u32) -> f32 {
     var free_now = 1.0;
     var free_was = 1.0;
     var w_sum = 0.0;
@@ -19,7 +23,8 @@ fn sun_free(rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 {
     // The old and new charts are combined before blending between them: blending each chart first flashed 50 % sun
     // midway through every handoff where a stone or hill moved from one chart into the next while zooming. One call site
     // to `free_in` keeps the inlined shade program small enough for full warp occupancy.
-    for (var k = 0u; k < SUN_CHARTS; k++) {
+    for (var bits = ask; bits != 0u; bits &= bits - 1u) {
+        let k = firstTrailingBit(bits);
         let c = charts[k];
         let was = charts[ALL_CHARTS + k];
         let retiring = was.half_ > 0.0 && (c.half_ == 0.0 || was.level != c.level);
@@ -63,6 +68,32 @@ fn sun_free(rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 {
     }
     let blend = select(1.0, w_sum / d_sum, d_sum > 1e-4);
     return mix(free_was, free_now, blend);
+}
+
+// Can this chart shut out any light in a box round `middle` that reaches `half_box` each way, metres? A no is certain; a yes
+// may be wrong. What `free_in` answers with 1 for every place in the box is answered here for all of them: off the chart, or
+// nothing on its tiles higher than the lowest place. `cell`: the largest of the ground's cells in the box, for how far
+// `free_in` lifts a place off the ground, which moves it sideways too.
+fn may_shade(c: Chart, layer: u32, middle: vec3f, half_box: vec3f, cell: f32) -> bool {
+    if (c.half_ <= 0.0) { return false; }
+    let p = on_chart(c, middle);
+    let off = max(SUN_BIAS * (1.0 + GRAZE) * c.texel, OWN_CELLS * cell);
+    // And a little for rounding: a place is good to about a millionth of a chart.
+    let r = (vec3f(dot(half_box, abs(c.right)), dot(half_box, abs(c.up)), dot(half_box, abs(c.towards))) + off) / (2.0 * c.half_) + 2e-6;
+    let lo = p - r;
+    let hi = p + r;
+    if (any(hi.xy < vec2f(0.0)) || any(lo.xy > vec2f(1.0)) || lo.z >= 1.0) { return false; }
+    let tiles_ = i32(SUN_SIZE / TILE);
+    let a = clamp(vec2i(floor(lo.xy * f32(tiles_))), vec2i(0), vec2i(tiles_ - 1));
+    let b = clamp(vec2i(floor(hi.xy * f32(tiles_))), vec2i(0), vec2i(tiles_ - 1));
+    if (any(b - a > vec2i(2))) { return true; }
+    let low = max(lo.z, 0.00005);
+    for (var y = a.y; y <= b.y; y++) {
+        for (var x = a.x; x <= b.x; x++) {
+            if (textureLoad(tiles, vec2i(x, y), layer, 0).x > low) { return true; }
+        }
+    }
+    return false;
 }
 
 // The same on one chart, kept in `layer`.
