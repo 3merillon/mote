@@ -280,7 +280,9 @@ fn ledge_level(level: u32) -> i32 {
     return -1;
 }
 fn ledge(s: Spot, high: f32, bent: f32, kind: vec3f, k: u32) -> f32 {
-    let side = sides(high + bent + select(0.0, 0.30 * noise_in(s, 10u, 33u), k >= 2u), kind, k);
+    var d = high + bent;
+    if (k >= 2u) { d += 0.30 * noise_in(s, 10u, 33u); }         // asked with `select`, it was paid for by the thick beds too
+    let side = sides(d, kind, k);
     var sum = 0.0;
     for (var j = 0u; j < 4u; j++) {
         if (side.w[j] > 0.0) { sum += side.w[j] * bed(side.d[j] / thickness(k), 70u + k, 0.04).x * banded(side.d[j], k); }

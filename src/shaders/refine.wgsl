@@ -136,6 +136,8 @@ fn weight(index: u32, list: u32, job: Job) -> f32 {
         } else {
             sum = 0.125 * (sub_y(ux, uy, kz) + sub_y(ux, uy, kz + 2u)) + 0.75 * sub_y(ux, uy, kz + 1u);
         }
+        // Far from the surface no detail will ever matter.
+        let near_ = abs(sum) < 4.0 || job.level < 14u;
         let f = vec3f(i) / 16.0;
         var land = vec2f(0.0);
         var high = 0.0;
@@ -146,10 +148,9 @@ fn weight(index: u32, list: u32, job: Job) -> f32 {
         if (job.level < ROCK_SMOOTH) {      // a cell is a whole number of steps here
             let spot = Spot(corner_of(job.at, job.level) + i * (1 << (ROOT_BITS - 4u - job.level)), vec3f(0.0));
             if (job.level < RELIEF_SMOOTH) { land.x = relief_at(spot); }
-            if (job.level >= 14u) { land.y = rockiness(spot, land.x); } else { high = altitude(spot) - sum * 2.0 * cell_size(job.level); }
+            if (job.level < 14u) { high = altitude(spot) - sum * 2.0 * cell_size(job.level); }
+            else if (near_) { land.y = rockiness(spot, land.x); }
         }
-        // Far from the surface no detail will ever matter.
-        let near_ = abs(sum) < 4.0 || job.level < 14u;
         value = sum * 2.0;
         if (near_) { value += octave(wave_at(i), steepness(job.level, land.x, land.y, high)); }     // the child's cells are half as long
         let k = ledge_level(job.level);
