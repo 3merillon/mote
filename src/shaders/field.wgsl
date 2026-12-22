@@ -105,18 +105,18 @@ fn noise_in(s: Spot, bits: u32, seed: u32) -> f32 {
     return noise((s.at >> vec3u(bits)) + vec3i(whole), f - whole, seed);
 }
 
-// The lie of the land, in waves of 33 km and more: where mountains are, and where it is dry.
-fn relief_at(s: Spot) -> f32 {
-    return smoothstep(0.02, 0.40, noise_in(s, 27u, 11u) + 0.5 * noise_in(s, 25u, 12u) + 0.35 * noise_in(s, 23u, 15u) + 0.04);
-}
-fn arid_at(s: Spot) -> f32 {
+// The lie of the land, in waves of 33 km and more: where mountains are, and where it is dry. Each of these comes in two: what is
+// made of the waves, and the same with the waves asked for. A small brick asks for the wide ones at its corners only (`WIDE`).
+fn relief_of(n: vec3f) -> f32 { return smoothstep(0.02, 0.40, n.x + 0.5 * n.y + 0.35 * n.z + 0.04); }
+fn relief_at(s: Spot) -> f32 { return relief_of(vec3f(noise_in(s, 27u, 11u), noise_in(s, 25u, 12u), noise_in(s, 23u, 15u))); }
+fn arid_of(s: Spot, n: vec2f) -> f32 {
     let belt = (abs(normalize(metres(s)).y) - 0.40) / 0.22;
-    return smoothstep(0.0, 0.3, noise_in(s, 28u, 13u) + 0.5 * noise_in(s, 24u, 14u) + 0.35 * exp(-belt * belt) - 0.12);
+    return smoothstep(0.0, 0.3, n.x + 0.5 * n.y + 0.35 * exp(-belt * belt) - 0.12);
 }
+fn arid_at(s: Spot) -> f32 { return arid_of(s, vec2f(noise_in(s, 28u, 13u), noise_in(s, 24u, 14u))); }
 // How rocky a place is, 0 to 1, in waves of 16 and 8 m, and more so in the mountains.
-fn rockiness(s: Spot, relief: f32) -> f32 {
-    return smoothstep(-0.05, 0.30, noise_in(s, 12u, 91u) + 0.4 * noise_in(s, 11u, 92u) + 0.4 * (relief - 0.4));
-}
+fn rockiness_of(n: vec2f, relief: f32) -> f32 { return smoothstep(-0.05, 0.30, n.x + 0.4 * n.y + 0.4 * (relief - 0.4)); }
+fn rockiness(s: Spot, relief: f32) -> f32 { return rockiness_of(vec2f(noise_in(s, 12u, 91u), noise_in(s, 11u, 92u)), relief); }
 // The same, for cells too large to show it.
 fn rocky_on_the_whole(relief: f32) -> f32 { return smoothstep(-0.35, 0.60, 0.4 * (relief - 0.4)); }
 
@@ -195,10 +195,15 @@ fn folds(s: Spot, least: u32, most: u32) -> f32 {
 }
 // Of the rock at large: how far it has layers, 0 to 1, in waves of 8 and 1 km; and two smooth numbers whose
 // zeros are faults, where one side has slipped against the other.
-fn rock_kind(s: Spot) -> vec3f {
-    let bedded = smoothstep(-0.02, 0.16, noise_in(s, 21u, 71u) + 0.55 * noise_in(s, 18u, 72u));
-    return vec3f(bedded, noise_in(s, 19u, 73u) - 0.06, noise_in(s, 17u, 74u) + 0.05);
-}
+fn kind_of(n: vec4f) -> vec3f { return vec3f(smoothstep(-0.02, 0.16, n.x + 0.55 * n.y), n.z - 0.06, n.w + 0.05); }
+fn rock_kind(s: Spot) -> vec3f { return kind_of(vec4f(noise_in(s, 21u, 71u), noise_in(s, 18u, 72u), noise_in(s, 19u, 73u), noise_in(s, 17u, 74u))); }
+// Every wave a brick may ask for at its corners: how long it is, in bits, and its seed. In this order: relief, dryness, the kind of
+// rock, how rocky, the folds, the wide tones.
+const WAVES_WIDE = 21u;
+const WIDE = array<vec2u, 21>(vec2u(27u, 11u), vec2u(25u, 12u), vec2u(23u, 15u), vec2u(28u, 13u), vec2u(24u, 14u),
+    vec2u(21u, 71u), vec2u(18u, 72u), vec2u(19u, 73u), vec2u(17u, 74u), vec2u(12u, 91u), vec2u(11u, 92u),
+    vec2u(20u, 60u), vec2u(17u, 61u), vec2u(14u, 62u), vec2u(12u, 63u),
+    vec2u(22u, 322u), vec2u(20u, 320u), vec2u(18u, 318u), vec2u(16u, 316u), vec2u(14u, 314u), vec2u(12u, 312u));
 // Across a fault the beds of one side are not pushed through the slip, metres in a few: that crowded them to a cell
 // apart, the field grew five times steeper than a distance, and bricks with ground in them were taken for empty (holes
 // along the fault, a ragged edge against the sky). The beds of either side fade into each other instead, over a zone
@@ -209,13 +214,17 @@ fn fault_zone(k: u32) -> vec2f {
     let cell = 4.0 / f32(1u << (2u * k));                               // of level 16 + 2k
     return max(vec2f(0.004, 0.008), 2.0 * cell * vec2f(1.5e-3, 5.9e-3));
 }
-// The depth of the beds on the four sides of the two faults, and how much each side counts here.
-struct Sides { d : vec4f, w : vec4f }
-fn sides(d: f32, kind: vec3f, k: u32) -> Sides {
+// How far across the two faults a place lies, 0 to 1; and of each of the four sides how far its beds have slipped, and how much it
+// counts there.
+fn across_faults(kind: vec3f, k: u32) -> vec2f {
     let zone = fault_zone(k);
-    let s = vec2f(smoothstep(-zone.x, zone.x, kind.y), smoothstep(-zone.y, zone.y, kind.z));
-    return Sides(d + vec4f(0.0, SLIPS.x, SLIPS.y, SLIPS.x + SLIPS.y),
-        vec4f((1.0 - s.x) * (1.0 - s.y), s.x * (1.0 - s.y), (1.0 - s.x) * s.y, s.x * s.y));
+    return vec2f(smoothstep(-zone.x, zone.x, kind.y), smoothstep(-zone.y, zone.y, kind.z));
+}
+fn side_of(past: vec2f, j: u32) -> vec2f {
+    let beyond = vec2<bool>((j & 1u) == 1u, j > 1u);
+    let slip = select(vec2f(0.0), SLIPS, beyond);
+    let share = select(1.0 - past, past, beyond);
+    return vec2f(slip.x + slip.y, share.x * share.y);
 }
 
 const BEDS = 5u;
@@ -225,13 +234,15 @@ fn thickness(k: u32) -> f32 { return array<f32, 5>(46.0, 13.2, 3.8, 1.09, 0.31)[
 // and few are between. y: 0 to 1, how much thinner beds show within this one.
 fn bed(d: f32, seed: u32, soft: f32) -> vec2f {
     let i = floor(d);
-    let here = hash2(bitcast<u32>(i32(i)), seed);
-    let there = hash2(bitcast<u32>(i32(i) + 1), seed);
-    let end = 0.12 + 0.76 * unit(here);
-    let side = smoothstep(end - soft, end + soft, d - i);
-    let tone = vec2f(unit(hash(here + 1u)), unit(hash(there + 1u))) * 2.0 - 1.0;
-    let apart = sign(tone) * sqrt(abs(tone));
-    return vec2f(mix(apart.x, apart.y, side), mix(unit(hash(here + 2u)), unit(hash(there + 2u)), side));
+    return between_beds(bed_of(i32(i), seed), bed_of(i32(i) + 1, seed), d - i, soft);
+}
+fn bed_of(i: i32, seed: u32) -> vec3f {         // where it ends, and the two numbers
+    let h = hash2(bitcast<u32>(i), seed);
+    let tone = unit(hash(h + 1u)) * 2.0 - 1.0;
+    return vec3f(0.12 + 0.76 * unit(h), sign(tone) * sqrt(abs(tone)), unit(hash(h + 2u)));
+}
+fn between_beds(here: vec3f, there: vec3f, f: f32, soft: f32) -> vec2f {
+    return mix(here.yz, there.yz, smoothstep(here.x - soft, here.x + soft, f));
 }
 // How much the beds of size k show at depth d: some thick ones are all of a piece, others finely banded.
 fn banded(d: f32, k: u32) -> f32 {
@@ -251,7 +262,7 @@ fn beds_at(s: Spot, high: f32, bent: f32, kind: vec3f, h: f32) -> Beds {
     r.rust = whole * 1.1 * (blotch - 0.4) * (1.0 - kind.x);
     if (kind.x <= 0.0) { return r; }
     // Small ripples along every line, or the thin ones look ruled.
-    let d = high + bent + 0.30 * noise_in(s, 10u, 33u) + 0.05 * noise_in(s, 7u, 35u);
+    let d = high + bent + RIPPLE * noise_in(s, 10u, 33u) + 0.05 * noise_in(s, 7u, 35u);
     // They show where the rock was laid bare lately, and drown in dust and cracks elsewhere.
     let bare = kind.x * mix(0.35, 1.0, smoothstep(-0.35, 0.20, blotch));
     var weight = 0.50;
@@ -259,13 +270,14 @@ fn beds_at(s: Spot, high: f32, bent: f32, kind: vec3f, h: f32) -> Beds {
         let thick = thickness(k);
         let keep = kept(1.6 * thick, h);
         if (keep.x <= 0.0) { break; }
-        let side = sides(d, kind, k);
+        let past = across_faults(kind, k);
         var tone = 0.0;
         var rust = 0.0;
         for (var j = 0u; j < 4u; j++) {
-            if (side.w[j] <= 0.0) { continue; }
-            tone += side.w[j] * bed(side.d[j] / thick, 70u + k, 0.03).x * banded(side.d[j], k);
-            if (k < 2u) { rust += side.w[j] * bed(side.d[j] / thick + 7.3, 80u + k, 0.08).x; }
+            let side = side_of(past, j);
+            if (side.y <= 0.0) { continue; }
+            tone += side.y * bed((d + side.x) / thick, 70u + k, 0.03).x * banded(d + side.x, k);
+            if (k < 2u) { rust += side.y * bed((d + side.x) / thick + 7.3, 80u + k, 0.08).x; }
         }
         r.tone += keep * weight * bare * tone;
         r.rust += keep * 0.6 * kind.x * rust;
@@ -281,14 +293,20 @@ fn ledge_level(level: u32) -> i32 {
 }
 fn ledge(s: Spot, high: f32, bent: f32, kind: vec3f, k: u32) -> f32 {
     var d = high + bent;
-    if (k >= 2u) { d += 0.30 * noise_in(s, 10u, 33u); }         // asked with `select`, it was paid for by the thick beds too
-    let side = sides(d, kind, k);
+    if (k >= 2u) { d += RIPPLE * noise_in(s, 10u, 33u); }         // asked with `select`, it was paid for by the thick beds too
+    return ledge_at(d, kind, k);
+}
+fn ledge_at(d: f32, kind: vec3f, k: u32) -> f32 {
+    let past = across_faults(kind, k);
     var sum = 0.0;
     for (var j = 0u; j < 4u; j++) {
-        if (side.w[j] > 0.0) { sum += side.w[j] * bed(side.d[j] / thickness(k), 70u + k, 0.04).x * banded(side.d[j], k); }
+        let side = side_of(past, j);
+        if (side.y > 0.0) { sum += side.y * bed((d + side.x) / thickness(k), 70u + k, 0.04).x * banded(d + side.x, k); }
     }
-    return kind.x * sum * array<f32, 5>(0.85, 0.80, 0.70, 0.60, 0.50)[k];
+    return kind.x * sum * LEDGES[k];
 }
+const LEDGES = array<f32, 5>(0.85, 0.80, 0.70, 0.60, 0.50);
+const RIPPLE = 0.30;            // metres
 
 struct Land { relief : f32, arid : f32, tone : f32, fold : f32, kind : vec3f, from_ : u32, folds_from : u32 }       // `tone` holds the waves of 2^from_ steps and more, `fold` those of 2^folds_from
 fn land_at(s: Spot) -> Land { return Land(relief_at(s), arid_at(s), 0.0, 0.0, rock_kind(s), 99u, 99u); }

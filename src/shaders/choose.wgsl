@@ -9,7 +9,7 @@
 // A plan is one word: how badly the brick wants children (its bucket + 1, or 0), and flags.
 // The bricks are made by dispatches whose sizes are written here by `order` and read straight from here. Nothing that
 // makes bricks binds this store: a dispatch may not be read from a store that the same dispatch writes to.
-struct Plans { orders : array<u32, 16>, each : array<u32> }
+struct Plans { orders : array<u32, 24>, each : array<u32> }
 const PLAN_WISH = 127u;
 const PLAN_OPEN = 256u;
 const PLAN_DROP = 512u;
@@ -369,18 +369,22 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
         let bit = 1i << ((e >> 3u) & 15u);
         if ((atomicOr(&skyline[2u * WAYS * RINGS + (e >> 7u)], bit) & bit) == 0) { again(n.parent, 2u * MOST_SPLITS); }
     }
+    // Those worth making get lists side by side: gather.wgsl fills them together.
+    let worth = (n.state >> 8u) & 255u;
+    var i = atomicAdd(&control.kids, countOneBits(worth));
     lists[MOST_KIDS + turn].job = Job(field, NONE, octant_of(n), n.level, n.at, e);
+    lists[MOST_KIDS + turn].kids = i | (countOneBits(worth) << 16u);
     for (var o = 0u; o < 8u; o++) {
         let kid = family * 8u + o;
         let at = n.at * 2 + vec3i(vec3u(o & 1u, (o >> 1u) & 1u, o >> 2u));
         pages[kid].count = 0u;
         atomicStore(&sight[kid], atomicLoad(&sight[e]));
-        let worth = ((n.state >> (8u + o)) & 1u) != 0u;
-        nodes[kid] = Node(at, n.level + 1u, e, NONE, NONE, select(BUILT, 0u, worth), F.time, select(0.0, 1.0, (F.flags & NO_SLIDING) != 0u), 0u, 0u);
+        let made = ((worth >> o) & 1u) != 0u;
+        nodes[kid] = Node(at, n.level + 1u, e, NONE, NONE, select(BUILT, 0u, made), F.time, select(0.0, 1.0, (F.flags & NO_SLIDING) != 0u), 0u, 0u);
         plans.each[kid] = 0u;       // it was of the brick that had this place before
-        if (worth) {
-            let i = atomicAdd(&control.kids, 1u);
+        if (made) {
             lists[i].job = Job(FIELDS + i, field, o, n.level + 1u, at, kid);
+            i++;
         }
     }
 }
@@ -401,6 +405,8 @@ fn order() {
     plans.orders[6] = kids_now; plans.orders[7] = 1u; plans.orders[8] = 1u;
     plans.orders[9] = splits_now; plans.orders[10] = 1u; plans.orders[11] = 1u;
     plans.orders[12] = min(atomicLoad(&control.again), 2u * MOST_SPLITS); plans.orders[13] = 1u; plans.orders[14] = 1u;
+    plans.orders[15] = 2u * splits_now; plans.orders[16] = 1u; plans.orders[17] = 1u;
+    plans.orders[18] = 2u * plans.orders[12]; plans.orders[19] = 1u; plans.orders[20] = 1u;
     atomicStore(&control.again, 0u);
     control.made += splits_now;
     atomicStore(&control.dropping, 0u);

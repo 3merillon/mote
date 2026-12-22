@@ -7,7 +7,11 @@
 // so it is never worked out from the brick, only from the number of its grid cell. (A formula for the height
 // of the ground was tried: its small errors at every level came to a metre, and pebbles hung in the air.)
 
+// The children of a brick find theirs together. Their searches overlap, and what lies beside them, where the ground is not as
+// fine, takes long to look up: one child after another, that was done three times over.
+override ONE : bool = false;            // a brick by itself, not a family: one that is split, or one of a check
 override FOR_SPLITS : bool = false;
+override THREADS : u32 = 256u;
 
 @group(0) @binding(0) var<storage, read_write> lists : array<List>;    // each with its job
 @group(0) @binding(1) var<storage, read> nodes : array<Node>;
@@ -15,44 +19,76 @@ override FOR_SPLITS : bool = false;
 @group(0) @binding(3) var<uniform> F : Frame;
 @group(0) @binding(4) var<storage, read_write> stock : array<Stock>;      // of each family's parent
 
-var<workgroup> near_ : atomic<u32>;
-var<workgroup> far_ : atomic<u32>;
-var<workgroup> gone : array<atomic<u32>, 3>;
+var<workgroup> near_ : array<atomic<u32>, 8>;
+var<workgroup> far_ : array<atomic<u32>, 8>;
+var<workgroup> gone : array<atomic<u32>, 24>;
+// The grid cells whose stones must be looked up anew, three words each: class and place, from the bricks' own; the field to
+// look in, 27 bits, and its level; the family of `with_grown`, or none. Listed first and then dealt out, for they are few, and
+// one takes as long as fifty of the others: the rest of the threads waited for the few that had met one. Only one in three has
+// ground near it, so those are dealt out once more.
+const ASKED = 677u;             // cells of all classes round a family, at most
+var<workgroup> asked : array<array<u32, 3>, ASKED>;
+var<workgroup> asks : atomic<u32>;
+var<workgroup> looks : array<f32, 2031>;        // the `first_look` at each
+var<workgroup> close_ : array<u32, ASKED>;      // those with ground near them, by their place in `asked`
+var<workgroup> closes : atomic<u32>;
+
+// The bricks whose stones are looked up together, and the first of their lists, which lie side by side.
+struct Bricks { first : u32, count : u32, level : u32, at : vec3i, wide : i32 }
+fn bricks_of(turn: u32) -> Bricks {
+    let job = lists[MOST_KIDS + turn].job;
+    if (ONE) { return Bricks(MOST_KIDS + turn, 1u, job.level, job.at, 1); }
+    let kids = lists[MOST_KIDS + turn].kids;
+    return Bricks(kids & 0xffffu, kids >> 16u, job.level + 1u, job.at * 2, 2);
+}
 
 fn floor_div(a: vec3i, b: i32) -> vec3i { return vec3i(floor(vec3f(a) / f32(b))); }
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(THREADS)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
-    let slot = select(group.x, MOST_KIDS + group.x, FOR_SPLITS);
-    let job = lists[slot].job;
+    let b = bricks_of(group.x);
     // A brick that is only split needs the stones its ground swallows, and all larger ones: whether a stone is
     // left out must be judged the same here. Once it was not, and rocks on rocks appeared three levels late.
-    let first = BIGGEST;
-    var last = min(job.level, SMALLEST);
-    if (FOR_SPLITS) { last = job.level - min(job.level, SWALLOWED); }
-    let corner = job.at * CELLS;        // wraps round in a world this large; only differences of it are used
+    var last = min(b.level, SMALLEST);
+    if (FOR_SPLITS) { last = b.level - min(b.level, SWALLOWED); }
     var turn = l;               // the places of all classes, dealt out over the threads
-    for (var size = first; size <= last; size++) {
-        let finer = job.level - size;
+    for (var size = BIGGEST; size <= last; size++) {
+        let finer = b.level - size;
         let times = 1 << finer;                     // cells of the brick in one of the class
         let wide = APART * times;
         let reach = i32(ceil(6.0 * f32(times))) + 2;
-        // The grid cell the brick's corner lies in, and how far in, in cells of the brick.
-        let home = (job.at * 2) >> vec3u(finer);
-        let in_ = ((job.at * 2) & vec3i(times - 1)) * 8;
+        // The grid cell the bricks' corner lies in, and how far in, in their cells.
+        let home = (b.at * 2) >> vec3u(finer);
+        let in_ = ((b.at * 2) & vec3i(times - 1)) * 8;
         let low = home + floor_div(in_ - reach, wide);
-        let span = vec3u(home + floor_div(in_ + CELLS + reach, wide) - low + 1);
+        let span = vec3u(home + floor_div(in_ + b.wide * CELLS + reach, wide) - low + 1);
         let all = span.x * span.y * span.z;
-        for (; turn < all; turn += 64u) {
-            let c = low + vec3i(vec3u(turn % span.x, (turn / span.x) % span.y, turn / (span.x * span.y)));
-            consider(slot, job.level, size, c, corner, f32(times));
+        for (; turn < all; turn += THREADS) {
+            consider(b, size, low + vec3i(vec3u(turn % span.x, (turn / span.x) % span.y, turn / (span.x * span.y))), f32(times));
         }
         turn -= all;
     }
     workgroupBarrier();
-    if (l == 0u) {
-        let n = atomicLoad(&near_);
-        let f = atomicLoad(&far_);
+    for (var i = l; i < atomicLoad(&asks); i += THREADS) {
+        let size = asked[i][0] & 31u;
+        let c = cell_of(b, i);
+        let look = first_look(field_of(i, c), c, size);
+        if (look.x == NO_STONE) { continue; }
+        looks[3u * i] = look.x; looks[3u * i + 1u] = look.y; looks[3u * i + 2u] = look.z;
+        close_[atomicAdd(&closes, 1u)] = i;
+    }
+    workgroupBarrier();
+    for (var j = l; j < atomicLoad(&closes); j += THREADS) {
+        let i = close_[j];
+        let c = cell_of(b, i);
+        let size = asked[i][0] & 31u;
+        add(b, size, c, f32(1u << (b.level - size)), stand_at(field_of(i, c), c, size, vec3f(looks[3u * i], looks[3u * i + 1u], looks[3u * i + 2u])));
+    }
+    workgroupBarrier();
+    if (l < b.count) {
+        let slot = b.first + l;
+        let n = atomicLoad(&near_[l]);
+        let f = atomicLoad(&far_[l]);
         lists[slot].near = min(n, ROOM_ - ROOM_FAR);
         lists[slot].far = min(f, ROOM_FAR);
         lists[slot].lost = n + f - lists[slot].near - lists[slot].far;
@@ -60,9 +96,11 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     // Most stones that lie on a larger one are left out, as rain and wind keep boulders clean, and all that are
     // stuck in one. So is every stone that only came along for this test and does not touch the brick.
     storageBarrier();
-    let count = min(atomicLoad(&near_), ROOM_ - ROOM_FAR);
-    let last_far = ROOM_ - min(atomicLoad(&far_), ROOM_FAR);
-    for (var i = l; i < ROOM_; i += 64u) {
+    for (var j = l; j < b.count * ROOM_; j += THREADS) {
+        let i = j % ROOM_;
+        let slot = b.first + j / ROOM_;
+        let count = min(atomicLoad(&near_[j / ROOM_]), ROOM_ - ROOM_FAR);
+        let last_far = ROOM_ - min(atomicLoad(&far_[j / ROOM_]), ROOM_FAR);
         if (i >= count && i < last_far) { continue; }
         let s = lists[slot].stones[i];
         let gap = s.at - clamp(s.at, vec3f(-1.0), vec3f(17.0));
@@ -79,27 +117,39 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             let lies = big.size + SWALLOWED < s.size && d > -0.5 && fract(s.tint * 97.0) < PERCHED;
             out = d < 0.3 && !lies;
         }
-        if (out) { atomicOr(&gone[i >> 5u], 1u << (i & 31u)); }
+        if (out) { atomicOr(&gone[3u * (j / ROOM_) + (i >> 5u)], 1u << (i & 31u)); }
     }
     workgroupBarrier();
-    if (l == 0u) {
+    if (l < b.count) {
+        let slot = b.first + l;
+        let count = min(atomicLoad(&near_[l]), ROOM_ - ROOM_FAR);
+        let last_far = ROOM_ - min(atomicLoad(&far_[l]), ROOM_FAR);
         var left = 0u;
         for (var i = 0u; i < count; i++) {
-            if (is_gone(i)) { continue; }
+            if (is_gone(l, i)) { continue; }
             if (left < i) { lists[slot].stones[left] = lists[slot].stones[i]; }
             left++;
         }
         lists[slot].near = left;
         left = 0u;
         for (var i = ROOM_ - 1u; i >= last_far; i--) {
-            if (is_gone(i)) { continue; }
+            if (is_gone(l, i)) { continue; }
             left++;
             if (ROOM_ - left > i) { lists[slot].stones[ROOM_ - left] = lists[slot].stones[i]; }
         }
         lists[slot].far = left;
     }
 }
-fn is_gone(i: u32) -> bool { return (atomicLoad(&gone[i >> 5u]) & (1u << (i & 31u))) != 0u; }
+fn is_gone(brick: u32, i: u32) -> bool { return (atomicLoad(&gone[3u * brick + (i >> 5u)]) & (1u << (i & 31u))) != 0u; }
+
+fn cell_of(b: Bricks, i: u32) -> vec3i {
+    let word = asked[i][0];
+    return ((b.at * 2) >> vec3u(b.level - (word & 31u))) + vec3i(vec3u(word >> 5u, word >> 9u, word >> 13u) & vec3u(15u)) - 2;
+}
+fn field_of(i: u32, c: vec3i) -> Below {
+    let level = asked[i][1] >> 27u;
+    return Below(asked[i][1] & 0x7ffffffu, level, c >> vec3u(1u + (asked[i][0] & 31u) - level), asked[i][2], level + 1u);
+}
 
 // The finest field in the store, up to the level before the class's own, over a grid cell of the class. The
 // cell lies wholly within one brick of each of those levels. And the family of the finest split brick there, of level `last`:
@@ -186,33 +236,60 @@ fn with_grown(family: u32, level: u32, c: vec3i, size: u32, q: vec3f, ground: ve
     return r;
 }
 
-fn consider(slot: u32, level: u32, size: u32, c: vec3i, corner: vec3i, times: f32) {
+fn consider(b: Bricks, size: u32, c: vec3i, times: f32) {
     // Straight down, or up, to the ground. The brick one level coarser than the class looked its own stones up when it was
     // split, from its exact field, and every brick near it takes them from there. Only ground not made that fine is asked here.
     let ground = below(c, size);
-    var stands = Stand(vec3f(0.0), 0.0, vec3f(0.0), 0.0);
     if (ground.family != NONE && ground.last + 1u == size) {
         let i = dot(vec3u(c & vec3i(3)), vec3u(1u, 4u, 16u));
         let there = stock[ground.family].there;
         if ((there[i >> 5u] & (1u << (i & 31u))) == 0u) { return; }
         let k = before_in(there, i);
-        if (k >= ON_IT) { return; }
-        stands = stock[ground.family].stands[k];
-    } else {
-        stands = stand_on(ground, c, size);
+        if (k < ON_IT) { add(b, size, c, times, stock[ground.family].stands[k]); }
+    } else if (ground.field != NONE && size - ground.level <= 8u && may_reach(b, size, c, times)) {
+        let d = vec3u(c - ((b.at * 2) >> vec3u(b.level - size)) + 2);
+        asked[atomicAdd(&asks, 1u)] = array(size | (d.x << 5u) | (d.y << 9u) | (d.z << 13u), ground.field | (ground.level << 27u),
+            select(NONE, ground.family, ground.last == ground.level + 1u));
     }
+}
+// Can the stone of a grid cell reach the bricks at all, whatever the ground? From where it starts it goes straight up or down, and
+// stays in its cell; how large it may be is known. That rules out half the cells there are to look up, for nearly nothing.
+fn may_reach(b: Bricks, size: u32, c: vec3i, times: f32) -> bool {
+    let s = start_in(c, size);
+    let e = hash(s.last);
+    let r = mix(LEAST_R, MOST_R, unit(e) * unit(hash(e)));
+    let slant = max(abs(s.up), vec3f(1e-4));
+    let toward = select(s.at, f32(APART) - s.at, s.up > vec3f(0.0)) / slant;     // how far up it goes before it leaves its cell
+    let back = select(f32(APART) - s.at, s.at, s.up > vec3f(0.0)) / slant;       // and down
+    let one = s.at + s.up * min(min(toward.x, toward.y), toward.z);
+    let other = s.at - s.up * min(min(back.x, back.y), back.z);
+    let corner = vec3f(c * APART * i32(times) - b.at * CELLS);
+    let low = corner + min(one, other) * times;
+    let high = corner + max(one, other) * times;
+    let gap = max(max(low - vec3f(f32(b.wide * CELLS) + 1.0), vec3f(-1.0) - high), vec3f(0.0));
+    // Half sunk, its middle lies up to 0.36 of its radius further. With a little for rounding.
+    let most = (1.25 + 0.36) * r * times + 2.05 + 2.0 * times * select(0.0, 1.0, size < b.level);
+    return dot(gap, gap) <= most * most;
+}
+// Puts a stone on the list of each brick it reaches.
+fn add(b: Bricks, size: u32, c: vec3i, times: f32, stands: Stand) {
     if (stands.r == 0.0) { return; }
-    let s = stone_of(stands, c, size, corner, times);
-    // Does it reach the brick, with its margin, or a smaller stone that does?
-    let gap = s.at - clamp(s.at, vec3f(-1.0), vec3f(17.0));
-    let most = s.bound + 2.0 + 2.0 * times * select(0.0, 1.0, size < level);
-    if (dot(gap, gap) > most * most) { return; }
-    if (size + SWALLOWED >= level) {
-        let place = atomicAdd(&near_, 1u);
-        if (place < ROOM_ - ROOM_FAR) { lists[slot].stones[place] = s; }
-    } else {
-        let place = atomicAdd(&far_, 1u);
-        if (place < ROOM_FAR) { lists[slot].stones[ROOM_ - 1u - place] = s; }
+    var s = stone_of(stands, c, size, times);
+    let off = s.at;
+    for (var k = 0u; k < b.count; k++) {
+        let slot = b.first + k;
+        s.at = vec3f(c * APART * i32(times) - lists[slot].job.at * CELLS) + off;       // wraps round in a world this large; only the difference is used
+        // Does it reach the brick, with its margin, or a smaller stone that does?
+        let gap = s.at - clamp(s.at, vec3f(-1.0), vec3f(17.0));
+        let most = s.bound + 2.0 + 2.0 * times * select(0.0, 1.0, size < b.level);
+        if (dot(gap, gap) > most * most) { continue; }
+        if (size + SWALLOWED >= b.level) {
+            let place = atomicAdd(&near_[k], 1u);
+            if (place < ROOM_ - ROOM_FAR) { lists[slot].stones[place] = s; }
+        } else {
+            let place = atomicAdd(&far_[k], 1u);
+            if (place < ROOM_FAR) { lists[slot].stones[ROOM_ - 1u - place] = s; }
+        }
     }
 }
 fn before_in(there: vec2u, i: u32) -> u32 {
@@ -220,19 +297,23 @@ fn before_in(there: vec2u, i: u32) -> u32 {
     return countOneBits(there.x) + countOneBits(there.y & ((1u << (i - 32u)) - 1u));
 }
 
-// The stone of one grid cell of a class, where it stands on the ground given. None: a radius of 0.
-fn stand_on(ground: Below, c: vec3i, size: u32) -> Stand {
-    let none = Stand(vec3f(0.0), 0.0, vec3f(0.0), 0.0);
-    if (ground.field == NONE || size - ground.level > 8u) { return none; }
-    let h = cell_size(size);
+// The stone of one grid cell of a class starts at a place in it, and is let down onto the ground, or up, in three steps. The
+// first look: how far that is from the start, if there is a stone at all; and how mountainous and how rocky it is there.
+const NO_STONE = 1e9;
+struct Start { at : vec3f, up : vec3f, seed : u32, last : u32 }     // in cells of the class, from the grid cell's corner. And its first and last random number
+fn start_in(c: vec3i, size: u32) -> Start {
     let seed = corner_hash(c, 700u + size);
-    let chance = unit(seed);
     let a = hash(seed); let b = hash(a); let d = hash(b);
-    let start = vec3f(unit(a), unit(b), unit(d)) * f32(APART);         // in cells of the class, from the grid cell's corner
-    let spot = Spot(c << vec3u(ROOT_BITS - 1u - size), start * h);
-    let up = normalize(metres(spot));
+    let start = vec3f(unit(a), unit(b), unit(d)) * f32(APART);
+    return Start(start, normalize(metres(Spot(c << vec3u(ROOT_BITS - 1u - size), start * cell_size(size)))), seed, d);
+}
+fn first_look(ground: Below, c: vec3i, size: u32) -> vec3f {
+    let none = vec3f(NO_STONE, 0.0, 0.0);
+    let s = start_in(c, size);
+    let chance = unit(s.seed);
+    let spot = Spot(c << vec3u(ROOT_BITS - 1u - size), s.at * cell_size(size));
     // Places are as many as grid cells, which lie closer where the grid stands askew.
-    let askew = abs(up.x) + abs(up.y) + abs(up.z);
+    let askew = abs(s.up.x) + abs(s.up.y) + abs(s.up.z);
     // Most places stay empty, and it is cheapest to know that first: the kind of ground costs seven waves of noise, a
     // patch one, and this nothing. No ground takes more than `most_share`, and no patch more than twice that.
     let at_most = most_share(size) * askew;
@@ -242,13 +323,22 @@ fn stand_on(ground: Below, c: vec3i, size: u32) -> Stand {
     let relief = relief_at(spot);
     let rock = rockiness(spot, relief);
     let sand = arid_at(spot) * (1.0 - 0.8 * relief);
-    if (chance > stone_share(size, rock, sand, snow_on(up, altitude(spot))) * in_patch * askew) { return none; }
-
+    if (chance > stone_share(size, rock, sand, snow_on(s.up, altitude(spot))) * in_patch * askew) { return none; }
+    let g = ground_at(ground, c, size, s.at, relief, rock);
+    if (abs(g.w) > 2.5 * f32(APART)) { return none; }
+    return vec3f(g.w / max(dot(g.xyz, s.up), 0.4), relief, rock);
+}
+// Then where it stands. None: a radius of 0.
+fn stand_at(ground: Below, c: vec3i, size: u32, look: vec3f) -> Stand {
+    let none = Stand(vec3f(0.0), 0.0, vec3f(0.0), 0.0);
+    let s = start_in(c, size);
+    let up = s.up;
+    let rock = look.z;
     // It must land in its own grid cell, so every stone has one owner.
-    var q = start;
+    var q = s.at - up * look.x;
     var g = vec4f(0.0);
-    for (var step = 0u; step < 3u; step++) {
-        g = ground_at(ground, c, size, q, relief, rock);
+    for (var step = 0u; step < 2u; step++) {
+        g = ground_at(ground, c, size, q, look.y, rock);
         if (abs(g.w) > 2.5 * f32(APART)) { return none; }
         q -= up * (g.w / max(dot(g.xyz, up), 0.4));
     }
@@ -259,15 +349,16 @@ fn stand_on(ground: Below, c: vec3i, size: u32) -> Stand {
     let spare = min(min(min(rise.x, rise.y), rise.z), min(min(fall.x, fall.y), fall.z));
     let n = normalize(g.xyz);
     let full = smoothstep(0.0, 0.6, spare) * smoothstep(0.60, 0.74, dot(n, up));
-    let e = hash(d); let f = hash(e); let m = hash(hash(hash(hash(f))));
+    let e = hash(s.last); let f = hash(e); let m = hash(hash(hash(hash(f))));
     let r = full * mix(LEAST_R, MOST_R, unit(e) * unit(f));        // more small ones than large
     if (r < 0.5) { return none; }
     let blocky = unit(hash(m + 2u));
     return Stand(q, r, n, mix(2.0, 3.6, blocky * blocky * mix(0.5, 1.0, rock)));
 }
 
-// The stone itself, as a brick with that corner sees it: all but its place and size follow from its cell's numbers.
-fn stone_of(on: Stand, c: vec3i, size: u32, corner: vec3i, times: f32) -> Stone {
+// The stone itself, as a brick `times` finer sees it, its place from the corner of its grid cell: all but that and its size follow
+// from the cell's numbers.
+fn stone_of(on: Stand, c: vec3i, size: u32, times: f32) -> Stone {
     let r = on.r;
     let f = hash(hash(hash(hash(hash(corner_hash(c, 700u + size))))));
     let i = hash(f); let j = hash(i); let k = hash(j); let m = hash(k);
@@ -286,7 +377,7 @@ fn stone_of(on: Stand, c: vec3i, size: u32, corner: vec3i, times: f32) -> Stone 
 
     var s : Stone;
     let scale = 1.0 / (r * times);
-    s.at = vec3f(c * APART * i32(times) - corner) + (on.at + n * (r * thin * sunk)) * times;
+    s.at = (on.at + n * (r * thin * sunk)) * times;
     s.bound = r * times * 1.25;
     s.x = (along_ + n * lean) * scale;
     s.y = across * scale / broad;
@@ -332,8 +423,12 @@ fn keep(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     let size = job.level + 1u;
     if (size >= BIGGEST && size <= SMALLEST) {
         let c = job.at * 4 + vec3i(vec3u(l & 3u, (l >> 2u) & 3u, l >> 4u));
-        stood[l] = stand_on(Below(job.target_, job.level, job.at, family, job.level), c, size);
-        if (stood[l].r > 0.0) { atomicOr(&there_[l >> 5u], 1u << (l & 31u)); }
+        let own = Below(job.target_, job.level, job.at, family, job.level);
+        let look = first_look(own, c, size);
+        if (look.x != NO_STONE) {
+            stood[l] = stand_at(own, c, size, look);
+            if (stood[l].r > 0.0) { atomicOr(&there_[l >> 5u], 1u << (l & 31u)); }
+        }
     }
     workgroupBarrier();
     let there = vec2u(atomicLoad(&there_[0]), atomicLoad(&there_[1]));

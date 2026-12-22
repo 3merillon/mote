@@ -34,10 +34,24 @@ struct List {                   // of one brick being made: the job that makes i
     near  : u32,                // from the front: stones that still have a shape of their own
     far   : u32,                // from the back: larger ones, long part of the ground, kept for their colour
     lost  : u32,
-    spare : u32,
+    kids  : u32,                // of a brick that is split: the first list of its children, and how many, from bit 16
     stones : array<Stone, ROOM_>,
 }
 
+struct Part { lean : array<i32, 3>, low : array<i32, 3>, high : array<i32, 3> }     // of a chunk: its normals summed up, and how far its splats reach
+struct Made {                   // what refine.wgsl and the steps of emit.wgsl leave for each other, of each brick being made
+    lands : array<vec4f, 8>,    // the wide waves of the land at its corners: relief, dryness, tone, folds. See `land_between`, emit.wgsl
+    kinds : array<vec4f, 8>,
+    chunks : array<u32, 8>,
+    // For each block of 4 x 4 x 4 cells a bit for each of the first 32 stones that a splat of it can meet, with all the way it
+    // may be pulled and slide.
+    touching : array<u32, 64>,
+    parts : array<Part, 8>,
+    count : u32,                // of its splats
+    spare0 : u32,
+    spare1 : u32,
+    spare2 : u32,
+}
 // What a brick keeps of its stones once it is split, so that nobody needs its field for them (field.wgsl).
 const ON_IT = 28u;              // room for those that stand on it. The most counted was 23
 const GROWN = 5u;               // and for those its field was made with. In 0.9 million fields it was never more than 4

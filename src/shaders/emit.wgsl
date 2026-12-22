@@ -2,42 +2,35 @@
 // WHY: turns a brick's field into splats. Every cell the surface passes through gives one splat, pulled
 // onto the surface. Normal and colour are worked out here, once, and so is the look of the parent at the same
 // spot: a new splat starts out as a piece of its parent and slides from there to itself.
+//
+// In three steps. `cells` finds the cells of a brick and takes room for their splats. `splats` makes them, 64 at a time: each
+// chunk has 64 threads of its own. `page` sums the brick up. In one step it took a sixth longer: the 256 threads of a brick made
+// its splats in two rounds, few bricks have enough for the second, and all of them held the room that one splat needs while
+// they looked for cells.
+
+// The chunks to fill: which job, which of its chunks (from bit 12), how many splats (from bit 16); and where it lies.
+struct Queue { x : atomic<u32>, y : u32, z : u32, count : atomic<u32>, list : array<vec2u> }
+struct QueueRead { x : u32, y : u32, z : u32, count : u32, list : array<vec2u> }
+const AT_ONCE = 4u;             // chunks a group of `splats` fills
 
 @group(0) @binding(0) var<storage, read> lists : array<List>;          // each brick's job, and the stones that touch it
 @group(0) @binding(1) var<storage, read> field : array<u32>;      // halves, two to a word
 @group(0) @binding(2) var<storage, read_write> pages : array<Page>;
-@group(0) @binding(3) var<storage, read_write> place : array<u32>;     // and the parent's look, from elder_from(F)
+@group(0) @binding(3) var<storage, read_write> place : array<u32>;     // and the parent's look, from elder_from(F). `cells` leaves each splat's cell in it
 @group(0) @binding(4) var<storage, read_write> look : array<vec2u>;
 @group(0) @binding(5) var<storage, read_write> table : array<u32>;     // the page of each chunk, the chunks of each page, its solid blocks
 @group(0) @binding(6) var<storage, read_write> nodes : array<Node>;
 @group(0) @binding(7) var<storage, read_write> control : Control;
 @group(0) @binding(8) var<uniform> F : Frame;
+@group(0) @binding(9) var<storage, read_write> made : array<Made>;
+@group(0) @binding(10) var<storage, read_write> queue : Queue;
+@group(0) @binding(10) var<storage, read> turns : QueueRead;           // the same, for `splats`, which is dispatched from it
 
 const POINTS = 17u;
 const MOST   = 512u;
 const BAND   = 1.35;            // cells: all finer octaves together move the surface at most 0.75 in
 const STANDS = 1.75;            // and out, with the stones still to come, which are half as large there
 const SINK   = 1.3;             // cells: the hull stays this far below, so it never shows
-
-var<workgroup> point : array<f32, 4913>;
-var<workgroup> mask : array<atomic<u32>, 128>;      // the cells that give a splat, by rank
-var<workgroup> before : array<u32, 128>;
-var<workgroup> total : u32;
-var<workgroup> chunks : array<u32, 8>;
-var<workgroup> octants : atomic<u32>;
-var<workgroup> solid : array<atomic<u32>, 2>;
-var<workgroup> normals : array<u32, MOST>;
-// For each block of 4 x 4 x 4 cells a bit for each of the first 32 stones that the block can meet; and that a splat of it can,
-// with all the way it may be pulled and slide.
-var<workgroup> meeting : array<u32, 64>;
-var<workgroup> touching : array<u32, 64>;
-// The wide waves of the land at the brick's corners: relief, dryness, colour. See `land_between`.
-var<workgroup> lands : array<vec4f, 8>;
-var<workgroup> kinds : array<vec3f, 8>;
-var<workgroup> lean : array<atomic<i32>, 3>;
-var<workgroup> least : atomic<i32>;
-var<workgroup> low : array<atomic<i32>, 3>;
-var<workgroup> high : array<atomic<i32>, 3>;
 
 fn weight(base: u32, c: vec3u) -> f32 { let o = base + c.x + SIDE * (c.y + SIDE * c.z); return half_at(field[o >> 1u], o); }
 
@@ -111,13 +104,13 @@ fn elder_at(list: u32, some: u32, near: u32, job: Job, p: vec3f) -> Surface {
 // are so beside the waves of the land. Of the colour's waves it depends on the level.
 const LAND_SMOOTH = 11u;        // a brick is 2 km wide, the shortest wave 33
 const FOLD_BITS = ROOT_BITS + 6u;       // a fold must be 64 bricks long: the thinnest layer shows any error
-fn land_between(spot: Spot, p: vec3f, level: u32) -> Land {
+fn land_between(list: u32, spot: Spot, p: vec3f, level: u32) -> Land {
     if (level < LAND_SMOOTH) { return land_at(spot); }
     let f = p / 16.0;
-    let v = mix(mix(mix(lands[0], lands[1], f.x), mix(lands[2], lands[3], f.x), f.y),
-        mix(mix(lands[4], lands[5], f.x), mix(lands[6], lands[7], f.x), f.y), f.z);
-    let kind = mix(mix(mix(kinds[0], kinds[1], f.x), mix(kinds[2], kinds[3], f.x), f.y),
-        mix(mix(kinds[4], kinds[5], f.x), mix(kinds[6], kinds[7], f.x), f.y), f.z);
+    let v = mix(mix(mix(made[list].lands[0], made[list].lands[1], f.x), mix(made[list].lands[2], made[list].lands[3], f.x), f.y),
+        mix(mix(made[list].lands[4], made[list].lands[5], f.x), mix(made[list].lands[6], made[list].lands[7], f.x), f.y), f.z);
+    let kind = mix(mix(mix(made[list].kinds[0].xyz, made[list].kinds[1].xyz, f.x), mix(made[list].kinds[2].xyz, made[list].kinds[3].xyz, f.x), f.y),
+        mix(mix(made[list].kinds[4].xyz, made[list].kinds[5].xyz, f.x), mix(made[list].kinds[6].xyz, made[list].kinds[7].xyz, f.x), f.y), f.z);
     return Land(v.x, v.y, v.z, v.w, kind, ROOT_BITS + 3u - level, FOLD_BITS - level);
 }
 
@@ -133,18 +126,6 @@ fn rank_of(c: vec3u, seed: u32) -> u32 {
         path = hash2(path, o + 1u);
     }
     return rank;
-}
-
-// The cell that has this rank.
-fn cell_of(rank: u32, seed: u32) -> vec3u {
-    var path = seed;
-    var c = vec3u(0u);
-    for (var l = 0u; l < 4u; l++) {
-        let o = ((rank >> (3u * l)) & 7u) ^ (hash(path) >> 29u);
-        c = c * 2u + (vec3u(o, o >> 1u, o >> 2u) & vec3u(1u));
-        path = hash2(path, o + 1u);
-    }
-    return c;
 }
 
 // The three rows of weights round a corner in one layer, each summed along x.
@@ -164,34 +145,48 @@ fn level_at(foot: vec2u, z: u32) -> vec2f {
     return vec2f(min(min(v.x, v.y), min(v.z, v.w)), max(max(v.x, v.y), max(v.z, v.w)));
 }
 
+var<workgroup> point : array<f32, 4913>;
+var<workgroup> mask : array<atomic<u32>, 128>;      // the cells that give a splat, by rank
+var<workgroup> eights : array<u32, 16>;             // how many of them in each eight words of it, and before those
+var<workgroup> before : array<u32, 16>;
+var<workgroup> total : u32;
+var<workgroup> chunks : array<u32, 8>;
+var<workgroup> octants : atomic<u32>;
+var<workgroup> hollow : array<atomic<u32>, 2>;      // a bit for each block of 4 x 4 x 4 cells that is not solid
+// For each such block a bit for each of the first 32 stones that the block can meet.
+var<workgroup> meeting : array<u32, 64>;
+
 @compute @workgroup_size(256)
-fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
-    let job = lists[group.x].job;
-    let base = job.target_ * STRIDE;
-    let h = cell_size(job.level);
-    let seed = corner_hash(job.at, job.level);
+fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
     let list = group.x;
-    let corner = corner_of(job.at, job.level);
-    if (l < 8u && job.level >= LAND_SMOOTH) {
-        let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
-        lands[l] = vec4f(relief_at(spot), arid_at(spot), wide_tone(spot, ROOT_BITS + 3u - job.level), folds(spot, FOLD_BITS - job.level, 99u));
-        if (job.level >= 14u) { kinds[l] = rock_kind(spot); }
-    }
+    let job = lists[list].job;
+    let base = job.target_ * STRIDE;
+    let seed = corner_hash(job.at, job.level);
     let near = lists[list].near;
     if (l < 64u) {
         let block = vec3u(l & 3u, (l >> 2u) & 3u, l >> 4u);
         meeting[l] = stones_near(list, near, block, 0.0);
-        touching[l] = stones_near(list, near, block, 0.25 + SLIDE);
+        made[list].touching[l] = stones_near(list, near, block, 0.25 + SLIDE);
     }
     workgroupBarrier();
 
     // The field at the 17 x 17 x 17 corners of the cells. Each thread takes a column of them: going up, a corner shares two of
-    // its three layers of weights with the one before.
-    for (var i = l; i < POINTS * POINTS; i += 256u) {
+    // its three layers of weights with the one before. The last 33 columns are shared out, three corners a thread: with a
+    // second round of whole columns 223 threads waited as long again.
+    for (var turn = 0u; turn < 2u; turn++) {
+        var i = l;
+        var from_ = 0u;
+        var to = POINTS;
+        if (turn == 1u) {
+            i = 256u + l % 33u;
+            from_ = 3u * (l / 33u);
+            to = min(from_ + 3u, POINTS);
+        }
+        if (from_ >= to) { break; }
         let foot = vec2u(i % POINTS, i / POINTS);
-        var a = rows_at(base, foot, 0u);
-        var b = rows_at(base, foot, 1u);
-        for (var z = 0u; z < POINTS; z++) {
+        var a = rows_at(base, foot, from_);
+        var b = rows_at(base, foot, from_ + 1u);
+        for (var z = from_; z < to; z++) {
             let d = rows_at(base, foot, z + 2u);
             let s = a.x + 4.0 * a.y + a.z + 4.0 * b.x + 16.0 * b.y + 4.0 * b.z + d.x + 4.0 * d.y + d.z;
             let c = vec3u(foot, z);
@@ -208,11 +203,13 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     var crossings = 0u;
     var close = 0u;
     var worth = 0u;
+    var air = 0u;
     var under = level_at(foot, 0u);
     for (var z = 0u; z < 16u; z++) {
         let over = level_at(foot, z + 1u);
         let lo = min(under.x, over.x);
         let hi = max(under.y, over.y);
+        if (hi >= -SINK) { air |= 1u << (z >> 2u); }
         if (lo < STANDS && hi > -BAND) { worth |= 1u << (z >> 3u); }
         if (lo < 0.0 && hi >= 0.0) { crossings |= 1u << z; }
         else if (lo < 1.0 && hi > -1.0) { close |= 1u << z; }
@@ -228,54 +225,88 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         let d = with_stones(list, some, near, vec4f(0.0, 0.0, 0.0, 0.5 * (min(a.x, b.x) + max(a.y, b.y))), vec3f(c) + 0.5, job.level);
         if (d.on >= 0 && abs(d.field.w) < 0.45 * dot(abs(d.field.xyz), vec3f(1.0))) { crossings |= close & (~close + 1u); }
     }
-    for (; crossings != 0u; crossings &= crossings - 1u) {
-        let rank = rank_of(vec3u(foot, firstTrailingBit(crossings)), seed);
+    for (var bits = crossings; bits != 0u; bits &= bits - 1u) {
+        let rank = rank_of(vec3u(foot, firstTrailingBit(bits)), seed);
         atomicOr(&mask[rank >> 5u], 1u << (rank & 31u));
     }
     let eighth = (foot.x >> 3u) | ((foot.y >> 3u) << 1u);
     if (worth != 0u) { atomicOr(&octants, ((worth & 1u) << eighth) | ((worth >> 1u) << (eighth + 4u))); }
-    if (l < 64u) {
-        let b = vec3u(l & 3u, (l >> 2u) & 3u, l >> 4u) * 4u;
-        var top = -1e9;
-        for (var q = 0u; q < 125u; q++) {
-            top = max(top, point[b.x + q % 5u + POINTS * (b.y + (q / 5u) % 5u + POINTS * (b.z + q / 25u))]);
-        }
-        if (top < -SINK) { atomicOr(&solid[l >> 5u], 1u << (l & 31u)); }
-    }
+    let block = (foot.x >> 2u) + 4u * (foot.y >> 2u);
+    if ((air & 3u) != 0u) { atomicOr(&hollow[0], ((air & 1u) | ((air & 2u) << 15u)) << block); }
+    if ((air & 12u) != 0u) { atomicOr(&hollow[1], (((air >> 2u) & 1u) | ((air & 8u) << 13u)) << block); }
     workgroupBarrier();
 
-    if (l == 0u) {
+    if (l < 16u) {
         var sum = 0u;
-        for (var i = 0u; i < 128u; i++) { before[i] = sum; sum += countOneBits(atomicLoad(&mask[i])); }
-        // Room for the splats. If the store is empty after all, the brick goes without some.
-        let want = i32((min(sum, MOST) + CHUNK - 1u) / CHUNK);
-        let top = atomicSub(&control.chunks, want);
-        let got = clamp(top, 0, want);
-        if (got < want) { atomicAdd(&control.chunks, want - got); }
-        for (var k = 0; k < got; k++) {
-            let chunk = control.stacks[FAMILIES + FIELDS + u32(top - 1 - k)];
-            chunks[k] = chunk;
-            table[chunks_from(F) + job.node * 8u + u32(k)] = chunk;
-            table[chunk] = job.node;
+        for (var k = 0u; k < 8u; k++) { sum += countOneBits(atomicLoad(&mask[8u * l + k])); }
+        eights[l] = sum;
+    }
+    workgroupBarrier();
+    if (l < 16u) {
+        var sum = 0u;
+        for (var k = 0u; k < l; k++) { sum += eights[k]; }
+        before[l] = sum;
+        if (l == 15u) {
+            // Room for the splats. If the store is empty after all, the brick goes without some.
+            sum += eights[15];
+            let want = i32((min(sum, MOST) + CHUNK - 1u) / CHUNK);
+            let top = atomicSub(&control.chunks, want);
+            let got = clamp(top, 0, want);
+            if (got < want) { atomicAdd(&control.chunks, want - got); }
+            let count = min(sum, u32(got) * CHUNK);
+            let turn = atomicAdd(&queue.count, u32(got));
+            atomicMax(&queue.x, (turn + u32(got) + AT_ONCE - 1u) / AT_ONCE);
+            for (var k = 0u; k < u32(got); k++) {
+                let chunk = control.stacks[FAMILIES + FIELDS + u32(top) - 1u - k];
+                chunks[k] = chunk;
+                made[list].chunks[k] = chunk;
+                table[chunks_from(F) + job.node * 8u + k] = chunk;
+                table[chunk] = job.node;
+                queue.list[turn + k] = vec2u(list | (k << 12u) | (min(count - k * CHUNK, CHUNK) << 16u), chunk);
+            }
+            total = count;
+            made[list].count = count;
+            table[hull_from(F) + 2u * job.node] = ~atomicLoad(&hollow[0]);     // a bit for each solid block of 4 cells
+            table[hull_from(F) + 2u * job.node + 1u] = ~atomicLoad(&hollow[1]);
+            nodes[job.node].state = BUILT | (atomicLoad(&octants) << 8u);
         }
-        total = min(sum, u32(got) * CHUNK);
-        atomicStore(&least, 1 << 20u);
-        for (var k = 0u; k < 3u; k++) { atomicStore(&low[k], 1 << 20u); }
     }
     workgroupBarrier();
 
-    let crossed = workgroupUniformLoad(&total);
-    let count = min(crossed, MOST);
-    for (var i = l; i < count; i += 256u) {
-        // The cell whose turn it is: the word of the mask that holds its bit, the bit, and from that rank back to the cell.
-        var word = 0u;
-        for (var half_ = 64u; half_ != 0u; half_ >>= 1u) { if (before[word + half_] <= i) { word += half_; } }
-        var bits = atomicLoad(&mask[word]);
-        for (var k = before[word]; k < i; k++) { bits &= bits - 1u; }
-        let cell = cell_of(32u * word + firstTrailingBit(bits), seed);
-        let id = cell.x | (cell.y << 4u) | (cell.z << 8u);
+    // Each cell's place is how many come before it, by rank.
+    for (; crossings != 0u; crossings &= crossings - 1u) {
+        let cell = vec3u(foot, firstTrailingBit(crossings));
+        let rank = rank_of(cell, seed);
+        let word = rank >> 5u;
+        var i = before[word >> 3u] + countOneBits(atomicLoad(&mask[word]) & ((1u << (rank & 31u)) - 1u));
+        for (var k = word & 0x78u; k < word; k++) { i += countOneBits(atomicLoad(&mask[k])); }
+        if (i < total) { place[chunks[i / CHUNK] * CHUNK + i % CHUNK] = cell.x | (cell.y << 4u) | (cell.z << 8u); }
+    }
+}
+
+var<workgroup> leans : array<vec3i, 256>;
+var<workgroup> spots : array<vec3i, 256>;
+
+@compute @workgroup_size(256)
+fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) thread: u32) {
+    let l = thread % CHUNK;
+    let first = thread - l;
+    let which = group.x * AT_ONCE + thread / CHUNK;
+    let turn = turns.list[which];
+    let list = turn.x & 0xfffu;
+    let count = select(0u, turn.x >> 16u, which < turns.count);
+    if (l < count) {
+        let job = lists[list].job;
+        let base = job.target_ * STRIDE;
+        let h = cell_size(job.level);
+        let seed = corner_hash(job.at, job.level);
+        let corner = corner_of(job.at, job.level);
+        let near = lists[list].near;
+        let splat = turn.y * CHUNK + l;
+        let id = place[splat];
+        let cell = vec3u(id & 15u, (id >> 4u) & 15u, id >> 8u);
         let c = vec3f(cell);
-        let some = touching[block_of(cell)];
+        let some = made[list].touching[block_of(cell)];
         let dice = hash2(seed, id);
         var p = c + 0.1 + 0.8 * vec3f(unit(dice), unit(hash(dice)), unit(hash(dice + 1u)));
         for (var step = 0u; step < 3u; step++) {
@@ -286,73 +317,116 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         }
         let end = with_stones(list, some, near, sample(base, p), p, job.level);
         let n = normalize(end.field.xyz + vec3f(0.0, 1e-5, 0.0));
-        let spot = Spot(corner, p * h);
-        let place_ = place_at(spot, h, land_between(spot, p, job.level), select(end.field.w * h, 0.0, end.on >= 0));
-        let bare = bare_of(place_, spot, job.level);
-        let own = skin(list, place_, 0u, bare.x, p, n, job.level, end.on);
-        var packed = vec2u(pack_normal(n, own.rough), pack_colour(own.colour));
-
-        var bend = 0.0;
-        if (end.on >= 0) { bend = stone_bend(lists[list].stones[end.on], p); }
-        var elder_bend = bend;
-
-        // The same spot on the parent: along the parent's normal until the parent's field is zero. The way is
-        // kept in few bits, so the last steps follow the way as it was kept.
+        // The same spot on the parent: along the parent's normal until the parent's field is zero. All that asks the fields comes
+        // before the colours: a thread that holds both at once needs twice the room, and half as many run side by side.
         var slide = 0.0;
-        var old = pack_elder(unpack_normal(packed.x), unpack_colour(packed.y), n, own.colour);
+        var way = n;
+        var on_there = -1;
         if (job.source != NONE) {
-            var way = n;
-            var there : Surface;
             for (var step = 0u; step < 3u; step++) {
-                there = elder_at(list, some, near, job, p + way * slide);
+                let there = elder_at(list, some, near, job, p + way * slide);
                 let turned = normalize(there.field.xyz + vec3f(0.0, 1e-5, 0.0));
                 if (step == 0u) { way = turned; }
                 slide = clamp(slide - there.field.w / max(dot(there.field.xyz, way), 0.35), -SLIDE, SLIDE);
                 way = turned;
+                on_there = there.on;
             }
-            let q = p + way * slide;
-            let look_there = skin(list, place_, 1u, bare.y, q, way, job.level - 1u, there.on);
+        }
+        let q = p + way * slide;
+        var bend = 0.0;
+        if (end.on >= 0) { bend = stone_bend(lists[list].stones[end.on], p); }
+        var elder_bend = bend;
+        if (job.source != NONE) {
+            elder_bend = 0.0;
+            if (on_there >= 0) { elder_bend = stone_bend(lists[list].stones[on_there], q); }
+        }
+
+        let spot = Spot(corner, p * h);
+        let place_ = place_at(spot, h, land_between(list, spot, p, job.level), select(end.field.w * h, 0.0, end.on >= 0));
+        let bare = bare_of(place_, spot, job.level);
+        let own = skin(list, place_, 0u, bare.x, p, n, job.level, end.on);
+        var packed = vec2u(pack_normal(n, own.rough), pack_colour(own.colour));
+        var old = pack_elder(unpack_normal(packed.x), unpack_colour(packed.y), n, own.colour);
+        if (job.source != NONE) {
+            let look_there = skin(list, place_, 1u, bare.y, q, way, job.level - 1u, on_there);
             old = pack_elder(unpack_normal(packed.x), unpack_colour(packed.y), way, look_there.colour);
             packed.x = pack_normals(n, own.rough, look_there.rough);
-            elder_bend = 0.0;
-            if (there.on >= 0) { elder_bend = stone_bend(lists[list].stones[there.on], q); }
+            // The way is kept in few bits, so the last step follows it as it was kept.
             way = elder_normal(old, unpack_normal(packed.x));
-            there = elder_at(list, some, near, job, p + way * slide);
+            let there = elder_at(list, some, near, job, p + way * slide);
             slide = clamp(slide - there.field.w / max(dot(there.field.xyz, way), 0.35), -SLIDE, SLIDE);
         }
-        let splat = chunks[i / CHUNK] * CHUNK + i % CHUNK;
         place[splat] = pack_place(p / 16.0, slide);
         look[splat] = vec2u(packed.x, packed.y | pack_bend(bend, elder_bend));
         place[elder_from(F) + splat] = old;
-        normals[i] = packed.x;
-        for (var k = 0u; k < 3u; k++) {
-            atomicAdd(&lean[k], i32(n[k] * 4096.0));
-            atomicMin(&low[k], i32(p[k] * 256.0));
-            atomicMax(&high[k], i32(p[k] * 256.0));
-        }
+        leans[thread] = vec3i(n * 4096.0);
+        spots[thread] = vec3i(p * 256.0);
     }
     workgroupBarrier();
+    // Three threads for each of the axes: the normals' sum, and the least and the most of the places.
+    if (l < 9u && count > 0u) {
+        let k = l % 3u;
+        let part = (turn.x >> 12u) & 7u;
+        var sum = 0;
+        var low = 1 << 20u;
+        var high = 0;
+        for (var i = 0u; i < count; i++) {
+            if (l < 3u) { sum += leans[first + i][k]; }
+            else { low = min(low, spots[first + i][k]); high = max(high, spots[first + i][k]); }
+        }
+        if (l < 3u) { made[list].parts[part].lean[k] = sum; }
+        else if (l < 6u) { made[list].parts[part].low[k] = low; }
+        else { made[list].parts[part].high[k] = high; }
+    }
+}
 
-    let sum = vec3f(f32(atomicLoad(&lean[0])), f32(atomicLoad(&lean[1])), f32(atomicLoad(&lean[2])));
+var<workgroup> sums : Part;
+var<workgroup> least : atomic<i32>;
+
+@compute @workgroup_size(64)
+fn page(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
+    let list = group.x;
+    let count = made[list].count;
+    let full = (count + CHUNK - 1u) / CHUNK;
+    if (l < 3u) {
+        var sum = 0;
+        var low = 1 << 20u;
+        var high = 0;
+        for (var k = 0u; k < full; k++) {
+            sum += made[list].parts[k].lean[l];
+            low = min(low, made[list].parts[k].low[l]);
+            high = max(high, made[list].parts[k].high[l]);
+        }
+        sums.lean[l] = sum;
+        sums.low[l] = low;
+        sums.high[l] = high;
+    }
+    if (l == 0u) { atomicStore(&least, 1 << 20u); }
+    workgroupBarrier();
+
+    let sum = vec3f(f32(sums.lean[0]), f32(sums.lean[1]), f32(sums.lean[2]));
     let axis = normalize(sum + vec3f(0.0, 1e-3, 0.0));
-    for (var i = l; i < count; i += 256u) { atomicMin(&least, i32(dot(unpack_normal(normals[i]), axis) * 65536.0)); }
+    var mine = 1 << 20u;
+    for (var k = 0u; k * CHUNK + l < count; k++) {
+        mine = min(mine, i32(dot(unpack_normal(look[made[list].chunks[k] * CHUNK + l].x), axis) * 65536.0));
+    }
+    atomicMin(&least, mine);
     workgroupBarrier();
 
     if (l == 0u) {
-        let a = vec3f(f32(atomicLoad(&low[0])), f32(atomicLoad(&low[1])), f32(atomicLoad(&low[2]))) / 256.0;
-        let b = vec3f(f32(atomicLoad(&high[0])), f32(atomicLoad(&high[1])), f32(atomicLoad(&high[2]))) / 256.0;
+        let job = lists[list].job;
+        let h = cell_size(job.level);
+        let a = vec3f(f32(sums.low[0]), f32(sums.low[1]), f32(sums.low[2])) / 256.0;
+        let b = vec3f(f32(sums.high[0]), f32(sums.high[1]), f32(sums.high[2])) / 256.0;
         let close = f32(atomicLoad(&least)) / 65536.0;
         var middle = (a + b) * 0.5;
         var reach = length(b - a) * 0.5 + 1.2 + SLIDE;
         if (count == 0u) { middle = vec3f(8.0); reach = 13.9; }
         pages[job.node] = Page(
-            corner, 16.0 * h,
+            corner_of(job.at, job.level), 16.0 * h,
             middle * h, reach * h,
             axis, select(sqrt(max(0.0, 1.0 - close * close)), 2.0, close <= 0.05 || count == 0u),
             h, count, job.level, sqrt(max(0.0, 1.0 - dot(sum, sum) / pow(4096.0 * f32(max(count, 1u)), 2.0))),
         );
-        table[hull_from(F) + 2u * job.node] = atomicLoad(&solid[0]);     // a bit for each solid block of 4 cells
-        table[hull_from(F) + 2u * job.node + 1u] = atomicLoad(&solid[1]);
-        nodes[job.node].state = BUILT | (atomicLoad(&octants) << 8u);
     }
 }
