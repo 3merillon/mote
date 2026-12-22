@@ -88,6 +88,10 @@ planned: it is the largest pass, and the first place to look when time is short.
 | Filter | Splats blended at their true positions | none | 0.5 to 0.75 ms | 0.8 ms |
 | Upscale | 1440p to 4K, each sample placed at its splat's true position | 1.5 ms | not built | 1.5 ms |
 
+**After the performance pass (2026-12-22)** a frame at 1440 lines takes 4.6 ms standing at the start and 6.5 to 7.5 ms in
+flight, so every pass is inside the first budgets' sum of 8.3 ms again. The numbers of each pass are in
+[performance-pass.md](performance-pass.md); the table above is as it was after step 6.
+
 - **Nothing waits for the CPU.** Pages ask for their own children on the GPU.
 - **Field:** bricks of 16 cells, child = refine(parent) + gain x new detail, so an asteroid and an Earth cost the same for a
   brick. Hard shapes (walls, steps) are short exact lists for each brick, cut down from parent to child.

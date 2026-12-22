@@ -3,6 +3,140 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-22: a performance pass over the whole engine
+
+Every pass, every store, the start and the processor's side, one piece at a time, each against main. A frame in flight takes
+less than half as long, the card holds 0.8 GB less, and shadows have fewer faults than before. Piece by piece, with what was
+learned about each pass: [performance-pass.md](performance-pass.md).
+
+**Whole frames in live flight**, by the governor and the walker as in the app, 20 s each: the middle frame, then where the
+slowest twentieth begins, then the worst.
+
+| Flight | Main, 1080 lines | Now | Main, 1440 | Now | Main, 4K | Now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standing at the start | 6.0, 7.4, 7.8 | 2.9, 3.7, 3.9 | 9.4, 10.8, 11.4 | 4.6, 5.5, 6.0 | 18.1, 20.8, 21.8 | 9.2, 10.2, 10.9 |
+| 12 m up, 60 m/s | 11.8, 13.5, 15.8 | 5.2, 6.0, 6.6 | 15.1, 16.7, 17.9 | 6.9, 8.1, 9.1 | 23.9, 26.0, 27.4 | 11.4, 12.9, 14.1 |
+| 12 m up, full speed (680 m/s) | 12.2, 14.1, 14.8 | 5.6, 6.2, 6.5 | 15.9, 17.4, 18.4 | 7.5, 8.1, 8.4 | 25.9, 27.9, 28.9 | 12.7, 13.3, 13.8 |
+| 100 m up, 780 m/s | 10.8, 12.6, 13.6 | 4.9, 5.5, 5.8 | 14.0, 15.4, 16.4 | 6.5, 7.2, 7.7 | 22.1, 24.3, 25.6 | 10.6, 11.3, 11.7 |
+| Running, 15 m/s | 11.8, 13.1, 14.5 | 5.3, 5.8, 6.6 | 14.9, 16.2, 17.5 | 7.0, 7.7, 8.3 | 23.9, 25.3, 26.9 | 11.8, 12.4, 12.7 |
+
+These are the card's own times. What the page's counter shows was looked at by hand, on a 4K screen with 120 pictures a
+second: with 1080 lines drawn (`mote.height(1080)`) it now stays at 120 in flight, and with every pixel of 4K drawn a flight
+runs about as fast as on main at 1080 lines, as the table says too.
+
+**The worst frames** were those that make ground. A family of eight bricks took 14.0 µs and takes 5.1, and 384 of them are
+made in every frame of a flight.
+
+Both make 384 families a frame in every one of these flights, and the same share of the bricks on screen is late (2.2, 6.3,
+4.3, 5.2 % on main, 2.3, 6.3, 4.3, 5.2 % now). So the time does not come from less ground.
+
+| Low flight, 60 m/s, ms | Main | Now |
+| --- | ---: | ---: |
+| Making ground | 5.23 | 1.91 |
+| Shading | 4.29 | 1.62 |
+| Splats | 1.19 | 0.78 |
+| Charts of sun and sky | 1.17 | 0.66 |
+| Hull | 0.77 | 0.25 |
+| Choosing what to split | 0.57 | 0.23 |
+| Filter | 0.57 | 0.57 |
+| Feet | 0.47 | 0.25 |
+| Smoothing over time | 0.43 | 0.37 |
+
+**Memory.** The card holds 4.33 GB instead of 5.13. A brick's field is kept only while one of its children is split or
+somebody walks on it, and is made again from its parent's when it is needed: HYowshi's idea from pull request
+[#5](https://github.com/3merillon/mote/pull/5). The fields take 722 MB instead of 1,616, the stones written down for making
+them again 141, and four spare layers of the charts from above went as well (67).
+
+That pull request tore holes, and the reason I gave in the last entry was not quite right. Now it is measured. A brick made
+again looked up its stones among neighbours of which only every fourth level had kept its ground, so a stone could land on
+ground up to three levels coarser. Of the fields made again that way 11 % came out different standing at the start and 13.5 %
+at your feet, all on the levels that carry stones; with every field there to look in, 0 of 108,702. The stones that went into
+a field are now written down when it is first made, and nothing is looked up again.
+
+**The ground is not the same to the last bit any more**, and need not be, as long as bricks that touch agree and what is made
+again comes out as before. Levels without beds differ in 10 to 50 weights of a million, those with beds in up to a fifth, by
+0.016 of a cell at most. Four splats in ten moved, nearly all by one step of a sixteenth of a cell. No level is lighter or
+darker by more than 0.1 of 255.
+
+**Shadows.** What the owner asked for: no spots of light in shadows, and no popping when the eye flies out to orbit from
+inside one; and the sun's motion should not show the charts.
+
+| | Main | Now |
+| --- | ---: | ---: |
+| Points that flash dark in fast flight, of 24,000 | 33 | 1 |
+| Light spots in shadows, a view, over 17 views | 1.8 | 1.1 |
+| Dark specks on lit ground, of a million pixels | 76 | 1 |
+| Pinholes in the sun's charts, over 35 pictures | 1,174 | 0 |
+| Flying out to orbit, patches that jump by a quarter of the sun: from a boulder, a slope, the cliff, the hills, at noon | 27, 61, 67, 140, 7 | 1, 0, 0, 2, 0 |
+| The day running: how far the light on the mean place goes to and fro in two seconds, afternoon and evening | 9.3 %, 7.0 % | 1.5 %, 2.7 % |
+
+The light spots were single empty texels between splats that the sun sees from the side; each is lifted to the lowest of its
+neighbours now (`depth` in `chart-sun.wgsl`). In the flight out to orbit there were gaps between two neighbouring charts, and
+charts drawn again before their last drawing had come in; the new charts and those before them are now each put together for
+themselves and then blended (`sun_free_of` in `sun.wgsl`). While the day ran, 1.8 charts of the sun were drawn anew in every
+frame, each into other texels; now the last drawing is shifted along with the sun (`drift`), and 0.3 are.
+
+One figure is a little worse than on main. While the eye walks, the sunlight on the mean point goes to and fro by 0.13 % of
+the sun in two seconds instead of 0.04 %, and 99 % of the points stay under 2.6 % instead of 0.8; flying low 0.34 instead of
+0.24, and 8.6 instead of 4.9. "Shadows stay put while the eye moves" allows 1 % and 12 %.
+
+**The other passes.** By `npm run bench`, standing at the start: choosing what to split 0.62 ms before and 0.19 now, the hull
+1.48 and 0.45, splats 1.51 and 0.93, shading 3.23 and 1.20. With the sun dragged the charts take 2.28 ms instead of 4.23. The
+filter takes what it took. A whole frame at 4K, standing: 16.2 ms before and 8.1 now with every pixel drawn, 9.6 and 5.2 with
+1440 lines. One thing got slower: where a single marble of the test scene fills the view, its splats take 1.51 ms instead of
+1.32.
+
+**The start.** A first visit takes 3.8 s instead of 5.5, a second one 1.25 instead of 1.6. All programs are asked for at once,
+each together with its module, and the first ground no longer waits for the rhythm of the display. What is left is mostly
+Chrome's compiler at work on the shading.
+
+**An old fault** went on the way. With the readouts hidden, the counts that the shadows wait for stood still, so shadows of
+stones made while the eye rested could come some seconds late.
+
+**A fault of this pass that its own closing gates found.** As a fast flight set out, two fields could be made into one place,
+and a slab of other ground stood in the meadow for a moment. It is cured, and a check now counts every place that two bricks
+were given in the same frame. What else the closing review found stands in [performance-pass.md](performance-pass.md).
+
+**Checks.** Eight new ones. Each fails on main, or on a shader broken on purpose:
+
+- "Fields made again are the same to the bit" and "A brick is its parent refined, to the bit" read back what the shaders
+  wrote.
+- "Every wave of the ground's colour is there at every level" (`check/waves.ts`).
+- "The hull leaves out only faces that nobody can see". With the first two it replaces the two checks that tested copies of
+  the shaders' loops.
+- "Shadows do not flash while the eye moves", on held ground, only where the sun meets the surface at n·l of 0.25 or more.
+- "Shadows do not jump while the eye flies out to orbit", "Shadows do not sway while the day goes by" and "The charts of the
+  sun have no pinholes" (`check/charts.ts`).
+
+All 88 pass, and on main its own 82. Holes in the pictures of the five fast flights: 0, 4, 146, 21 and 15, 186 together; on
+main 0, 32, 91, 78 and 13, 214 together, each in some 140 million pixels of ground. A live flight never takes the same way
+twice, so they were counted again along two recorded ways, the same for both versions, at full speed and at 60 m/s: over the
+hills 29 and 51 on main, 27 and 74 and again 28 and 76 now; over the meadow 148 and 279 on main, 145 and 227 and again 136 and
+229 now.
+
+**Tried and left out**, with the figures in [performance-pass.md](performance-pass.md): the records of the charts in a storage
+buffer, tiles that remember which charts mattered, each splat lit once for all its pixels, hull cubes drawn by index, fields
+let go half a second later, charts that serve longer the faster the eye goes (shadows jumped), a lift of 2 texels towards the
+sun (four times the light spots), and bricks without splats foretold (a quarter are such, but at most 2 % can be known
+beforehand).
+
+**By hand.** What to fly, and what failure looks like. M turns the sky magenta, so that a hole cannot hide; X turns shadows
+off and on.
+
+| Piece | Where and how | Failure |
+| --- | --- | --- |
+| Fields made again, making ground | M, then low over the start with Shift at 60 m/s and at full speed. Set out at full speed from a stand a few times, in other directions. Land, look at your feet, walk with F, turn round quickly | A slab of other ground for a moment; a magenta speck that main does not show; a foot that sinks or hovers; a brick that stands off its neighbour |
+| Splats in steps | Close to rock with beds, kneeling (C) and up again, and from orbit down to the ground | Stripes that end at a straight line, a level lighter or darker than the next, dotted rings from orbit |
+| Shadows out to orbit | Stand inside the shadow of a boulder, a slope, the cliff. Hold S with Shift until you are in orbit | A patch of sun that blinks inside the shadow, a shadow that goes in one step |
+| Light spots | `mote.time(17)`. Look at the shadows of boulders and pebbles, near and from 60 m up | A bright dot inside a shadow |
+| A moving sun | T lets the day run. L with the mouse drags it | An edge of a shadow that steps or trembles |
+| Charts in flight | Low at full speed at 17:00, then stop and turn round | A shadow that blinks, or a straight line across the ground where shadows end |
+| Hull, splats, sky | M, then G on and off, flying low. The sky at sunrise and from 100 km up | Holes that G hides on main and not here; bands in the sky |
+| The start | A new private window, then the same address once more; once in a tab that is opened in the background | A bar that stops, ground that is not there when the screen goes |
+
+**For the trees.** Nearly every file that branch touches has changed. What to look out for stands at the end of
+[performance-pass.md](performance-pass.md).
+
 ## 2026-12-21: the hull in merged cubes, and a brick refined in one workgroup
 
 Two of the five parts of Yowshi's pull request ([#5](https://github.com/3merillon/mote/pull/5)), merged as `811ea49`. Figures
