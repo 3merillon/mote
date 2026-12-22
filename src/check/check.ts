@@ -165,6 +165,53 @@ async function halvesRound(gpu: Gpu): Promise<string> {
 }
 
 /**
+ * The coarsest bricks hold the round world, in cells of 262 km. A weight rounded the other way there moves the ground by metres, and
+ * every place the checks know is then another. So each weight near the surface must be the half nearest to the truth, on any card.
+ */
+async function worldIsRound(gpu: Gpu): Promise<string> {
+    const { device } = gpu;
+    const f16round = (Math as unknown as { f16round: (x: number) => number }).f16round;
+    const side = 19, halves = FIELD_BYTES / 2, roots = 64, cell = 262144;
+    const { STORAGE, COPY_DST, COPY_SRC } = GPUBufferUsage;
+    const own = (size: number): GPUBuffer => device.createBuffer({ size, usage: STORAGE | COPY_DST | COPY_SRC });
+    const field = own(FIELD_BYTES), fresh = own(roots * FIELD_BYTES), lists = own(roots * LIST_BYTES), made = own(MADE_BYTES);
+    const job = new Records(structLayout(shaderText('forest'), 'Job'));
+    const place = (k: number): Vec3 => [(k & 3) - 2, (k >> 2 & 3) - 2, (k >> 4) - 2];
+    for (let k = 0; k < roots; k++) {
+        job.set('target_', k);
+        job.set('source', 0xffffffff);
+        job.set('at', place(k));
+        device.queue.writeBuffer(lists, k * LIST_BYTES, job.bytes);
+    }
+    const program = await refineElsewhere(gpu);
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(program);
+    pass.setBindGroup(0, bind(gpu, program, lists, field, null, made, fresh));
+    pass.dispatchWorkgroups(roots);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    const got = new Float16Array(await read(gpu, fresh));
+    for (const buffer of [field, fresh, lists, made]) buffer.destroy();
+    let asked = 0, wrong = 0, worst = 0;
+    for (let k = 0; k < roots; k++) {
+        for (let i = 0; i < side ** 3; i++) {
+            const [x, y, z] = [i % side, Math.floor(i / side) % side, Math.floor(i / side ** 2)].map((u, axis) => place(k)[axis]! * 16 + u - 1) as Vec3;
+            const around = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].reduce((sum, [a, b, c]) => sum + Math.hypot(x + a!, y + b!, z + c!), 0);
+            const want = f16round(2 * Math.hypot(x, y, z) - around / 6 - RADIUS / cell);
+            if (Math.abs(want) >= 4) continue;
+            asked++;
+            const off = Math.abs(got[k * halves + i]! - want);
+            if (off > 0) wrong++;
+            worst = Math.max(worst, off * cell);
+        }
+    }
+    must(asked > 50_000, `only ${asked} weights near the surface, the check proves nothing`);
+    must(wrong === 0, `${wrong} of ${asked.toLocaleString('en-GB')} weights near the surface are rounded wrong, by up to ${worst.toFixed(0)} m`);
+    return `${asked.toLocaleString('en-GB')} weights near the surface, each the nearest there is`;
+}
+
+/**
  * Far from the surface a brick gets no detail, so there refine.wgsl must give back its parent's surface and nothing else: a sum over
  * 3 x 3 x 3 of the parent's weights, worked out here the plain way. For weights kept as halves these sums need no rounding before
  * the last, so they must be the same to the bit, in whatever order the pass adds them up. By both its programs.
@@ -1883,6 +1930,7 @@ async function main(): Promise<void> {
     await check('Frame record reaches the shader', () => recordArrives(gpu, 'Frame'));
     await check('Page record reaches the shader', () => recordArrives(gpu, 'Page'));
     await check('The ground is kept in halves that round as f16 does', () => halvesRound(gpu));
+    await check('The world is as round on every card', () => worldIsRound(gpu));
     await check('A brick is its parent refined, to the bit', () => refinesExactly(gpu));
     await check('Nearest wins in two 32-bit words as it does in 64 bits', () => nearestInTwoWords(gpu));
     await check('A slow built-in card is pointed out, and no other', async () => slowCardIsNamed());

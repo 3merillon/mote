@@ -43,6 +43,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   in `field.wgsl` read them). Only `refine` writes them, in pairs, each rounded first by `nearest_half`: packed without it the
   ground came out different from the one f16 made. Never declare `array<f16>` or ask for `shader-f16`: cards without it (a GTX
   1080 Ti) run mote, and 4 bytes a weight halved the store, since the fields must fit in one 2 GB buffer.
+- **The coarsest bricks must be rounded alike on every card** (`root_at` in `refine.wgsl`): the last bit of a weight there is worth up
+  to 500 m. Never write it as a difference of radii in metres. A compiler may put a sum in another order, and the world is another.
 - The store is `ROOM_SHARE` (2) times `ROOM`, 3 GB, a setting (`?room=`, `mote.room`); `largestRoom` caps it at 4.2, where
   the splats fill 2 GB buffers and `init` a whole dispatch. When it is nearly full (under 3 % free), ground out of view
   gives way first (`keep` up to `KEEP_MOST`, 2, choose.wgsl) and ground in view only below `KEEP_SEEN`; `control.strain`,

@@ -170,13 +170,26 @@ fn row_of(list: u32, job: Job, origin: vec3i, first: u32, row: u32, busy: bool, 
     }
 }
 
-// Weights that give back the round shape itself, not its mean over a cell of 262 km: that lies 3.6 km lower.
+// Weights that give back the round shape itself, not its mean over a cell of 262 km: that lies 3.6 km lower. So twice the height at
+// a point less the mean of those at the six round it.
+//
+// Here a weight's last bit is worth up to 500 m, and nothing below ever makes it good again. As a difference of radii in metres it came
+// out rounded otherwise on some cards, by how the compiler had put the sum in order: on an M1 Max the ground lay 9 to 13 m
+// off in places. So nothing large is taken from anything nearly as large here but in whole numbers. All is counted in cells: `n`
+// is the square of the point's radius, and each pair of points across from each other gives what their mean lies above it.
+const ROUND   = RADIUS / ROOT_CELL;
+const SQUARED = ROUND * ROUND;
 fn root_at(job: Job, i: vec3i) -> f32 {
-    let g = vec3f(job.at * CELLS + i) * ROOT_CELL;
-    let c = vec2f(ROOT_CELL, 0.0);
-    let around = base_height(g + c.xyy) + base_height(g - c.xyy) + base_height(g + c.yxy) + base_height(g - c.yxy)
-        + base_height(g + c.yyx) + base_height(g - c.yyx);
-    return (2.0 * base_height(g) - around / 6.0) / ROOT_CELL;
+    let g = job.at * CELLS + i;
+    let n = dot(g, g);
+    let r = sqrt(f32(n));
+    var above = 0.0;
+    for (var k = 0u; k < 3u; k++) {
+        let far = 4 * g[k] * g[k];
+        let both = sqrt(f32((n + 1) * (n + 1) - far));      // the radii of the pair, multiplied
+        above += (f32(3 * n + 1 - far) + both) / ((f32(n) + both) * (sqrt(2.0 * (f32(n + 1) + both)) + 2.0 * r));
+    }
+    return (f32(n - i32(floor(SQUARED))) - fract(SQUARED)) / (r + ROUND) - above / 3.0;
 }
 
 // The parent's weights on a row of the child's, at two of its own places along it. Even lattice points (`odd` 1) sit on a parent's
