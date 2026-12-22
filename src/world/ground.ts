@@ -156,7 +156,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     const ground: Ground = {
         pageCount: nodeCount, unit: STEP, splatCount: splats, chunkCount: chunks, room, bytes, spare,
         pages: b.pages, place: b.place, look: b.look, table: b.table,
-        ground: { nodes: b.nodes, field: b.field, stock: b.stock },
+        ground: { nodes: b.nodes, field: b.field, stock: b.stock, lists: b.lists, plans: b.plans },
         stats: { waiting: 1, made: 0, full: 0, bricks: 0, strain: 1, keep: 0 },
         attach(desk) {
             groups = {

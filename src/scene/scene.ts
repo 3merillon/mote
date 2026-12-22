@@ -37,6 +37,6 @@ export interface Scene {
     /** What the scene heard, as far as others ask for it: bricks made since the start. */
     readonly stats?: { readonly made: number };
     /** What a ray marches through to find the ground under the eye, and what the charts are drawn from. */
-    readonly ground?: { readonly nodes: GPUBuffer; readonly field: GPUBuffer; readonly stock: GPUBuffer };
+    readonly ground?: { readonly nodes: GPUBuffer; readonly field: GPUBuffer; readonly stock: GPUBuffer; readonly lists: GPUBuffer; readonly plans: GPUBuffer };
     destroy(): void;
 }

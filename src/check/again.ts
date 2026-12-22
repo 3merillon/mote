@@ -6,7 +6,7 @@
 import type { Gpu } from '../gpu/device.ts';
 import { structLayout } from '../gpu/layout.ts';
 import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
-import { FIELD_BYTES, MADE_BYTES, type Ground } from '../world/ground.ts';
+import { FIELD_BYTES, MADE_BYTES, MOST_FAMILIES, type Ground } from '../world/ground.ts';
 
 const PART = 2048;      // nodes at a time
 
@@ -66,6 +66,37 @@ export async function makeAgain(gpu: Gpu, ground: Ground, bare = false): Promise
     const w = new Uint32Array(back.getMappedRange().slice(0));
     for (const buffer of [which, found, tally, lists, again, order, back, nobody, made]) buffer.destroy();
     return { bricks: w[3]!, words: w[4]!, wrong: w[5]!, lost: w[7]!, most: w[6]!, levels: [...w.subarray(8, 40)] };
+}
+
+/** Asked after each frame, counts the fields that were made into one place at once: `twins`, check-again.wgsl. */
+export async function openTwins(gpu: Gpu, ground: Ground): Promise<{ look(): void; count(): Promise<{ fields: number; twins: number }> }> {
+    const { device } = gpu;
+    const { lists, plans } = ground.ground!;
+    const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
+    const tally = device.createBuffer({ size: 192, usage: STORAGE | COPY_SRC }), back = device.createBuffer({ size: 192, usage: MAP_READ | COPY_DST });
+    const constants = { FIELDS: ground.room.fields, MOST_KIDS: MOST_FAMILIES * 8, MOST_SPLITS: MOST_FAMILIES };
+    const program = await computeProgram(gpu, 'check-again', { entry: 'twins', constants });
+    const group = bind(gpu, program, null, null, lists, tally, null, null, null, null, null, null, plans);
+    return {
+        look() {
+            const encoder = device.createCommandEncoder();
+            const pass = encoder.beginComputePass();
+            pass.setPipeline(program);
+            pass.setBindGroup(0, group);
+            pass.dispatchWorkgroups(1);
+            pass.end();
+            device.queue.submit([encoder.finish()]);
+        },
+        async count() {
+            const encoder = device.createCommandEncoder();
+            encoder.copyBufferToBuffer(tally, 0, back, 0, 192);
+            device.queue.submit([encoder.finish()]);
+            await back.mapAsync(GPUMapMode.READ);
+            const w = new Uint32Array(back.getMappedRange().slice(0));
+            for (const buffer of [tally, back]) buffer.destroy();
+            return { fields: w[3]!, twins: w[5]! };
+        },
+    };
 }
 
 const AT_ONCE = 16384;  // nodes

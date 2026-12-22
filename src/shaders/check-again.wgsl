@@ -45,6 +45,22 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
 }
 
+// Two jobs of one frame that make their fields in the same place: of one of the two bricks nothing is left, and what is made from it
+// stands on another's ground. That brick is soon gone: among the fields kept in the end one was wrong where a hundred had been.
+@group(0) @binding(10) var<storage, read> orders : array<u32>;      // `Plans`, choose.wgsl: how many bricks are split, and from 12 on made again
+@compute @workgroup_size(64)
+fn twins(@builtin(local_invocation_index) l: u32) {
+    let splits = orders[0];
+    let all = splits + orders[12];
+    for (var i = l; i < all; i += 64u) {
+        let place = made_at(i, splits);
+        if (place >= FIELDS) { continue; }          // for this frame only, or for want of room not at all
+        atomicAdd(&tally.bricks, 1u);
+        for (var k = i + 1u; k < all; k++) { if (made_at(k, splits) == place) { atomicAdd(&tally.wrong, 1u); } }
+    }
+}
+fn made_at(i: u32, splits: u32) -> u32 { return lists[MOST_KIDS + select(MOST_SPLITS + i - splits, i, i < splits)].job.target_; }
+
 @compute @workgroup_size(1)
 fn order() { tally.order = vec3u(atomicExchange(&found, 0u), 1u, 1u); }
 

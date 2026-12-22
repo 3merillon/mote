@@ -8,11 +8,12 @@ import { Governor } from '../gpu/governor.ts';
 import { DEFAULT_LOOK, Renderer, type Pops } from '../gpu/frame.ts';
 import { Records, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
-import { makeAgain, refineElsewhere, wholeNodes } from './again.ts';
+import { makeAgain, openTwins, refineElsewhere, wholeNodes } from './again.ts';
 import { hullHoldsTight } from './hull.ts';
 import { chartChecks } from './charts.ts';
 import { lightChecks } from './light.ts';
 import { upscaleChecks } from './upscale.ts';
+import { wavesOf } from './waves.ts';
 import { PAGE_SPLATS, buildMarbles, marbleField, type MarbleSpec, type Marbles } from '../scene/marbles.ts';
 import { FIELD_BYTES, MADE_BYTES, RADIUS, buildGround, type Ground } from '../world/ground.ts';
 import { Walker, lookingSoon } from '../world/walker.ts';
@@ -1257,6 +1258,32 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         }
         return reports.join('; ');
     });
+    // Kneeling, with every line of a large screen: the only place where the two finest levels are drawn. This store cannot hold all
+    // that so many lines ask for out of view as well, so it never settles: what is in view has to be there.
+    await check('Every wave of the ground\'s colour is there at every level', async () => {
+        await stand([0.2, 0.6, -0.8], 0.35, 0.7, -0.8);
+        renderer.resize(3840, 2160);
+        renderer.moving = false;
+        try {
+            let there = 0;
+            for (let i = 0; i < 600 && there < 24; i++) {
+                renderer.frame(camera.view(), null);
+                await idle(gpu);
+                there = i > 24 && renderer.drawn.late === 0 ? there + 1 : 0;
+            }
+            must(there >= 24, `${renderer.drawn.late} bricks in view are still late`);
+            const levels = (await wavesOf(gpu, renderer.uniform, ground)).filter((l) => l.splats > 4000);
+            const all = levels.flatMap((l) => l.shares).filter((v): v is number => v !== null).sort((a, b) => a - b);
+            const middle = all[all.length >> 1]!;
+            const report = `${levels.length} levels up to ${levels.at(-1)!.level}, share of each wave against the middle one, from 4 mm up: `
+                + levels.map((l) => `${l.level}: ${l.shares.map((v) => (v === null ? '-' : (v / middle).toFixed(2))).join(' ')}`).join('; ');
+            must(levels.at(-1)!.level === 29 && all.every((v) => v > 0.5 * middle && v < 1.6 * middle), report);
+            return report;
+        } finally {
+            renderer.moving = true;
+            renderer.resize(800, 450);
+        }
+    });
     // The whole way the page does it: keys, camera, walker. The answers about the ground come five frames late,
     // as they do on a busy card, and a few pictures are compared with the exact ones.
     const flights: [string, string[], number, number, number, number][] = [     // name, keys, metres up, wheel, pitch, frames
@@ -1613,9 +1640,50 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         await stand(under(0, 6, 1.5), 1.7, 0.7, -0.4);       // among boulders
         await settle(gpu, renderer, ground, camera);
         const a = await makeAgain(gpu, ground), bare = await makeAgain(gpu, ground, true);
+        // As a fast flight sets out, much is dropped and much asked for again in the same frames. Two fields were made into one place then,
+        // and slabs of other ground stood in a meadow.
+        const flown = { bricks: 0, wrong: 0 };
+        const twins = await openTwins(gpu, ground);
+        for (let side = 0; side < 4; side++) {
+            await stand([0.2, 0.6, -0.8], 12, 0.7 + side * Math.PI / 2, -0.3);
+            renderer.resize(2560, 1440);
+            await settle(gpu, renderer, ground, camera);
+            const walker = new Walker();
+            const post: Parameters<Walker['hear']>[] = [];
+            renderer.onFeet = (from, heights, probes) => {
+                post.push([from, heights, probes]);
+                if (post.length > 5) walker.hear(...post.shift()!);
+            };
+            camera.guide = (_, wish) => walker.guide(camera, wish);
+            camera.halt = () => walker.halt(camera);
+            camera.speed = 2000;
+            for (const key of ['KeyW', 'ShiftLeft']) camera.held.add(key);
+            try {
+                for (let i = 0; i < 30; i++) {
+                    camera.step(1 / 60);
+                    walker.step(camera, renderer, 1 / 60);
+                    renderer.frame(camera.view(), null);
+                    twins.look();
+                    await idle(gpu);
+                }
+            } finally {
+                camera.held.clear();
+                camera.guide = camera.halt = null;
+                renderer.feet = null;
+                renderer.onFeet = null;
+                renderer.soon = null;
+                renderer.speed = [0, 0, 0];
+                renderer.resize(800, 450);
+            }
+            const after = await makeAgain(gpu, ground);
+            flown.bricks += after.bricks;
+            flown.wrong += after.wrong;
+        }
+        const sent = await twins.count();
         const report = `${count(a.bricks)} fields made again, ${count(a.wrong)} of them different, in ${count(a.words)} words (${count(bare.wrong)} with their stones left out); `
-            + `${a.most} stones on one brick, ${a.lost} lost for want of room`;
-        must(a.bricks > 1000 && a.words === 0 && bare.wrong > 20 && a.lost === 0, report);
+            + `${a.most} stones on one brick, ${a.lost} lost for want of room; as a fast flight sets out ${count(flown.wrong)} of ${count(flown.bricks)} different, `
+            + `and of ${count(sent.fields)} made on the way ${count(sent.twins)} went into the place of another`;
+        must(a.bricks > 1000 && a.words === 0 && bare.wrong > 20 && a.lost === 0 && flown.wrong === 0 && sent.fields > 1000 && sent.twins === 0, report);
         return report;
     });
     await check('Detail slides in without a pop', async () => {
