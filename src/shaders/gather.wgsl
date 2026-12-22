@@ -148,6 +148,16 @@ fn ground_at(b: Below, c: vec3i, size: u32, q: vec3f, relief: f32, rock: f32) ->
         let g = (vec3f((c & vec3i((1 << finer) - 1)) * APART) + q) / (8.0 * h);
         let f = floor(g);
         r.w += h * octave(0.9 * noise((c >> vec3u(finer)) + vec3i(f), g - f, 200u + level), steepness(level, relief, rock, 0.0));
+        // And the ledges cut at that level (HYowshi, pull request 5). Without them a stone on bedded rock stood up to a
+        // cell and a half from where the brick next to it, whose ground was made that fine, had it.
+        let k = ledge_level(level);
+        if (k >= 0 && abs(r.w) < 4.0 * h) {
+            let spot = Spot(c << vec3u(ROOT_BITS - 1u - size), q * cell_size(size));
+            let kind = rock_kind(spot);
+            if (kind.x > 0.0) {
+                r.w -= h * ledge(spot, altitude(spot) - r.w * cell_size(size), folds(spot, 0u, 99u), kind, u32(k)) * mix(0.15, 1.0, relief);
+            }
+        }
     }
     return r;
 }
