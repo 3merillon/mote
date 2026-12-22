@@ -160,13 +160,18 @@ fn consider(slot: u32, level: u32, size: u32, c: vec3i, corner: vec3i, times: f3
     let start = vec3f(unit(a), unit(b), unit(d)) * f32(APART);         // in cells of the class, from the grid cell's corner
     let spot = Spot(c << vec3u(ROOT_BITS - 1u - size), start * h);
     let up = normalize(metres(spot));
-    let relief = relief_at(spot);
-    let rock = rockiness(spot, relief);
     // Places are as many as grid cells, which lie closer where the grid stands askew.
     let askew = abs(up.x) + abs(up.y) + abs(up.z);
-    if (chance > 0.75 * stone_patch(spot, size) * askew) { return; }
+    // Most places stay empty, and it is cheapest to know that first: the kind of ground costs seven waves of noise, a
+    // patch one, and this nothing. No ground takes more than `most_share`, and no patch more than twice that.
+    let at_most = most_share(size) * askew;
+    if (chance > 2.0 * at_most) { return; }
+    let in_patch = stone_patch(spot, size);
+    if (chance > in_patch * at_most) { return; }
+    let relief = relief_at(spot);
+    let rock = rockiness(spot, relief);
     let sand = arid_at(spot) * (1.0 - 0.8 * relief);
-    if (chance > stone_share(size, rock, sand, snow_on(up, altitude(spot))) * stone_patch(spot, size) * askew) { return; }
+    if (chance > stone_share(size, rock, sand, snow_on(up, altitude(spot))) * in_patch * askew) { return; }
 
     // Straight down, or up, to the ground. It must land in its own grid cell, so every stone has one owner.
     let ground = below(c, size);

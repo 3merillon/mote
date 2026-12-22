@@ -70,6 +70,8 @@ fn stone_share(size: u32, rock: f32, sand: f32, snow: f32) -> f32 {
     let green = mix(0.30 * (1.0 - smoothstep(24.5, 27.5, i)), 0.75, rock);
     return common_ * mix(mix(green, 0.22, sand), 0.35 * (1.0 - smoothstep(19.5, 22.5, i)), white);
 }
+// No kind of ground has more of them than this. A thousandth is added for rounding: what this refuses, `stone_share` would.
+fn most_share(size: u32) -> f32 { return 0.75075 * smoothstep(14.5, 24.0, f32(size)); }
 // Stones lie in patches.
 const PATCH_BITS = ROOT_BITS + 2u;
 fn stone_patch(s: Spot, size: u32) -> f32 {        // in waves of 64 of its cells
