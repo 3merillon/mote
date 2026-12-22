@@ -29,6 +29,7 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 @group(0) @binding(22) var added : texture_3d<f32>;             // haze.wgsl
 @group(0) @binding(23) var left_ : texture_3d<f32>;
 @group(0) @binding(24) var sun_rows : texture_2d<u32>;          // SunRow of each chart of the sun, then of those before them
+@group(0) @binding(25) var skies : texture_2d_array<f32>;       // the open sky from here: haze.wgsl
 
 fn near_at(p: vec2i) -> f32 { return bitcast<f32>(seen[u32(p.y) * u32(F.width) + u32(p.x)].y); }
 
@@ -166,8 +167,9 @@ fn in_the_open(rel: vec3f, n: vec3f, cell: f32, ask: u32, splat: u32, slide: f32
         let way = normalize(ray_of(at));
         let mu = dot(way, up_here);
         let air = in_air(F.high, mu);
-        let r = air_along(F.high, mu, dot(F.sun, up_here), dot(way, F.sun), air.x, max(away, air.x), 12u, NO_GLOW, -1);
-        return light * r.left + r.light;
+        let nu = dot(way, F.sun);
+        let r = air_along(F.high, mu, dot(F.sun, up_here), nu, air.x, max(away, air.x), 12u, NO_GLOW, -1);
+        return light * r.left + light_of(r, nu);
     }
     let s = sqrt(clamp((away - F.haze_near) / (F.haze_far - F.haze_near), 0.0, 1.0)) * 32.0;
     let z = dot(rel, F.ahead);
@@ -182,17 +184,20 @@ fn open_sky(view: vec3f) -> vec3f {
     let up = normalize(-F.middle);
     let mu = dot(view, up);
     let nu = dot(view, F.sun);
-    let air = in_air(F.high, mu);
-    var r = NO_GLOW;
-    if (air.y > air.x) { r = air_along(F.high, mu, dot(F.sun, up), nu, air.x, air.y, 20u, r, select(0, 1, air.x == 0.0)); }
+    let at = sky_place(F.high, mu, dot(F.sun, up), nu);
+    let gas = textureSampleLevel(skies, level_, at, 0, 0.0);
+    let dust = textureSampleLevel(skies, level_, at, 1, 0.0);
+    let many_ = textureSampleLevel(skies, level_, at, 2, 0.0);
+    let left = vec3f(gas.a, dust.a, many_.a);
+    var light = light_of(Glow(gas.rgb, dust.rgb, many_.rgb, left), nu) + NIGHT * left;
     // The sun's disc, a little darker towards its edge.
     let off = length(view - F.sun) / SUN_WIDTH;
     if (to_sea(F.high, mu) < 0.0) {
-        if (off < 1.0) { r.light += r.left * SUN_POWER * 14.0 * (0.4 + 0.6 * sqrt(1.0 - off * off)); }
+        if (off < 1.0) { light += left * SUN_POWER * 14.0 * (0.4 + 0.6 * sqrt(1.0 - off * off)); }
         // And the glare it makes in any eye.
-        r.light += r.left * SUN_POWER * (0.5 * exp(-0.45 * max(off - 1.0, 0.0)) + 0.03 * exp(-0.06 * off));
+        light += left * SUN_POWER * (0.5 * exp(-0.45 * max(off - 1.0, 0.0)) + 0.03 * exp(-0.06 * off));
     }
-    return r.light + NIGHT * r.left;
+    return light;
 }
 
 // What a splat is made of: its colour, and how rough it is.
