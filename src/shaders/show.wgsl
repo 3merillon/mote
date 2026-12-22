@@ -1,4 +1,4 @@
-//! uses field forest
+//! uses field forest skyline
 // WHY: the cut of the ground. A brick is drawn when its family is open and its own children are not. Like
 // the choice itself this needs no walk down a tree: every brick looks at itself and its parent.
 
@@ -10,6 +10,7 @@
 @group(0) @binding(5) var<storage, read> table : array<u32>;            // the chunks of each page, and its solid blocks
 @group(0) @binding(6) var<storage, read_write> control : Control;
 @group(0) @binding(7) var<storage, read_write> in_picture : InPicture;
+@group(0) @binding(8) var<storage, read_write> skyline : array<atomic<i32>>;    // for the choice of the next frame
 
 // A brick's solid blocks go on a list of their own. They are drawn first, as depth nobody sees. What that costs is the ground
 // they cover, over and over: some fifty layers of them lie behind each other. But most of their faces have another solid block
@@ -24,9 +25,9 @@ fn solid_of(e: u32) -> vec2u { return vec2u(table[hull_from(F) + 2u * e], table[
 
 // What an open brick hangs itself: not the eighths whose child is open too, for that one hangs its own, finer hull.
 fn hung_by(e: u32) -> vec2u {
-    let kids = nodes[e].kids * 8u;
+    let kin = nodes[e].kin;
     var keep = vec2u(0u);
-    for (var o = 0u; o < 8u; o++) { if ((nodes[kids + o].state & OPEN) == 0u) { keep |= eighth(o); } }
+    for (var o = 0u; o < 8u; o++) { if (((kin >> o) & 1u) == 0u) { keep |= eighth(o); } }
     return solid_of(e) & keep;
 }
 
@@ -129,24 +130,44 @@ fn hang_hull(index: u32, page: Page, n: Node) {
     }
 }
 
+// The part of the skyline this ground makes.
+fn raise(page: Page, rel: vec3f) {
+    let b = bearing(rel);
+    if (b.away < 2.0 * page.reach) { return; }
+    // The middle of the patch lies on the ground. To its sides the ground may be lower: something off for that.
+    // Ground that faces down has air under it: an arch, or a rock that leans out. One can look through there, so
+    // what stands in that direction at about that distance hides nothing.
+    let over = select(0u, WAYS * RINGS, dot(page.axis, normalize(-F.middle)) < -0.12);
+    let top = i32(clamp(b.slope - 0.3 * page.uneven * page.reach / b.away, -30.0, 30.0) * FINE);
+    let half_ = 0.4 * page.reach / b.away / 6.2831853 * f32(WAYS);
+    let ring = ring_of(b.away);
+    for (var w = i32(floor(b.way - half_)); w <= i32(floor(b.way + half_)); w++) {
+        atomicMax(&skyline[over + (u32(w) & (WAYS - 1u)) * RINGS + ring], top);
+    }
+}
+
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     let index = id.x;
     if (index >= F.pages) { return; }
+    // First what tells the bricks that are neither drawn nor hang a hull: half of them in flight.
+    let state = nodes[index].state;
+    if ((state & BUILT) == 0u) { return; }
+    let parent = nodes[index].parent;
+    if (parent != NONE && (nodes[parent].state & OPEN) == 0u) { return; }
     let n = nodes[index];
-    if ((n.state & BUILT) == 0u) { return; }
-    if (n.parent != NONE && (nodes[n.parent].state & OPEN) == 0u) { return; }
     let page = pages[index];
-    if ((n.state & OPEN) != 0u) {
+    if ((state & OPEN) != 0u) {
         // The hull hangs on the parents of what is drawn: coarse enough to be few, close enough to be useful.
         hang_hull(index, page, n);
         return;
     }
-    if (n.parent == NONE) { hang_hull(index, page, n); }
+    if (parent == NONE) { hang_hull(index, page, n); }
     if (page.count == 0u) { return; }
 
     let rel = from_eye(F, page.origin) + page.centre;
     let away = length(rel);
+    if (parent != NONE) { raise(page, rel); }
     if ((F.flags & DRAW_EVERY_PAGE) == 0u) {
         if (!in_view(F, rel, page.reach)) { return; }
         // Every normal in the page points away from every place the page could be seen from. While it slides

@@ -916,7 +916,7 @@ const unit = (a: Vec3): Vec3 => along(a, 1 / Math.hypot(...a));
 async function treeHolds(gpu: Gpu, ground: Ground): Promise<string> {
     const program = await computeProgram(gpu, 'check-tree');
     const { STORAGE, COPY_SRC } = GPUBufferUsage;
-    const tally = gpu.device.createBuffer({ size: 16, usage: STORAGE | COPY_SRC });
+    const tally = gpu.device.createBuffer({ size: 32, usage: STORAGE | COPY_SRC });
     const held = gpu.device.createBuffer({ size: ground.pageCount / 2, usage: STORAGE });
     const encoder = gpu.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
@@ -925,10 +925,10 @@ async function treeHolds(gpu: Gpu, ground: Ground): Promise<string> {
     pass.dispatchWorkgroups(Math.ceil(ground.pageCount / 64));
     pass.end();
     gpu.device.queue.submit([encoder.finish()]);
-    const [families, strangers, lost, twice] = new Uint32Array(await read(gpu, tally));
+    const [families, strangers, lost, twice, misled] = new Uint32Array(await read(gpu, tally));
     for (const b of [tally, held]) b.destroy();
-    const report = `${count(families!)} families; ${strangers} children that are another's, ${lost} bricks unknown to their parent, ${twice} families held twice`;
-    must(families! > 1000 && strangers === 0 && lost === 0 && twice === 0, report);
+    const report = `${count(families!)} families; ${strangers} children that are another's, ${lost} bricks unknown to their parent, ${twice} families held twice, ${misled} parents that think wrongly of their children`;
+    must(families! > 1000 && strangers === 0 && lost === 0 && twice === 0 && misled === 0, report);
     return report;
 }
 

@@ -93,7 +93,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
         // The sizes of the dispatches that make bricks, read straight from here, then a plan for each brick.
         // What each split brick keeps of its stones: `Stock`, stones.wgsl.
         stock: own('stock', families * stockBytes),
-        plans: own('plans', ORDERS_BYTES + nodeCount * 8, INDIRECT),
+        plans: own('plans', ORDERS_BYTES + nodeCount * 4, INDIRECT),
         // The counts, then the stacks of free families, fields and chunks.
         control: own('control', CONTROL_BYTES + (families + fields + chunks) * 4, COPY_SRC),
         pages: own('pages', nodeCount * size('common', 'Page')),
@@ -129,8 +129,8 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     const layout = device.createPipelineLayout({ label: 'choose', bindGroupLayouts: [shared] });
     const step = (entry: string): Promise<GPUComputePipeline> => computeProgram(gpu, 'choose', { entry, constants, layout });
     const splitting = { constants: { ...constants, FOR_SPLITS: 1 } };
-    const [init, raise, skyline, choose, govern, retire, accept, resolve, order, commit, gather, gatherSplits, keep, recall, refine, refineSplits, refineAgain, emit, show] = await Promise.all([
-        step('init'), step('raise'), step('skyline_out'), step('choose'), step('govern'), step('retire'), step('accept'), step('resolve'), step('order'), step('commit'),
+    const [init, skyline, choose, govern, retire, accept, resolve, order, commit, gather, gatherSplits, keep, recall, refine, refineSplits, refineAgain, emit, show] = await Promise.all([
+        step('init'), step('skyline_out'), step('choose'), step('govern'), step('retire'), step('accept'), step('resolve'), step('order'), step('commit'),
         computeProgram(gpu, 'gather', { constants }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'gather', { entry: 'keep', constants }),
         computeProgram(gpu, 'gather', { entry: 'recall', constants: { ...constants, RECALLED: MOST_FAMILIES * 9 } }), computeProgram(gpu, 'refine', { constants }), computeProgram(gpu, 'refine', { constants: { ...constants, LIST_BASE: MOST_FAMILIES * 8 } }),
         computeProgram(gpu, 'refine', { constants: { ...constants, LIST_BASE: MOST_FAMILIES * 9 } }),
@@ -165,19 +165,16 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
             };
             return {
                 program: show,
-                group: bind(gpu, show, desk.uniform, b.pages, desk.drawing, desk.blocks, b.nodes, b.table, b.control, desk.inPicture),
+                group: bind(gpu, show, desk.uniform, b.pages, desk.drawing, desk.blocks, b.nodes, b.table, b.control, desk.inPicture, b.skyline),
             };
         },
         prepare(encoder, describe, watch) {
             if (!groups) throw new Error('attach the ground before drawing it');
-            // Nothing is as low as this: 32-bit whole numbers below zero.
-            encoder.copyBufferToBuffer(lowest, 0, b.skyline, 0, b.skyline.size);
             const p = encoder.beginComputePass(describe('choose'));
             p.setBindGroup(0, groups.choose);
             const run = (program: GPUComputePipeline, x: number): void => { p.setPipeline(program); p.dispatchWorkgroups(x); };
             if (started) {
-                run(raise, wide);
-                run(skyline, WAYS);
+                run(skyline, WAYS);     // which `show` has raised in the last frame
                 run(choose, wide);
                 run(govern, 1);
                 run(retire, wide);
@@ -222,8 +219,10 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
             const last = encoder.beginComputePass(describe('choose'));
             last.setPipeline(commit);
             last.setBindGroup(0, groups.choose);
-            last.dispatchWorkgroups(wide);
+            last.dispatchWorkgroups(Math.ceil(families / 64));
             last.end();
+            // Nothing is as low as this: 32-bit whole numbers below zero. `show` raises it again.
+            encoder.copyBufferToBuffer(lowest, 0, b.skyline, 0, b.skyline.size);
 
             sent = watch ? returns.find((r) => !r.busy) ?? null : null;
             if (sent) encoder.copyBufferToBuffer(b.control, 0, sent.buffer, 0, 48);

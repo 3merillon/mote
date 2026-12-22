@@ -27,8 +27,8 @@ struct Node {
     state  : u32,
     born   : f32,       // seconds
     slide  : f32,       // 0: looks like its parent. 1: looks like itself
-    spare0 : u32,
-    spare1 : u32,
+    kin    : u32,       // of its children, a bit for each: is it open? And from bit 8: does it have children itself?
+    spare  : u32,
 }
 
 struct Job {            // one field to make
