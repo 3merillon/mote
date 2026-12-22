@@ -55,10 +55,11 @@ export class Records {
     set(field: string, value: number | readonly number[], index = 0): void {
         const f = this.layout.fields[field];
         if (!f) throw new Error(`struct ${this.layout.name} has no field ${field}`);
-        const values = typeof value === 'number' ? [value] : value;
-        if (values.length !== f.words) throw new Error(`${this.layout.name}.${field} takes ${f.words} numbers, got ${values.length}`);
+        const words = typeof value === 'number' ? 1 : value.length;
+        if (words !== f.words) throw new Error(`${this.layout.name}.${field} takes ${f.words} numbers, got ${words}`);
         const at = (index * this.layout.size + f.offset) / 4;
         const view = f.whole ? this.u32 : this.f32;
-        for (let i = 0; i < values.length; i++) view[at + i] = values[i]!;
+        if (typeof value === 'number') view[at] = value;
+        else for (let i = 0; i < words; i++) view[at + i] = value[i]!;
     }
 }

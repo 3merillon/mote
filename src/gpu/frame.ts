@@ -181,6 +181,7 @@ export class Renderer {
     /** Where each pixel's splat truly is, and which way it faces. */
     offsets: GPUTexture | null = null;
     private hullDepth: GPUTexture | null = null;
+    private hullView: GPUTextureView | null = null;
     private groups: Groups | null = null;
     private shown: GPUBindGroup | null = null;
     private turn = 0;
@@ -268,6 +269,7 @@ export class Renderer {
         this.smoothed = own('smoothed', 'rgba16float', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC);
         this.offsets = own('offsets', 'rg32uint', STORAGE_BINDING | TEXTURE_BINDING);
         this.hullDepth = own('hull', 'depth32float', RENDER_ATTACHMENT | TEXTURE_BINDING);
+        this.hullView = this.hullDepth.createView();
         this.before = null;
         this.popGroup = null;
         this.groups = null;
@@ -275,9 +277,8 @@ export class Renderer {
     }
 
     private bindScene(p: Programs, scene: Scene): Groups {
-        const { gpu, uniform, drawing, sight, blocks, wide, seen, picture, smoothed, offsets, hullDepth, meterBuffer: meter, heights } = this;
-        if (!drawing || !sight || !seen || !picture || !smoothed || !offsets || !hullDepth) throw new Error('set a size before drawing');
-        const solid = hullDepth.createView();
+        const { gpu, uniform, drawing, sight, blocks, wide, seen, picture, smoothed, offsets, hullView: solid, meterBuffer: meter, heights } = this;
+        if (!drawing || !sight || !seen || !picture || !smoothed || !offsets || !solid) throw new Error('set a size before drawing');
         const groups: Groups = {
             show: scene.attach?.({ uniform, drawing, blocks, sight }) ?? null,
             empty: bind(gpu, p.empty, seen),
@@ -421,7 +422,7 @@ export class Renderer {
 
             const hull = encoder.beginRenderPass({
                 label: 'hull', ...(timed ? timer.pass('hull') : {}), colorAttachments: [],
-                depthStencilAttachment: { view: this.hullDepth!.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+                depthStencilAttachment: { view: this.hullView!, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
             });
             hull.setPipeline(p.hull);
             hull.setBindGroup(0, groups.hull);
@@ -436,7 +437,7 @@ export class Renderer {
 
             const wide = encoder.beginRenderPass({
                 label: 'wide', ...(timed ? timer.pass('wide') : {}), colorAttachments: [],
-                depthStencilAttachment: { view: this.hullDepth!.createView(), depthReadOnly: true },
+                depthStencilAttachment: { view: this.hullView!, depthReadOnly: true },
             });
             wide.setPipeline(p.wide);
             wide.setBindGroup(0, groups.wide);
