@@ -171,10 +171,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var m2 = vec3f(0.0);
     var low = vec3f(1e5);
     var high = vec3f(-1e5);
+    // The window is one along x times one along y: three of each serve all nine.
+    var along_x : array<f32, 3>;
+    var along_y : array<f32, 3>;
+    for (var k = 0; k < 3; k++) {
+        let d = src - vec2f(clamp(base + k - 1, vec2i(0), last));
+        along_x[k] = lanczos2(d.x * kernel);
+        along_y[k] = lanczos2(d.y * kernel);
+    }
     for (var k = 0; k < 9; k++) {
-        let q = clamp(base + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), last);
-        let d = src - vec2f(q);
-        let w = lanczos2(d.x * kernel) * lanczos2(d.y * kernel);
+        let w = along_x[k % 3] * along_y[k / 3];
         let c = squeeze(scrub(taps[k].rgb) * F.exposure);
         sum += c * w;
         weights += w;
