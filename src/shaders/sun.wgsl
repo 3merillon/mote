@@ -120,7 +120,7 @@ fn free_in(c: Chart, layer: u32, rel: vec3f, n: vec3f, cell: f32, lift: f32, fit
     var worst = 0.0;
     for (var ask = 0u; ask < 2u; ask++) {
         let p = select(p_lifted, vec3f(p_base.xy, p_base.z + along_z), ask == 1u);
-        let s = shut_at(c, layer, p, lean, drift, taps, handoff);
+        let s = shut_at(c, layer, p, lean, drift, taps, handoff, fit);
         worst = max(worst, select(1.0, asked, ask == 1u) * s);
         if (worst >= 1.0 || asked <= 0.0) { break; }
     }
@@ -161,7 +161,29 @@ const TRI_DIRS = array<vec2f, 3>(
 );
 
 // How much of the sun is shut out at `p` on a chart, 0 to 1.
-fn shut_at(c: Chart, layer: u32, p: vec3f, lean: vec2f, drift: vec2f, taps: u32, handoff: bool) -> f32 {
+// Near its rim a chart holds only the bricks that fit in it whole. A place there can miss its own ground while the bricks beside
+// it stand over it, and each time the chart is drawn anew the rim lies elsewhere: shadows flashed there while the eye flew. The
+// next chart holds all of that ground but for its own hole. So here only what stands in that hole counts, beyond where the way to
+// the sun enters it. Which way a place counts is asked of what stands in the way, not of the place: silent for a place as a whole,
+// the chart dropped what only it held. Gives how far off that is, in depths of this chart, and how far nearer things still count.
+fn at_the_rim(c: Chart, q: vec3f, r_here: f32, fit: u32) -> vec2f {
+    let next = charts[(c.level + 1u) % SUN_CHARTS];
+    if (next.half_ <= 0.0 || next.level != c.level + 1u) { return vec2f(0.0, 1.0); }
+    var close = 1.0 - smoothstep(RIM_FROM, RIM_TO, r_here);
+    if (next.hole < 0.5) { return vec2f(2.0, close); }
+    let at = c.half_ * (q.x * c.right + q.y * c.up + q.z * c.towards) - c.offset + next.offset;
+    let away = length(at);
+    // And what the next one leaves to this one, as `shut_at` has it there: all that stands close, near its hole.
+    if (next.level > fit) { close = max(close, 1.0 - smoothstep(LEFT_TO_NEXT, HELD_BY_NEXT, away / next.half_)); }
+    let hole = IN_THE_HOLE * next.half_;
+    let along = dot(at, c.towards);
+    let under = along * along - away * away + hole * hole;
+    if (away <= hole) { return vec2f(0.0, 1.0); }
+    if (under <= 0.0 || along >= 0.0) { return vec2f(2.0, close); }
+    return vec2f((-along - sqrt(under)) / (2.0 * c.half_), close);
+}
+
+fn shut_at(c: Chart, layer: u32, p: vec3f, lean: vec2f, drift: vec2f, taps: u32, handoff: bool, fit: u32) -> f32 {
     if (any(p.xy < vec2f(0.0)) || any(p.xy > vec2f(1.0)) || p.z >= 1.0) { return 0.0; }
     let z = max(p.z, 0.00005);
     let near_ = textureLoad(tiles, vec2i(p.xy * f32(SUN_SIZE / TILE)), layer, 0);
@@ -172,8 +194,14 @@ fn shut_at(c: Chart, layer: u32, p: vec3f, lean: vec2f, drift: vec2f, taps: u32,
     let q = (vec3f(p.xy, z) - 0.5) * 2.0;
     let r_here = length(q);
     let in_hole = handoff && r_here < HELD_BY_NEXT;
-    let z_exit = select(z, max(z, 0.5 + 0.5 * sqrt(max(0.0, HELD_BY_NEXT * HELD_BY_NEXT - dot(q.xy, q.xy)))), in_hole);
-    if (in_hole && r_here <= LEFT_TO_NEXT && near_.x <= z_exit) { return 0.0; }
+    var z_exit = select(z, max(z, 0.5 + 0.5 * sqrt(max(0.0, HELD_BY_NEXT * HELD_BY_NEXT - dot(q.xy, q.xy)))), in_hole);
+    var close = select(1.0, smoothstep(LEFT_TO_NEXT, HELD_BY_NEXT, r_here), in_hole);     // how far what stands nearer counts
+    if (r_here > RIM_FROM) {
+        let rim = at_the_rim(c, q, r_here, fit);
+        z_exit = max(z, z + rim.x);
+        close = rim.y;
+    }
+    if (close <= 0.0 && near_.x <= z_exit) { return 0.0; }
     if (near_.y > z_exit + 0.001) { return 1.0; }
     let high = textureSampleLevel(tiles, level_, p.xy, layer, 0.0).x;
     let cap = 3.0 / f32(SUN_SIZE);
@@ -186,7 +214,7 @@ fn shut_at(c: Chart, layer: u32, p: vec3f, lean: vec2f, drift: vec2f, taps: u32,
 
     if (taps < 12u) {
         var s_fast = 0.0;
-        let z_base = select(z, z_exit, in_hole && r_here <= LEFT_TO_NEXT);
+        let z_base = select(z, z_exit, close <= 0.0);
         for (var i = 0u; i < taps; i++) {
             let turn = f32(i) * 2.39996;
             let off = vec2f(cos(turn), sin(turn)) * (reach * sqrt((f32(i) + 0.5) / f32(taps)));
@@ -196,8 +224,8 @@ fn shut_at(c: Chart, layer: u32, p: vec3f, lean: vec2f, drift: vec2f, taps: u32,
         return s_fast / f32(taps);
     }
 
-    let blend_hole = in_hole && r_here > LEFT_TO_NEXT;
-    let z_cut = select(z, z_exit, in_hole && !blend_hole);
+    let blend_hole = close > 0.0 && close < 1.0;
+    let z_cut = select(z, z_exit, close <= 0.0);
     let middle = p.xy + shift;
     // A smooth look-up over 4 x 4 texels (four compares) for sharp edges, and a ring of eight round it for wide ones. Where
     // nothing shuts the light out that ends after 7 compares; else it takes 12 to 15, or 18 where two charts hand over.
@@ -228,7 +256,7 @@ fn shut_at(c: Chart, layer: u32, p: vec3f, lean: vec2f, drift: vec2f, taps: u32,
     var shut = c0 * (1.0 - w_ring) + (ring * 0.125) * w_ring;
     if (blend_hole && shut > 0.0) {
         let far_shut = far_sum * (1.0 / 3.0);
-        shut = mix(min(shut, far_shut), shut, smoothstep(LEFT_TO_NEXT, HELD_BY_NEXT, r_here));
+        shut = mix(min(shut, far_shut), shut, close);
     }
     return shut;
 }
@@ -237,6 +265,9 @@ const SUN_BIAS = 1.6;       // texels
 const GRAZE = 2.0;          // times more where the light grazes
 const HELD_BY_NEXT = 0.38;  // of a chart's half: the next smaller chart holds every brick this far from the middle
 const LEFT_TO_NEXT = 0.31;  // and this near the middle what stands close is its business alone
+const RIM_FROM = 0.80;      // of a chart's half: from here towards its rim the next chart takes over
+const RIM_TO = 0.92;
+const IN_THE_HOLE = 0.30;   // of a chart's half: its hole (OVERLAP / 2) and a little, for the bricks that reach into it
 const OWN_CELLS = 2.5;      // and at least this many of the ground's own spacings
 
 const S2_WAY = 0.70710678;
