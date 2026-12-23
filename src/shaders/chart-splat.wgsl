@@ -1,4 +1,4 @@
-//! uses field forest chart
+//! uses field forest chart top-hit
 // WHY: draws splats onto the charts. Like splat.wgsl, but nothing gets smaller with distance, and only the height
 // is kept: the highest wins.
 
@@ -11,7 +11,6 @@
 @group(0) @binding(6) var<storage, read> look : array<vec2u>;
 @group(0) @binding(7) var<uniform> charts : array<Chart, ON_HAND>;
 @group(0) @binding(8) var<storage, read_write> heights : array<atomic<u32>>;
-@group(0) @binding(9) var<storage, read_write> top_hits : array<atomic<vec2u>>;  // top charts: x = 24-bit sqrt colour, y = gen-stamped height
 struct ChartWork { x : u32, y : u32, z : u32, batches : u32 }
 
 const WIDEST = 48.0;        // texels: ground still coarser than this gets its shadow when it is finer
@@ -88,7 +87,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
         if (is_sun) {
             atomicMax(&heights[idx], packed_h);
         } else {
-            atomicStoreMax(&top_hits[idx], vec2u(col_word, packed_h));
+            write_top_hit(idx, col_word, packed_h);
         }
     }
 }

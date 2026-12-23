@@ -81,7 +81,7 @@ export interface ChartPrograms {
 /** Asked for by themselves, long before the charts take their room. */
 export async function chartPrograms(gpu: Gpu): Promise<ChartPrograms> {
     const [cut, finish, splat, depth, each, spread, fill, skyline] = await Promise.all([
-        computeProgram(gpu, 'chart-cut'), computeProgram(gpu, 'chart-cut', { entry: 'finish' }), computeProgram(gpu, 'chart-splat', { enable: ['atomic_vec2u_min_max'] }),
+        computeProgram(gpu, 'chart-cut'), computeProgram(gpu, 'chart-cut', { entry: 'finish' }), computeProgram(gpu, 'chart-splat'),
         drawProgram(gpu, 'chart-sun', [], (module) => ({
             fragment: { module, entryPoint: 'depth', targets: [] },
             depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'always' },
