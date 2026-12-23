@@ -396,7 +396,7 @@ fn edges_between(want: f32, rel: vec3f, over: f32) -> RimEdges {
 // `buried`: how far under a rock the place looked from above, 0 to 1, for check-shade.wgsl. `bounce` and `ambient`:
 // the sunlit and sky-lit shares of what is not sky, weighted by which way the obstacles around face the sun. `lit`: a share
 // that counts as much as the ground around is in the sun (`glow_around`).
-struct Sky { light : vec3f, share : f32, bounce : f32, buried : f32, ambient : f32, lit : f32 }
+struct Sky { light : vec3f, share : f32, bounce : f32, buried : f32, ambient : f32, lit : f32, tint_level : f32 }
 
 struct Gathered { light : vec3f, seen : f32, lit_ground : f32, ambient_ground : f32 }
 
@@ -559,13 +559,14 @@ fn sky_light(h: Horizon, rel: vec3f, n: vec3f, sunward: vec3f, base: vec3f, rise
     let share_open = dot(n, normalize(rel - F.middle)) * 0.5 + 0.5;
     let light_open = (base + rise * 0.6 + side * dot(n, sunward) * 0.5) * share_open * 0.5 * TAU;
     let bounce_open = 0.5 * (1.0 - share_open);
-    if (h.close < 0.0) { return Sky(light_open, share_open, bounce_open, 0.0, 1.0 - share_open, 0.0); }
+    if (h.close < 0.0) { return Sky(light_open, share_open, bounce_open, 0.0, 1.0 - share_open, 0.0, 27.0); }
     let g = gather_dome(h, n, sunward, base, rise, side);
     let inv_pi = 2.0 / TAU;
     let away = far_away(rel);
+    let tint_l = clamp(max(h.close + 1.0, 8.0), f32(F.charts_from), f32(above_all()) - 2.0);
     return Sky(mix(g.light, light_open, away), mix(g.seen * inv_pi, share_open, away), bounce_open * away,
         h.buried * (1.0 - away), mix(g.ambient_ground * inv_pi, 1.0 - share_open, away),
-        select(0.0, g.lit_ground * inv_pi * (1.0 - away), g.lit_ground > 1e-5));
+        select(0.0, g.lit_ground * inv_pi * (1.0 - away), g.lit_ground > 1e-5), select(tint_l, 27.0, away >= 1.0));
 }
 
 // All of it at once, for the checks.

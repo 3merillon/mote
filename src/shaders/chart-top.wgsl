@@ -9,7 +9,7 @@
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<uniform> charts : array<Chart, ON_HAND>;
-@group(0) @binding(2) var<storage, read> heights : array<u32>;
+@group(0) @binding(2) var<storage, read> top_hits : array<vec2u>;           // x: 24-bit sqrt colour, y: gen-stamped height
 @group(0) @binding(3) var<uniform> which : vec4u;                           // the level being made
 @group(0) @binding(4) var finer : texture_2d<f32>;                          // the mean heights one level down
 @group(0) @binding(5) var made : texture_storage_2d<rgba16float, write>;      // the height as the way from the middle: 16 bits are finest there
@@ -23,6 +23,10 @@
 @group(0) @binding(13) var nearer : sampler_comparison;
 @group(0) @binding(14) var<uniform> before : array<Chart, ON_HAND>;    // as they stood before this frame drew any
 @group(0) @binding(15) var sun_rows : texture_2d<u32>;          // SunRow of each chart of the sun, then of those before them
+@group(0) @binding(16) var finer_tint : texture_2d<f32>;                // sqrt ground albedo one level down (256x256)
+@group(0) @binding(17) var made_tint : texture_storage_2d<rgba8unorm, write>;
+
+var<workgroup> col_tile : array<vec4f, 64>;
 
 // The same place on another chart, its height as well.
 fn across(from_: Chart, to: Chart, p: vec3f) -> vec3f {
@@ -35,11 +39,14 @@ fn inside(p: vec3f) -> bool { return all(p.xy > vec2f(0.002)) && all(p.xy < vec2
 const SEEN = 0.75;
 
 @compute @workgroup_size(8, 8)
-fn fill(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) l: u32) {
+fn fill(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_id) lid: vec3u, @builtin(local_invocation_index) l: u32) {
     let c = charts[SUN_CHARTS + which.x % TOP_CHARTS];
-    let h = height_in(heights[first_of(c.room) + id.y * TOP_SIZE + id.x], c.room);
+    let hit = top_hits[first_of(c.room) + id.y * TOP_SIZE + id.x];
+    let h = height_in(hit.y, c.room);
     let uv = (vec2f(id.xy) + 0.5) / f32(TOP_SIZE);
     var r = vec4f(0.0);
+    var albedo = vec3f(0.0);
+    var has_col = 0.0;
     if (which.x > F.charts_from) {
         let f = charts[SUN_CHARTS + (which.x - 1u) % TOP_CHARTS];
         if (f.half_ > 0.0 && level_of(f) == which.x - 1u) {
@@ -49,9 +56,11 @@ fn fill(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
                 let base = vec2i(floor(ft));
                 let frac_ = ft - vec2f(base);
                 let last_ = vec2i(i32(TOP_SIZE) - 1);
+                var s_cache : array<vec4f, 4>;
                 var highest = -1e9;
                 for (var k = 0; k < 4; k++) {
                     let s = textureLoad(finer, clamp(base + vec2i(k & 1, k >> 1), vec2i(0), last_), 0);
+                    s_cache[k] = s;
                     if (s.y > 0.5) { highest = max(highest, s.x / s.y); }
                 }
                 if (highest > -1e8) {
@@ -60,7 +69,7 @@ fn fill(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
                     var w_all = 0.0;
                     for (var k = 0; k < 4; k++) {
                         let c2 = vec2i(k & 1, k >> 1);
-                        let s = textureLoad(finer, clamp(base + c2, vec2i(0), last_), 0);
+                        let s = s_cache[k];
                         let bw = select(1.0 - frac_.x, frac_.x, c2.x == 1) * select(1.0 - frac_.y, frac_.y, c2.y == 1);
                         // Across a cliff or an overhang's rim, keep the upper surface rather than hanging a false sunlit
                         // shelf halfway down the wall in mid-air.
@@ -73,6 +82,12 @@ fn fill(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
                     if (w_all > 0.25) {
                         let z = (sum_z / w_all + 0.5 - q.z) * f.half_ / c.half_;
                         r = vec4f(z, 1.0, sum_g / w_all, 0.0);
+                        let ft_c = textureSampleLevel(finer_tint, level_, q.xy, 0.0);
+                        if (ft_c.a > 0.05) {
+                            let s_col = ft_c.rgb / ft_c.a;
+                            albedo = s_col * s_col;
+                            has_col = 1.0;
+                        }
                     }
                 }
             }
@@ -101,6 +116,8 @@ fn fill(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
     if (topmost) {
         if (glow > 0.0) { glow *= sun_free_of(lit_at, n, c.texel, 3u, atomicLoad(&asked_of)); }
         r = vec4f(z - 0.5, 1.0, glow, 0.0);
+        albedo = unpack_colour(hit.x);
+        has_col = 1.0;
     }
     r.w = NO_ROOF;
     // Of the next coarser this is what it held before this frame: it is filled after this one. A high arch may leave an
@@ -145,14 +162,28 @@ fn fill(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
         }
     }
     textureStore(made, id.xy, r);
+    // Average 4x4 texels in linear light, then store sqrt(albedo) premultiplied by coverage into the 256x256 tint chart.
+    col_tile[lid.y * 8u + lid.x] = vec4f(albedo * has_col, has_col);
+    workgroupBarrier();
+    if ((lid.x & 3u) == 0u && (lid.y & 3u) == 0u) {
+        var sum = vec4f(0.0);
+        for (var dy = 0u; dy < 4u; dy++) {
+            for (var dx = 0u; dx < 4u; dx++) {
+                sum += col_tile[(lid.y + dy) * 8u + (lid.x + dx)];
+            }
+        }
+        let known = select(0.0, 1.0, sum.a > 0.0);
+        let mean_col = select(vec3f(0.0), sqrt(clamp(sum.rgb / sum.a, vec3f(0.0), vec3f(1.0))), sum.a > 0.0);
+        textureStore(made_tint, id.xy >> vec2u(2u), vec4f(mean_col * known, known));
+    }
 }
 // Half the difference between the two neighbours along an axis, as far as there are any.
 fn around(room: u32, p: vec2i, step: vec2i, own_: u32) -> f32 {
     let last = vec2i(i32(TOP_SIZE) - 1);
     let a = clamp(p - step, vec2i(0), last);
     let b = clamp(p + step, vec2i(0), last);
-    let ha = height_in(heights[first_of(room) + u32(a.y) * TOP_SIZE + u32(a.x)], room);
-    let hb = height_in(heights[first_of(room) + u32(b.y) * TOP_SIZE + u32(b.x)], room);
+    let ha = height_in(top_hits[first_of(room) + u32(a.y) * TOP_SIZE + u32(a.x)].y, room);
+    let hb = height_in(top_hits[first_of(room) + u32(b.y) * TOP_SIZE + u32(b.x)].y, room);
     return 0.5 * (f32(select(hb, own_, hb == 0u)) - f32(select(ha, own_, ha == 0u)));
 }
 

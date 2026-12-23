@@ -11,6 +11,7 @@
 @group(0) @binding(6) var<storage, read> look : array<vec2u>;
 @group(0) @binding(7) var<uniform> charts : array<Chart, ON_HAND>;
 @group(0) @binding(8) var<storage, read_write> heights : array<atomic<u32>>;
+@group(0) @binding(9) var<storage, read_write> top_hits : array<atomic<vec2u>>;  // top charts: x = 24-bit sqrt colour, y = gen-stamped height
 struct ChartWork { x : u32, y : u32, z : u32, batches : u32 }
 
 const WIDEST = 48.0;        // texels: ground still coarser than this gets its shadow when it is finer
@@ -62,6 +63,14 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     let hi = min(vec2i(floor(at + reach - 0.5)), vec2i(i32(size) - 1));
     let wide = max(hi - lo + 1, vec2i(0));
     let start = first_of(chart.room);
+    var col_word = 0u;
+    if (!is_sun) {
+        col_word = words.y & 0xffffffu;
+        if (slide < 1.0) {
+            let own_col = unpack_colour(words.y);
+            col_word = pack_colour(mix(elder_colour(place[elder_from(F) + id], own_col), own_col, slide));
+        }
+    }
     var next = lo;
     // One loop, not two: a batch of threads then waits for the one with most texels, not for the most rows and the widest row.
     for (var left = wide.x * wide.y; left > 0; left--) {
@@ -74,6 +83,12 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
         let slope = select(rise, rise * inward, rise > 0.0);
         if (o2 + slope * slope > r * r) { continue; }
         let dz = clamp(rise, -lim, min(lim, sqrt(max(0.0, r0 * r0 - min(o2, r0 * r0)))));
-        atomicMax(&heights[start + u32(texel.y) * size + u32(texel.x)], pack_height(p.z + dz / f32(size), chart.room));
+        let packed_h = pack_height(p.z + dz / f32(size), chart.room);
+        let idx = start + u32(texel.y) * size + u32(texel.x);
+        if (is_sun) {
+            atomicMax(&heights[idx], packed_h);
+        } else {
+            atomicStoreMax(&top_hits[idx], vec2u(col_word, packed_h));
+        }
     }
 }
