@@ -109,7 +109,7 @@ fn may_shade(c: SunRow, edge: f32, middle: vec3f, half_box: vec3f) -> bool {
     let a = clamp(vec2i(floor(lo.xy * f32(tiles_))), vec2i(0), vec2i(tiles_ - 1));
     let b = clamp(vec2i(floor(hi.xy * f32(tiles_))), vec2i(0), vec2i(tiles_ - 1));
     if (any(b - a > vec2i(2))) { return true; }
-    let low = max(lo.z, 0.00005);
+    let low = max(lo.z, 0.00005) - 0.5;
     for (var y = a.y; y <= b.y; y++) {
         for (var x = a.x; x <= b.x; x++) {
             if (textureLoad(tiles, vec2i(x, y), c.layer, 0).x > low) { return true; }
@@ -190,14 +190,12 @@ fn to_the_ball(q: vec3f, size: f32) -> f32 {
     return 0.5 * (-q.z - sqrt(under));
 }
 
-// Three compares round a place, and eight: turned by the golden angle from one to the next, each as far out as gives all of them
-// the same share of the disc. `most`: how far out the ground's own slope is still followed.
-fn three_round(at: vec2f, layer: u32, z: f32, lean: vec2f, z_cut: f32, reach: f32, most: f32) -> f32 {
-    let r = min(reach, most);
-    let zs = max(vec3f(dot(TRI_DIRS[0], lean), dot(TRI_DIRS[1], lean), dot(TRI_DIRS[2], lean)) * r + z, vec3f(z_cut));
-    return tap(at + TRI_DIRS[0] * reach, layer, zs.x) + tap(at + TRI_DIRS[1] * reach, layer, zs.y) + tap(at + TRI_DIRS[2] * reach, layer, zs.z);
-}
-const TRI_DIRS = array<vec2f, 3>(vec2f(0.9460423, 0.3240430), vec2f(-0.7536502, 0.6572757), vec2f(-0.1923921, -0.9813187));
+// Precomputed 3-tap Vogel disc for `taps == 3u` (used in chart-top.wgsl): avoids 3 cos/sin/sqrt per texel.
+const VOGEL_3 = array<vec3f, 3>(
+    vec3f(0.4082483, 0.0000000, 0.4082483),
+    vec3f(-0.5214011, 0.4776414, 0.7071068),
+    vec3f(0.0798026, -0.9093764, 0.9128709),
+);
 const ROUND = array<vec3f, 8>(          // which way, and how far out, a share of the reach
     vec3f(1.0000000, 0.0000000, 0.3429972),
     vec3f(-0.7373667, 0.6754927, 0.4850713),
@@ -211,13 +209,6 @@ const ROUND = array<vec3f, 8>(          // which way, and how far out, a share o
 fn round_tap(i: u32, at: vec2f, layer: u32, z: f32, lean: vec2f, z_cut: f32, reach: f32, most: f32) -> f32 {
     let r = ROUND[i].z * reach;
     return tap(at + ROUND[i].xy * r, layer, max(z + dot(ROUND[i].xy, lean) * min(r, most), z_cut));
-}
-fn eight_round(at: vec2f, layer: u32, z: f32, lean: vec2f, z_cut: f32, reach: f32, most: f32) -> f32 {
-    let a = vec4f(round_tap(0u, at, layer, z, lean, z_cut, reach, most), round_tap(1u, at, layer, z, lean, z_cut, reach, most),
-        round_tap(2u, at, layer, z, lean, z_cut, reach, most), round_tap(3u, at, layer, z, lean, z_cut, reach, most));
-    let b = vec4f(round_tap(4u, at, layer, z, lean, z_cut, reach, most), round_tap(5u, at, layer, z, lean, z_cut, reach, most),
-        round_tap(6u, at, layer, z, lean, z_cut, reach, most), round_tap(7u, at, layer, z, lean, z_cut, reach, most));
-    return dot(a + b, vec4f(1.0));
 }
 
 // How high over a place at height `z` stands what shades it, while the sun is off the one its chart was drawn for by `drift`: looked
@@ -264,9 +255,11 @@ fn shut_in(k: u32, was: bool, level: u32, hollow: bool, rel: vec3f, n: vec3f, ce
     let facing = vec3f(dot(n, c.right.xyz), dot(n, c.up.xyz), dot(n, towards)) * edge;
     let z = max(base.z + own * max(SUN_BIAS / f32(SUN_SIZE), OWN_CELLS * cell / edge) / max(facing.z, 0.025), 0.00005);
     if (z >= 1.0) { return vec2f(0.0); }
-    // The highest and the lowest of the tile it lies in and of those beside it.
-    let near_ = textureLoad(tiles, vec2i(base.xy * f32(SUN_SIZE / TILE)), c.layer, 0).xy;
-    if (near_.x <= z) { return vec2f(0.0); }
+    // The highest and the lowest of the tile it lies in and of those beside it (`z - 0.5` in rgba16float).
+    let tile_xy = floor(base.xy * f32(SUN_SIZE / TILE));
+    let near_ = textureLoad(tiles, vec2i(tile_xy), c.layer, 0);
+    let z_rel = z - 0.5;
+    if (near_.x <= z_rel) { return vec2f(0.0); }
     // Near or inside the hole in this chart the next smaller one holds every brick, at twice the detail, while bricks that
     // split across the edge of the hole tear the surface this one has. So inside `LEFT_TO_NEXT` only what stands beyond
     // `HELD_BY_NEXT` may shut the light out (`z_exit`), and from there to `SURE_FROM` it gets surer of what stands close.
@@ -276,11 +269,11 @@ fn shut_in(k: u32, was: bool, level: u32, hollow: bool, rel: vec3f, n: vec3f, ce
     var z_exit = z;
     if (sure <= 0.0) {
         z_exit = z + not_its_own(select(k, ALL_CHARTS + k, was), level, q, c.holds, mat3x3f(c.right.xyz, c.up.xyz, towards));
-        if (near_.x <= z_exit) { return vec2f(0.0); }
+        if (near_.x <= z_exit - 0.5) { return vec2f(0.0); }
     }
     let between = sure > 0.0 && sure < 1.0;
-    if (near_.y > z_exit + 0.001 && !between) { return vec2f(1.0); }
-    let high = textureSampleLevel(tiles, level_, base.xy, c.layer, 0.0).x;
+    if (near_.y > z_exit - 0.5 + 0.001 && !between) { return vec2f(1.0); }
+    let high = textureSampleLevel(tiles, level_, base.xy, c.layer, 0.0).x + 0.5;
     let lean = -own * facing.xy / max(facing.z, 0.05);
     let cap = 12.0 / f32(SUN_SIZE);
     // The sun has moved since the chart was drawn, and shadows with it, the further the higher over the place stands what throws them.
@@ -289,12 +282,31 @@ fn shut_in(k: u32, was: bool, level: u32, hollow: bool, rel: vec3f, n: vec3f, ce
     if (F.sun_quick > 0.0 && c.drift != 0u) { over = mix(over, caster(base.xy, c.layer, z, drift, over), F.sun_quick); }
     let middle = base.xy + clamp(drift * over, vec2f(-cap), vec2f(cap));
     let solar_r = clamp(SUN_WIDTH * max(0.0, high - z) * f32(SUN_SIZE), 0.0, 9.6);
-    let reach = max(solar_r, 1.58) / f32(SUN_SIZE);
+    let reach_px = max(solar_r, 1.58);
+    let reach = reach_px / f32(SUN_SIZE);
     let max_lean_r = select(1.5, 9.0, level > 10u) / f32(SUN_SIZE);
     let z_cut = z_exit;
 
+    // 4-bound local-tile early-out when the entire PCF kernel (after drift) stays strictly inside the center 8x8 tile.
+    let pad = max(reach_px + 0.51, 2.5);
+    let in_tile = middle * f32(SUN_SIZE) - tile_xy * f32(TILE);
+    if (all(in_tile >= vec2f(pad)) && all(in_tile <= vec2f(f32(TILE) - pad))) {
+        let z_cut_rel = z_cut - 0.5;
+        if (near_.z <= z_cut_rel) { return vec2f(0.0); }
+        let lean_pad = max(min(reach, max_lean_r), 2.15 / f32(SUN_SIZE)) * length(lean);
+        if (!between && near_.w > max(z_rel + lean_pad, z_cut_rel) + 0.001) { return vec2f(1.0); }
+    }
+
     if (taps < 12u) {
         var s_fast = 0.0;
+        if (taps == 3u) {
+            for (var i = 0u; i < 3u; i++) {
+                let d = VOGEL_3[i];
+                let b_reach = min(reach, max_lean_r * d.z);
+                s_fast += tap(middle + d.xy * reach, c.layer, max(z + dot(d.xy, lean) * b_reach, z_cut));
+            }
+            return vec2f(s_fast * (1.0 / 3.0));
+        }
         for (var i = 0u; i < taps; i++) {
             let turn = f32(i) * 2.39996;
             let off = vec2f(cos(turn), sin(turn)) * (reach * sqrt((f32(i) + 0.5) / f32(taps)));
@@ -305,13 +317,23 @@ fn shut_in(k: u32, was: bool, level: u32, hollow: bool, rel: vec3f, n: vec3f, ce
     }
 
     let w_ring = mix(0.74, 0.90, smoothstep(0.8, 2.2, solar_r));
-    // A smooth look-up over 4 x 4 texels (four compares) for sharp edges, and a ring of eight round it for wide ones. Where
-    // nothing shuts the light out that ends after 7 compares; else it takes 12 to 15.
+    // A smooth look-up over 4 x 4 texels (four compares) for sharp edges, and a ring of eight round it for wide ones.
+    // Probing the outer three ring taps first lets both open light and deep shadow finish in 7 compares, and reuses them
+    // on penumbra edges (12 compares max, never 15).
     let c0 = cubic_shut(middle, c.layer, z, lean, z_cut);
-    if (solar_r <= 2.4 && c0 <= 0.0) {
-        if (three_round(middle, c.layer, z, lean, z_cut, reach, max_lean_r) <= 0.0) { return vec2f(0.0); }
+    let outer = round_tap(7u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
+        + round_tap(6u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
+        + round_tap(5u, middle, c.layer, z, lean, z_cut, reach, max_lean_r);
+    if (solar_r <= 2.4) {
+        if (c0 <= 0.0 && outer <= 0.0) { return vec2f(0.0); }
+        if (!between && c0 >= 1.0 - 1e-5 && outer >= 3.0 - 1e-5) { return vec2f(1.0); }
     }
-    let shut = c0 * (1.0 - w_ring) + eight_round(middle, c.layer, z, lean, z_cut, reach, max_lean_r) * (0.125 * w_ring);
+    let inner = round_tap(4u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
+        + round_tap(3u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
+        + round_tap(2u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
+        + round_tap(1u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
+        + round_tap(0u, middle, c.layer, z, lean, z_cut, reach, max_lean_r);
+    let shut = c0 * (1.0 - w_ring) + (outer + inner) * (0.125 * w_ring);
     if (!between || shut <= 0.0) { return vec2f(shut); }
     return shut * how_much(k, was, level, rel, cell, high - z);
 }
