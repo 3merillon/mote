@@ -297,7 +297,7 @@ export class Charts {
         this.buffers = [this.uniform, this.before, this.heights, this.topHits, this.rough, this.work, this.dueList, ...this.which];
         // A few more layers than charts: they hold the ones going out, while new ones come in.
         const depths = picture('sun charts', SUN_SIZE, SUN + KEPT.sun, 'depth16unorm', RENDER_ATTACHMENT);
-        const tiles = picture('sun tiles', SUN_SIZE / TILE, SUN + KEPT.sun, 'rg32float', STORAGE_BINDING);
+        const tiles = picture('sun tiles', SUN_SIZE / TILE, SUN + KEPT.sun, 'rgba16float', STORAGE_BINDING);
         const tops = picture('mean heights', TOP_SIZE, TOP + KEPT.top, 'rgba16float', STORAGE_BINDING);
         const skylines = picture('skylines', TOP_SIZE, 2 * (TOP + KEPT.top), 'rgba8unorm', STORAGE_BINDING);
         const tints = picture('ground tints', TOP_SIZE / 4, TOP + KEPT.top, 'rgba8unorm', STORAGE_BINDING);
