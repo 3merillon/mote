@@ -22,6 +22,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let nu = dot(ray, F.sun);
     let air = in_air(F.high, mu);
     // Behind the edge of the world the ray goes on as if there were none: mountains may stand there.
+    let g_ph = gas_phase(nu);
+    let d_ph = dust_phase(nu);
     var r = NO_GLOW;
     var last = F.haze_near;
     for (var k = 0u; k < size.z; k++) {
@@ -30,7 +32,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let a = max(last, air.x);
         let b = min(next, air.y);
         if (b > a) { r = air_along(F.high, mu, sun_mu, nu, a, b, 3u, r, 0); }
-        textureStore(added, vec3u(id.xy, k), vec4f(light_of(r, nu), 1.0));
+        textureStore(added, vec3u(id.xy, k), vec4f(SUN_POWER * (r.gas * g_ph + r.dust * d_ph + r.many), 1.0));
         textureStore(left, vec3u(id.xy, k), vec4f(r.left, 1.0));
         last = next;
     }

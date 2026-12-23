@@ -69,7 +69,7 @@ export class Air {
         this.programs = { through, again, whole, haze, sky };
         this.groups = {
             through: bind(gpu, through, frame, null, null, null, t),
-            again: bind(gpu, again, frame, t, null, smooth, m),
+            again: bind(gpu, again, frame, null, null, null, m),
             whole: bind(gpu, whole, frame, t, m, smooth, null, w),
             haze: bind(gpu, haze, frame, t, m, smooth, a, l),
             sky: bind(gpu, sky, frame, t, m, smooth, null, null, this.sky),
