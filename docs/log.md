@@ -3,6 +3,42 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-23: cards without 64-bit atomics, and the coarsest ground, on the RTX 3080
+
+diesdaas's two commits ([#10](https://github.com/3merillon/mote/pull/10)), held against main before they went in. The two
+entries below are theirs, measured on an M1 Max.
+
+**Cards with 64-bit atomics pay nothing.** Whole frames on a 4K screen in ms, main and the pull request twice each:
+
+| View | Drawn | main | #10 | #10 with `?atomics=32` |
+| --- | --- | ---: | ---: | ---: |
+| Standing at the start | every pixel | 8.25, 8.16 | 8.26, 8.15 | 9.79 |
+| | 1440 lines, upscaled | 5.21, 5.20 | 5.19, 5.22 | 6.01 |
+| 60 m up | every pixel | 10.36, 10.27 | 10.30, 10.33 | 12.55 |
+| | 1440 lines, upscaled | 5.86, 5.82 | 5.79, 5.80 | 6.92 |
+
+The splat pass alone at 4K, 60 m up: 1.95 and 1.94 on main, 1.93 with #10, 4.26 with `?atomics=32`. So both ways stay.
+
+**The same picture.** Six views of the ground at 4K, from kneeling to 3 km up, drawn both ways: 44,169,206 pixels of ground, and
+not one differs, in depth or in splat number. The new check finds none either, in 44 rounds of two million writes.
+
+**The coarsest ground was rounded wrong here too.** With main's `root_at` 192 of the 99,824 weights near the surface were not the
+half nearest to the truth, by up to 16 m. Now none. So the ground does move here, once. By the weights both versions made on the
+card, 72 % of 200,000 places stay where they were, one in 8.5 moves by more than 10 cm, one in 27 by more than a metre, and the
+most is 4.7 m, not the 2.4 m worked out below. The finer levels round again, so only standing there tells: of four places picked
+because they should move, one lay 4.4 m lower, one 2.8 m, and two within 4 cm of where they were. The start, the hills, the
+mountains, the cliff, the boulder and the slope stay put. Pictures from the start, from orbit, on the way down and over the place
+that moved most show no step and no gap.
+
+**Checks.** All 90 pass with both commits, the normal way and with `?atomics=32`, in nine minutes each. No new holes: over the
+coarse ground at your feet, with a full store and in four fast flights, main and #10 twice each in turn, the counts are the same
+or as close as main's own are from run to run. In the flights together 273 and 357 on main, 264 and 230 with #10, of 93 million
+pixels of ground each.
+
+**Broken on purpose,** the new checks go red for a store without the exchange, for ties left alone, for an Apple card taken for a
+built-in one, for the old `root_at` and for weights a hair off. Without the mark on splat 0 it stays green here, though it goes
+red on the M1 Max: that one hangs on timing.
+
 ## 2026-12-23: the coarsest ground is rounded alike on every card
 
 Measured on an M1 Max (32 cores, macOS 27.3). Four checks were red there after the performance pass (the table in the next entry).

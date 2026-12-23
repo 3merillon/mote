@@ -70,6 +70,9 @@ Not built yet: crisp solids such as houses, trees, water, digging, and character
 - **WebGPU features:** `subgroups`, `texture-formats-tier1` and `float32-filterable`. `atomic-vec2u-min-max` (64-bit atomics)
   is used when it is there, and so is `timestamp-query`, to time the passes on the panel. `?atomics=32` draws without the
   64-bit ones on a card that has them.
+- **No 64-bit atomics needed.** diesdaas ([@diesdaas](https://github.com/diesdaas)) found how a splat can win its pixel in two
+  32-bit words, in the same pass and with the same picture, in [#10](https://github.com/3merillon/mote/pull/10), and brought
+  mote to Apple's M1.
 - **No `shader-f16` needed.** The ground's fields are 16-bit floats kept two to a 32-bit word, so every card gets the
   same world and the same store. Gerry ([@gerrywastaken](https://github.com/gerrywastaken)) made half precision optional
   in [#1](https://github.com/3merillon/mote/pull/1) and ran mote on a GTX 1080 Ti.
