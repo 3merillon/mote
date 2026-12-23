@@ -181,6 +181,7 @@ export class Renderer {
     private readonly sampler: GPUSampler;
     private readonly nearest: GPUSampler;
     private programs: Programs | null = null;
+    private buildGroups: BuildGroups | null = null;
     private scene: Scene | null = null;
     /** The Work of the frame, then the pages drawn, then the batches of chunks: `Drawing`, common.wgsl. One store, so that
      * no pass binds more than eight; the dispatches and draws it sizes read their numbers from its head. */
@@ -269,6 +270,7 @@ export class Renderer {
             label: 'drawing', size: WORK_BYTES + (scene.pageCount + scene.chunkCount) * 8, usage: STORAGE | INDIRECT | COPY_DST | COPY_SRC,
         });
         this.inPicture = device.createBuffer({ label: 'pages in the picture', size: 16 + scene.pageCount * 8, usage: STORAGE | INDIRECT });
+        this.buildGroups = null;
         this.groups = null;
         this.shown = null;
     }
@@ -331,7 +333,7 @@ export class Renderer {
     }
 
     /** `finer`: how many times smaller cells and splat spacings are asked for than the pixels drawn would want. */
-    private write(view: View, scene: Scene, shift: readonly [number, number], finer: number): void {
+    private write(view: View, scene: Scene, shift: readonly [number, number], finer: number, buildOnly = false): void {
         const { look, record: r } = this;
         const real = !!scene.ground && !look.plain;
         // The eye in whole steps and a rest. Further out than whole numbers reach, the rest takes it all: from there
@@ -358,7 +360,7 @@ export class Renderer {
         const away = Math.hypot(...view.eye);
         const high = Math.max(0.001, (away - RADIUS) / 1000);
         const [hazeNear, hazeFar] = hazeRange(high);
-        if (real) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0);
+        if (real && !buildOnly) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0);
         r.set('high', high);
         r.set('haze', look.haze);
         r.set('haze_near', hazeNear);
@@ -385,7 +387,7 @@ export class Renderer {
         r.set('arc', this.feet?.arc ?? 0);
         r.set('rise', this.feet?.rise ?? 0);
         r.set('speed', this.speed);
-        if (this.moving) this.clock++;
+        if (this.moving && !buildOnly) this.clock++;
         r.set('clock', this.clock);
         r.set('detail', look.detail / finer);
         r.set('soon', seen(this.soon?.eye));
@@ -394,6 +396,60 @@ export class Renderer {
         r.set('budget', Math.max(0, Math.min(MOST_FAMILIES, Math.round(look.build * this.share))));
         r.set('turn', this.turn);
         this.gpu.device.queue.writeBuffer(this.uniform, 0, r.bytes);
+    }
+
+    /**
+     * Runs only ground building, visibility cut (skyline + late count), and walker feet — skipping Charts, Air, Hull,
+     * Splat, Shade, Filter, Upscale and Present while the start-up screen hides the canvas (and while shade.wgsl compiles).
+     */
+    buildStep(view: View): void {
+        const { device } = this.gpu;
+        const { scene, programs: bp, height } = this;
+        if (!scene || !bp || !this.drawing || !this.inPicture || !this.sight) return;
+        if (!this.buildGroups) {
+            const { gpu, uniform, drawing, inPicture, blocks, sight, heights } = this;
+            this.buildGroups = {
+                show: scene.attach?.({ uniform, drawing, blocks, inPicture, sight }) ?? null,
+                finish: bind(gpu, bp.finish, null, null, drawing, inPicture),
+                feet: scene.ground ? bind(gpu, bp.feet, uniform, scene.ground.nodes, scene.ground.field, heights) : undefined,
+            };
+        }
+        const bg = this.buildGroups;
+        this.turn++;
+        const finer = this.look.upscale ? Math.max(1, this.shownHeight / height) ** Math.min(1, Math.max(0, this.look.shownDetail)) : 1;
+        this.write(view, scene, [0, 0], finer, true);
+
+        const encoder = device.createCommandEncoder({ label: 'buildStep' });
+        const named = (label: string): GPUComputePassDescriptor => ({ label });
+        scene.prepare?.(encoder, named);
+        encoder.clearBuffer(this.drawing, 0, WORK_BYTES);
+        if (bg.show) {
+            const cut = encoder.beginComputePass(named('cut'));
+            cut.setPipeline(bg.show.program);
+            cut.setBindGroup(0, bg.show.group);
+            cut.dispatchWorkgroups(Math.ceil(scene.pageCount / 64));
+            cut.setPipeline(bp.finish);
+            cut.setBindGroup(0, bg.finish);
+            cut.dispatchWorkgroups(1);
+            cut.end();
+        }
+        const { counts } = scene;
+        const back = this.backs.find((b) => !b.busy);
+        const feet = back && this.feet && bg.feet ? this.feet : null;
+        if (feet) {
+            const pass = encoder.beginComputePass(named('feet'));
+            pass.setPipeline(bp.feet);
+            pass.setBindGroup(0, bg.feet!);
+            pass.dispatchWorkgroups(1);
+            pass.end();
+        }
+        if (back) {
+            encoder.copyBufferToBuffer(this.drawing, 0, back.buffer, 0, WORK_BYTES);
+            if (feet) encoder.copyBufferToBuffer(this.heights, 0, back.buffer, AT_HEIGHTS, HEIGHTS * 4);
+            if (counts) encoder.copyBufferToBuffer(counts.buffer, 0, back.buffer, AT_COUNTS, Math.min(counts.bytes, COUNT_BYTES));
+        }
+        device.queue.submit([encoder.finish()]);
+        if (back) this.readBack(back, scene, feet, false);
     }
 
     /** Draws one frame. With no target the picture is made but not shown. */
@@ -580,6 +636,12 @@ export class Renderer {
             back.busy = false;
         }, () => { back.busy = false; });
     }
+}
+
+interface BuildGroups {
+    show: { program: GPUComputePipeline; group: GPUBindGroup } | null;
+    finish: GPUBindGroup;
+    feet?: GPUBindGroup;
 }
 
 interface Programs {

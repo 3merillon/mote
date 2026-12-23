@@ -15,7 +15,7 @@ import { Loading } from './loading.ts';
 import { Panel, showTrouble, type Control, type Slide } from './panel.ts';
 import { buildMarbles, marbleField, type Marbles } from './scene/marbles.ts';
 import { Day, sunHeight } from './world/day.ts';
-import { MOST_FAMILIES, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf, type Ground } from './world/ground.ts';
+import { MOST_FAMILIES, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf } from './world/ground.ts';
 import { Steady } from './steady.ts';
 import { Walker } from './world/walker.ts';
 
@@ -38,6 +38,9 @@ interface Stage {
     home(): void;
     /** How much of the first ground is in, 0 to 1, a few frames late. 1: the start-up screen may go. */
     settled(): number;
+    /** Optional fast build-only startup phase before 4 warm-up render frames. */
+    readonly buildOnly?: boolean;
+    landed?(): boolean;
     /** Before each frame. */
     step(seconds: number, gap: number): void;
     rows(panel: Panel): void;
@@ -77,10 +80,10 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const { look } = renderer;
     // The store's size is a setting: more room on the card, more ground held at full detail. A buffer may be 2 GB at most.
     const share = Math.min(number('room', ROOM_SHARE), largestRoom(gpu.device.limits));
-    // The programs of the frame are asked for first: the shading takes longest to compile. Then comes the ground's store. The
-    // charts themselves come last, in `setScene`: the check that the card has room for the store must not see them.
+    // Compile all pipelines uncontended first (avoiding GPU-process IPC stalls during FXC/Tint compilation),
+    // then run fast buildStep() ticks (skipping Shade/Charts/Splat/Filter/Upscale) until ground settles.
     const frame = renderer.prepare(false);
-    const [scene]: [Ground, void, void] = await Promise.all([buildGround(gpu, roomOf(share)), renderer.prepare(true), frame]);
+    const [scene] = await Promise.all([buildGround(gpu, roomOf(share)), renderer.prepare(true), frame]);
     await renderer.setScene(scene);
     camera.round = true;
     renderer.round = true;
@@ -176,6 +179,8 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         },
         home,
         settled,
+        buildOnly: true,
+        landed: () => walker.clearance < 5,
         step: (seconds, gap) => {
             governor.tick(gap * 1000);
             walker.step(camera, renderer, seconds);
@@ -296,6 +301,9 @@ async function start(loading: Loading): Promise<void> {
     const began = last;
     let started = false;
     let settled = 0;
+    let building = !!stage.buildOnly;
+    let warmup = 0;
+    const WARMUP_FRAMES = 4;
     let done: Promise<unknown> = Promise.resolve();     // the card's work up to the last frame, until `started`
     let lost = false;           // a card that is gone is always done at once: the page would run round and never show why
     void gpu.device.lost.then(() => { lost = true; });
@@ -307,20 +315,38 @@ async function start(loading: Loading): Promise<void> {
         // Behind the start-up screen frames follow the card's pace: the governor must not take that for the screen's.
         stage.step(seconds, started ? gap : 0);
         renderer.watch = panel.visible;
-        renderer.frame(camera.view(), context.getCurrentTexture().createView());
+        if (!started && building) {
+            renderer.buildStep(camera.view());
+        } else {
+            renderer.frame(camera.view(), context.getCurrentTexture().createView());
+        }
 
         frames++;
         if (!started) {
             // Readbacks come a few frames late and may go back a little as finer bricks are asked for: show the best yet.
             settled = Math.max(settled, stage.settled());
-            loading.share(settled);
-            loading.detail('ground', `${Math.floor(100 * settled)} %`);
-            if (settled >= 1 || now - began > LONGEST_START) {
-                started = true;
-                void loading.finish().then(() => {
-                    panel.show();
-                    document.documentElement.dataset.ready = 'true';
-                });
+            const bricks = renderer.drawn.pages > 0 ? ` · ${count(renderer.drawn.pages)} bricks` : '';
+            if (building) {
+                loading.share(settled * 0.9);
+                loading.detail('ground', `${Math.floor(100 * settled)} %${bricks}`);
+                const groundDone = settled >= 1 && (stage.landed?.() ?? true);
+                if (groundDone || now - began > LONGEST_START) {
+                    building = false;
+                    renderer.charts.hurry = 1;
+                }
+            } else {
+                warmup++;
+                loading.share(0.9 + 0.1 * Math.min(1, warmup / WARMUP_FRAMES));
+                loading.detail('ground', `100 %${bricks}`);
+                const readyToShow = stage.buildOnly ? warmup >= WARMUP_FRAMES : (settled >= 1 || now - began > LONGEST_START);
+                if (readyToShow || now - began > LONGEST_START) {
+                    renderer.charts.hurry = 0;
+                    started = true;
+                    void loading.finish().then(() => {
+                        panel.show();
+                        document.documentElement.dataset.ready = 'true';
+                    });
+                }
             }
         }
         if (now - counted >= 250) {

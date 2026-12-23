@@ -21,14 +21,26 @@ function counted<T>(making: Promise<T>): Promise<T> {
     return making.finally(() => { compiling.made++; });
 }
 
+const moduleCache = new WeakMap<GPUDevice, Map<string, { module: GPUShaderModule; read: Promise<void> }>>();
+
 /**
  * A file may start with `//! uses a b`: those files go in front of it, after common.wgsl. `nearest` is the one of nearest64.wgsl
- * and nearest32.wgsl that the card can run. `read` fails with its mistakes.
+ * and nearest32.wgsl that the card can run; `top-hit` likewise picks top-hit64.wgsl or top-hit32.wgsl. `read` fails with its mistakes.
  */
-function shaderModule(gpu: Gpu, file: string, enable: readonly string[] = [], change = (text: string): string => text): { module: GPUShaderModule; read: Promise<void> } {
-    const own = change(shaderText(file));
-    const uses = (/^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? []).map((name) => (name === 'nearest' ? `nearest${gpu.atomics64 ? 64 : 32}` : name));
-    const needs = uses.includes('nearest64') ? [...enable, 'atomic_vec2u_min_max'] : enable;
+function shaderModule(gpu: Gpu, file: string, enable: readonly string[] = [], change?: (text: string) => string): { module: GPUShaderModule; read: Promise<void> } {
+    let byKey: Map<string, { module: GPUShaderModule; read: Promise<void> }> | undefined;
+    let key = '';
+    if (!change) {
+        byKey = moduleCache.get(gpu.device);
+        if (!byKey) { byKey = new Map(); moduleCache.set(gpu.device, byKey); }
+        key = `${file}\0${gpu.atomics64 ? 64 : 32}\0${enable.join(',')}`;
+        const cached = byKey.get(key);
+        if (cached) return cached;
+    }
+    const own = change ? change(shaderText(file)) : shaderText(file);
+    const bits = gpu.atomics64 ? 64 : 32;
+    const uses = (/^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? []).map((name) => (name === 'nearest' || name === 'top-hit' ? `${name}${bits}` : name));
+    const needs = uses.includes('nearest64') || uses.includes('top-hit64') ? [...enable, 'atomic_vec2u_min_max'] : enable;
     const parts = [
         { name: 'enable', text: needs.map((name) => `enable ${name};\n`).join('') },
         ...['common', ...uses, file].map((name) => ({ name: `${name}.wgsl`, text: name === file ? own : shaderText(name) })),
@@ -47,7 +59,9 @@ function shaderModule(gpu: Gpu, file: string, enable: readonly string[] = [], ch
             return m.message;
         }).join('\n'));
     });
-    return { module, read };
+    const entry = { module, read };
+    byKey?.set(key, entry);
+    return entry;
 }
 
 /**
