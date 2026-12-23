@@ -150,6 +150,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         controls: [
             { label: 'Let the day run', key: 'T', state: () => day.running, act: () => { day.running = !day.running; } },
             { label: 'Shadows', key: 'X', state: () => look.shadows, act: () => { look.shadows = !look.shadows; } },
+            { label: 'Coloured bounce', key: 'Z', state: () => look.colouredBounce, act: () => { look.colouredBounce = !look.colouredBounce; } },
             { label: 'Magenta sky', key: 'M', state: () => look.magenta, act: () => { look.magenta = !look.magenta; } },
             { label: 'Slide detail', key: 'N', state: () => look.slide, act: () => { look.slide = !look.slide; } },
             { label: 'Pop meter', key: 'K', state: () => look.pops, act: () => { look.pops = !look.pops; } },
@@ -269,6 +270,7 @@ async function start(loading: Loading): Promise<void> {
         detail: lever('detail'),
         build: lever('build'),
         bounce: lever('bounce'),
+        colouredBounce: (on?: boolean) => { look.colouredBounce = on ?? look.colouredBounce; return look.colouredBounce; },
         exposure: lever('exposure'),
         haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
         skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },

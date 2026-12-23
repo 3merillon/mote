@@ -34,6 +34,8 @@ export interface Look {
     haze: number;
     /** Light thrown back by the ground, times what is true. */
     bounce: number;
+    /** Coloured ground bounce from surrounding terrain albedo and two-surface multi-bounce sky ambient. */
+    colouredBounce: boolean;
     /** Brightness of the picture, on top of what the eye gets used to. */
     exposure: number;
     /** Draw every page and every splat, whatever the pixels can use. */
@@ -63,7 +65,7 @@ export const DEFAULT_LOOK: Readonly<Look> = {
     radius: 1.1, spacing: 1, widest: 96, blend: 0.35, sun: [-0.52, 0.66, -0.54],
     everything: false, showPages: false, magenta: false, closing: true, filter: true,
     slide: true, detail: 1.5, build: 384, pops: false, upscale: true, shownDetail: 1,
-    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, exposure: 1,
+    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, exposure: 1,
 };
 
 /** Where rays look for the ground: down from `at`, and down along the way. */
@@ -317,7 +319,7 @@ export class Renderer {
             wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid, this.ties),
             ties: p.ties && bind(gpu, p.ties, seen, this.ties),
             shade: bind(gpu, p.shade, uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
-                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, this.charts.rows, this.air.sky),
+                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, this.charts.rows, this.air.sky, this.charts.tintsView),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), smoothed.createView()),
         };
         if (scene.ground) {
@@ -376,7 +378,7 @@ export class Renderer {
         r.set('chunks', scene.chunkCount);
         r.set('flags', (look.everything ? 3 : 0) | (look.showPages ? 4 : 0) | (look.magenta ? 8 : 0)
             | (look.closing ? 0 : 16) | (look.filter ? 0 : 32) | (look.slide ? 0 : 64)
-            | (real ? 0 : 256) | (look.shadows ? 0 : 512));
+            | (real ? 0 : 256) | (look.shadows ? 0 : 512) | (look.colouredBounce ? 1024 : 0));
         r.set('feet', seen(this.feet?.at));
         r.set('down', this.feet?.down ?? [0, -1, 0]);
         r.set('course', this.feet?.course ?? [0, 0, 0]);
