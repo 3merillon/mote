@@ -154,6 +154,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             { label: 'Let the day run', key: 'T', state: () => day.running, act: () => { day.running = !day.running; } },
             { label: 'Shadows', key: 'X', state: () => look.shadows, act: () => { look.shadows = !look.shadows; } },
             { label: 'Coloured bounce', key: 'Z', state: () => look.colouredBounce, act: () => { look.colouredBounce = !look.colouredBounce; } },
+            { label: 'Light in twelve bands', key: 'Y', state: () => look.bands, act: () => { look.bands = !look.bands; } },
             { label: 'Magenta sky', key: 'M', state: () => look.magenta, act: () => { look.magenta = !look.magenta; } },
             { label: 'Slide detail', key: 'N', state: () => look.slide, act: () => { look.slide = !look.slide; } },
             { label: 'Pop meter', key: 'K', state: () => look.pops, act: () => { look.pops = !look.pops; } },
@@ -180,7 +181,8 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         home,
         settled,
         buildOnly: true,
-        landed: () => walker.clearance < 5,
+        // Whoever goes to orbit or takes off behind the start-up screen is not waited for: that eye never comes down.
+        landed: () => !landing || walker.clearance < 5,
         step: (seconds, gap) => {
             governor.tick(gap * 1000);
             walker.step(camera, renderer, seconds);
@@ -222,6 +224,10 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
 
 /** Longest the start-up screen waits for the first ground, ms. A slow card gets the world as it comes. */
 const LONGEST_START = 30000;
+/** Frames drawn behind the start-up screen once the ground is there, with every chart drawn over and over. A chart from above
+ * takes what lies far off from the next larger one, so what is known of the far skyline comes down one chart at a time: after 4
+ * frames the charts round the eye knew of hills no further than 0.2 m off, and shade there grew darker for many seconds. */
+const WARM_UP = 24;
 
 async function start(loading: Loading): Promise<void> {
     const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -276,6 +282,7 @@ async function start(loading: Loading): Promise<void> {
         build: lever('build'),
         bounce: lever('bounce'),
         colouredBounce: (on?: boolean) => { look.colouredBounce = on ?? look.colouredBounce; return look.colouredBounce; },
+        bands: (on?: boolean) => { look.bands = on ?? look.bands; return look.bands; },
         exposure: lever('exposure'),
         haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
         skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },
@@ -303,7 +310,6 @@ async function start(loading: Loading): Promise<void> {
     let settled = 0;
     let building = !!stage.buildOnly;
     let warmup = 0;
-    const WARMUP_FRAMES = 4;
     let done: Promise<unknown> = Promise.resolve();     // the card's work up to the last frame, until `started`
     let lost = false;           // a card that is gone is always done at once: the page would run round and never show why
     void gpu.device.lost.then(() => { lost = true; });
@@ -332,14 +338,14 @@ async function start(loading: Loading): Promise<void> {
                 const groundDone = settled >= 1 && (stage.landed?.() ?? true);
                 if (groundDone || now - began > LONGEST_START) {
                     building = false;
-                    renderer.charts.hurry = 1;
+                    renderer.charts.hurry = 99;
                 }
             } else {
                 warmup++;
-                loading.share(0.9 + 0.1 * Math.min(1, warmup / WARMUP_FRAMES));
-                loading.detail('ground', `100 %${bricks}`);
-                const readyToShow = stage.buildOnly ? warmup >= WARMUP_FRAMES : (settled >= 1 || now - began > LONGEST_START);
-                if (readyToShow || now - began > LONGEST_START) {
+                loading.share(0.9 + 0.1 * Math.min(1, warmup / WARM_UP));
+                loading.detail('ground', `${Math.floor(100 * settled)} %${bricks}`);
+                // The warm-up has five seconds of its own: a card that took the whole 30 for the ground still has its shadows first.
+                if (stage.buildOnly ? warmup >= WARM_UP || now - began > LONGEST_START + 5000 : settled >= 1 || now - began > LONGEST_START) {
                     renderer.charts.hurry = 0;
                     started = true;
                     void loading.finish().then(() => {

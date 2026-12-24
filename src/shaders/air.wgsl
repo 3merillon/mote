@@ -7,15 +7,19 @@ const AIR = 100.0;              // above it there is none
 const SUN_POWER = vec3f(3.75, 3.55, 3.25);
 const PI = 3.14159265;
 
-fn dust_profile(h: f32) -> f32 { return (exp(-h / 1.2) + 0.025 * exp(-h / 14.0)) * F.haze; }
+// The air is worked out for red, green and blue alone, or for twelve bands of light (`mote.bands`, key Y): all that is different is asked here.
+fn three_colours() -> bool { return (F.flags & TWELVE_BANDS) == 0u; }
+fn high_dust() -> f32 { return select(0.025, 0.0, three_colours()); }      // a thin veil far above the clouds, which lights up after sunset
+fn dust_profile(h: f32) -> f32 { return (exp(-h / 1.2) + high_dust() * exp(-h / 14.0)) * F.haze; }
 
 struct Medium { gas : vec3f, dust : vec3f, lost : vec3f }   // scattered by each, and lost altogether, for each kilometre
 fn medium(high: f32) -> Medium {
     let h = max(high, 0.0);
     // CIE 1931 flux-weighted RGB centroids matching the 12-band spectral tables (Bodhaine Rayleigh, Angstrom alpha=0.85 Mie, Chappuis Ozone).
-    let gas = vec3f(0.006116, 0.011853, 0.028292) * exp(-h / 8.0);
-    let dust = vec3f(0.003524, 0.004025, 0.004825) * dust_profile(h);
-    let ozone = vec3f(0.001597, 0.000707, 0.000040) * max(0.0, 1.0 - abs(h - 25.0) / 15.0);
+    let three = three_colours();
+    let gas = select(vec3f(0.006116, 0.011853, 0.028292), THREE_GAS, three) * exp(-h / 8.0);
+    let dust = select(vec3f(0.003524, 0.004025, 0.004825), vec3f(THREE_DUST), three) * dust_profile(h);
+    let ozone = select(vec3f(0.001597, 0.000707, 0.000040), THREE_OZONE, three) * max(0.0, 1.0 - abs(h - 25.0) / 15.0);
     return Medium(gas, dust, gas + dust * 1.11 + ozone);
 }
 fn gas_phase(nu: f32) -> f32 { return 3.0 / (16.0 * PI) * (1.0 + nu * nu); }
@@ -28,7 +32,18 @@ fn draine_phase(nu: f32, g: f32, a: f32) -> f32 {
     return hg_phase(nu, g) * (1.0 + a * nu * nu) / (1.0 + a * (1.0 + 2.0 * g * g) * (1.0 / 3.0));
 }
 // HG + Draine Mie phase (Jendersie & d'Eon, SIGGRAPH 2023) tuned for tropospheric aerosols: sharp aureole + smooth wide scatter.
-fn dust_phase(nu: f32) -> f32 { return 0.65 * hg_phase(nu, 0.82) + 0.35 * draine_phase(nu, 0.55, 1.0); }
+fn dust_phase(nu: f32) -> f32 {
+    if (three_colours()) {
+        let g = 0.78;
+        return 3.0 / (8.0 * PI) * (1.0 - g * g) * (1.0 + nu * nu) / ((2.0 + g * g) * pow(max(1.0 + g * g - 2.0 * g * nu, 1e-4), 1.5));
+    }
+    return 0.65 * hg_phase(nu, 0.82) + 0.35 * draine_phase(nu, 0.55, 1.0);
+}
+
+// What scatters and swallows red, green and blue alone.
+const THREE_GAS = vec3f(0.005802, 0.013558, 0.0331);
+const THREE_DUST = 0.003996;
+const THREE_OZONE = vec3f(0.00065, 0.001881, 0.000085);
 
 // 12 bin-integrated spectral bands across [380, 740] nm (30 nm bins, 3 x vec4f SIMD) with 2nd-order Rayleigh cumulant
 // variance (<= 0.32 % max RGB error vs 1 nm continuous reference across airmass 1..38).
@@ -68,6 +83,12 @@ const W_B = array<vec4f, 3>(
     vec4f(-0.004316, -0.001041, -0.000229, -0.000026),
 );
 
+// What each band has, `k` of 0 to 2 for four of them. With three colours the first four all are blue, the next green, the last red.
+fn gas_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_GAS[2u - k]); } return SIG_R[k]; }
+fn spread_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(0.0); } return VAR_R[k]; }
+fn dust_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_DUST); } return SIG_M[k]; }
+fn ozone_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_OZONE[2u - k]); } return SIG_O[k]; }
+
 // Luminance-preserving sRGB gamut projection for out-of-gamut deep-red twilight spectra (delta Y = 0).
 fn gamut_fix(rgb: vec3f) -> vec3f {
     let mn = min(rgb.r, min(rgb.g, rgb.b));
@@ -79,6 +100,7 @@ fn gamut_fix(rgb: vec3f) -> vec3f {
 }
 
 fn spectral_to_rgb(s0: vec4f, s1: vec4f, s2: vec4f) -> vec3f {
+    if (three_colours()) { return vec3f(s2.x, s1.x, s0.x); }
     return gamut_fix(vec3f(
         dot(s0, W_R[0]) + dot(s1, W_R[1]) + dot(s2, W_R[2]),
         dot(s0, W_G[0]) + dot(s1, W_G[1]) + dot(s2, W_G[2]),

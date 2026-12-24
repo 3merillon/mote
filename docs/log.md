@@ -3,6 +3,44 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-24: light from the ground, twelve bands of light, and quicker plain ground
+
+HYowshi's six commits ([#12](https://github.com/3merillon/mote/pull/12)), held against main before they went in, and one on top
+that keeps the colours main had.
+
+**What it costs.** Whole frames on a 4K screen in ms, one run each:
+
+| View | Drawn | main | #12 |
+| --- | --- | ---: | ---: |
+| Standing at the start | every pixel | 8.20 | 8.49 |
+| | 1440 lines, upscaled | 5.20 | 5.39 |
+| 60 m up | every pixel | 10.26 | 10.76 |
+| | 1440 lines, upscaled | 5.84 | 6.09 |
+
+Most of it is the shading, 2.52 to 2.72 ms and 3.90 to 4.35 ms with every pixel drawn. The most a frame spends making
+ground is what it was.
+
+**The colours stay as they were.** The pull request worked out the ground's colours from pigments, the air in twelve bands, and
+the picture along the AgX curve. The owner flew both: dusk had lost its red, and the ground its strength. So the ground keeps its
+own colours, and the bands and the curve wait behind key Y (`mote.bands`).
+
+**Why patches of bare earth lit up round the eye.** With a low sun, bare patches shone pale out to a kilometre and more, and past a line
+there were none. It was not their colour but their roughness: the pull request made bare earth 0.70 rough and grass 0.94, and below
+0.9 the shading begins to mirror the sky at a flat angle (`rim`, light.wgsl). Far cells know no patches, so they did not shine. How
+far the ground's brightness strays round its mean, half way out, of 255: 4.4 on main, 10.0 with the pull request, 4.3 with nothing
+changed but the roughness, back to 0.93 for all ground. Whoever gives ground a shine again has to give far cells the mean of it.
+
+**Far ground is not as bare as it seems it should be, and that is right.** `rocky_on_the_whole` gives cells too large for the
+patches about half of the bareness the patches have on the plains. The measured share in its place made far ground redder: with
+cells 16 times as large, seen straight down from 220 m, red went up by 4.7 % and blue by 9.7 %, where main moves by 0.4 and 1.4 %.
+So it stays.
+
+**The start.** The ground is made without drawing it, and then the light charts are drawn behind the screen. Four frames were too
+few: a chart from above takes the far skyline from the next larger one, and the ones round the eye knew of nothing further than
+0.2 m off, so shade at the foot of slopes would have grown darker for seconds. Followed in node with a card that does nothing: 12
+frames give 3.4 m, 24 give 54 m and more, 32 give 870 m. There are 24 now. And pressing O behind that screen held it for the whole
+30 seconds, because it waited for an eye that was on its way to orbit.
+
 ## 2026-12-23: cards without 64-bit atomics, and the coarsest ground, on the RTX 3080
 
 diesdaas's two commits ([#10](https://github.com/3merillon/mote/pull/10)), held against main before they went in. The two

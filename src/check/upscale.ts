@@ -14,8 +14,21 @@ const PLACE: Vec3 = [0.2, 0.6, -0.8];
 /** What a screen shows, 0 to 255 a channel, three channels a pixel. */
 interface Shown { values: Float32Array; width: number; height: number }
 
-/** The tone curve of tone.wgsl (AgX + IEC 61966-2-1 sRGB), for pictures read back as light. */
+/** The usual curve of tone.wgsl, for pictures read back as light. */
 function toned(light: Float32Array, exposure: number): Float32Array {
+    if (DEFAULT_LOOK.bands) return filmed(light, exposure);
+    const out = new Float32Array(light.length / 4 * 3);
+    for (let i = 0, o = 0; i < light.length; i += 4) {
+        for (let k = 0; k < 3; k++) {
+            const x = Math.max(0, light[i + k]!) * 1.15 * exposure;
+            out[o++] = 255 * Math.pow(Math.min(1, Math.max(0, (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14))), 1 / 2.2);
+        }
+    }
+    return out;
+}
+
+/** And the one that goes with the twelve bands (AgX + IEC 61966-2-1 sRGB). */
+function filmed(light: Float32Array, exposure: number): Float32Array {
     const out = new Float32Array(light.length / 4 * 3);
     const scale = 1.45 * exposure;
     const poly = (x: number): number => {

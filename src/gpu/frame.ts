@@ -36,6 +36,8 @@ export interface Look {
     bounce: number;
     /** Coloured ground bounce from surrounding terrain albedo and two-surface multi-bounce sky ambient. */
     colouredBounce: boolean;
+    /** The air for twelve bands of light, and the AgX curve. Off: for red, green and blue alone, and a curve for each. */
+    bands: boolean;
     /** Brightness of the picture, on top of what the eye gets used to. */
     exposure: number;
     /** Draw every page and every splat, whatever the pixels can use. */
@@ -65,7 +67,7 @@ export const DEFAULT_LOOK: Readonly<Look> = {
     radius: 1.1, spacing: 1, widest: 96, blend: 0.35, sun: [-0.52, 0.66, -0.54],
     everything: false, showPages: false, magenta: false, closing: true, filter: true,
     slide: true, detail: 1.5, build: 384, pops: false, upscale: true, shownDetail: 1,
-    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, exposure: 1,
+    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, bands: false, exposure: 1,
 };
 
 /** Where rays look for the ground: down from `at`, and down along the way. */
@@ -380,7 +382,7 @@ export class Renderer {
         r.set('chunks', scene.chunkCount);
         r.set('flags', (look.everything ? 3 : 0) | (look.showPages ? 4 : 0) | (look.magenta ? 8 : 0)
             | (look.closing ? 0 : 16) | (look.filter ? 0 : 32) | (look.slide ? 0 : 64)
-            | (real ? 0 : 256) | (look.shadows ? 0 : 512) | (look.colouredBounce ? 1024 : 0));
+            | (real ? 0 : 256) | (look.shadows ? 0 : 512) | (look.colouredBounce ? 1024 : 0) | (look.bands ? 2048 : 0));
         r.set('feet', seen(this.feet?.at));
         r.set('down', this.feet?.down ?? [0, -1, 0]);
         r.set('course', this.feet?.course ?? [0, 0, 0]);
@@ -548,7 +550,7 @@ export class Renderer {
         // Light first, from the ground as it was drawn last. The pop meter then sees changes of detail only.
         if (scene.ground && !this.look.plain) {
             this.charts.draw(encoder, scene.pageCount, named);
-            this.air.draw(encoder, this.look.haze, named);
+            this.air.draw(encoder, `${this.look.haze} ${this.look.bands}`, named);
         }
         // For the pop meter: the same camera, but still with the bricks and slides of the last frame.
         const pops = this.look.pops && !!scene.prepare && this.turn > 2;

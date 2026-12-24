@@ -400,100 +400,21 @@ fn place_at(s: Spot, h: f32, high: f32) -> Place {
     return place_of(s, h, land, high, grain_at(s, h, land), bareness_at(s, h, land), moss_at(s, h, land), beds_at(s, high, land, h));
 }
 
-// Physical pigment absorption K(rgb) for natural Earth materials (Kubelka-Munk subtractive optics):
-// iron oxide (Fe2O3/FeOOH), dark basalt/organic carbon, chlorophyll a+b, carotenoid, and crystal ice/snow.
-const K_FE  = vec3f(0.18, 0.85, 2.35);
-const K_ORG = vec3f(1.55, 1.48, 1.38);
-const K_CHL = vec3f(2.60, 0.65, 3.80);
-const K_CAR = vec3f(0.22, 0.72, 3.20);
-const K_ICE = vec3f(0.028, 0.019, 0.009);
-
-// Conjugate-stable Kubelka-Munk reflectance R(u) = 1 / (1 + u + sqrt(u * (u + 2))): exact on [0, inf), zero cancellation.
-fn kubelka_munk(u: vec3f) -> vec3f {
-    let x = max(u, vec3f(0.0));
-    return 1.0 / (1.0 + x + sqrt(x * (x + 2.0)));
-}
-
-// Lekner & Dorf internal-reflection darkening for porous wet surfaces (r0 = 0.55 * wetness).
-fn lekner_wet(rgb: vec3f, wetness: f32) -> vec3f {
-    let r0 = 0.55 * clamp(wetness, 0.0, 1.0);
-    return ((1.0 - r0) * rgb) / max(1.0 - r0 * rgb, vec3f(1e-4));
-}
-
 // Colour in linear light, for the splat itself (0) or for its parent (1).
-// Derived automatically from geological, hydrological and ecological state via Kubelka-Munk + Lekner-Dorf;
-// zero-mean high-frequency `beds` and `grain` are applied after KM to preserve exact LOD invariance.
 fn ground_colour(s: Place, n: vec3f, k: u32) -> vec3f {
     let grain = s.grain[k];
     let rock = s.rock[k];
+    let sort = mix(vec3f(0.262, 0.248, 0.232), vec3f(0.318, 0.238, 0.166), 0.5 + 0.5 * clamp(s.rust[k], -1.0, 1.0));
+    let stone = sort * (1.0 + 0.58 * clamp(s.beds[k], -1.3, 1.5)) * (1.0 + 0.55 * grain);
+    let soil = vec3f(0.155, 0.100, 0.060) * (1.0 + 0.6 * grain);
+    let moss = mix(vec3f(0.085, 0.130, 0.035), vec3f(0.175, 0.190, 0.060), s.moss[k]) * (1.0 + 0.7 * grain);
     let level = dot(n, s.up);
-    let mineral = 0.5 + 0.5 * clamp(s.rust[k], -1.0, 1.0);
-    let flat_ = smoothstep(0.60, 0.86, level + 0.10 * grain) * (1.0 - 0.75 * s.alpine);
-    let veg = flat_ * (1.0 - 0.82 * rock) * (1.0 - 0.85 * s.sand);
-    let soil_w = 0.38 * (1.0 - rock) * (1.0 - veg);
-    let sand_w = s.sand * smoothstep(0.55, 0.80, level);
-    let snow_w = smoothstep(0.80 - s.peaks[k], 1.05 + s.peaks[k], s.snow - 0.25 * s.peaks[k] + 0.15 * grain) * smoothstep(0.5, 0.75, level);
-
-    // Macro pigment concentrations from physical properties (rock mineral -> soil -> vegetation -> sand -> snow).
-    var fe = mix(0.16, 0.88, mineral);
-    var org = mix(0.95, 0.38, mineral);
-    var chl = 0.0;
-    var car = 0.0;
-    var ice = 0.0;
-    var scatter = 1.0;
-
-    // Soil & organic humus accumulation on gentle non-rocky slopes.
-    fe = mix(fe, 0.72, soil_w);
-    org = mix(org, 1.05, soil_w);
-    scatter = mix(scatter, 0.90, soil_w);
-
-    // Ecological chlorophyll / carotenoid balance: cold/moist tundra -> lush temperate -> dry steppe.
-    let dry_veg = clamp(s.sand * 0.75 + (1.0 - s.moss[k]) * 0.35, 0.0, 1.0);
-    fe = mix(fe, mix(0.14, 0.24, dry_veg), veg);
-    org = mix(org, mix(0.42, 0.20, s.moss[k]), veg);
-    chl = mix(0.85, 0.28, dry_veg) * veg;
-    car = mix(0.14, 0.58, dry_veg) * veg;
-    scatter = mix(scatter, mix(0.88, 1.06, s.moss[k]), veg);
-
-    // Arid quartz + iron-oxide sand cover.
-    fe = mix(fe, 0.44, sand_w);
-    org = mix(org, 0.10, sand_w);
-    chl *= 1.0 - sand_w;
-    car *= 1.0 - sand_w;
-    scatter = mix(scatter, 1.28, sand_w);
-
-    // Crystal snow/ice cover overrides underlying pigments.
-    let dry_cover = 1.0 - snow_w;
-    fe *= dry_cover;
-    org *= dry_cover;
-    chl *= dry_cover;
-    car *= dry_cover;
-    ice = snow_w;
-    scatter = mix(scatter, 1.0, snow_w);
-
-    let k_abs = fe * K_FE + org * K_ORG + chl * K_CHL + car * K_CAR + ice * K_ICE;
-    var rgb = kubelka_munk(k_abs / scatter);
-
-    // Moisture darkening in humid non-arid, non-snowy hollows.
-    let moist = (1.0 - s.sand) * (1.0 - s.alpine) * (1.0 - snow_w) * smoothstep(0.65, 0.95, level) * (0.22 * (1.0 - rock) + 0.15 * veg);
-    rgb = lekner_wet(rgb, moist);
-
-    // Post-KM zero-mean micro-variation: preserves E[R_child] == R_parent across LOD transitions.
-    let strata = 1.0 + 0.48 * clamp(s.beds[k], -1.3, 1.5) * (1.0 - veg * 0.7) * (1.0 - sand_w * 0.8) * (1.0 - snow_w);
-    let micro = 1.0 + mix(0.52, 0.18, max(sand_w, snow_w)) * grain;
-    return clamp(rgb * strata * micro, vec3f(0.0), vec3f(1.0));
-}
-
-fn ground_roughness(s: Place, n: vec3f, k: u32) -> f32 {
-    let rock = s.rock[k];
-    let level = dot(n, s.up);
-    let snow_w = smoothstep(0.80, 1.05, s.snow) * smoothstep(0.5, 0.75, level);
-    let sand_w = s.sand * smoothstep(0.55, 0.80, level);
-    let wet_rock = rock * (1.0 - s.sand) * (1.0 - s.alpine) * (1.0 - snow_w) * smoothstep(0.3, 0.75, level);
-    var rough = mix(0.94, 0.80, rock);
-    rough = mix(rough, 0.84, sand_w);
-    rough = mix(rough, 0.86, snow_w);
-    return rough - 0.10 * wet_rock;
+    let flat_ = smoothstep(0.62, 0.86, level + 0.12 * grain) * (1.0 - 0.75 * s.alpine);
+    let ground = mix(mix(stone, soil, 0.35 * (1.0 - rock)), moss, flat_ * (1.0 - 0.8 * rock));
+    let snow = smoothstep(0.80 - s.peaks[k], 1.05 + s.peaks[k], s.snow - 0.25 * s.peaks[k] + 0.15 * grain) * smoothstep(0.5, 0.75, level);
+    let sand = vec3f(0.46, 0.35, 0.21) * (1.0 + 0.25 * grain);
+    let all = mix(mix(ground, sand, s.sand * smoothstep(0.55, 0.8, level)), vec3f(0.80, 0.83, 0.88), snow);
+    return clamp(all, vec3f(0.0), vec3f(1.0));
 }
 
 fn spline(t: f32) -> vec4f {

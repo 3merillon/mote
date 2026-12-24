@@ -69,15 +69,15 @@ fn spread(@builtin(global_invocation_id) id: vec3u) {
     let own = rough[(id.z * TILES + id.y) * TILES + id.x];
     let own_hi = own >> 16u;
     let own_lo = own & 0xffffu;
-    // Store heights centred at 0.5 (`z - 0.5`) so f16 has 16x-32x finer precision near the ground, with exact 1-ULP
-    // conservative padding (`|d|/2048 + 1e-6`) and full-rate hardware bilinear filtering on `.x`.
+    // Store heights centred at 0.5 (`z - 0.5`) so f16 has 16x-32x finer precision near the ground, with a whole step of
+    // it for padding (`|d|/1024 + 1e-6`: a card may cut the rest off instead of rounding it) and full-rate hardware bilinear filtering on `.x`.
     let d_hi = f32(high) / 65535.0 - 0.5;
     let d_lo = f32(low) / 65535.0 - 0.5;
     let o_hi = f32(own_hi) / 65535.0 - 0.5;
     let o_lo = f32(own_lo) / 65535.0 - 0.5;
-    let s_hi = select(-0.5, d_hi + abs(d_hi) * (1.0 / 2048.0) + 1e-6, high > 0u);
-    let s_lo = select(-0.5, d_lo - abs(d_lo) * (1.0 / 2048.0) - 1e-6, low > 0u);
-    let w_hi = select(-0.5, o_hi + abs(o_hi) * (1.0 / 2048.0) + 1e-6, own_hi > 0u);
-    let w_lo = select(-0.5, o_lo - abs(o_lo) * (1.0 / 2048.0) - 1e-6, own_lo > 0u);
+    let s_hi = select(-0.5, d_hi + abs(d_hi) * (1.0 / 1024.0) + 1e-6, high > 0u);
+    let s_lo = select(-0.5, d_lo - abs(d_lo) * (1.0 / 1024.0) - 1e-6, low > 0u);
+    let w_hi = select(-0.5, o_hi + abs(o_hi) * (1.0 / 1024.0) + 1e-6, own_hi > 0u);
+    let w_lo = select(-0.5, o_lo - abs(o_lo) * (1.0 / 1024.0) - 1e-6, own_lo > 0u);
     textureStore(tiles, id.xy, charts[due[id.z]].lies >> 8u, vec4f(s_hi, s_lo, w_hi, w_lo));
 }
