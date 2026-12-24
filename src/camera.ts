@@ -19,6 +19,8 @@ export interface View { eye: Vec3; right: Vec3; up: Vec3; ahead: Vec3; fov: numb
 const MOVES: Partial<Record<ActionName, Vec3>> = {
     forward: [0, 0, 1], back: [0, 0, -1], right: [1, 0, 0], left: [-1, 0, 0],
 };
+/** What the camera does for as long as a key is held. The page hands it no other key, so whatever it learns to do has to stand here too. */
+const STEERS: ReadonlySet<ActionName> = new Set<ActionName>([...Object.keys(MOVES) as ActionName[], 'up', 'down', 'fast', 'rollLeft', 'rollRight']);
 const STEEPEST = 1.553;         // just short of straight up or down
 const MOUSE = 0.0021;           // radians for each pixel of mouse travel
 const FASTER = 5, FASTER_OUT = 2.5;     // with Shift: near the ground, and the least of it, where a free flight's speed has grown by itself
@@ -290,7 +292,7 @@ export class Camera {
         window.addEventListener('keydown', (event) => {
             if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || belongsTo(event)) return;
             const name = this.keys.of(event.code);
-            if (!name || !(name in MOVES || name === 'fast' || name === 'rollLeft' || name === 'rollRight')) return;
+            if (!name || !STEERS.has(name)) return;
             this.held.add(event.code);
             event.preventDefault();
         });

@@ -5,7 +5,7 @@
  * any speed. No card and no page is needed.
  */
 import { Camera } from '../camera.ts';
-import { ACTIONS, Keys, NAMES, called, learn, learned, mayBeKey, recall } from '../keys.ts';
+import { ACTIONS, Keys, NAMES, called, learn, learned, mayBeKey, recall, type ActionName } from '../keys.ts';
 import { DEFAULT_LOOK, type Look } from '../gpu/frame.ts';
 import { Lighting, readLight } from '../lighting.ts';
 import { Pace } from '../pace.ts';
@@ -23,7 +23,54 @@ class Memory implements Shelf {
     setItem(_: string, text: string): void { this.text = text; }
 }
 
+/** The camera listens on a window and asks the document what lies open. Where there is no browser these stand in for both, for as long as `run` takes. */
+async function onPage<T>(run: () => Promise<T>): Promise<T> {
+    if ('window' in globalThis) return run();
+    const stand = { window: new EventTarget(), document: { querySelector: () => null, pointerLockElement: null }, HTMLElement: class {}, HTMLInputElement: class {}, HTMLSelectElement: class {} };
+    Object.assign(globalThis, stand);
+    try { return await run(); } finally { for (const name of Object.keys(stand)) Reflect.deleteProperty(globalThis, name); }
+}
+
 export async function cockpitChecks(check: Check): Promise<void> {
+    // Checks that put keys into the camera's own set said that up and down work, while the page let neither of them through. So here the keys are pressed.
+    await check('A key pressed on the page moves the eye the way the list says, up and down too, and the camera takes no other', () => onPage(async () => {
+        const camera = new Camera(), STEERING = NAMES.filter((name) => ACTIONS[name].kind === 'hold' && name !== 'sun'), said: string[] = [];
+        camera.attach(new EventTarget() as HTMLCanvasElement);
+        const press = (type: 'keydown' | 'keyup', code: string, more: object = {}): boolean => !window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code, ...more }));
+        /** How far the eye goes in a second, along the picture's right, straight up, and along the level way ahead; and how far the picture's own up leans to its right. */
+        const second = (...codes: string[]): number[] => {
+            camera.look([0, 0, 0], [0, 0, 0.5]);
+            camera.pitch = -0.6;
+            const { right, up } = camera.view(), level = [-right[2], 0, right[0]], s = Math.sign(level[2]!);
+            for (const code of codes) press('keydown', code);
+            for (let i = 0; i < 60; i++) camera.step(1 / 60);
+            for (const code of codes) press('keyup', code);
+            const { eye } = camera, now = camera.view().up, lean = now[0] * right[0] + now[1] * right[1] + now[2] * right[2] - (up[0] * right[0] + up[1] * right[1] + up[2] * right[2]);
+            for (let i = 0; i < 300; i++) camera.step(1 / 60);
+            return [eye[0] * right[0] + eye[1] * right[1] + eye[2] * right[2], eye[1], (eye[0] * level[0]! + eye[2] * level[2]!) * s, lean];
+        };
+        for (const flight of ['level', 'free'] as const) {
+            camera.flight = flight;
+            const way = (name: ActionName): number[][] => ACTIONS[name].keys.map((code) => second(code));
+            // Each key by itself: which of the four numbers it moves most, and to which side.
+            for (const [name, at, sign] of [['forward', 2, 1], ['back', 2, -1], ['left', 0, -1], ['right', 0, 1], ['up', 1, 1], ['down', 1, -1]] as const) for (const went of way(name)) {
+                const most = went.slice(0, 3).reduce((best, v, k) => (Math.abs(v) > Math.abs(went[best]!) ? k : best), 0);
+                must(most === at && went[at]! * sign > 5, `${flight} flight, ${ACTIONS[name].label}: ${went.map((v) => v.toFixed(2)).join(', ')} m to the right, up and ahead`);
+                // Up and down are that and nothing else, although the camera looks down at an angle.
+                if (at === 1) { must(Math.hypot(went[0]!, went[2]!) < 1e-9, `${flight} flight, ${ACTIONS[name].label}: ${Math.hypot(went[0]!, went[2]!)} m aside`); said.push(`${went[1]!.toFixed(1)} m`); }
+            }
+            for (const shift of ACTIONS.fast.keys) must(second(shift, 'Space')[1]! > 2 * second('Space')[1]!, `${flight} flight: ${shift} makes nothing faster`);
+            for (const [name, sign] of [['rollLeft', -1], ['rollRight', 1]] as const) for (const went of way(name)) must(flight === 'free' ? went[3]! * sign > 0.2 : Math.abs(went[3]!) < 1e-9, `${flight} flight, ${ACTIONS[name].label}: the picture leans by ${went[3]}`);
+        }
+        for (const name of NAMES) for (const code of ACTIONS[name].keys as readonly string[]) {
+            const taken = press('keydown', code), held = camera.does(name), steers = STEERING.includes(name);
+            press('keyup', code);
+            must(taken === steers && held === steers && !camera.does(name) && camera.held.size === 0, `${ACTIONS[name].label}, ${code}: the camera ${held ? 'holds it' : 'does not hold it'}, the browser ${taken ? 'does not get it' : 'gets it'}`);
+        }
+        for (const other of ['ctrlKey', 'altKey', 'metaKey']) must(!press('keydown', 'KeyW', { [other]: true }) && camera.held.size === 0, `W with ${other} moves the eye`);
+        return `${STEERING.length} actions, each with every key it has, in both ways to fly; up and down in a second: ${said.join(', ')}, and nothing aside`;
+    }));
+
     await check('A key belongs to one action, whatever is changed, and all of it is there after a reload', async () => {
         const shelf = new Memory(), keys = new Keys(), codes = 'QWERTYUIOPASDFGHJKLZXCVBNM'.split('').map((l) => `Key${l}`).concat(['Space', 'ShiftLeft', 'Digit1', 'Digit2', 'F1', 'F2', 'Numpad4', 'Numpad6', 'Escape', 'Tab', 'F5', 'ControlLeft']);
         keys.onChange = () => new Kept(shelf).set('keys', keys.kept());
