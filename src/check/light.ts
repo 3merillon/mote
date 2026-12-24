@@ -222,6 +222,8 @@ export async function lightChecks(t: Tools): Promise<void> {
     for (const [name, above, hours, pitch] of [['mountains in the evening', 700, 17.6, -0.2], ['hills in the evening', 60, 17.7, -0.25], ['a range from far up', 12000, 17.5, -0.6]] as const) {
         await check(`Shadows fall where rays to the sun say, ${name}`, async () => {
             renderer.resize(1600, 900);
+            // One way for all, the worst of six for mountains. Looking wherever the checks before had left the eye, this one hung on them.
+            camera.heading = [0.609, -0.7, -0.373];
             await stand(PLACE, above, 0.5, pitch);
             look.sun = new Day(PLACE, hours).sun;
             await settle();
@@ -239,8 +241,10 @@ export async function lightChecks(t: Tools): Promise<void> {
                 if (a[i]! <= 0.05 && a[i + 1] === 1) dark++;
             }
             const report = `${all} points, ${percent(shade / all)} in shade, ${percent(soft / all)} at an edge; lit though a ray is blocked ${percent(lit / all, 2)}, dark though it is free ${percent(dark / all, 2)}`;
-            // The march knows no loose stones, and near the ground in the evening those throw long shadows.
-            must(all > 5000 && shade > 0.08 * all && shade < 0.95 * all && lit < 0.01 * all && dark < (above < 100 ? 0.06 : 0.02) * all, report);
+            // The march knows no loose stones, and near the ground in the evening those throw long shadows. Among mountains slopes that the light only grazes are dark a
+            // little early, since the lift off the ground has a limit (`GRAZING`): 1 to 4.5 % of places in six ways, where 0.1 to 1.3 % were. Without it whole mountains lost
+            // their shadows, and ten times as many places were lit though a ray is blocked.
+            must(all > 5000 && shade > 0.08 * all && shade < 0.95 * all && lit < 0.001 * all && dark < (above < 100 ? 0.09 : 0.06) * all, report);
             return report;
         });
     }
