@@ -23,7 +23,7 @@ import { flightSection, handsSection, lightSection, qualitySection, timeSection 
 import { buildMarbles, marbleField, type Marbles } from './scene/marbles.ts';
 import { Day, sunHeight } from './world/day.ts';
 import { MOST_FAMILIES, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf } from './world/ground.ts';
-import { PLACES, bearing, placeOf, type Place } from './world/places.ts';
+import { PLACES, gaze, placeOf, type Place } from './world/places.ts';
 import { Steady } from './steady.ts';
 import { Kept, within } from './store.ts';
 import { Walker } from './world/walker.ts';
@@ -56,6 +56,8 @@ interface Stage {
     readonly room?: { readonly now: number; readonly most: number; begin(times: number): void };
     /** Ms the card had to do in the last frame, without what can wait. */
     load?(): number;
+    /** The passes have to be timed for a while, though nobody reads the numbers. */
+    learning?(): boolean;
 }
 
 /** What was kept from the last visit; and what of it this one goes by: if a start with it did not come to its end, not the settings,
@@ -68,6 +70,8 @@ const settings = new Settings(kept, failed);
 if (failed && kept.get('fell') === true) for (const name of ['quality', 'light', 'room', 'fell'] as const) kept.set(name, undefined);
 else if (failed) kept.set('fell', true);
 const keepFlight = (camera: Camera): void => kept.set('flight', camera.habits);
+/** The card gave up while the page started. */
+let gaveUp = false;
 
 async function marbles(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => void): Promise<Stage> {
     let scene: Marbles | null = null;
@@ -148,7 +152,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
     const at = (away: number): Vec3 => place.at.map((v) => v / Math.hypot(...place.at) * away) as Vec3;
     const home = (): void => {
         const eye = at(RADIUS + 15000);
-        const ahead = place.look === undefined ? [30, 8, 20] : bearing(place.at, place.look);
+        const ahead = gaze(place);
         camera.look(eye, eye.map((v, k) => v + ahead[k]!) as Vec3);
         walk(true);
         [speeds.foot, speeds.air] = [3, 40];
@@ -178,7 +182,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
     const governor = new Governor(MOST_FAMILIES);
     let governed = true;
     renderer.timer.onWhole = (ms) => {
-        // Each pass is timed only while the readouts are shown. What was measured last says nothing of the ground made since.
+        // Each pass is timed only while the readouts are shown, or for the first ground made in view. What was measured last says nothing of the ground made since.
         const making = renderer.watch ? renderer.timer.mean.get('build') : undefined;
         if (governed) governor.hear(ms, MOST_FAMILIES, scene.stats.waiting > 0, renderer.drawn.late / Math.max(1, renderer.drawn.pages), making);
         renderer.share = governed ? governor.families / MOST_FAMILIES : 1;
@@ -199,11 +203,13 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
             begin: (times) => {
                 kept.set('room', times);
                 const address = new URL(location.href);
-                address.searchParams.delete('room');
+                // In a browser that keeps nothing the address says it.
+                if (kept.get('room') === times) address.searchParams.delete('room'); else address.searchParams.set('room', String(times));
                 if (address.href === location.href) location.reload(); else location.href = address.href;
             },
         },
         load: () => (governed ? governor.rest : last),
+        learning: () => governed && !governor.learned && scene.stats.waiting > 0,
         levers: {
             time: (hours?: number) => { if (hours !== undefined) at_(hours); return day.hours; },
             ground: scene, walker, governor,
@@ -377,7 +383,7 @@ async function start(loading: Loading): Promise<void> {
         softer: (value?: number) => { if (value !== undefined && value >= 0) look.softer = value; return look.softer; },
         haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
         skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },
-        upscale: (on?: boolean) => { look.upscale = on ?? look.upscale; return look.upscale; },
+        upscale: (on?: boolean) => { if (on !== undefined) settings.set({ smooth: on }); return look.upscale; },
         /** One of the sets, or any of the values that make one: src/quality.ts. */
         quality: (wanted?: Preset | Partial<Quality>) => { if (wanted !== undefined) settings.set(wanted); return { set: settings.preset ?? 'own', ...settings.now }; },
         /** Has each pass timed although no numbers are shown, for whoever reads `renderer.timer`. */
@@ -407,7 +413,8 @@ async function start(loading: Loading): Promise<void> {
     let warmup = 0;
     let done: Promise<unknown> = Promise.resolve();     // the card's work up to the last frame, until `started`
     let lost = false;           // a card that is gone is always done at once: the page would run round and never show why
-    void gpu.device.lost.then(() => { lost = true; });
+    // Lost before the start has come to its end: that start has failed, whatever the visitor does next, and the next one goes without the settings.
+    void gpu.device.lost.then(() => { lost = true; gaveUp ||= !started; });
     const loop = (now: number): void => {
         const gap = Math.min(0.1, Math.max(0, (now - last) / 1000));
         const seconds = steady.next(gap);
@@ -417,7 +424,7 @@ async function start(loading: Loading): Promise<void> {
         camera.step(seconds);
         // Behind the start-up screen frames follow the card's pace: the governor must not take that for the screen's.
         stage.step(seconds, started ? gap : 0);
-        renderer.watch = watched || panel.measuring || renderer.timer.onFrame !== null;
+        renderer.watch = watched || panel.measuring || renderer.timer.onFrame !== null || (started && (stage.learning?.() ?? false));
         if (!started && building) {
             renderer.buildStep(camera.view());
         } else {
@@ -445,8 +452,8 @@ async function start(loading: Loading): Promise<void> {
                 if (stage.buildOnly ? warmup >= WARM_UP || now - began > LONGEST_START + 5000 : settled >= 1 || now - began > LONGEST_START) {
                     renderer.charts.hurry = 0;
                     started = true;
-                    kept.set('starting', false);
-                    if (!failed) kept.set('fell', undefined);
+                    if (!lost) kept.set('starting', false);
+                    if (!lost && !failed) kept.set('fell', undefined);
                     void loading.finish().then(() => {
                         panel.show();
                         document.documentElement.dataset.ready = 'true';
@@ -492,7 +499,7 @@ declare global {
 // Should this start not come to its end, the next one goes without the settings: one of them may be too much for the card.
 // Somebody who only leaves before it has come to its end is not taken for that.
 kept.set('starting', true);
-window.addEventListener('pagehide', () => { if (document.documentElement.dataset.ready !== 'failed') kept.set('starting', false); });
+window.addEventListener('pagehide', () => { if (!gaveUp && document.documentElement.dataset.ready !== 'failed') kept.set('starting', false); });
 const loading = new Loading();
 start(loading).catch((error: unknown) => {
     loading.fail(error);

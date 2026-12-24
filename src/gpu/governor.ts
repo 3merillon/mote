@@ -37,6 +37,9 @@ export class Governor {
     /** Families asked for in frames with ground waiting, as a running mean beside the timer's for the making pass. */
     private asked = 0;
     private timed = 0;
+    /** Whether it knows what making costs here. Until then the passes have to be timed for it: with a guess for a fast card, one three times slower
+     * was given twice the ground it has time for, and frames of 17 ms took 22 while flying. */
+    get learned(): boolean { return this.timed > 2 * SETTLING; }
 
     constructor(most: number) { this.families = most; }
 

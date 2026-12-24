@@ -1,6 +1,6 @@
 /**
  * WHY: the panel on the page: a few sections that open and shut on their own and stay as they were left. What stands in them is said in
- * plain lists (`Section`), so a switch or a slider more is one more line where the page is put together (src/main.ts), and nothing here.
+ * plain lists (`Section`), so a switch or a slider more is one more line in src/sections.ts, and nothing here.
  * Whatever has a key does the same with a click, so nothing depends on knowing the keys, and beside it stands the key it has now.
  *
  * The title bar is one button: a click (or its key) shuts the panel down to a circle that holds only the mark, and the circle opens it out
@@ -158,7 +158,7 @@ export class Panel {
     /** The keys have changed: the names on the page follow. */
     name(): void {
         for (const { name, cap } of this.caps) {
-            const key = called(this.keys.keys(name)[0]);
+            const key = called(this.keys.first(name));
             write(cap, key);
             cap.hidden = key === '';
         }
@@ -171,7 +171,7 @@ export class Panel {
     }
 
     private place(): void {
-        const key = called(this.keys.keys('panel')[0]);
+        const key = called(this.keys.first('panel'));
         this.toggler.title = `${this.open ? 'Hide' : 'Show'} the panel${key && ` (${key})`}`;
         if (!this.shown) return;
         this.root.hidden = false;
@@ -262,6 +262,8 @@ export class Panel {
         const dots = item.options.map(([value, words]) => {
             const input = make('input', { type: 'radio', name: id, value });
             input.addEventListener('change', () => this.run(() => item.set(value)));
+            // Or the arrow keys would go on choosing here instead of flying. Clicks that come from those keys leave it where it is (`detail` is 0).
+            input.addEventListener('click', letGo);
             return { input, all: make('label', {}, input, make('span', {}, words)) };
         });
         follow.push(() => { const now = item.value(); for (const { input } of dots) input.checked = input.value === now; });

@@ -70,6 +70,8 @@ export class Keys {
     of(code: string): ActionName | undefined { return this.does.get(code); }
     /** The keys of an action, or null in a place that has none. */
     keys(name: ActionName): readonly [string | null, string | null] { return this.table[name]; }
+    /** The one to name on the page: whoever has given the first away may still have the second. */
+    first(name: ActionName): string | null { const [a, b] = this.table[name]; return a ?? b; }
 
     /**
      * Gives a key to an action, in its first or second place. Had it another action, that one gets the key that comes free here, and is named in

@@ -35,6 +35,8 @@ export class KeyList {
         window.addEventListener('keydown', (event) => {
             if (!this.box.open) return;
             if (this.waiting) {
+                // Ctrl + R is still the browser's; Ctrl alone is told that it cannot be given.
+                if ((event.ctrlKey || event.metaKey || event.altKey) && mayBeKey(event.code)) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 if (event.repeat) return;

@@ -29,7 +29,7 @@ export class Loading {
     /** The hints name keys (`data-keys`): each gets what is printed on the one that does it now. What has no key any more is not hinted at. */
     name(keys: Keys): void {
         for (const cap of this.root.querySelectorAll<HTMLElement>('[data-keys]')) {
-            const caps = (cap.dataset.keys!.split(' ') as ActionName[]).map((name) => called(keys.keys(name)[0])).filter(Boolean);
+            const caps = (cap.dataset.keys!.split(' ') as ActionName[]).map((name) => called(keys.first(name))).filter(Boolean);
             cap.textContent = caps.join(caps.every((text) => text.length === 1) ? '' : ' ');
             cap.parentElement!.hidden = caps.length === 0;
         }

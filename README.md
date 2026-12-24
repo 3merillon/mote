@@ -127,7 +127,7 @@ everywhere. Y and Z are the exception: on a German keyboard, where they have cha
 twelve bands. A browser that does not say what is printed on the keys learns it as you press them.
 
 The panel has a section each for flight, for place and time, for the light, for quality and performance, for keys and mouse, and for the
-numbers. The passes on the card are timed only while the numbers are shown. What you set there is kept in your browser: which sections are
+numbers. The passes on the card are timed only while the numbers are shown, and for a few seconds until mote knows what making ground costs on your card. What you set there is kept in your browser: which sections are
 open, the keys, the light, the quality, the way to fly. The place and the time begin anew with each visit.
 
 **Quality and performance.** High is what mote is made for, and what it starts with: every pixel of the window is drawn.
@@ -167,7 +167,7 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.height(1440)` | Lines drawn inside; the upscaler makes up the rest of the window's. 0: as the quality says | the window's |
 | `mote.watch(true)` | Times each pass although no numbers are shown, for whoever reads `mote.renderer.timer` | false |
 | `mote.show({ pops: true })` | Switches for looking at the engine itself, below | |
-| `mote.upscale(true)` | Smoothing over time and the upscaler. Off: one frame, stretched | true |
+| `mote.upscale(true)` | Smoothing over time and the upscaler. Off: one frame, stretched. Kept, as with the key | true |
 | `mote.sharpen(0.5)` | How far the shown picture is sharpened, 0 to 1. 0 is off | 0.5 |
 | `mote.history(16)` | Frames the history holds at most. More: smoother at rest, slower to let go | 16 |
 | `mote.ages(true)` | Red where the history is young (just uncovered, or let go), green where it is full | false |

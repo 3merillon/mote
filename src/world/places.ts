@@ -27,6 +27,20 @@ export function placeOf(name: string): Place | undefined {
     return at.length === 3 && at.every(Number.isFinite) && Math.hypot(...at) > 0 ? { at: at as unknown as Vec3 } : undefined;
 }
 
+/**
+ * Where one looks first at a place: to its bearing, or as at the start. There it is along one line, a little below the horizon; anywhere else that same line points up into the sky or
+ * down at the feet, so it is laid down on the ground and lowered by as much as there.
+ */
+export function gaze({ at, look }: Place): Vec3 {
+    if (look !== undefined) return bearing(at, look);
+    const flat = (line: Vec3, place: Vec3): { along: Vec3; up: Vec3; level: number; rise: number } => {
+        const l = Math.hypot(...place), up = place.map((v) => v / l) as Vec3, rise = line[0] * up[0] + line[1] * up[1] + line[2] * up[2], way = line.map((v, k) => v - up[k]! * rise) as Vec3;
+        return { along: way, up, level: Math.hypot(...way), rise };
+    };
+    const start = flat([30, 8, 20], PLACES.start.at as unknown as Vec3), here = flat([30, 8, 20], at), { along, up, level } = here.level > 5 ? here : flat([20, 8, -30], at);
+    return along.map((v, k) => v / level * start.level + up[k]! * start.rise) as Vec3;
+}
+
 /** 100 m level over the ground there, towards a compass bearing. North is the axis of the world, y. */
 export function bearing(at: Vec3, degrees: number): Vec3 {
     const long = Math.hypot(...at), [x, y, z] = at.map((v) => v / long) as [number, number, number], side = Math.hypot(x, z) || 1, a = degrees * Math.PI / 180;

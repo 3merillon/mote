@@ -17,7 +17,7 @@ const percent = (share: number): string => `${Math.round(100 * share)} %`;
 /** `clearance`: metres above the ground, or not a number. Without `walk` there is nothing to walk on. */
 export function flightSection(camera: Camera, does: { home(): void; list(): void; orbit?(): void; walk?(on: boolean): void; clearance?(): number; keep(): void }): Section {
     const { walk, orbit, clearance } = does;
-    const key = (...names: ActionName[]): string => names.map((name) => called(camera.keys.keys(name)[0])).filter(Boolean).map((k) => `[${k}]`).join('\u00a0');
+    const key = (...names: ActionName[]): string => names.map((name) => called(camera.keys.first(name))).filter(Boolean).map((k) => `[${k}]`).join('\u00a0');
     const fly = (how: 'free' | 'level'): void => { camera.flight = how; if (camera.walking) walk?.(false); does.keep(); };
     return {
         id: 'flight', title: 'Flight and view', open: true,
