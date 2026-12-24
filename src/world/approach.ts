@@ -30,8 +30,8 @@ export interface Round {
     /** Metres a second it goes along the ground now, or went a moment ago, and the most it may rise. */
     readonly level: number;
     readonly most: number;
-    /** Metres a second it rises now, below zero while it sinks. */
-    readonly rise: number;
+    /** Metres a second, how the eye moves now. */
+    readonly motion: Vec3;
     /** Seconds more that a fast fall has to brake in than a slow one. */
     readonly gentle: number;
 }
@@ -41,7 +41,7 @@ export const LEAST = 0.25;
 const REST = 0.4;
 const BRAKE = 0.3;      // seconds: a slow approach is never faster than would reach the rock in this time
 const FAST = 400;
-const SECONDS = 0.8;    // as far ahead as the probes know
+const SOON = 0.3;       // seconds ahead from which on a fast flight keeps all of its height over the ground ("kept"). Later, and it brushes the crest it has just come up to
 const WALL = 0.35;      // what leans more than this, its way out as good as level, is a wall
 const ASKED = 0.3;      // seconds for which a wall is kept in mind
 const ANSWER = 0.1;     // seconds until the card's answer is there, at the most
@@ -105,7 +105,7 @@ function between(round: Round, course: Vec3, level: number, older: ReturnType<ty
         const t = s / Math.max(level, 1e-3);
         if (!(s > 0 && t > 0.02 && t < 1.2)) return;
         // The higher it must be the later: so a flight that begins on the ground is not lifted off it with a jerk.
-        const left = -ground - LEAST - keep * Math.min(1, t / SECONDS);
+        const left = -ground - LEAST - keep * Math.min(1, t / SOON);
         least = Math.max(least, left > 0 ? -sinking(left, gentle) : -left / Math.max(t, 0.08));
     };
     let end = Infinity;
@@ -142,17 +142,21 @@ export function remember(round: Round, seconds: number): Wall[] {
 
 /** Takes from a way along the ground what goes into a wall. `within`: only for what would be hit in so many seconds, and as late as can be. */
 function past(round: Round, flat: Vec3, within = 0): Vec3 {
-    const { eye, up, gentle } = round, speed = size(flat);
+    const { eye, up, gentle, motion } = round, speed = size(flat);
     if (speed < 1e-4) return flat;
+    const rise = dot(motion, up), fast = size(along(motion, 1, up, -rise)), sinks = Math.min(0, rise);
     const course = along(flat, 1 / speed, flat, 0), walls: { out: Vec3; allowed: number }[] = [];
+    // A point of a wall is known where the eye was heading some pictures ago. At speed the wall goes on from there for as far as the eye flies in that time, and may bend towards it.
+    const trust = fast * ANSWER, bend = Math.min(3, fast * 0.008);
     for (const { at, out, wide } of round.walls) {
-        const off = along(at, 1, eye, -1), s = dot(off, course), left = -dot(off, out) - LEAST;
-        if (dot(out, flat) >= 0 || s < -wide || (within > 0 && s > within * speed + LEAST)) continue;
-        // It is a wall near that point, and no further to the side than one was asked from it. Who sinks meets it lower than where it is now, and was asked about it higher up:
-        // a dive at the foot of a cliff knew of nothing but points well below, then well above, and went in.
-        const high = dot(off, up), sinks = Math.min(0, round.rise);
-        if (high < sinks * Math.max(0, s) / speed - wide || high > wide - sinks * ASKED || size(along(along(off, 1, course, -s), 1, up, -high)) > wide) continue;
-        walls.push({ out, allowed: within > 0 ? Math.max(0, left) / (within * 0.5) : sinking(left, gentle) });
+        const closing = -dot(out, flat);
+        if (closing <= 0) continue;
+        const off = along(at, 1, eye, -1), high = dot(off, up), left = -dot(off, out) - LEAST, s = Math.max(0, left) * speed / closing;
+        if (left < -wide || (within > 0 && s > within * speed)) continue;      // past it already, or no matter yet
+        // It is a wall near that point, and where the way would meet it must not be far from there: whoever slides along it is past every point that is known of it. Who sinks
+        // meets it lower than where the eye is now, and was asked about it higher up: a dive at the foot of a cliff knew of nothing but points well below, then well above, and went in.
+        if (high < sinks * s / speed - wide || high > wide - sinks * ASKED || size(along(along(course, s, off, -1), 1, up, high)) > wide + trust) continue;
+        walls.push({ out, allowed: within > 0 ? Math.max(0, left) / (within * 0.5) : sinking(left - bend, gentle) });
     }
     let v = flat;
     const press = (): void => {
@@ -193,11 +197,12 @@ function hit(round: Round, course: Vec3, level: number, rise: number): { glide: 
  * How fast it may go along the ground where nothing is known of the way yet. Whoever takes off from the ground at 680 m/s has gone 20 m before the first answer about it comes, and
  * went through the foot of a slope. High up that is no matter, and near the ground it lasts for five pictures.
  */
-function blind({ eye, probes, clearance }: Round, asked: Vec3, speed: number): number {
+function blind({ eye, probes, clearance, near }: Round, asked: Vec3, speed: number): number {
     if (probes.length === 0 || speed < 1e-3) return Infinity;
     let reach = 0;
     for (const p of probes) reach = Math.max(reach, dot(along(p.at, 1, eye, -1), asked) / speed);
-    return Math.max(30, (reach + Math.max(0, clearance) / CLIMB) / ANSWER);
+    // No rock lies nearer than the nearest.
+    return Math.max(30, (reach + Math.max(0, near ? near.far : clearance / CLIMB)) / ANSWER);
 }
 
 /**

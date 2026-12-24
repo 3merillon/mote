@@ -24,8 +24,8 @@ export class Pretend {
     readonly walker = new Walker();
     /** Metres by which a point more than 60 m from the ground takes it to be lower than it is. On the card such a point has only the land at large, without its smaller hills. */
     rough = 0;
-    /** The land goes up by `high` metres, straight, so many metres ahead of where a pilot begins. */
-    cliff: { ahead: number; high: number } | null = null;
+    /** The land goes up by `high` metres, straight, so many metres ahead of where a pilot begins; `round`: on all sides of there, as the wall of a pit. */
+    cliff: { ahead: number; high: number; round?: boolean } | null = null;
     /** Metres, the radius of the largest of the boulders that lie everywhere; 0 for none. */
     boulders = 0;
     /** Rough at every size, as real mountains are: waves from a kilometre down to 8 m, each so many times as high as it is long. */
@@ -49,7 +49,12 @@ export class Pretend {
     /** Height of the ground in this direction, from the middle of the world. */
     land(p: Vec3): number {
         const u = unit(p);
-        return RADIUS + 0.5 * this.hills * (1 + Math.sin(u[0] * 2900) * Math.cos(u[2] * 2300)) + (this.cliff && dot(u, AHEAD) * RADIUS > this.cliff.ahead ? this.cliff.high : 0) + this.waves(u);
+        return RADIUS + 0.5 * this.hills * (1 + Math.sin(u[0] * 2900) * Math.cos(u[2] * 2300)) + (this.cliff && this.beyond(u) > 0 ? this.cliff.high : 0) + this.waves(u);
+    }
+    /** Metres from the edge of the cliff to a place behind it, below zero before it. */
+    private beyond(u: Vec3): number {
+        const { ahead, round } = this.cliff!, x = dot(u, AHEAD) * RADIUS;
+        return (round ? Math.hypot(x, dot(u, ASIDE) * RADIUS) : x) - ahead;
     }
     private waves(u: Vec3): number {
         if (this.rugged === 0) return 0;
@@ -89,7 +94,7 @@ export class Pretend {
         let far = high;
         if (this.cliff) {
             // Before the wall, and behind it: there the wall may be nearer than what is under the eye.
-            const x = dot(unit(p), AHEAD) * RADIUS - this.cliff.ahead, tall = this.cliff.high;
+            const x = this.beyond(unit(p)), tall = this.cliff.high;
             if (x < 0) far = high < tall ? (high > 0 ? Math.min(high, -x) : high) : Math.min(high, Math.hypot(x, high - tall));
             else if (high < 0) far = high < -tall ? high : -Math.min(-high, Math.max(x, 1e-3));
         }

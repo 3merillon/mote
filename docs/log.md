@@ -27,22 +27,33 @@ Three seconds forwards over the plains, then C held, 60 pictures a second with a
 | now, wheel 40 and Shift | the same | 0 | 0 | 0.40 m up | 2.0, 3.5, 6.5 s |
 | now, wheel 2000 | the same | 0 | 0 | 0.40 m up | 1.4, 2.4, 4.7 s |
 
+Over mountains it is the same: before, up to 350 m aside, up again by 68 m, and at rest 3 to 12 m up or not at all in 25 s; now 0
+m aside, 0.40 m up after 2.1 to 4.4 s from 200 m, 1.3 to 8.2 s from 2 km and 4.7 to 14.8 s from 20 km. Once in 24 flights it went
+up first, by 4 m: C was pressed close to a slope, at 1,770 m/s.
+
 With forwards held as well, a flight at 700 m/s stayed 26 to 35 m up, went 3 km to the side in 30, and was thrown up by as much as
-94 m where nothing was in its way. Now it goes straight on and sinks: to a metre at 40 m/s, 3 to 5 m at 200 m/s and about 20 m at
-700 m/s.
+94 m where nothing was in its way. Now it goes straight on and sinks: to a metre or two at 40 m/s, 4 to 7 m at 200 m/s and about
+20 m at 700 m/s. Mountains ahead at 2,000 m/s still turn it, by up to 390 m in 9 km.
 
-**Found on the way.** With C held at 200 m/s the eye went through the tips of stones, by up to 0.4 m for a frame, and off from the
-ground at 680 m/s by up to 3.5 m. Four reasons, each seen in the ground made up for the checks (`src/check/pretend.ts`):
+**Holes that this flight had.** The old one pushed the eye out of rock afterwards, the new one never does, so whatever it does not
+see coming it flies into. Each of these was seen in ground made up for the checks (`src/check/pretend.ts`), and then over the real
+one:
 
-One: the points along the way lie 4 to 15 m apart at such speeds, with room for a boulder between them. The three answers before
-the last are kept now, and their points lie in between. Two: a boulder leans out over its foot, and one that was hit below its
-middle counted as a ceiling, so the eye was held down in front of it. Three: before the first answer about the way there is, a
-tenth of a second, a flight had gone 20 m. It waits for it now, near the ground. Four: a dive that sinks as fast as it goes on
-knew the cliff before it by points well below its height, and when it was down there by points well above, and a wall counted only
-a few metres up and down. 41 of 288 dives at the foot of a cliff of 60 m ended inside it; none does now. A flight also keeps up to
-4 m more from the ground by its speed along it, from 10 m/s on.
+- The points along the way lie 4 to 15 m apart at 200 to 700 m/s, with room for a boulder between them. The three answers before the
+  last are kept now, and their points lie in between.
+- A boulder leans out over its foot, and one that was hit below its middle counted as a ceiling: the eye was held down before it.
+- Before the first answer about the way there is, a tenth of a second, a flight off from the ground at 680 m/s had gone 20 m. Near
+  rock it waits for it.
+- The height it keeps at speed was asked for only 0.8 s ahead, so a crest was brushed by a flight that had just come up to it. Now
+  from 0.3 s on, and up to 4 m by its speed.
+- A dive that sinks as fast as it goes on knew the cliff before it by points well below its height, and when it was down there by points
+  well above, and a wall counted only a few metres up and down. 41 of 288 dives at the foot of a cliff ended inside it; none does now.
+- An eye that slides along a wall asked where the keys want to go, into the wall beside it, and not where it went. In the bend of a
+  rock face it went in by 47 m. Every other answer is about its own way now, and a wall holds for as far as one flies while waiting.
 
-What is left: off from the ground at 680 m/s over boulders, 11 of 1,800 frames still touch a stone, by half a metre at most.
+`npm run check -- "fast flight into"`, 24 flights into a rock that leans out, 30 to 500 m/s: inside or within 3 cm of it in 79 of the 1,665 frames near rock, and now in none, 0.13 m at the nearest. What is left: off from the ground at 680 m/s over boulders, 11 of 1,800
+frames still touch a stone, by half a metre at most, and who comes from 20 km at the highest speed with both keys held may brush a
+mountainside, by 0.2 m in one flight of eight. All of it costs 0.03 ms of a frame on the processor.
 
 **The card answers one thing more.** `feet.wgsl` said how far the nearest rock is and the way out of it. It also says now how high
 the ground lies at each point along the way: so a stone is flown over, and only a wall stops a flight.

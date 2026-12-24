@@ -1647,6 +1647,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
     if (only?.includes('fast flight')) await check('Fast flight into the rock never goes in', async () => {
         const up = unit(LEANING);
         const roll = dice(7);
+        const deep = new Map<number, number>();
         let flights_ = 0, asked = 0, inside = 0, unknown = 0, least = Infinity, leastAt = '', stuck = 0, stuckAt = '', frames = 0;
         const said: string[] = [];
         try {
@@ -1714,7 +1715,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
                     asked++;
                     if (!t!.known) { unknown++; continue; }
                     if (t!.metres < least) { least = t!.metres; leastAt = `flight ${n} (${speed} m/s), frame ${i}`; }
-                    if (t!.metres < 0.03) inside++;
+                    if (t!.metres < 0.03) { inside++; deep.set(n, Math.min(t!.metres, deep.get(n) ?? 0)); }
                 }
                 camera.held.clear();
                 camera.guide = camera.halt = null;
@@ -1730,7 +1731,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
             renderer.speed = [0, 0, 0];
         }
         said.push(`${flights_} flights, ${frames} frames, ${asked} of them near rock asked against the ground as drawn (${unknown} where its brick was not made again)`,
-            `the eye went in or within 3 cm of it in ${inside}`, `the nearest it came: ${least.toFixed(3)} m (${leastAt})`, `stuck ${stuck} times${stuck ? ` (${stuckAt})` : ''}`);
+            `the eye went in or within 3 cm of it in ${inside}${inside ? ` (${[...deep].map(([n, m]) => `flight ${n}: ${m.toFixed(2)} m`).join(', ')})` : ''}`, `the nearest it came: ${least.toFixed(3)} m (${leastAt})`, `stuck ${stuck} times${stuck ? ` (${stuckAt})` : ''}`);
         must(asked > 300 && inside === 0 && stuck === 0 && unknown < asked * 0.05, said.join('; '));
         return said.join('; ');
     });

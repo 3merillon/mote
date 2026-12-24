@@ -100,6 +100,7 @@ export class Walker {
     /** The ones before it, in turns: only where the points were and how high the ground lay there. */
     private readonly older = points(ALONG * BEFORE);
     private turn = 0;
+    private asks = 0;
     private answered = false;
     /** Metres above the land at large, and how high that lies. */
     private high = 0;
@@ -210,7 +211,10 @@ export class Walker {
 
     private ask(camera: Camera, t: Travel): Feet {
         // The points lie along the ground where the keys want to go, not where the eye goes: one that has braked before a wall has to go on seeing it, or it drives at it again.
-        const { wish } = this, asked = Math.hypot(...wish), way = !camera.walking && asked > 0.5 * t.level && asked > 0 ? { ...t, level: asked, course: along(wish, 1 / asked, wish, 0) } : t;
+        // But an eye that slides along a wall goes elsewhere, and in the bend of a rock face it went straight in, looking at the wall beside it. Then every other answer is about its own way.
+        const { wish } = this, asked = Math.hypot(...wish), course = asked > 0 ? along(wish, 1 / asked, wish, 0) : t.course;
+        const aside = t.level > 3 && dot(course, t.course) < 0.97 && this.asks++ % 2 === 0;
+        const way = !camera.walking && !aside && asked > 0.5 * t.level && asked > 0 ? { ...t, level: asked, course } : t;
         // The rays down start a little ahead, so that a walker is still over them when the answer comes.
         return {
             at: along(camera.eye, 1, t.course, t.level < 25 ? t.level * 0.04 : 0), down: along(t.up, -1, t.up, 0),
@@ -280,7 +284,7 @@ export class Walker {
         const t = travel(camera);
         return {
             eye: camera.eye, up: t.up, clearance: this.clearance, near: this.rock(camera.eye), probes: this.answered ? this.probes : [], older: this.answered ? this.older : [], walls: this.walls,
-            level: this.fast, rise: t.rise, most: (FURTHEST - t.r) / 0.3, gentle: this.gentle,
+            level: this.fast, motion: camera.motion, most: (FURTHEST - t.r) / 0.3, gentle: this.gentle,
         };
     }
 

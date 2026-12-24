@@ -66,8 +66,9 @@ first. Read both before changing anything, and add to the log when a step ends.
 - **What bends a flight never moves it by itself** (`src/world/approach.ts`): ground and ceilings change only how fast it rises or sinks, walls only how
   fast it goes along the ground, never sideways out of a slope. Pushed along the way out of the rock, C slid down every hillside and boulders threw the
   eye up. Space and C are `camera.lift`, straight up and down in both ways to fly, and no part of the wish that is bent. The points of the
-  last few answers count together (`older`), for at speed a boulder has room between two points of one, and near the ground nobody goes faster than the
-  first answer about the way allows (`blind`).
+  last few answers count together (`older`), for at speed a boulder has room between two points of one, near rock nobody goes faster than the first
+  answer about the way allows (`blind`), and an eye that slides along a wall asks about its own way and the keys' way in turns. Nothing pushes an eye out of
+  rock that went in: whoever changes this runs `npm run check -- "fast flight into"`.
 - **Coming down is held back by the sinking alone** (`sinking` in approach.ts), never by the speed as a whole: so a dive bends into a glide, and 680 m/s
   at 40 m stays 680. Only steeply at the ground, more than 37 degrees and wholly from 64, it comes to rest where it was going. Ground that rises against
   a level flight is no sinking: held back as gently, every mountain lifted a flight further, and it flew 3 km over their tops. Only who comes down is

@@ -114,8 +114,9 @@ export async function approachChecks(t: Tools & { truthAt(places: Vec3[]): Promi
             const r = await fly(f), report = told(f, r) + (talks ? `\n      ${r.trace}\n     ` : '');
             said.push(report);
             const still = f.keys.includes('KeyC');
-            // At 680 m/s the points of an answer lie up to 15 m apart, and the tip of a stone may pass between them.
-            if (!(r.least > (still || f.wheel < 100 ? 0 : -0.5) && r.thrown < 1 && (!still || (r.step < 0.05 && r.aside < 0.05 && r.end < 1 && r.speed < 0.05 && r.down < 14)))) wrong.push(report);
+            // Off from the ground at 680 m/s and straight up a mountainside, it brushes the slope before it has risen: by less than a metre. And whoever comes over the crest at that
+            // speed, rising by 200 m/s, needs three pictures to stop rising: two metres.
+            if (!(r.least > (f.from < 2 && f.wheel > 100 ? -1 : 0) && r.thrown < (!still && f.wheel > 100 ? 3 : 1) && (!still || (r.step < 0.05 && r.aside < 0.05 && r.end < 1 && r.speed < 0.05 && r.down < 14)))) wrong.push(report);
         }
         must(wrong.length === 0, `${wrong.length} of ${flights.length}: ${(talks ? said : wrong).join('; ')}`);
         return said.join('; ');
