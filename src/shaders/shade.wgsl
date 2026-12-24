@@ -187,24 +187,31 @@ fn in_the_open(rel: vec3f, n: vec3f, cell: f32, ask: u32, splat: u32, slide: f32
     var light = lit_by(colour, n, it.a, view, open * free, around, mirrored);
     if (sky.lit > 0.0) { light += colour * tint * open * (sky.lit / PI) * glow_around(h.wide, h.close, rel, n); }
 
-    // The air between. From far out all of it lies in a thin layer before the ground, too thin for the solid picture:
-    // its steps showed as rings.
+    // The air between. It is kept as a solid picture (haze.wgsl) and read along a straight line from one step to the next. But
+    // high over the land nearly all of it lies in a thin layer just before the ground, inside a single step: from orbit the steps
+    // showed as rings, and from some kilometres up as bands across the shade of mountains, which stood still on the screen while
+    // the eye rose (3 of 255 in red at half past three from 23 km, 9 in the evening). So up there each pixel works out its own
+    // air, in steps that are short at the far end; between 5 and 7 km the one goes over into the other.
     let away = length(rel) * 0.001;
-    if (F.high > 40.0) {
+    let by_itself = smoothstep(5.0, 7.0, F.high);
+    var through_air = vec3f(0.0);
+    if (by_itself > 0.0) {
         let up_here = normalize(-F.middle);
         let way = normalize(ray_of(at));
         let mu = dot(way, up_here);
         let air = in_air(F.high, mu);
         let nu = dot(way, F.sun);
         let r = air_along(F.high, mu, dot(F.sun, up_here), nu, air.x, max(away, air.x), 12u, NO_GLOW, -1);
-        return light * r.left + light_of(r, nu);
+        through_air = light * r.left + light_of(r, nu);
+        if (by_itself >= 1.0) { return through_air; }
     }
-    let s = sqrt(clamp((away - F.haze_near) / (F.haze_far - F.haze_near), 0.0, 1.0)) * 32.0;
+    let s = sqrt(clamp((away - F.haze_near) / (F.haze_far - F.haze_near), 0.0, 1.0)) * HAZE_DEEP;
     let z = dot(rel, F.ahead);
     let uv = (axis_of(F) + vec2f(dot(rel, F.right), -dot(rel, F.up)) * F.focal / max(z, F.near)) / vec2f(F.width, F.height);
-    let w = vec3f(uv, (max(s, 1.0) - 0.5) / 32.0);
+    let w = vec3f(uv, (max(s, 1.0) - 0.5) / HAZE_DEEP);
     let first = min(s, 1.0);
-    return light * mix(vec3f(1.0), textureSampleLevel(left_, level_, w, 0.0).rgb, first) + textureSampleLevel(added, level_, w, 0.0).rgb * first;
+    let kept = light * mix(vec3f(1.0), textureSampleLevel(left_, level_, w, 0.0).rgb, first) + textureSampleLevel(added, level_, w, 0.0).rgb * first;
+    return mix(kept, through_air, by_itself);
 }
 
 fn open_sky(view: vec3f) -> vec3f {

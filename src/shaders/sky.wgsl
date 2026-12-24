@@ -56,6 +56,7 @@ const NO_GLOW = Glow(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(1.0));
 // straight below, then what lies above it, up to where the air ends. How strongly the angle to the sun counts is left to the
 // pixel: that is sharp round the sun.
 const SKY = vec2f(128.0, 256.0);
+const HAZE_DEEP = 64.0;         // steps of the solid picture of the haze (haze.wgsl)
 const SKY_EDGE = 64.0;          // the row of the edge
 struct SkyEnds { edge : f32, up : f32, down : f32 }     // angles: of the edge over level, and from it each way to the last row
 fn sky_ends(high: f32) -> SkyEnds {
