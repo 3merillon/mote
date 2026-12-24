@@ -13,11 +13,11 @@ export const STEP = Number(/const STEP\s*=\s*([\d.]+)/.exec(shaderText('field'))
 /** A brick's weights: 16-bit floats, two to a word, on every card (field.wgsl). */
 export const FIELD_BYTES = Number(/const WORDS\s*=\s*(\d+)/.exec(shaderText('field'))![1]) * 4;
 /** List in stones.wgsl, shared with the exact picture. One job, four words,
- * eight pairs of corner samples (vec2f and vec4f), then the stones. */
+ * eight corner samples (vec2f, vec4f and f32), then the stones. */
 const stones = shaderText('stones');
 const stoneCount = Number(/const ROOM_\s*=\s*(\d+)/.exec(stones)![1]);
 export const LIST_BYTES = structLayout(shaderText('forest'), 'Job').size + 4 * Uint32Array.BYTES_PER_ELEMENT
-    + 8 * (2 + 4) * Float32Array.BYTES_PER_ELEMENT + stoneCount * structLayout(stones, 'Stone').size;
+    + 8 * (2 + 4 + 1) * Float32Array.BYTES_PER_ELEMENT + stoneCount * structLayout(stones, 'Stone').size;
 const CHUNK = 64;
 export const MOST_FAMILIES = 384;   // made in one frame, at most
 const ROOT_COUNT = 64;
@@ -150,7 +150,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
             };
             return {
                 program: show,
-                group: bind(gpu, show, desk.uniform, b.pages, desk.drawing, desk.blocks, b.nodes, b.table, b.control),
+                group: bind(gpu, show, desk.uniform, b.pages, desk.drawing, desk.blocks, b.nodes, b.table, b.control, desk.hullDraws),
             };
         },
         prepare(encoder, describe, watch) {

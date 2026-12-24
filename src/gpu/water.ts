@@ -4,6 +4,7 @@
  */
 import { waterAt } from '../world/atlas.ts';
 import { Ocean } from './ocean.ts';
+import { OpenSea } from './open-sea.ts';
 import { Swash } from './swash.ts';
 import { sandMap } from './sand.ts';
 import type { Scene } from '../scene/scene.ts';
@@ -18,14 +19,15 @@ import { Surf, splatProgram, type Dispatch } from './surf.ts';
 import { bind, computeProgram, counted, shaderModule, shaderText } from './programs.ts';
 
 // Wavelength in metres, direction in the world, peak slope. The projection onto the local tangent
-// plane changes smoothly with latitude.
+// plane changes smoothly with latitude. The short ones carry most of the slope of a real sea (Cox and Munk 1954: a variance of
+// 0.013 in a breeze of 2 m/s): with a third of that the bay looked like poured metal.
 const trains = [
     [16, 0.8, -0.55, 0.24, 0.036], [10.2, 0.25, -0.86, -0.44, 0.026],
     [5.7, 0.91, -0.3, 0.28, 0.033], [3.4, -0.55, -0.82, 0.19, 0.027],
-    [1.83, 0.67, -0.74, 0.07, 0.036], [1.1, 0.14, -0.84, -0.52, 0.032],
-    [0.76, 0.92, -0.32, 0.22, 0.029], [0.43, -0.58, -0.78, -0.23, 0.023],
-    [0.3, 0.66, -0.53, -0.53, 0.023], [0.19, 0.88, 0.39, 0.26, 0.021],
-    [0.12, 0.31, -0.93, 0.18, 0.019], [0.072, -0.73, -0.64, 0.24, 0.017],
+    [1.83, 0.67, -0.74, 0.07, 0.054], [1.1, 0.14, -0.84, -0.52, 0.052],
+    [0.76, 0.92, -0.32, 0.22, 0.050], [0.43, -0.58, -0.78, -0.23, 0.043],
+    [0.3, 0.66, -0.53, -0.53, 0.043], [0.19, 0.88, 0.39, 0.26, 0.040],
+    [0.12, 0.31, -0.93, 0.18, 0.036], [0.072, -0.73, -0.64, 0.24, 0.032],
 ] as const;
 
 export class Water {
@@ -77,6 +79,8 @@ export class Water {
     reflections = 1;
     refraction = 1;
     glint = 1;
+    /** How far waves too small to see roughen the mirror. 0: flat glass out to the horizon. */
+    rough = 1;
     tint: Vec3 = [0.005, 0.083, 0.108];
     private readonly gpu: Gpu;
     private readonly waterFast: GPUComputePipeline;
@@ -118,6 +122,8 @@ export class Water {
     private readonly spectrum: GPUBuffer;
     readonly surf: Surf;
     readonly swash: Swash;
+    /** The sea beyond the shore's own waves. Nothing of it is drawn while its amount is 0. */
+    readonly open: OpenSea;
     private groups: GPUBindGroup[] = [];
     private refGroups: GPUBindGroup[] = [];
     private surfaceRefGroups: GPUBindGroup[] = [];
@@ -128,10 +134,11 @@ export class Water {
     private constructor(gpu: Gpu, pipeline: GPUComputePipeline, trace: GPUComputePipeline, sun: GPUComputePipeline,
         caustic: GPUComputePipeline, shade: GPUComputePipeline, scatter: GPUComputePipeline, spray: GPURenderPipeline,
         roots: GPUComputePipeline, kelp: GPURenderPipeline, glass: GPUComputePipeline,
-        particles: GPURenderPipeline, compact: GPUComputePipeline, swash: Swash, ocean: Ocean,
+        particles: GPURenderPipeline, compact: GPUComputePipeline, swash: Swash, ocean: Ocean, open: OpenSea,
         layers?: GPURenderPipeline, reference?: GPUComputePipeline, waterRef?: GPUComputePipeline,
         waterShadeRef?: GPUComputePipeline, waterSurfaceRef?: GPUComputePipeline) {
         this.swash = swash;
+        this.open = open;
         this.glass = glass;
         this.surf = new Surf(gpu, scatter, spray, roots, kelp, particles, compact, ocean, layers, reference);
         this.gpu = gpu;
@@ -149,23 +156,23 @@ export class Water {
         this.spectrum = make('waves', this.wavesAt.bytes.byteLength);
     }
 
-    static async load(gpu: Gpu, compareKelp = false, compareOcean = false, compareSurface = false): Promise<Water> {
+    static async load(gpu: Gpu, compareKelp = false, compareOcean = false, compareSurface = false, boundaries = false): Promise<Water> {
         const waterMod = await shaderModule(gpu, 'water');
         const compileWater = (entryPoint: string, constants?: Record<string, number>) => counted(gpu.device.createComputePipelineAsync({
             label: 'water.' + entryPoint, layout: 'auto', compute: { module: waterMod, entryPoint, constants },
         }));
-        const [water, trace, sun, caustic, shade, surf, spray, roots, kelp, glass, particles, compact, swash, ocean, extra, reference, waterRef, waterShadeRef, waterSurfaceRef] = await Promise.all([
+        const [water, trace, sun, caustic, shade, surf, spray, roots, kelp, glass, particles, compact, swash, ocean, open, extra, reference, waterRef, waterShadeRef, waterSurfaceRef] = await Promise.all([
             compileWater('main'), compileWater('trace'), compileWater('sun_pass'), compileWater('caustic_pass'), compileWater('shade_split'),
             computeProgram(gpu, 'surf'), splatProgram(gpu, 'spray'),
             computeProgram(gpu, 'holdfast'), splatProgram(gpu, 'kelp'), computeProgram(gpu, 'glass'),
-            splatProgram(gpu, 'particles'), computeProgram(gpu, 'kelp-list'), Swash.load(gpu), Ocean.load(gpu, compareOcean),
+            splatProgram(gpu, 'particles'), computeProgram(gpu, 'kelp-list'), Swash.load(gpu), Ocean.load(gpu, compareOcean, boundaries), OpenSea.load(gpu),
             compareKelp ? splatProgram(gpu, 'kelp', true) : undefined,
             compareKelp ? computeProgram(gpu, 'holdfast', { constants: { ROOT_GROUP: 64, FULL_SEARCH: 1 } }) : undefined,
             compareOcean ? compileWater('main', { FAST_AIR: 0 }) : undefined,
             compareOcean ? compileWater('shade_split', { FAST_AIR: 0 }) : undefined,
             compareSurface ? compileWater('main', { FAST_HILIMIT: 0, FAST_WIND: 0, FAST_WAVENORM: 0, FAST_SUN: 0 }) : undefined,
         ]);
-        return new Water(gpu, water, trace, sun, caustic, shade, surf, spray, roots, kelp, glass, particles, compact, swash, ocean, extra, reference, waterRef, waterShadeRef, waterSurfaceRef);
+        return new Water(gpu, water, trace, sun, caustic, shade, surf, spray, roots, kelp, glass, particles, compact, swash, ocean, open, extra, reference, waterRef, waterShadeRef, waterSurfaceRef);
     }
 
     // A short wake lags behind the swimmer. Never carry a teleport or a trip
@@ -198,9 +205,10 @@ export class Water {
             const [records, depths, tiles, , , smooth, nearer] = charts.looks;
             const canopy = this.surf.attach(frame, ground, this.uniform, this.swellBuffer, source, output, pieces);
             const thickness=this.swash.liquid.attach(frame,source);
+            const open = [this.open.look, this.open.around, this.open.uniform];
             const bindWater = (pipe: GPUComputePipeline) => this.surf.views.map(view => bind(this.gpu, pipe, frame, ground.nodes, ground.field, this.uniform, this.spectrum, source.createView(), output.createView(),
                 records!, depths!, tiles!, smooth!, nearer!, ...air.looks, this.swellBuffer, view, canopy, this.surf.ripples, sandMap(this.gpu).pools.createView(), thickness,
-                this.surf.ocean.view, null, null, null, this.surf.ocean.airView));
+                this.surf.ocean.view, null, null, null, this.surf.ocean.airView, null, null, null, ...open));
             this.groups = bindWater(this.waterFast);
             if (this.waterRef) this.refGroups = bindWater(this.waterRef);
             if (this.waterSurfaceRef) this.surfaceRefGroups = bindWater(this.waterSurfaceRef);
@@ -224,7 +232,7 @@ export class Water {
                 const causticView = this.causticTex.createView();
                 const bindTrace = (p: GPUComputePipeline) => this.surf.views.map(view => bind(this.gpu, p, frame, null, null, this.uniform, null, source.createView(), output.createView(),
                     null, null, null, smooth!, null, null, null, null, null, null, this.swellBuffer, view, null, this.surf.ripples, sandMap(this.gpu).pools.createView(), thickness,
-                    null, null, hitView));
+                    null, null, hitView, null, null, null, null, null, ...open));
                 const bindSun = (p: GPUComputePipeline) => bind(this.gpu, p, frame, null, null, null, null, null, null,
                     records!, depths!, tiles!, smooth!, nearer!, air.looks[0]!, null, null, null, null, null, null, null, null, null, null, null,
                     sunView, null, hitView);
@@ -233,7 +241,7 @@ export class Water {
                     null, null, null, hitView, null, sunView, causticView));
                 const bindShadeSplit = (p: GPUComputePipeline) => this.surf.views.map(view => bind(this.gpu, p, frame, null, null, this.uniform, this.spectrum, source.createView(), output.createView(),
                     null, null, null, smooth!, null, air.looks[0]!, null, ...air.looks.slice(2), this.swellBuffer, view, canopy, this.surf.ripples, sandMap(this.gpu).pools.createView(), thickness,
-                    this.surf.ocean.view, null, null, hitView, this.surf.ocean.airView, sunView, null, causticView));
+                    this.surf.ocean.view, null, null, hitView, this.surf.ocean.airView, sunView, null, causticView, ...open));
                 this.traceGroups = bindTrace(this.waterTrace);
                 this.sunGroupProd = bindSun(this.waterSun);
                 this.causticGroups = bindCaustic(this.waterCaustic);
@@ -269,6 +277,13 @@ export class Water {
             r.set('patch_x', patch.x);
             r.set('patch_z', patch.z);
         }
+        // Near the water's own level the waterline is drawn from the shore's waves alone: ease these out on the way down.
+        const calm = this.rise * (1 + weight * 0.26 / PEAK) + this.port;
+        const settled = Math.max(0, Math.min(1, (height - calm - 0.05) / 0.8));
+        this.open.step({
+            eye, height, radius: RADIUS + level, seconds: this.seconds, shelter: this.medium.fetch, room: river.stream ? 0 : settled * settled * (3 - 2 * settled),
+            swell: this.swell, waves: this.waves, gusts: Math.sqrt(this.wind), charts, frame,
+        }, run);
         const peak = this.rise * (1 + weight * 0.26 / PEAK) + (active ? 0.065 : 0);
         const port = Math.abs(height) < peak + this.port + 0.025 ? this.port : 0;
         this.splashing = height > -peak - port && weight * this.spray > 0;
@@ -333,6 +348,7 @@ export class Water {
         r.set('reflection', this.reflections);
         r.set('refraction', this.refraction);
         r.set('glint', this.glint);
+        r.set('rough', this.rough);
         r.set('tint', this.tint.map((v, i) => v * this.medium.tint[i]!));
         r.set('moving', Number(this.running && this.waves > 0));
         // Reduce the phase in double precision. A float at the planet's radius would jump half a metre.

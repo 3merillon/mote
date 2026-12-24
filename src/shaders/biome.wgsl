@@ -5,14 +5,69 @@
 fn region(up: vec3f, centre: vec3f) -> f32 {
     if (!EARTHLIKE) { return 0.0; }
     let d = up-centre;
-    return 1.0-smoothstep(0.0016,0.017,dot(d,d));
+    return 1.0-smoothstep(REGION.x,REGION.y,dot(d,d));
 }
 fn basin(up: vec3f) -> f32 {
     return max(region(up,SITE_LAKE),region(up,SITE_FEN));
 }
 fn lowland(up: vec3f) -> f32 {
     let flat = max(max(region(up,SITE_SAVANNA),region(up,SITE_DUNES)),max(region(up,SITE_LAGOON),basin(up)));
-    return max(flat,0.70*region(up,SITE_TUNDRA));
+    return max(flat,0.70*max(region(up,SITE_TUNDRA),region(up,SITE_SNOW)));
+}
+
+// The Earth's own ground. Cells of 65 to 2 km are set to the map outright, a cell at a time at most, or a hull could miss them. Finer ones take
+// their hills from the noise, as strong as the map says (`steepness`).
+// A splat misses the ground by up to a tenth of its cell. While cells are kilometres wide that is deeper than the North Sea, so floors are held
+// lower and shores higher than they are (`held`); the first level that is not set takes that back.
+const LAST_SET = 7u;
+fn shore_push(there: f32, h: f32) -> f32 { return max(0.12*h*clamp(there/40.0,-1.0,0.0),-3000.0)+min(0.12*h,260.0)*clamp(there/40.0,0.0,1.0); }
+fn earth_ground(s: Spot, value: f32, level: u32, h: f32) -> f32 {
+    if (level<2u || level>LAST_SET+1u) { return value; }
+    let there = earth_height(normalize(metres(s)),h);
+    if (level>LAST_SET) { return value+shore_push(there,2.0*h)/h; }
+    let target_ = (altitude(s)-h*h/(3.0*RADIUS)-there-shore_push(there,h))/h;
+    return value+clamp(target_-value,-0.95,0.95);
+}
+
+// How far towards the poles a place is, 0 to 1, by its climate: the Gulf Stream moves Skye south, Siberia lies farther north than its latitude.
+fn poleward(up: vec3f) -> f32 {
+    if (!MAPPED) { return abs(up.y); }
+    return sqrt(max(0.0,27.0-earth_climate(up).y)/36.0);
+}
+
+// The numbers every rule of src/world/rules.ts and flora.ts asks for: warmth of the year and of the warmest month at this height, and rain as
+// far as plants feel it. `dry` comes from `arid_at` or `moisture`, `y` is metres above the sea.
+struct Climate { warm: f32, summer: f32, rain: f32 }
+fn climate_of(up: vec3f, y: f32, dry: f32) -> Climate {
+    let cooler = 0.0065*max(0.0,y);
+    let rain = mix(1500.0,60.0,dry);
+    if (MAPPED) {
+        let c = earth_climate(up);
+        return Climate(c.y-cooler,c.z-cooler,rain);
+    }
+    // Mean of the year at the sea for a latitude. The special places have weather of their own.
+    let north = abs(up.y);
+    var warm = 27.0-36.0*north*north-cooler;
+    warm = mix(warm,min(warm,-5.0),max(region(up,SITE_TUNDRA),region(up,SITE_SNOW)));
+    return Climate(warm,warm+3.0+14.0*north,rain);
+}
+// Closed forest of the wet tropics, 0 to 1. Not round the home beach, which is a clearing.
+fn closed_by(c: Climate, up: vec3f) -> f32 {
+    if (!MAPPED) { return 0.0; }
+    return smoothstep(RULE_CLOSED_WARM.x,RULE_CLOSED_WARM.y,c.warm)*smoothstep(RULE_CLOSED_RAIN.x,RULE_CLOSED_RAIN.y,c.rain)*(1.0-region(up,BANK_UP));
+}
+// How much of the ground trees may take.
+fn trees_by(c: Climate) -> f32 {
+    let hot = smoothstep(RULE_TREES_HOT.x,RULE_TREES_HOT.y,c.rain);
+    if (!MAPPED) { return hot; }
+    let cool = smoothstep(RULE_TREES_COOL.x,RULE_TREES_COOL.y,c.rain);
+    return mix(cool,hot,smoothstep(RULE_COOL.x,RULE_COOL.y,c.warm))*smoothstep(RULE_TREES_SUMMER.x,RULE_TREES_SUMMER.y,c.summer);
+}
+// And grass: on the blades and in the colour of the hills beyond them.
+fn grass_by(c: Climate, up: vec3f) -> f32 {
+    let wet = smoothstep(RULE_GRASS_RAIN.x,RULE_GRASS_RAIN.y,c.rain);
+    if (!MAPPED) { return wet; }
+    return wet*smoothstep(RULE_GRASS_SUMMER.x,RULE_GRASS_SUMMER.y,c.summer)*mix(1.0,RULE_CLOSED_GRASS,closed_by(c,up));
 }
 
 // Continents must already be in the field when an orbital view stops
@@ -82,10 +137,23 @@ fn river_bed(s: Spot, lake: vec3f, value: f32, h: f32) -> f32 {
 fn landmarks(s: Spot, ground: f32, h: f32) -> f32 {
     if (!EARTHLIKE) { return ground; }
     let up = normalize(metres(s));
+    if (MAPPED) {
+        // The map does not hold the floor of a lake. Everything else is as it says.
+        let centre = select(SITE_LAKE,SITE_FEN,up.y<0.0);
+        let d = (up-centre)*RADIUS;
+        let weight = 1.0-smoothstep(42000.0,86000.0,length(d));
+        if (weight<=0.0) { return ground; }
+        let deep = select(BASINS.xy,BASINS.zw,up.y<0.0);
+        let warp = noise_in(s,24u,539u);
+        let east = normalize(cross(vec3f(0,1,0),centre));
+        let radius = length(vec2f(dot(d,east),1.54*dot(d,cross(centre,east))));
+        let height = select(HIGHLAND.x,LOWLAND.x,up.y<0.0)-deep.x+(deep.x+deep.y)*(smoothstep(8500.0,39000.0,radius+4200.0*warp)+0.08*warp);
+        return mix(ground,(altitude(s)-height)/h,weight);
+    }
     let plain = max(region(up,SITE_SAVANNA),region(up,SITE_DUNES));
     let rim = basin(up);
     let beach = max(region(up,BANK_UP),max(region(up,SITE_LAGOON),region(up,SITE_BASALT)));
-    let cold = region(up,SITE_TUNDRA);
+    let cold = max(region(up,SITE_TUNDRA),region(up,SITE_SNOW));
     let weight = max(max(plain,rim),max(beach,cold));
     if (weight<=0.0) { return ground; }
     let warp = noise_in(s,24u,539u);
@@ -110,6 +178,10 @@ fn landmarks(s: Spot, ground: f32, h: f32) -> f32 {
 // Heat and available moisture change continuously across latitude, rain
 // belts, high ground and the windward and dry provinces.
 fn moisture(up: vec3f, rain: f32) -> f32 {
+    if (MAPPED) {
+        let real = mix(mix(earth_climate(up).x,1.0,region(up,SITE_DUNES)),0.16,region(up,BANK_UP));
+        return real*(1.0-max(basin(up),max(region(up,SITE_BASALT),region(up,SITE_LAGOON))));
+    }
     let a = abs(up.y);
     let belt = smoothstep(0.08,0.41,a)*(1.0-smoothstep(0.52,0.76,a));
     var dry = mix(rain,clamp(0.18+0.43*belt+0.63*(rain-0.5),0.0,1.0),f32(EARTHLIKE));
@@ -122,6 +194,12 @@ fn moisture(up: vec3f, rain: f32) -> f32 {
 // x iron sand, y volcanic rock, z warm limestone, w cold granite
 fn minerals(up: vec3f, dry: f32, high: f32) -> vec4f {
     let extent = f32(EARTHLIKE)*(1.0-region(up,BANK_UP));
+    if (MAPPED) {
+        // No map of rocks yet: tan where it is dry, red in the sea of sand, pale on the reef, dark on Skye, grey in the cold.
+        let rust = max(region(up,SITE_DUNES),0.36*extent*smoothstep(0.45,0.95,dry));
+        let dark = region(up,SITE_BASALT)*(1.0-rust);
+        return vec4f(rust,dark,region(up,SITE_LAGOON)*(1.0-dark),extent*smoothstep(0.69,0.95,poleward(up)+high*0.000065)*(1.0-dark));
+    }
     let cold = max(region(up,SITE_TUNDRA),extent*smoothstep(0.69,0.88,abs(up.y)+high*0.000065));
     let dark = max(region(up,SITE_BASALT),extent*(1.0-region(up,SITE_LAGOON))*smoothstep(0.72,0.98,sin(18.0*up.x+7.0*up.y)*cos(14.0*up.z-6.0*up.y)));
     let reef = max(region(up,SITE_LAGOON),extent*(1.0-smoothstep(0.07,0.34,abs(up.y)))*(1.0-dry));
@@ -152,7 +230,8 @@ fn sediment(up: vec3f, high: f32) -> f32 {
 fn shelf_at(s: Spot, value: f32, h: f32) -> f32 {
     let up = normalize(metres(s));
     var site = BANK_UP;
-    if (up.x>0.0) {
+    let home = select((up.x<0.0),(dot(up,BANK_UP)>0.99),MAPPED);
+    if (!home) {
         site = select(SITE_LAGOON,SITE_BASALT,up.y>0.0);
         if (basin(up)>0.0) {
             let lake = select(SITE_LAKE,SITE_FEN,up.y<0.0);
@@ -166,7 +245,7 @@ fn shelf_at(s: Spot, value: f32, h: f32) -> f32 {
     if (length(up-site)*RADIUS > radius+8.0) { return value; }
     // The origin can be rounded once. The separation between adjacent
     // lattice points must stay exact, even on a coast facing a pole.
-    let root = select(vec3i(site*(RADIUS/STEP)),BANK_ROOT,up.x<0.0);
+    let root = select(vec3i(site*(RADIUS/STEP)),BANK_ROOT,home);
     let delta = vec3f(s.at-root)*STEP+s.rest;
     let d = delta-site*dot(delta,site);
     let away = length(d);
@@ -175,9 +254,9 @@ fn shelf_at(s: Spot, value: f32, h: f32) -> f32 {
     let lake = basin(up);
     let tropical = region(up,SITE_LAGOON);
     let slope = 0.091+0.104*lava-0.034*tropical+0.024*lake;
-    let dir = select(east*slope,BANK_X*0.09-BANK_Z*0.153,up.x<0.0);
+    let dir = select(east*slope,BANK_X*0.09-BANK_Z*0.153,home);
     let bight = smoothstep(18.0,106.0,away);
-    let shore = dot(d,dir)+select(1.55,0.0,up.x<0.0);
+    let shore = dot(d,dir)+select(1.55,0.0,home);
     // Let the coast turn and break up on the way out to sea. Sheltered
     // lagoons have low banks, exposed volcanic ridges rise sharply.
     // Sample one profile along each vertical. Sampling through the

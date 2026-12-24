@@ -1,14 +1,12 @@
-//! uses sea
+//! uses sea parcels
 // WHY: one height per square cannot represent a falling stream, an
 // overhang or water passing above other water. Transfer the free part
 // of the flow to equal-volume particles in the beach's tangent frame.
 // The column only gives up water when the particle has a place to go.
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(4) var<uniform> waves: array<Wave,8>;
-struct Parcel {
-    at: vec3f, age: f32,
-    velocity: vec3f, density: f32,
-}
+@group(0) @binding(16) var solids: texture_3d<f32>;
+@group(0) @binding(17) var linear_solid: sampler;
 struct StreamHead {
     count: atomic<u32>, pad0:u32, pad1:u32, pad2:u32,
 }
@@ -76,9 +74,15 @@ fn detach(@builtin(global_invocation_id) id:vec3u) {
     atomicSub(&hits[i].z,i32(velocity.y*1024.0*f32(n)));
     let centre=F.deposit.xy+vec2f(id.xy)*sea.grid.x;
     let sideway=vec2f(-dir.y,dir.x);
-    let drift=dir*(1.0-1.36*wall)+sideway*(unit(hash(seed))-0.5)*wall;
+    // With a 3D surface, carry the incident momentum into the obstacle.
+    // The height step only tells us when to release the sheet.
+    let front=solid_grid(F,vec3f(centre.x,head,centre.y));
+    let resolved=sea.solid_contact!=0u && all(front>vec3f(1.5)) &&
+        all(front<vec3f(textureDimensions(solids))-1.5);
+    let rebound=select(wall,0.0,resolved);
+    let drift=dir*(1.0-1.36*rebound)+sideway*(unit(hash(seed))-0.5)*rebound;
     let kick=min(speed,3.5);
-    let lift=kick*(0.04+0.83*wall+0.31*bore)*(1.0-0.84*fall);
+    let lift=kick*(0.04+0.83*rebound+0.31*bore)*(1.0-0.84*fall);
     for (var j=0u;j<n;j++) {
         let rnd=unpack4x8unorm(hash2(seed,i*8u+j))-0.5;
         let offset=vec3f(vec3u(j&1u,j>>2u,(j>>1u)&1u))+rnd.xyz*0.28;
@@ -155,11 +159,40 @@ fn advance(@builtin(global_invocation_id) id:vec3u) {
     let dt=sea.liquid_dt;
     let accel=neighbours(i,true).xyz;
     a.velocity+=dt*(accel/max(1.0,length(accel)/115.0)-vec3f(0,9.81,0));
-    a.velocity*=exp(-dt*0.19)/max(1.0,length(a.velocity)/4.5);
+    a.velocity*=exp(-dt*0.19)/max(1.0,length(a.velocity)/MAX_SPEED);
     a.density=densities[i];
     let prior=a.at;
     a.age+=select(dt,-dt,a.age<0.0);
     a.at+=a.velocity*dt;
+    // Each substep travels at most 25 mm, less than a quarter voxel.
+    // Resolve the incoming normal speed and let the rest run along the face.
+    var solid=false;
+    var floor_hit=false;
+    if (sea.solid_contact!=0u) {
+        let q=solid_grid(F,a.at);
+        let size=vec3f(textureDimensions(solids));
+        if (all(q>=vec3f(0.5)) && all(q<=size-0.5)) {
+            let gap=textureSampleLevel(solids,linear_solid,q/size,0.0);
+            // Opposing normals cancel halfway through a tunnel. The open
+            // distance there remains valid and must suppress the roof column.
+            solid=gap.w<1.0;
+            if (solid && gap.w<0.010 && dot(gap.xyz,gap.xyz)>0.01) {
+                let n=normalize(gap.xyz);
+                let speed=max(0.0,-dot(n,a.velocity));
+                let slide=a.velocity+speed*n;
+                a.at+=n*min(MAX_PUSH,0.010-gap.w);
+                // Turn a fraction of the impact into a climbing sheet on
+                // steep faces. A ceiling sends it down. Limit the result
+                // to the incoming kinetic energy even on a glancing hit.
+                let wall=1.0-smoothstep(0.42,0.84,abs(n.y));
+                let upright=vec3f(0,1,0)-n*n.y;
+                let lift=wall*speed*smoothstep(0.4,2.4,speed)*0.68;
+                let outgoing=slide*(1.0-0.08*min(1.0,speed))+n*(0.19*speed)+upright*lift;
+                a.velocity=outgoing*min(1.0,length(a.velocity)/max(1e-6,length(outgoing)));
+                floor_hit=n.y>0.53 && speed>0.0;
+            }
+        }
+    }
     let last=vec2i(i32(sea.grid.y))-1;
     let at=vec2i(round((a.at.xz-F.deposit.xy)/sea.grid.x));
     var cell=clamp(at,vec2i(0),last);
@@ -167,7 +200,7 @@ fn advance(@builtin(global_invocation_id) id:vec3u) {
     var bed=columns[index];
     // Reflect off the steep side of a rock rather than depositing
     // water on top of it. A shorter ledge lets the stream pass over.
-    if (a.at.y+0.009<bed.x && prior.y<bed.x) {
+    if (!solid && a.at.y+0.009<bed.x && prior.y<bed.x) {
         let old=clamp(vec2i(round((prior.xz-F.deposit.xy)/sea.grid.x)),vec2i(0),last);
         if (any(old!=cell)) {
             let normal=normalize(vec2f(old-cell));
@@ -181,17 +214,24 @@ fn advance(@builtin(global_invocation_id) id:vec3u) {
         }
     }
     if (any(at!=cell) && all(at>=vec2i(0)) && all(at<=last)) {
-        a.at.y=max(a.at.y,bed.x+0.01);
+        // When crossing the edge of the volume, stay inside the halo
+        // reserved by mark even if the last column is much taller.
+        let raised=max(a.at.y,bed.x+0.01);
+        a.at.y=select(raised,min(raised,prior.y+MAX_PUSH),sea.solid_contact!=0u);
     }
     // A plunging jet keeps its own vertical momentum below the
     // interface until bed contact or entrainment into the bulk flow.
-    let immersed=bed.x+bed.y-a.at.y;
+    // A height column represents the upper surface. Below an overhang it
+    // cannot receive the parcel or apply drag through the rock overhead.
+    let roof=solid && bed.x>a.at.y+0.018;
+    let immersed=select(bed.x+bed.y-a.at.y,-1.0,roof);
     if (immersed>0.0) {
         a.velocity*=exp(-dt*(5.0+120.0*immersed));
         a.age=-abs(a.age);
     }
     let mixed=immersed>=0.065 || (immersed>=0.0 && (a.age< -0.8 || abs(a.velocity.y)<0.23));
-    if (mixed || a.at.y<=bed.x || any(at<vec2i(0)) || any(at>last)) {
+    let landed=select(a.at.y<=bed.x,floor_hit && !roof && a.at.y<=bed.x+0.045,solid);
+    if (mixed || landed || any(at<vec2i(0)) || any(at>last)) {
         atomicAdd(&hits[index].count,1u);
         atomicAdd(&hits[index].x,i32(a.velocity.x*1024.0));
         atomicAdd(&hits[index].z,i32(a.velocity.z*1024.0));
@@ -232,7 +272,6 @@ fn collect(@builtin(global_invocation_id) id:vec3u) {
 
 // Accumulate optical thickness and its slope before lighting. Adjacent
 // splats form one surface and isolated drops lose contrast with size.
-struct ViewStream { header:vec4u, parcels:array<Parcel> }
 @group(0) @binding(14) var<storage,read> visible:ViewStream;
 @group(0) @binding(15) var opaque:texture_2d<f32>;
 struct Projected {

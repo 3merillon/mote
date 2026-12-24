@@ -47,7 +47,7 @@ export class Liquid {
         this.programs=programs;
         this.surface=surface;
         const {STORAGE,INDIRECT,COPY_SRC,COPY_DST}=GPUBufferUsage;
-        const parcel=structLayout(shaderText('liquid'),'Parcel').size;
+        const parcel=structLayout(shaderText('parcels'),'Parcel').size;
         const size=structLayout(shaderText('liquid'),'StreamHead').size+CAPACITY*parcel;
         this.streams=[0,1].map(()=>gpu.device.createBuffer({label:'liquid',size,usage:STORAGE|COPY_SRC|COPY_DST}));
         this.draw=gpu.device.createBuffer({label:'liquid draw',size:16,usage:STORAGE|INDIRECT|COPY_SRC|COPY_DST});
@@ -62,32 +62,36 @@ export class Liquid {
         return this.view;
     }
 
-    connect(frame:GPUBuffer,sea:GPUBuffer,columns:GPUBuffer,flow:GPUBuffer,pools:GPUTexture) {
+    connect(frame:GPUBuffer,sea:GPUBuffer,columns:GPUBuffer,flow:GPUBuffer,pools:GPUTexture,solid?:GPUTextureView) {
         const gpu=this.gpu;
         const make=(label:string,size:number)=>gpu.device.createBuffer({label,size,usage:GPUBufferUsage.STORAGE});
         const bins=make('liquid bins',BINS*4), links=make('liquid links',CAPACITY*4);
         const density=make('liquid density',CAPACITY*4);
         const hits=make('liquid landings',POOL_SIDE**2*structLayout(shaderText('liquid'),'Landing').size);
         const p=this.programs;
+        const volume=solid ?? gpu.device.createTexture({label:'inactive shore',size:[1,1,1],dimension:'3d',
+            format:'rgba16float',usage:GPUTextureUsage.TEXTURE_BINDING}).createView();
+        const linear=gpu.device.createSampler({magFilter:'linear',minFilter:'linear'});
         this.groups=this.streams.map((src,i)=>{
             const dst=this.streams[1-i]!;
-            const resources=[frame,src,dst,sea,null,columns,flow,pools.createView(),hits,bins,links,density,pools.createView(),this.draw];
+            const resources=[frame,src,dst,sea,null,columns,flow,pools.createView(),hits,bins,links,density,pools.createView(),this.draw,null,null,volume,linear];
             const group=(program:GPUComputePipeline,...slots:number[])=>
                 bind(gpu,program,...resources.map((value,index)=>slots.includes(index)?value:null));
             return {
-                detach:group(p.detach,0,1,3,5,6,7,8),
+                detach:group(p.detach,0,1,3,5,6,7,8,16),
                 clear_bins:group(p.clear_bins,2,9),
                 scatter:group(p.scatter,1,9,10),
                 density:group(p.density,1,9,10,11),
-                advance:group(p.advance,0,1,2,3,5,8,9,10,11),
+                advance:group(p.advance,0,1,2,3,5,8,9,10,11,16,17),
                 collect:group(p.collect,1,3,5,6,8,12,13),
             };
         });
     }
 
-    step(steps:number,run:Dispatch) {
+    step(steps:number,run:Dispatch,prepare?:(stream:GPUBuffer,capacity:number)=>void) {
         const dispatch=(stage:Stage,x:number,y=1)=>run('water',this.programs[stage],this.groups[this.current]![stage],x,y);
         dispatch('detach',POOL_SIDE/8,POOL_SIDE/8);
+        prepare?.(this.streams[this.current]!,CAPACITY);
         for (let j=0;j<steps;j++) {
             dispatch('clear_bins',BINS/128);
             dispatch('scatter',CAPACITY/128);

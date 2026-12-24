@@ -45,6 +45,14 @@ made on the graphics card, from the field that defines the world, at the moment 
   cells hides what is behind it and catches the gaps; a filter blends neighbouring splats at their true positions.
 - **Light every frame.** Sun shadows, sky light and light thrown back by the ground come for each pixel from nested charts
   of the ground, drawn a few at a time. The air gives the sky, the colour of the sun and the haze through a day of 24 minutes.
+- **Clouds with a body.** Rays walk through a layer of them over the seeded worlds, and the shadows on land and sea come from the
+  same clouds. You can fly up through them and look down. The sun's rays show in the air between their shadows.
+- **Valley fog and a true night sky.** Cold air runs downhill, so fog gathers over rivers and in hollows through the night, lights up at sunrise and burns off in the
+  morning. By night 8,079 real stars stand where they truly stand, with the Milky Way among them: find the Plough, and the pole star is as high as the place is north.
+- **Flowers, ferns and bushes that grow where they would.** Twenty-three kinds, each with its span of warmth, rain and shade: poppies and daisies in
+  mild meadows, bluebells under trees, cotton grass in the tundra, sagebrush where it is dry.
+- **Woods to the horizon.** Close by a tree is leaves and boughs. From some 900 m the same tree is one splat with its own picture on it, and
+  past 9 km the hills take on the colour of the wood that stands there. All three ask one rule where trees grow.
 - **Smoothing over time and an upscaler**, after FidelityFX Super Resolution 2: anti-aliasing with every pixel drawn, or
   1440 lines shown at 4K.
 - **Whole-number places.** A place is a whole number of steps of 1/256 m plus a small rest, so a world as large as the
@@ -57,7 +65,7 @@ every pixel drawn, or 11 to 12.5 ms with 1440 lines drawn and the upscaler makin
 
 The plan behind it is in [docs/plan.md](docs/plan.md), and every measurement and decision, dated, in [docs/log.md](docs/log.md).
 The [beach](http://localhost:5200/) opens on foot in the bay. Ridges, boulders and
-the bed still come from the same splats. Houses, trees in the live world and characters remain to be built.
+the bed still come from the same splats. Seeded worlds also grow trees from procedural branch patterns and leaf sprays. Houses and characters remain to be built.
 
 ## Requirements
 
@@ -94,6 +102,12 @@ reloading clears temporary edits. Visiting a region within the same world keeps 
   Try [Pacific](http://localhost:5200/?seed=Pacific) from the same orbit. Press **R** to return.
 - Visit **Lagoon** for pale sand and limestone, **Lava coast** for dark sand and angular basalt,
   **Savanna** for dry bunchgrass, **Dunes** for rust-coloured ridges and **Tundra** for low grass and granite.
+- Walk into the [maple grove](http://localhost:5200/?biome=grove&autumn=0.85). Open **H** and move
+  **Autumn leaves** from green to red. Drag the sun with **L** held to move the dappled light.
+  Press **Q** to hold the wind. Look across the highland lake for conifers or visit the savanna for
+  broad, flat crowns. Trees follow the seed, height, slope and soil. Walk into a leaning trunk and
+  slide around it, or fly into an outer bough and back away to see it spring back. Hold **L** and
+  drag to see how the shadows of the distant crowns follow the sun.
 - Compare [Highland lake](http://localhost:5200/?biome=lake) with [Reed lake](http://localhost:5200/?biome=fen).
   Look for rocky islands at 168 m above sea level and silty wetlands at 32 m.
 - Visit [Highland river](http://localhost:5200/?biome=river) or [Marsh creek](http://localhost:5200/?biome=creek).
@@ -120,6 +134,22 @@ levels and inflows. Rainfall, catchment runoff and changes to lake storage are u
 
 Run `npm run check -- atlas` to test travel, the shovel on the new beach, lake levels, river currents
 and repeatability at three fixed locations across seed changes.
+
+## The real Earth
+
+Open [`?world=earth`](http://localhost:5200/?world=earth), or press **F2** and choose **The real Earth**. Coasts, mountains and sea floor come from a map of heights, and what
+grows where follows from measured rain and warmth. Everything finer than the map, some 11 km, is made as in the other worlds, so the Alps stand where they do and about as high as they are,
+but no single peak is the real one. The walk begins on Maui. Press **O** to see the globe, **R** to return, and **F2** for sixteen places from Skye to the Himalaya.
+
+The map is one file of 5 MB, fetched for this world only. Heights: [ETOPO 2022](https://www.ncei.noaa.gov/products/etopo-global-relief-model), NOAA National Centers for Environmental
+Information, CC0. Rain (PREC/L) and temperature (GHCN-CAMS): data provided by the NOAA PSL, Boulder, Colorado, USA, from their website at <https://psl.noaa.gov>. `scripts/earth.py` makes it.
+
+## Grounds
+
+Away from the landing beach the ground has shapes of its own: basalt columns and broken rock on the lava coast, cracked clay and
+river stones by the reed lake, ripples on the dunes, wind-packed snow on the snowfield, cracked slabs on bare high ground. Each gives way
+underfoot in its own manner, and the shovel works on all that is soft. Snow packs deep and keeps a sharp edge, wet clay
+comes up around the foot, dry clay hardly takes a mark. See [Grounds of the wider world](docs/ground-materials.md#grounds-of-the-wider-world).
 
 ## A walk along the beach
 
@@ -152,6 +182,21 @@ across the new face, then keep tapping until the boulder splits. The slab takes 
 taps in total at the usual setting. Hits anywhere on the same boulder count towards the
 split. Aim around loose chips if the hint disappears. Larger stones take more blows.
 Try walking across the rubble and digging under a piece. Press **9** to stow the shovel.
+
+Open `/?sdfCache=1` to try 3D contact at the starting beach. Look along the side of a rock in
+the wash. Set `mote.swell(1.7)` and `mote.liquid(2)` for a stronger test. Compare several waves
+with `mote.sdfCache(false)` and `mote.sdfCache(true)`, then dig beside the rock and split it.
+Look for spray sliding along the face or clearing an opening below it. Watch for drops jumping
+to the top, crossing a solid face or bouncing off an empty space after a split. **Q** pauses the waves.
+The free liquid trial covers the starting 32 m square, from 1.5 m below mean sea level
+to 2.5 m above it. The shallow grid still handles pools and their spill levels.
+
+The same URL also enables fractional rock boundaries for the moving ocean volume.
+Press **H** to open the panel. Switch **Ocean SDF boundaries** off and on while looking
+across a partly submerged rock. Let several waves pass after each change. Dive with
+**C** in flight and watch the bubbles and suspended particles along the wall. Look for
+flow through solid faces, abrupt changes as you move, or a wave that keeps changing
+with **Q** paused. This switch leaves the free liquid trial alone.
 
 The editable layer covers the sandy part of a 32 m square at the start. Each cell can rise or fall
 by about 48 cm. Dry banks slump further than damp ones. Water moves between neighbouring 5 cm
@@ -189,7 +234,7 @@ The sheet pauses when you are beyond 40 m from both its drop and the last drag.
 | 8 | Calm the sea to isolate cloth wakes. Press again to restore the previous waves |
 | Z | Move to the waterline and slow to 0.65 m/s |
 | 1 | In flight, switch swimming on or off. C dives, Space rises, the current carries you and you float towards the surface |
-| Q | Pause or resume the waves, surf sound, grass gusts and recovery underfoot |
+| Q | Pause or resume the waves, clouds, surf sound, grass gusts, tree motion and recovery underfoot |
 | E | Mute or restore world sound. Click or press a key to start listening. H opens the volume control |
 | T | Lets the day run: 24 hours in 24 minutes |
 | O | Go to orbit. R brings you back to the ground |
@@ -239,7 +284,7 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.shownDetail(1)` | While upscaling, how far ground and splats are made for the pixels shown rather than those drawn, 0 to 1. 0 is cheaper and as soft as a stretch | 1 |
 | `mote.seed()` | Name of the current world. Also `?seed=Pacific` | Peregrine |
 | `mote.newWorld("Pacific")` | Reload with a named seed. Omit the name for a random seed. Clears temporary edits | |
-| `mote.visit("fen")` | Travel to `beach`, `meadow`, `hills`, `rocks`, `water`, `lagoon`, `basalt`, `lake`, `fen`, `river`, `creek`, `savanna`, `dunes` or `tundra`. Also `?biome=fen` | beach |
+| `mote.visit("fen")` | Travel to `beach`, `meadow`, `grove`, `hills`, `rocks`, `water`, `lagoon`, `basalt`, `lake`, `fen`, `river`, `creek`, `savanna`, `dunes`, `tundra` or `snow`. Also `?biome=fen` | beach |
 | `mote.sound(true)` | Wind, rustling, daytime birds and, at the coast, surf and underwater sounds. Starts after a click or keypress | on |
 | `mote.volume(0.68)` | World volume from 0 to 1. Gain follows the square of the slider | 0.68 |
 | `mote.warmup()` | Loading screen report with `?warmup=1`. Returns `null` when skipped or unfinished | off |
@@ -247,12 +292,17 @@ In the browser's console. Without an argument each one tells you its value.
 | `await mote.poolVolume()` | Read the water grid and estimate litres below the spill level in surveyed hollows | |
 | `mote.swash(true)` | Run the local shallow water simulation. False shows the underlying ocean and freezes the grid | on |
 | `mote.broken()` | Count cuts, destroyed boulders and loose rock fragments | |
+| `mote.sdfCache(true)` | Experimental 3D shore collisions. First activation reloads the page and clears edits. Start with `?sdfCache=1` to switch off and on live | off |
 | `mote.liquid(1)` | Rate of transfer into the 3D shore solver, 0 to 2. At zero the last water in flight can still land | 1 |
+| `mote.sdfOcean(false)` | With `?sdfCache=1`, switch the pressure solve between binary and fractional rock boundaries. Use `?sdfCache=1&sdfOcean=0` to start with just the parcel trial | on with cache |
 | `mote.seep(1)` | Pool drainage into sand, 0 to 20. At 1 exposed pools lose up to 1.8 mm per second. Zero stops seepage | 1 |
 | `mote.rocks(1)` | Bay rock facets, mineral colours, veins and surface roughness, 0 to 1. Reloads the world. Also `?rocks=0` | 1 |
 | `mote.fracture(1)` | Crack intensity and size of future chips, 0 to 1.5. Zero hides cracks and prevents new hits | 1 |
 | `mote.footprint(1)` | Pressure depth multiplier for new footprints, from 0 to 1.5 | 1 |
 | `mote.repose(0.64)` | Dry slope limit as rise over run, from 0.5 to 0.9. Moisture adds up to 0.32 | 0.64 |
+| `mote.soil("snow", { sink: [0.1, 0.05] })` | How a ground gives way, for prints and cuts to come. `sand`, `dune sand`, `black sand`, `snow`, `clay` or `damp soil`; alone, the name tells what it is set to. Pairs are dry and soaked | see [soils.ts](src/world/soils.ts) |
+| `mote.grounds("-wind")` | Which grounds with a shape of their own there are: `columns`, `blocks`, `shingle`, `pebbles`, `clay`, `wind`, `soil`. `"0"` leaves all out, `"columns,clay"` keeps those two, `"-wind"` leaves one out. The page starts again. Also `?grounds=-wind` | all |
+| `mote.trail()` | The last footprints: in what, how deep, and where | |
 | `mote.washTracks(1)` | Wash smoothing of recent footprints, from 0 to 2 | 1 |
 | `mote.sand(1)` | Bay deposit strength from 0 to 1. Sets sand cover, ripple relief, mineral grains and pebble thinning together. Reloads to rebuild cached terrain. Also `?sand=0` | 1 |
 | `mote.water(true)` | Show the sea in the current world | on |
@@ -262,6 +312,16 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.rim(1)` | Width of the wet edge at the waterline, 0 to 2. Zero hides the film but keeps the split view | 1 |
 | `mote.waves(1)` | Ripple strength from 0 to 3. Below 1 it also scales down the swell. Zero leaves only local cloth wakes | 1 |
 | `mote.swell(1)` | Wave height from 0 to 2.5 times the default. Zero keeps only ripples in the light | 1 |
+| `mote.openSea(1)` | The open sea as a whole spectrum of waves where the water is deep. Zero brings back the sea as it was, a few long waves and ripples. Also `?openSea=0` and the slider on the panel | 1 |
+| `mote.seaWind(7.5)` | The wind that raises the open sea, metres a second, 0 to 20. Sets how high and steep the waves are and how much of it is white. Also on the panel | 7.5 |
+| `mote.seaFetch(70)` | Kilometres of water that wind has blown over, 1 to 2000. More makes the waves longer and higher. Lakes take a part of it | 70 |
+| `mote.seaSwell(0.7)` | Height in metres of the long waves that come from a storm far away, 0 to 4 | 0.7 |
+| `mote.seaSwellLength(95)` | Their length in metres, 30 to 300 | 95 |
+| `mote.seaChop(1)` | How far crests are pinched, 0 to 1.3. Zero leaves them round, and nothing breaks | 1 |
+| `mote.whitecaps(1)` | Times the white water that belongs to the wind, 0 to 10 | 1 |
+| `mote.whitecapsFor(3.2)` | Seconds until the film a breaker leaves has faded, 0.3 to 20 | 3.2 |
+| `mote.openFrom(2.5)` | Depth of water in metres from which the open sea begins to take over from the shore's waves, 0 to 60 | 2.5 |
+| `mote.openWhole(9)` | Depth at which it has taken over wholly, 1 to 200 | 9 |
 | `mote.foam(1)` | Strength of broken foam rims, whitewater and trailing strands, 0 to 2 | 1 |
 | `mote.breakers(1)` | Forward curl, spilling foam and spray in the shallows, 0 to 1.5. Needs swell and wave rebound | 1 |
 | `mote.interaction(1)` | Wave rebound from the nearby terrain, 0 to 1. Zero clears the local simulation | 1 |
@@ -295,10 +355,22 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.layeredKelp(false)` | Open `?kelpSamples=4` to start with four samples for overlapping leaves. Switch between four and one with `true` and `false`. The trial reserves about 141 MiB extra at 1440p until reload | false |
 | `mote.flecks(1)` | Drifting particles below the troughs, 0 to 2. Fades with lagoon | 1 |
 | `mote.caustics(1)` | Moving light patterns on submerged stones and shafts of sunlight, 0 to 2 | 1 |
-| `mote.wind(1)` | Coastal wind, 0 to 2. Drives gusts across grass, short ripples, distant roughness and crests | 1 |
+| `mote.wind(1)` | Coastal wind, 0 to 2. Drives gusts across grass and trees, short ripples, distant roughness and crests | 1 |
+| `mote.trees(1)` | Tree density on seeded worlds, 0 to 1.5. Zero hides trees and their shadows. Also `?trees=0` | 1 |
+| `mote.bark(1)` | Strength of bark grooves, lichen and moss, 0 to 1.5 | 1 |
+| `mote.branchResponse(1)` | Nearby bough flex from gusts and body contact, 0 to 1.5. Zero keeps the general sway | 1 |
+| `mote.treeShade(1)` | Tree shadow strength, 0 to 1.5. Zero turns off tree shadows | 1 |
+| `mote.treeCrowns(900)` | How far trees are drawn as whole models, in metres, 300 to 1300. Beyond, each of the same trees is one splat with a picture of itself. The change comes tree by tree, from 0.58 of this distance on | 900 |
+| `mote.farTrees(9000)` | How far those pictures reach, in metres, 0 to 10000. Beyond them the ground takes on the colour of the wood. Zero leaves only the models, on bare hills | 9000 |
+| `mote.treeRange(1300)` | How far trees throw shadows and models may reach, in metres, 100 to 1300 | 1300 |
+| `mote.autumn(0.85)` | Maple colour and falling leaves, 0 to 1. Also `?autumn=0.85` | 0.16 |
+| `mote.leafGlow(1)` | Light that comes through leaves, seen with the sun ahead, 0 to 3 | 1 |
+| `mote.leafSheen(1)` | Light thrown back by the wax on leaves, 0 to 3 | 1 |
 | `mote.grass(1)` | Meadow density, 0 to 1.5. Zero hides the grass and its shadows | 1 |
 | `mote.grassHeight(1)` | Blade and seed head height multiplier, 0.3 to 1.5 | 1 |
-| `mote.grassRange(350)` | Upper limit for individual tufts and bundles in metres, 25 to 400. Distant cover follows the terrain to the horizon | 350 |
+| `mote.grassRange(1800)` | Upper limit for individual tufts and nested sward rings in metres, 25 to 2400. Distant cover follows the terrain to the horizon | 1800 |
+| `mote.bushReach(3000)` | How far bushes are drawn, in metres, 300 to 3400. They thin out ring by ring, those that stay spread a little, and the ground takes on the colour of those that are gone. Seeded worlds only | 3000 |
+| `mote.flowers(1)` | How many flowers, ferns and bushes, 0 to 1.5. Which grow where is a table of warmth, rain, shade and wet feet in `src/world/flora.ts`. Zero takes them away, and their cost. Also `?flowers=0`. Seeded worlds only | 1 |
 | `mote.straw(0.18)` | How dry and golden the grass looks, 0 to 1 | 0.18 |
 | `mote.offshore(1)` | How much to soften distant reflections and let longer ripples travel faster, 0 to 1. Set to 0 for the original sea | 1 |
 | `mote.rollers(1)` | Strength of the long swell and offshore whitecaps from 0 to 2. Zero restores the shorter wave range | 1 |
@@ -306,10 +378,23 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.clarity(1)` | Distance light travels through water, 0.1 to 4 times the default. Affects kelp, rock and suspended particles together | 1 |
 | `mote.reflections(1)` | Strength of reflected terrain, 0 to 1. The sky still reflects at 0 | 1 |
 | `mote.glint(1)` | Brightness of reflected sunlight, 0 to 4 | 1 |
+| `mote.seaRough(1)` | How far waves too small to see roughen the sea's mirror, 0 to 2. At zero the far sea is flat glass, brighter than the sky after sunset | 1 |
 | `mote.refraction(1)` | How much ripples bend the view of the bed, 0 to 2 | 1 |
 | `mote.tint(0.005, 0.083, 0.108)` | Deep water colour in linear light, 0 to 1 for each channel | as shown |
 | `mote.time(15.5)` | Time of day where the walk begins, in hours | 15.5 |
 | `mote.sun(-0.52, 0.66, -0.54)` | Direction of the sun, for a sun the clock does not put anywhere | |
+| `mote.fog(1)` | Fog in the valleys, 0 to 1.5 times what the hour brings: it gathers after sunset, is deepest at sunrise and gone by mid morning. Zero takes it away, and its cost. Also `?fog=0`. Seeded worlds only | 1 |
+| `mote.stars(1)` | How bright the stars are, 0 to 4. They are the real ones, each in its place for the hour and the latitude. Zero takes them away, the Milky Way as well. Also `?stars=0`. Seeded worlds only | 1 |
+| `mote.milkyWay(1)` | How bright the Milky Way is, 0 to 4 | 1 |
+| `mote.clouds(0.45)` | How much of the sky has clouds, 0 to 1. Zero takes them away, shadows and all. Also `?clouds=0` and the slider on the panel. Seeded worlds only, like the levers below | 0.45 |
+| `mote.cloudShade(1)` | How dark their shadows are, 0 to 1 | 1 |
+| `mote.cloudBase(1.35)` | Height of their undersides in kilometres, 0.3 to 8 | 1.35 |
+| `mote.cloudDepth(1.9)` | How far they can tower above that in kilometres, 0.3 to 6 | 1.9 |
+| `mote.cloudFollow(1)` | How far the layer rises with the land below it, by its broad shape, not hill by hill. Zero keeps it level over the sea, and clouds lie on high plains | 1 |
+| `mote.cloudThick(42)` | How much light a kilometre of cloud stops, 2 to 200 | 42 |
+| `mote.cloudWisps(0.6)` | Thin ice cloud high above, 0 to 2. Throws no shadow | 0.6 |
+| `mote.sunRays(7)` | How strongly the sun's rays show in the air below the clouds, 0 to 12. Zero takes them away | 7 |
+| `mote.cloudFrames(14)` | How many frames a cloud's picture is gathered over, 1 to 64. Fewer: grain. More: trails | 14 |
 | `mote.haze(1)` | Dust in the air, times what is usual. 0 is the clearest air there is | 1 |
 | `mote.bounce(1)` | Light thrown back by the ground, times what is true | 1 |
 | `mote.exposure(1)` | Brightness, on top of what the eye gets used to | 1 |
@@ -318,7 +403,14 @@ In the browser's console. Without an argument each one tells you its value.
 
 ## Check it
 
-Run `npm run check -- "liquid crosses"` to check flight, landing and volume over a ledge in a closed basin.
+Run `npm run check -- "liquid crosses"` to check flight, landing, a raised ledge, an angled wall and volume in a closed basin.
+Run `npm run check -- "water stays"` for matched pressure projections at the shore and underwater, closed faces, wave response and pause stability.
+Run `npm run check -- "shore sdf"` to repeat the beach edit test with the 3D field and compare it with the flooded bank.
+
+Run `npm run check -- special` for the grounds with a shape of their own: nothing missing against the exact picture, no stone in the air,
+and colour and shape that hold while cells grow sixteen times. `npm run check -- special grounds=0` must fail: the shapes are gone.
+Run `npm run check -- "every soft ground"` for footprints: litres accounted for in each material, and the ground drawn as far down as
+the print is deep, also once the square of 32 m has gone along with the walker.
 
 Run `npm run check -- "sand moves"` for shovel volume, slope settling, heel wash, rendered depth, progressive flooding, backwash, seepage, steps, rigid rock beside a pile, chip depth, full boulder removal, lighting during edits and fragment motion.
 
@@ -328,9 +420,27 @@ Run `npm run check -- "sand moves"` for shovel volume, slope settling, heel wash
   runs only the checks with that word in their name. A check that fails on a picture saves it in `scratch/`: the splats,
   the exact picture, and where they differ. The full run takes about 8 minutes. One check, fast flight into rock, takes five
   minutes on its own and runs only when named: `npm run check -- "fast flight"`.
+- `npm run check -- trees` checks tree depth, shadows, the autumn palette, movement in the wind,
+  stillness on pause and distant trees across the lake.
+- `npm run check -- "far forest"` draws the same trees as models and as pictures and compares place, cover and light, holds the ground
+  beyond 5 km to the light of the trees on it, and asks that they stand still while the eye does.
+- `npm run check -- smears` flies past the globe and looks for clouds where the sky is empty, then stands over two high plains and a low one and looks for clouds below the eye.
+- `npm run check -- flowers` reads the plants back from the card at four places: none in water, none where the table says it is too warm or too
+  cold, and after five metres each still in its place.
+- `npm run check -- "never brighter"` holds the sea under the light of the sky above it from afternoon to after sunset, and the sun's rays to
+  the air below the clouds and the side of the sun.
+- `npm run check -- "sum of its waves"` adds up the waves of the open sea one by one in 64 bits and compares them with what the card makes of them, holds their height,
+  steepness and white water to what was measured at sea, and asks that a place keeps its water while the eye moves.
+- `npm run check -- "real earth"` reads the ground under eleven places and seven seas from the picture and holds it against their heights in an atlas; the Sahara must be sand, the Congo green and Greenland white.
+- `npm run check -- "fog lies|stars stand"` asks that fog covers the valley floor and not the hills or the desert, and is gone by day; and looks for thirteen well-known stars where
+  a sailor's reckoning puts them, over two latitudes.
+- `npm run check -- "clouds hang"` asks under sixty skies whether each shadow has its cloud, whether the clouds hold still while
+  the eye does, and whether they cover the sea seen from above.
 - `npm run bench` times the passes. It refuses when the card is busy with something else.
   `npm run bench -- meadow` measures grass and the whole frame at 2560 × 1440 from the beach,
   the meadow and facing inland. Each view runs twice with grass and twice without, with the same waves.
+  `npm run bench -- grounds sites=basalt,fen kinds=columns` prices the grounds off and on where they lie: making a place, standing,
+  turning and a walk of six seconds. `hz=144` walks at another frame rate, `arms=0/1/-clay` prices the making alone.
   `npm run bench -- kelp` repeats a dive and an overhead view at 2560 × 1440 with the original search, the faster
   search and the faster search with four coverage samples. Canopy includes the plant list, draw and resolve.
   Garden includes the seabed search and the surf simulation that shares its pass.
@@ -431,6 +541,8 @@ the upscaler work, and the mistakes that were made once and must not be made aga
 MIT: see [LICENSE](LICENSE). The upscaler (`src/gpu/upscaler.ts`, `src/shaders/upscale.wgsl`, `src/shaders/sharpen.wgsl`)
 is derived from [@pmndrs/upscaler](https://github.com/pmndrs/upscaler) and AMD FidelityFX Super Resolution, both MIT; their
 notices are in [src/gpu/LICENSE-pmndrs-upscaler.txt](src/gpu/LICENSE-pmndrs-upscaler.txt).
+The way whitecaps are told and kept on the open sea (`src/shaders/open-foam.wgsl`) follows [NVIDIA WaveWorks](https://github.com/NVIDIA-RTX/WaveWorks), MIT, though none of its code is used; its notice is in
+[src/gpu/LICENSE-nvidia-waveworks.txt](src/gpu/LICENSE-nvidia-waveworks.txt).
 
 Ideas borrowed, with thanks: thinning pages of splats to the density of pixels (Dreams, Media Molecule, 2015), sliding
 between a parent and its children (Hierarchical 3D Gaussians, 2024), and nearest-wins 64-bit writes (Nanite).

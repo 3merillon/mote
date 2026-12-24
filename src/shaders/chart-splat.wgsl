@@ -66,7 +66,7 @@ fn draw(id: u32, page: Page, slide: f32, chart: Chart, size: u32, corner: vec2i)
     var sand = vec4f(0);
     if (F.edits.z>F.edits.x) { sand = loose_at(rel,look[id]); }
     if (sand.w>0.0 || any(sand.yz!=vec2f(0))) {
-        rel += BANK_UP*sand.x;
+        rel += F.tread_up*sand.x;
         normal = sand_normal(normal,sand);
     }
     let facing = dot(normal, chart.towards);

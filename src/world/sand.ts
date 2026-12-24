@@ -8,8 +8,9 @@ export const LEFT = -36, BACK = -37;
 const LITRES = 1000/(SCALE*SCALE);
 const LIMIT = 0.48;
 const REACH = 76;
+import { SOILS, mix, type Soil } from './soils.ts';
 export type Stroke = 'dig' | 'pour' | 'left' | 'right';
-export interface Contact { x: number; z: number; wet: number; dx: number; dz: number }
+export interface Contact { x: number; z: number; wet: number; dx: number; dz: number; soil?: Soil }
 type Upload = (x: number, z: number, side: number, data: Float16Array<ArrayBuffer>) => void;
 
 // A mirrored bare sole. The arch takes little load on the inside. The ball
@@ -25,13 +26,19 @@ function sole(u: number, v: number) {
     return pressure;
 }
 
+type Patch = { cx: number; cz: number; at: Contact; left: number };
+export interface Layer { bed?: Float32Array; walls?: Uint8Array; loose: Patch[] }
+
 export class Sand {
     litres = 0;
     prints = 0;
     depth = 1;
     wash = 1;
+    /** Slope that dry beach sand holds. Every other ground is steeper or flatter by as much as it differs from this. */
     repose = 0.64;
-    private loose: { cx: number; cz: number; at: Contact; left: number }[] = [];
+    /** What the shovel carries. */
+    private load: Soil = SOILS[0]!;
+    private loose: Patch[] = [];
     private bed?: Float32Array;
     // Where the survey rises sharply beside the blade, feather the cut
     // to zero before the rock. Never move a column through this wall.
@@ -56,6 +63,36 @@ export class Sand {
             wall[id]=Math.max(wall[id],Math.min(255,Math.round(255*(rise-0.07)/0.08)));
         }
     }
+    /** Follows the square of the map: see tread.ts. */
+    carry(columns: number, rows: number) {
+        const go = <T extends Float32Array | Uint8Array>(from: T | undefined): T | undefined => {
+            if (!from) return from;
+            const wide = SIDE-Math.abs(columns);
+            // Row by row, away from where it is read next. What comes in is untouched ground.
+            for (let n=0;n<SIDE;n++) {
+                const j = rows>=0 ? n : SIDE-1-n, old = j+rows;
+                const at = j*SIDE;
+                if (wide<=0 || old<0 || old>=SIDE) { from.fill(0,at,at+SIDE); continue; }
+                const first = old*SIDE+Math.max(0,columns), to = at+Math.max(0,-columns);
+                from.copyWithin(to,first,first+wide);
+                from.fill(0,at,to);
+                from.fill(0,to+wide,at+SIDE);
+            }
+            return from;
+        };
+        this.bed = go(this.bed);
+        this.walls = go(this.walls);
+        for (const q of this.loose) { q.cx-=columns; q.cz-=rows; }
+        this.loose = this.loose.filter(q => Math.min(q.cx,q.cz,SIDE-1-q.cx,SIDE-1-q.cz)>=REACH+2);
+    }
+    /** Takes the layer off, and puts another on or a clean one. */
+    swap(other?: Layer): Layer {
+        const old = { bed:this.bed, walls:this.walls, loose:this.loose };
+        this.bed = other?.bed;
+        this.walls = other?.walls;
+        this.loose = other?.loose ?? [];
+        return old;
+    }
     private stamp?: Float16Array<ArrayBuffer>;
     height(x: number,z: number) {
         const i = Math.round((x-LEFT)*SCALE), j = Math.round((z-BACK)*SCALE);
@@ -70,6 +107,10 @@ export class Sand {
         if (kind==='pour' && this.litres < 0.001) return false;
         if (foot && this.depth===0) return false;
         const h = this.bed ??= new Float32Array(SIDE*SIDE);
+        const soil = at.soil ?? SOILS[0]!;
+        const sink = this.depth*mix(soil.sink,at.wet), rise = mix(soil.rim,at.wet);
+        if (kind==='dig') this.load = soil;
+        if (kind==='pour') at = {...at,soil:this.load};
         const s = Math.sin(angle), c = Math.cos(angle);
         const radius = foot ? 14 : 30;
         const centre = cx+cz*SIDE;
@@ -87,7 +128,8 @@ export class Sand {
         for (let j=-radius;j<=radius;j++) for (let i=-radius;i<=radius;i++) {
             const k = centre+i+j*SIDE;
             const w = weight(i,j);
-            const press = foot ? this.depth*(0.016-0.004*at.wet)*Math.sqrt(Math.max(0,w)) : 0.075*Math.max(0,w)**2;
+            const firm = foot ? Math.min(1,Math.max(0,1+h[k]!/soil.pack)) : 1;
+            const press = foot ? firm*sink*Math.min(1,soil.crisp*Math.sqrt(Math.max(0,w))) : 0.075*Math.max(0,w)**2;
             const free = 1-(this.walls?.[k] ?? 0)/255;
             const d = Math.max(0,Math.min(LIMIT*free-sign*h[k]!,press*free));
             const a = 4*((j+r)*width+i+r);
@@ -102,7 +144,7 @@ export class Sand {
         else this.litres = Math.max(0,this.litres-sign*amount*total*LITRES);
         for (let j=-radius;j<=radius;j++) for (let i=-radius;i<=radius;i++) {
             const k = centre+i+j*SIDE, a = 4*((j+r)*width+i+r);
-            const ridge = foot ? data[a+1]!*total*(0.19+at.wet*0.11)/Math.max(1,rim) : 0;
+            const ridge = foot ? data[a+1]!*total*rise/Math.max(1,rim) : 0;
             h[k] = Math.min(LIMIT,h[k]! + sign*amount*data[a]! + ridge);
         }
         this.settle(cx,cz,at,r,foot ? 2 : 6);
@@ -152,7 +194,8 @@ export class Sand {
         let most = 0;
         // Transfer excess to the lower neighbour. Each pair conserves
         // volume. Include the local bed slope. Damp sand holds a steeper lip.
-        const slope = (this.repose+at.wet*0.32)/SCALE;
+        const soil = at.soil ?? SOILS[0]!;
+        const slope = (this.repose-SOILS[0]!.repose[0]+mix(soil.repose,at.wet))/SCALE;
         // Limit the tilt from a single sample on a ripple or pebble. A
         // slope alone must never start an avalanche on an undisturbed bed.
         const gain = 1/(SCALE*Math.max(1,Math.hypot(at.dx,at.dz)/0.32));

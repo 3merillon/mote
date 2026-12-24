@@ -61,14 +61,14 @@ function receding() {
 
 }
 
-export async function sandHolds(url: string) {
+export async function sandHolds(url: string, contact = false) {
     besideRock();
     receding();
     const dry = balance(0), wet = balance(1);
     if (!(wet>dry+0.04)) throw new Error('damp walls collapsed as far as dry ones');
     const shard = structLayout(readFileSync('src/shaders/shard.wgsl','utf8'),'Shard');
     // The contacts below are surveyed on the original rock bed.
-    const page = await openPage(url+'?world=classic&room=1.1&calm=1',{width:1000,height:680});
+    const page = await openPage(url+'?world=classic&room=1.1&calm=1&sdfCache='+Number(contact),{width:1000,height:680});
     try {
         await ready(page,50);
         const result = await page.evaluate<string>(`(async()=>{
@@ -77,6 +77,15 @@ export async function sandHolds(url: string) {
             const frame=()=>new Promise(requestAnimationFrame);
             const wait=async n=>{while(n-->0) await frame()};
             const key=code=>document.body.dispatchEvent(new KeyboardEvent('keydown',{code,bubbles:true}));
+            if (mote.sdfOcean()!==${contact}) throw Error('wrong ocean boundary mode');
+            if (${contact}) {
+                const slider=[...document.querySelectorAll('label')].find(e=>e.textContent.startsWith('Ocean SDF boundaries')).querySelector('input');
+                for(const state of [0,1]) {
+                    slider.value=String(state);
+                    slider.dispatchEvent(new Event('input'));
+                    if (mote.sdfOcean()!==Boolean(state) || !mote.sdfCache()) throw Error('ocean switch changed shore contact');
+                }
+            }
             const out=d.createBuffer({size:16,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
             const read=async()=>{
                 const e=d.createCommandEncoder();
@@ -115,7 +124,7 @@ export async function sandHolds(url: string) {
                     return sum;
                 });
                 b.destroy();
-                return Math.min(...light)/Math.min(light[0],light.at(-1));
+                return Object.assign([Math.min(...light)/Math.min(light[0],light.at(-1))],{all:light.map(v=>Math.round(100*v/light[0])).join()});
             };
             key('Tab');
             const spade=[...document.querySelectorAll('#sectors button')].find(b=>b.textContent.trim()==='Shovel');
@@ -132,7 +141,7 @@ export async function sandHolds(url: string) {
             }
             await wait(95);
             const hole=await read();
-            const digLight=await digging;
+            const [digLight]=await digging;
             if (!(digLight>0.9)) throw Error('sand shadow flash '+digLight);
             if (!(hole.z>dry.z+0.15 && mote.tracks().litres>40)) throw Error('shovel failed to lower the surface '+JSON.stringify({hole,dry}));
             const seconds=async t=>{
@@ -157,6 +166,41 @@ export async function sandHolds(url: string) {
             if (!(highest>15 && partial>0)) throw Error('no progressive inflow '+JSON.stringify({partial,highest}));
             await seconds(0.8);
             const full=await read();
+            let crossings=0, agree=0;
+            if (${contact}) {
+                // The advancing front should have requested solid blocks. Check
+                // for actual crossings and the outward slope on the flooded bank.
+                const tex=r.water.swash.solid.texture;
+                const {sandMap}=await import('/src/gpu/sand.ts');
+                const bank=sandMap(mote.gpu).pools;
+                const stride=tex.width*8;
+                const count=tex.width*tex.height*tex.depthOrArrayLayers;
+                const field=d.createBuffer({size:count*8+bank.width*bank.height*8,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+                const e=d.createCommandEncoder();
+                e.copyTextureToBuffer({texture:tex},{buffer:field,bytesPerRow:stride,rowsPerImage:tex.height},
+                    [tex.width,tex.height,tex.depthOrArrayLayers]);
+                e.copyTextureToBuffer({texture:bank},{buffer:field,offset:count*8,bytesPerRow:bank.width*8},
+                    [bank.width,bank.height]);
+                d.queue.submit([e.finish()]);
+                await field.mapAsync(GPUMapMode.READ);
+                const bytes=field.getMappedRange();
+                const samples=new Float16Array(bytes,0,count*4), water=new Float16Array(bytes,count*8);
+                const layer=tex.width*tex.height*4;
+                for (let j=0;j<samples.length-layer;j+=4) {
+                    const lo=samples[j+3], hi=samples[j+3+layer];
+                    if (!(lo<0 && hi>0 && samples[j+1]>0.6 && samples[j+1+layer]>0.6)) continue;
+                    // Compare the zero crossing with the independent vertical
+                    // survey on the 5 cm grid. Avoid vertical and inverted faces.
+                    const x=Math.round(((j/4)%tex.width+0.5)*bank.width/tex.width);
+                    const z=Math.round((Math.floor(j/(tex.width*4))%tex.height+0.5)*bank.height/tex.height);
+                    const k=4*(z*bank.width+x);
+                    const height=-1.5+0.125*(Math.floor(j/layer)+0.5-lo/(hi-lo));
+                    if (Math.abs(height-(water[k]-water[k+1]))<0.125) agree++;
+                    crossings++;
+                }
+                field.destroy();
+                if (!(crossings>100 && agree>0.9*crossings)) throw Error('shore alignment '+agree+'/'+crossings);
+            }
             if (!(hole.water<0.001 && full.water>0.001 && Math.abs(hole.z-full.z)<0.04))
                 throw Error('water did not cover the same hollow '+JSON.stringify({hole,full}));
             mote.level(0);
@@ -246,6 +290,10 @@ export async function sandHolds(url: string) {
                 throw Error('breakage failed '+JSON.stringify({stone,broken,flying,rest,still}));
             // Same ray through the chipped face. It must still identify
             // the parent stone until the remaining blows release it.
+            // The last bits of its place decide how the pieces fly. Unrounded, a slab
+            // once in a while passed close by the eye and halved the light on its own.
+            const strike=r.rubble.push.bind(r.rubble);
+            r.rubble.push=b=>strike({...b,centre:b.centre.map(v=>Math.round(v*128)/128)});
             const splitting=lightDuring();
             for (let i=0;i<4;i++) {
                 canvas.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
@@ -256,8 +304,8 @@ export async function sandHolds(url: string) {
                 throw Error('failed to release whole slab '+document.querySelector('#inventory span').textContent);
             const launch=await snapshot(48,12);
             await seconds(4);
-            const splitLight=await splitting;
-            if (!(splitLight>0.80)) throw Error('boulder shadow flash '+splitLight);
+            const split=await splitting, [splitLight]=split;
+            if (!(splitLight>0.80)) throw Error('boulder shadow flash '+splitLight+' in % of the first frame: '+split.all+', thrown from '+r.rubble[0].centre);
             const pile=await snapshot(48,12);
             const exposed=await read();
             await seconds(0.5);
@@ -267,7 +315,7 @@ export async function sandHolds(url: string) {
             if (!(moved>=8 && quiet>=9 && pile.every(p=>diff(p,r.rubble[0].centre)<9)
                     && Math.abs(exposed.z-broken.z)>0.05 && mote.errors.length===0))
                 throw Error('boulder debris '+JSON.stringify({moved,quiet,pile,broken,exposed,errors:mote.errors}));
-            return (hole.z-dry.z).toFixed(2)+' m further down the sight ray, after the tide dropped '+trapped.toFixed(1)+' L remained, two steps, partial fill '+partial.toFixed(1)+' L, '+poured.toFixed(1)+' L beside rock, break depth '+(broken.z-stone.z).toFixed(3)+' m, six chips settled, '+moved+' large pieces moved, '+quiet+' settled, lowest relative light '+digLight.toFixed(2)+' digging and '+splitLight.toFixed(2)+' splitting';
+            return (hole.z-dry.z).toFixed(2)+' m further down the sight ray, after the tide dropped '+trapped.toFixed(1)+' L remained, two steps, partial fill '+partial.toFixed(1)+' L, '+poured.toFixed(1)+' L beside rock, break depth '+(broken.z-stone.z).toFixed(3)+' m, six chips settled, '+moved+' large pieces moved, '+quiet+' settled, lowest relative light '+digLight.toFixed(2)+' digging and '+splitLight.toFixed(2)+' splitting'+(crossings?', '+agree+'/'+crossings+' shore crossings within a voxel':'');
         })()`,80000);
         if (page.trouble.length) throw new Error(page.trouble.join(' '));
         return 'dry and damp cuts '+dry.toFixed(2)+' and '+wet.toFixed(2)+' m, volume within 0.01 L, '+result;

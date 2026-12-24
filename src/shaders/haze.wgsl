@@ -9,6 +9,51 @@
 @group(0) @binding(4) var added : texture_storage_3d<rgba16float, write>;
 @group(0) @binding(5) var left : texture_storage_3d<rgba16float, write>;
 
+// The sun's rays between the clouds. The air is lit where the map of shadows lets the sun through and dark where it does not, so this adds
+// the light under a gap and takes it from under a cloud. Under clouds the air is damp and full of drops too small to see: they
+// throw the sun's light forwards, which is why the rays show best with the sun ahead. Taken against the mean of the map, or the
+// air would only grow whiter. The last number is the same without colour, for the open sky (shade.wgsl).
+fn rays(ray: vec3f, mu: f32, sun_mu: f32, nu: f32, gas: f32, dust: f32, from_: f32, to: f32, left: vec3f) -> vec4f {
+    var sum = vec4f(0.0);
+    let usual = beam(F.clouds.w);
+    let steps = 10u;
+    let width = (to - from_) / f32(steps);
+    for (var i = 0u; i < steps; i++) {
+        let t = from_ + (f32(i) + 0.5) * width;
+        let h = height_after(F.high, mu, t);
+        if (h > F.clouds.z) { continue; }
+        let open = beam(cloud_free(ray * (t * 1000.0)));
+        let m = medium(h);
+        let damp = max(-1.0, (1.0 + F.beams) * open - F.beams * usual - 1.0);
+        let here = ((SEA + F.high) * sun_mu + t * nu) / (SEA + h);
+        let sent = m.dust * dust * damp + m.gas * gas * (open - 1.0);
+        let white = m.dust * dust * damp + m.gas.g * gas * (open - 1.0);
+        sum += vec4f(SUN_POWER * sun_through(h, here) * sent * left, white * left.g) * width;
+    }
+    return sum;
+}
+fn air_slice(high: f32, mu: f32, sun_mu: f32, nu: f32, gas: f32, dust: f32, from_: f32, to: f32, before: Glow) -> Glow {
+    var r = before;
+    var last = from_;
+    for (var i = 0u; i < 3u; i++) {
+        let s = f32(i + 1u) / 3.0;
+        let next = mix(from_, to, s);
+        let t = 0.5 * (last + next);
+        let h = height_after(high, mu, t);
+        let m = medium(h);
+        let sun_here = ((SEA + high) * sun_mu + t * nu) / (SEA + h);
+        let lit_ = sun_through(h, sun_here) * (m.gas * gas + m.dust * dust) + many_at(h, sun_here) * (m.gas + m.dust);
+        let left = exp(-m.lost * (next - last));
+        r.light += r.left * SUN_POWER * lit_ * (1.0 - left) / max(m.lost, vec3f(1e-7));
+        r.left *= left;
+        last = next;
+    }
+    return r;
+}
+// Under a cloud there is grey light still, thrown out of its floor from all sides: no ray.
+fn beam(free: f32) -> f32 { return clamp((free - 0.36) / 0.64, 0.0, 1.0); }
+const RAYS_END = 48.0;      // km: past the map of shadows there is nothing to tell
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     let size = textureDimensions(added);
@@ -21,13 +66,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Behind the edge of the world the ray goes on as if there were none: mountains may stand there.
     var r = NO_GLOW;
     var last = F.haze_near;
+    var beams = vec4f(0.0);
+    let cloudy = F.clouds.x > 0.0 && F.beams > 0.0 && F.high < F.clouds.z && (F.flags & NO_SHADOWS) == 0u && sun_mu > -0.05;
+    let gas = gas_phase(nu);
+    let dust = dust_phase(nu);
     for (var k = 0u; k < size.z; k++) {
         let s = f32(k + 1u) / f32(size.z);
         let next = mix(F.haze_near, F.haze_far, s * s);
         let a = max(last, air.x);
         let b = min(next, air.y);
-        if (b > a) { r = air_along(F.high, mu, sun_mu, nu, a, b, 3u, r, 0); }
-        textureStore(added, vec3u(id.xy, k), vec4f(r.light, 1.0));
+        if (cloudy && b > a && a < RAYS_END && !(mu >= 0.0 && height_after(F.high, mu, a) > F.clouds.z)) {
+            beams += rays(ray, mu, sun_mu, nu, gas, dust, a, min(b, RAYS_END), r.left);
+        }
+        if (b > a) { r = air_slice(F.high, mu, sun_mu, nu, gas, dust, a, b, r); }
+        // By night the air glows as dimly as the sky behind it, or far hills and clouds would stand there brown.
+        textureStore(added, vec3u(id.xy, k), vec4f(max(r.light + beams.rgb, vec3f(0.0)) + NIGHT * (1.0 - r.left), beams.a));
         textureStore(left, vec3u(id.xy, k), vec4f(r.left, 1.0));
         last = next;
     }

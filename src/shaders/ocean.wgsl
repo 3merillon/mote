@@ -1,4 +1,4 @@
-//! uses field forest stored sand shard rubble sea swell breaker current
+//! uses field forest stored sand shard rubble sea swell breaker current solid-distance ocean-cut
 // WHY: unbroken swell supplies the incident flow. Near the eye, transport
 // momentum and air through a volume, then remove divergence against rock.
 // Velocities are in the two surf directions and upwards, in m/s.
@@ -44,7 +44,7 @@ fn transport(@builtin(global_invocation_id) id: vec3u) {
         if (frozen(q)) { flow[i] = vec4f(textureLoad(old, q + vec3i(sea.transport_step.xyz), 0).xyz, -2.0); }
         return;
     }
-    let sample_at = p - BANK_UP * sand_at(p).x;
+    let sample_at = p - F.tread_up * sand_at(p).x;
     let leaf = leaf_at(sample_at);
     var gap = 1e6;
     if (leaf.source != NONE) {
@@ -201,7 +201,7 @@ fn transport_ref(@builtin(global_invocation_id) id: vec3u) {
         if (frozen(q)) { flow[i] = vec4f(textureLoad(old, q + vec3i(sea.transport_step.xyz), 0).xyz, -2.0); }
         return;
     }
-    let sample_at = p - BANK_UP * sand_at(p).x;
+    let sample_at = p - F.tread_up * sand_at(p).x;
     let leaf = leaf_at(sample_at);
     var gap = 1e6;
     if (leaf.source != NONE) {

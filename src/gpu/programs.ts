@@ -2,7 +2,9 @@
  * WHY: builds shaders from the .wgsl files. Each is its own file plus common.wgsl, and a mistake is
  * reported with the file's own line number instead of a line in the glued text.
  */
-import { mapConstants } from '../world/atlas.ts';
+import { mapConstants, mapped } from '../world/atlas.ts';
+import { rulesText } from '../world/rules.ts';
+import { groundConstants } from '../world/grounds.ts';
 import type { Gpu } from './device.ts';
 
 // The checks run on the development server. Leave their reference shaders out of a visitor's download.
@@ -13,7 +15,8 @@ const FILES = import.meta.env.DEV
 export function shaderText(file: string): string {
     const text = FILES[`../shaders/${file}.wgsl`];
     if (text === undefined) throw new Error(`no shader file ${file}.wgsl`);
-    if (file === 'biome') return mapConstants + '\n' + text;
+    if (file === 'biome') return mapConstants + '\n' + shaderText(mapped ? 'earth' : 'earth-none') + '\n' + rulesText(mapped) + text;
+    if (file === 'grounds') return groundConstants() + '\n' + text;
     return text;
 }
 
@@ -32,7 +35,7 @@ export async function shaderModule(gpu: Gpu, file: string, enable: readonly stri
     const uses = /^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? [];
     const parts = [
         { name: 'enable', text: enable.map((name) => `enable ${name};\n`).join('') },
-        ...['common', ...uses.flatMap(name => name === 'field' ? [name, 'biome'] : [name]), file].map((name) => ({ name: `${name}.wgsl`, text: name === file ? own : shaderText(name) })),
+        ...['common', ...uses.flatMap(name => name === 'field' ? [name, 'biome', 'grounds'] : [name]), file].map((name) => ({ name: `${name}.wgsl`, text: name === file ? own : shaderText(name) })),
     ];
     const module = gpu.device.createShaderModule({ label: file, code: parts.map((p) => p.text).join('') });
     const { messages } = await counted(module.getCompilationInfo());

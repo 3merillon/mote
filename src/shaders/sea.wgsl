@@ -5,7 +5,7 @@ override FAST_WAVENORM: bool = true;
 
 struct Sea {
     grade : vec3f, stream : f32,
-    fall : f32,
+    fall : f32, rough : f32,
     west : vec3f, north : vec3f, reach : vec2f,
     radius : f32, height : f32, waves : f32, clarity : f32,
     reflection : f32, moving : u32, refraction : f32, glint : f32,
@@ -26,7 +26,7 @@ struct Sea {
     grid : vec4f, flow : vec4f,
     volume : vec4f,            // horizontal offset, top layer and local strength
     transport_step : vec4f,    // scroll in voxels, reset
-    liquid_dt : f32, near_particles : u32, cull_spray : u32,
+    liquid_dt : f32, near_particles : u32, cull_spray : u32, solid_contact : u32,
 }
 // One column of water, located by its first solid bed. Negative seeds
 // identify bare ground, which can still release sediment.

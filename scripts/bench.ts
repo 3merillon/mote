@@ -28,6 +28,9 @@ if (before !== null && before > 20 && !process.argv.includes('--anyway')) {
     process.exit(2);
 }
 
+// `npm run bench -- grounds sites=basalt,fen kinds=columns`: the grounds with a shape of their own, off and on.
+const biomes = process.argv.includes('grounds');
+const biomeQuery = '?grounds' + process.argv.filter((arg) => /^(sites|kinds|arms|room|hz)=/.test(arg)).map((arg) => '&' + arg).join('');
 const spikes = process.argv.includes('spikes');
 const warmupArg = process.argv.find((arg) => arg === 'warmup' || arg.startsWith('warmup='));
 const warmupQuery = warmupArg ? `&${warmupArg === 'warmup' ? 'warmup=1' : warmupArg}` : '';
@@ -43,12 +46,13 @@ const particles = kelp || raster || (!spikes && !emission && !cloth && !coast &&
 const history = !spikes && !emission && !cloth && !coast && !ocean && !surface && !particles && process.argv.includes('history');
 const server = await serve();
 try {
-    const page = await openPage(`${server.url}bench.html${spikes ? `?spikes${warmupQuery}` : emission ? '?emission' : cloth ? '?cloth' : meadow ? '?meadow' : coast ? '?water' : ocean ? '?ocean' : surface ? '?surface' : raster ? '?raster' : kelp ? '?kelp' : particles ? '?particles' : history ? '?history' : ''}`, { exactTimes: true });
+    const page = await openPage(`${server.url}bench.html${biomes ? biomeQuery : spikes ? `?spikes${warmupQuery}` : emission ? '?emission' : cloth ? '?cloth' : meadow ? '?meadow' : coast ? '?water' : ocean ? '?ocean' : surface ? '?surface' : raster ? '?raster' : kelp ? '?kelp' : particles ? '?particles' : history ? '?history' : ''}`, { exactTimes: true });
     try {
         await ready(page, 180);
         const report = await page.evaluate<Report>('window.report');
         console.log(`${report.card}, ${report.size}, ${new Date().toLocaleDateString('sv-SE')}\n`);
-        if (meadow) console.log('Coastal grass at 1440p. GPU ms for 144 frames per block, 48 warm-up, with waves running.');
+        if (biomes) console.log('Grounds at 1440p, GPU ms. Making a place from nothing is a sum; standing, turning and walking are medians of 120 frames.');
+        else if (meadow) console.log('Coastal grass at 1440p. GPU ms for 144 frames per block, 48 warm-up, with waves running.');
         else if (coast || cloth) console.log('GPU times in ms at the bay. Each block has 180 frames after warm-up, including upscale and presentation to a texture.');
         else if (ocean) console.log('Volumetric ocean GPU times in ms at 1440p, 144 frames after 48 warm-up per block. Stages split ocean passes; natural merges sea.prepare.');
         else if (surface) console.log('Above-water natural and stage-split GPU times in ms at 1440p, 144 frames after warm-up per alternating block (4 natural, 3 stage-split per arm).');

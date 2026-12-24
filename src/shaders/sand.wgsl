@@ -5,8 +5,8 @@
 @group(0) @binding(25) var grains: sampler;
 fn sand_at(p: vec3f) -> vec4f {
     if (F.edits.z <= F.edits.x) { return vec4f(0); }
-    let q = bank_point(F,p);
-    if (abs(q.y)>6.0 || any(q.xz<F.edits.xy) || any(q.xz>F.edits.zw)) { return vec4f(0); }
+    let q = tread_point(F,p);
+    if (abs(q.y)>F.tread_reach || any(q.xz<F.edits.xy) || any(q.xz>F.edits.zw)) { return vec4f(0); }
     let uv = ((q.xz-F.deposit.xy)*F.deposit.z+0.5)/vec2f(textureDimensions(tracks));
     return textureSampleLevel(tracks,grains,uv,0.0);
 }
@@ -15,7 +15,7 @@ fn loose_at(p: vec3f, material: u32) -> vec4f {
     return sand_at(p);
 }
 fn sand_normal(n: vec3f, d: vec4f) -> vec3f {
-    return normalize(n-dot(n,BANK_UP)*(BANK_X*d.y+BANK_Z*d.z));
+    return normalize(tread_slope(F,n,d));
 }
 fn stretch_sand(d: vec4f) -> f32 { return 1.0+0.66*length(d.yz)+0.12*d.w; }
 

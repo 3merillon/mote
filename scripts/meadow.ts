@@ -1,5 +1,6 @@
 /** WHY: check the picture the tools and water receive. Grass must have
- * depth, move in wind and spring back after a foot has gone away. */
+ * depth, move in wind, spring back underfoot, keep smooth coverage across
+ * LOD rings out to distant hills, and leave terrain turf intact beyond reach. */
 import { openPage, ready } from './chrome.ts';
 
 export async function meadowHolds(url: string) {
@@ -70,43 +71,88 @@ export async function meadowHolds(url: string) {
             const rest=changed(free,await depths());
             if (bent<0.01*free.length || recovered<0.01*free.length || rest>0.08*recovered)
                 throw Error('trail changed '+bent+' then '+recovered+', still changed '+rest);
-            // Compare depth from the same pose with and without the
-            // two coarse grids. Terrain tint alone cannot pass this.
+            // Compare depth from an elevated coastal pose with and without the
+            // outer rings. Catch both missing distant volume and an abrupt
+            // transition across the 40-100 m to 100-240 m band.
             camera.eye=camera.eye.map((v,i)=>v+camera.up[i]*14);
             camera.pitch=-0.16;
             camera.turn(-1.3);
             await wait(140);
-            const wide=await depths();
             const reach=mote.grassRange();
-            mote.grassRange(25);
-            const short=await depths();
-            mote.grassRange(reach);
-            let bundles=0;
-            for(let i=0;i<wide.length;i++)
-                if(wide[i]>short[i] && wide[i]<1/115 && short[i]>0) bundles++;
-            if (bundles<100) throw Error('only '+bundles+' blades beyond 115 m');
-            // Look down from above the highest blade range. No geometry
-            // can reach this view, so any cover must come from the splats.
+            const measureCoast=async()=>{
+                const wide=await depths();
+                mote.grassRange(25);
+                const short=await depths();
+                mote.grassRange(reach);
+                let bundles=0, beyond220=0, midGround=0, midHit=0, farGround=0, farHit=0;
+                for(let i=0;i<wide.length;i++) {
+                    const s=short[i], w=wide[i];
+                    if (s<=0) continue;
+                    const dist=1/s;
+                    const hit=w>s+Math.max(1e-6,s*0.0005);
+                    if (hit && dist>115) bundles++;
+                    if (hit && dist>220) beyond220++;
+                    if (dist>=40 && dist<100) { midGround++; if (hit) midHit++; }
+                    else if (dist>=100 && dist<240) { farGround++; if (hit) farHit++; }
+                }
+                return {
+                    bundles, beyond220,
+                    midPct: midHit/Math.max(1,midGround),
+                    farPct: farHit/Math.max(1,farGround),
+                };
+            };
+            const coast0=await measureCoast();
+            if (coast0.bundles<5000 || coast0.beyond220<1200)
+                throw Error('distant coastal volume too thin: '+coast0.bundles+' beyond 115 m, '+coast0.beyond220+' beyond 220 m');
+            if (coast0.farPct<0.30*coast0.midPct)
+                throw Error('abrupt grass transition: '+(coast0.midPct*100).toFixed(1)+'% in 40-100 m vs '+(coast0.farPct*100).toFixed(1)+'% in 100-240 m');
+            // Advance across the coastal hill to confirm smooth continuity while moving.
+            camera.eye=camera.eye.map((v,i)=>v+camera.heading[i]*26);
+            await wait(45);
+            const coast1=await measureCoast();
+            if (coast1.bundles<4000 || coast1.farPct<0.30*coast1.midPct)
+                throw Error('moving coastal transition failed: '+coast1.bundles+' beyond 115 m, '+(coast1.midPct*100).toFixed(1)+'% vs '+(coast1.farPct*100).toFixed(1)+'%');
+            // Distant rolling hills: verify real added geometry beyond 400 m.
             mote.visit('hills');
             await wait(165);
             camera.walking=false;
-            camera.eye=camera.eye.map((v,i)=>v+camera.up[i]*550);
+            camera.eye=camera.eye.map((v,i)=>v+camera.up[i]*18);
+            camera.pitch=-0.12;
+            await wait(120);
+            const hillsWide=await depths();
+            mote.grassRange(25);
+            const hillsShort=await depths();
+            mote.grassRange(reach);
+            let beyond400=0;
+            for(let i=0;i<hillsWide.length;i++) {
+                const s=hillsShort[i], w=hillsWide[i];
+                if (s>0 && s<1/400 && w>s+Math.max(1e-6,s*0.0005)) beyond400++;
+            }
+            if (beyond400<350) throw Error('only '+beyond400+' grass pixels beyond 400 m on distant hills');
+            // Look down from high altitude with blade range capped at 25 m so
+            // no geometry can reach the ground: cover must come from the splats.
+            camera.eye=camera.eye.map((v,i)=>v+camera.up[i]*532);
             camera.pitch=-1.4;
+            mote.grassRange(25);
             await wait(120);
             const far=await depths();
             const turf=await depths(true);
             const stable=changed(turf,await depths(true));
             mote.grass(0);
             const soil=await depths(true);
+            mote.grass(1);
+            mote.grassRange(reach);
             let covered=0;
             for (let i=0;i<far.length;i++)
                 if (far[i]>0 && far[i]<1/400 && Math.abs(turf[i]-soil[i])>0.004) covered++;
             if (covered<0.1*far.length || covered<4*stable)
                 throw Error('far grass covered '+covered+', stationary changes '+stable);
             out.destroy();
-            return seen+' grass pixels, '+behind+' behind ground, '+wind+' moved, '+recovered+' recovered, '+bundles+' bundle pixels beyond 115 m, '+covered+' turf pixels beyond 400 m';
+            return seen+' grass pixels, '+behind+' behind ground, '+wind+' moved, '+recovered+' recovered, '
+                +coast0.bundles+' beyond 115 m ('+(coast0.midPct*100).toFixed(1)+'% -> '+(coast0.farPct*100).toFixed(1)+'%), '
+                +beyond400+' hill pixels beyond 400 m, '+covered+' turf pixels beyond 400 m';
         })()`,
-            60000,
+            90000,
         );
         if (page.trouble.length) throw Error(page.trouble.join('\n'));
         return result;

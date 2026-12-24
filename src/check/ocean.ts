@@ -8,7 +8,7 @@ import { oceanAt } from '../world/current.ts';
 import { beach, shore, waterline as waterlinePose } from '../world/coast.ts';
 import { RADIUS, type Ground } from '../world/ground.ts';
 
-async function readVolume(gpu: Gpu, sea: Water): Promise<{ raw: Float32Array; final: Float32Array }> {
+export async function readVolume(gpu: Gpu, sea: Water): Promise<{ raw: Float32Array; final: Float32Array }> {
     const ocean = sea.surf.ocean;
     const { width, height, depthOrArrayLayers: layers } = ocean.field;
     const size = width * height * layers;

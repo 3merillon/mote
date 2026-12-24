@@ -18,6 +18,7 @@ import { Day } from '../world/day.ts';
 import { RADIUS, buildGround } from '../world/ground.ts';
 import { lookingSoon } from '../world/walker.ts';
 import { shadeBurst } from './burst.ts';
+import { groundsBench } from './grounds.ts';
 
 export interface Row { name: string; splats: number; cut: number; splat: number; shade: number }
 export interface RayRow { name: string; rays: number; ms: number }
@@ -38,6 +39,7 @@ const ocean = new URLSearchParams(location.search).has('ocean');
 const surface = new URLSearchParams(location.search).has('surface');
 const particles = kelp || raster || new URLSearchParams(location.search).has('particles');
 const grass = new URLSearchParams(location.search).has('meadow');
+const biomes = new URLSearchParams(location.search).has('grounds');
 const coast = grass || cloth || ocean || surface || particles || new URLSearchParams(location.search).has('water');
 
 const median = (values: number[]): number => values.sort((a, b) => a - b)[values.length >> 1] ?? NaN;
@@ -753,6 +755,7 @@ async function run(): Promise<Report> {
     renderer.resize(2560, 1440);
     const camera = new Camera();
     const rows: Row[] = [];
+    if (biomes) return { card: gpu.card, size: `${renderer.width} x ${renderer.height}`, rows, ground: await groundsBench(gpu, renderer, camera), upscale: [], rays: [], errors: gpu.errors };
     for (const millions of spikes || emission || coast || history ? [] : [5.25, 10.5, 21]) {
         const scene = await buildMarbles(gpu, marbleField(millions * 1e6));
         await renderer.setScene(scene);

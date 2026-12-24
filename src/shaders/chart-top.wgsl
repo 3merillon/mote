@@ -29,6 +29,9 @@ fn across(from_: Chart, to: Chart, p: vec3f) -> vec3f {
     return on_chart(to, from_.right * q.x + from_.up * q.y + from_.towards * q.z - from_.offset);
 }
 fn inside(p: vec3f) -> bool { return all(p.xy > vec2f(0.002)) && all(p.xy < vec2f(0.998)); }
+// How far from its middle, in halves, a chart surely drew everything there is: a brick goes in only if all of it lies
+// within one half (chart-cut.wgsl), so near that edge a large one may be left to the next chart.
+const SEEN = 0.75;
 
 @compute @workgroup_size(8, 8)
 fn fill(@builtin(global_invocation_id) id: vec3u) {
@@ -92,6 +95,12 @@ fn fill(@builtin(global_invocation_id) id: vec3u) {
     // The next coarser is filled after this one: it still holds what it held before this frame. A high arch may leave an
     // intermediate chart with no ground at all, so the roof is passed down whether this chart has ground of its own or not,
     // without blending `NO_ROOF` into a real roof height or spreading a fake roof beyond its rim.
+    //
+    // Only what this chart cannot have seen for itself comes down: what stands outside the ball of bricks it draws
+    // (`holds` in chart-cut.wgsl), or over ground it has none of. Inside, the larger chart's top is this one's own, halved,
+    // and it keeps a boulder's top across every texel the boulder touches. Passed back down as a roof, it roofed the open
+    // ground beside every boulder in the larger chart's squares, the next chart down took those squares on again, and
+    // the boulder's shade had a band of other sky light that ended in steps.
     let g = before[SUN_CHARTS + (which.x + 1u) % TOP_CHARTS];
     if (g.half_ > 0.0 && g.level == which.x + 1u) {
         let base_z = select(0.5, r.x + 0.5, r.y > 0.0);
@@ -111,7 +120,9 @@ fn fill(@builtin(global_invocation_id) id: vec3u) {
                 let has_top = s.y > 0.5 && (r.y == 0.0 || s.x / s.y + 0.5 > q.z + 3.0 / f32(TOP_SIZE));
                 if (has_roof || has_top) {
                     let th = select(s.w, select(s.x / s.y, max(s.x / s.y, s.w), has_roof), has_top);
-                    if (r.y == 0.0 || th + 0.5 > q.z + 3.0 / f32(TOP_SIZE)) {
+                    let here = vec3f(uv, base_z + (th + 0.5 - q.z) * (g.half_ / c.half_));
+                    let seen = r.y > 0.0 && length(here - 0.5) * 2.0 < SEEN;
+                    if (r.y == 0.0 || (th + 0.5 > q.z + 3.0 / f32(TOP_SIZE) && !seen)) {
                         sum_h += bw * th;
                         w_h += bw;
                     }

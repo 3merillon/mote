@@ -31,7 +31,7 @@ async function survey(page: Page, seed: string, tour: boolean) {
             wheel.find(b=>b.textContent.includes('Atlas')).click();
             const openSea=r.water.rise;
             const marks=[];
-            for (const id of ['lake','fen','river','creek','lagoon','basalt','savanna','dunes','tundra','beach']) {
+            for (const id of ['lake','fen','river','creek','lagoon','basalt','savanna','dunes','tundra','snow','beach']) {
                 if (!atlas.open) throw Error('atlas closed before '+id);
                 const button=atlas.querySelector('[data-biome="'+id+'"]');
                 button.click();

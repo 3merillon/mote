@@ -19,6 +19,8 @@ const ROOM_FAR = 36u;           // of these, for large ones
 const PERCHED  = 0.15;          // of the stones that would lie on a larger one, this share does
 const COVERS   = 0.16;          // of the ground, if every place of one class is taken
 
+const SHARD    = -4.4;          // a power below this: a broken stone with sharp edges
+
 struct Stone {                  // lengths in cells of the brick, measured from its corner
     at    : vec3f,
     bound : f32,                // no part is further from `at`
@@ -37,6 +39,7 @@ struct List {                   // of one brick being made: the job that makes i
     swallow : u32,              // first near stone becoming ground, or near if none
     corners : array<vec2f, 8>,  // relief and rockiness
     kinds : array<vec4f, 8>,    // rock kind and long folds
+    patches : array<f32, 8>,    // `patch_at`, from PATCH_SMOOTH on
     stones : array<Stone, ROOM_>,
 }
 
@@ -56,11 +59,13 @@ fn stone_at(s: Stone, p: vec3f) -> vec4f {
         // Intersect two skew planes with the rounded core. Blend the
         // gradients over a narrow bevel, in the same units as the field.
         let seed = fract(s.tint*19.37);
-        let cut = OUTCROPS*(1.0-smoothstep(20.0,24.0,f32(s.size)));
-        let bevel = s.bound*0.074;
-        let planes = array(vec3f(0.81,0.39-seed,0.59),vec3f(-0.33,0.73,0.62));
+        // Fresh rubble is cut deeper, at every size, and keeps its edges.
+        let shard = s.power < SHARD;
+        let cut = select(OUTCROPS*(1.0-smoothstep(20.0,24.0,f32(s.size))), 1.35, shard);
+        let bevel = s.bound*select(0.074, 0.030, shard);
         for (var i=0u; i<2u; i++) {
-            let v = planes[i];
+            // Chosen, not looked up: an array that a loop walks through lies in slow memory.
+            let v = select(vec3f(-0.33,0.73,0.62),vec3f(0.81,0.39-seed,0.59),i==0u);
             let normal = v.x*s.x+v.y*s.y+v.z*s.z;
             let lip = mix(1.65,0.68+0.24*fract(seed+0.57*f32(i)),cut);
             let face = vec4f(normal,dot(q,v)-lip)/length(normal);
@@ -73,17 +78,18 @@ fn stone_at(s: Stone, p: vec3f) -> vec4f {
 }
 
 // How sharply a stone bends at a point of its surface, 1 / radius in cells: the sharper of its two ways.
-fn stone_bend(s: Stone, p: vec3f) -> f32 {
-    let n = stone_at(s, p).xyz;
+fn stone_bend_n(s: Stone, p: vec3f, n: vec3f) -> f32 {
     let side = beside(n);
     let step = 0.12 * s.bound;
     let a = dot(stone_at(s, p + side[0] * step).xyz - n, side[0]);
     let b = dot(stone_at(s, p + side[1] * step).xyz - n, side[1]);
     return clamp(max(a, b) / step, 0.0, 1.0);
 }
+fn stone_bend(s: Stone, p: vec3f) -> f32 { return stone_bend_n(s, p, stone_at(s, p).xyz); }
 
 // How many of the places of a class are taken, by the kind of ground. Moss hides small ones, snow all but the largest.
-fn stone_share(size: u32, rock: f32, sand: f32, snow: f32, beach: f32) -> f32 {
+// `loose`: how much of the ground is broken shingle, and how much is clay, which has few.
+fn stone_share(size: u32, rock: f32, sand: f32, snow: f32, beach: f32, loose: vec2f) -> f32 {
     let i = f32(size);
     let common_ = smoothstep(14.5, 24.0, i);
     let white = smoothstep(0.80, 1.05, snow);
@@ -91,7 +97,8 @@ fn stone_share(size: u32, rock: f32, sand: f32, snow: f32, beach: f32) -> f32 {
     let ordinary = mix(mix(green, 0.22, sand), 0.35 * (1.0 - smoothstep(19.5, 22.5, i)), white);
     // Leave the headlands. A few scattered grains and small pebbles break up the sand.
     let grit = 0.004 + 0.09*smoothstep(24.0,28.0,i);
-    return common_ * mix(ordinary, grit, beach*smoothstep(18.0,20.0,i));
+    let plain = common_ * mix(ordinary, grit, beach*smoothstep(18.0,20.0,i));
+    return mix(plain, 0.92, loose.x * smoothstep(19.5, 22.5, i)) * (1.0 - 0.93 * loose.y);
 }
 // Stones lie in patches.
 const PATCH_BITS = ROOT_BITS + 2u;

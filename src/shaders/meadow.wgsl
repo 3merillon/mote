@@ -1,5 +1,8 @@
-// WHY: one permanent address per tuft. Only its place in the draw list changes
-// with the camera. The low numbered leaves cover the whole tuft at any distance.
+// WHY: compact visible tufts drawn from nested world-anchored rings out to the
+// visible horizon. Each outer ring doubles cell spacing and radius so distant
+// hillsides keep real grass volume, while only the inner ring remembers footsteps.
+// Light that has come through a leaf or a blade has lost most of its blue.
+const THROUGH = vec3f(1.13, 1.03, 0.42);
 struct Meadow {
     up: vec3f, altitude: f32,
     side: vec3f, seed: u32,
@@ -9,18 +12,28 @@ struct Meadow {
     cell: vec2u, rest: vec2f,
     time: f32, wind: f32, density: f32, height: f32,
     foot: f32, moving: u32, reach: f32, season: f32,
+    flowers: f32, brush: f32,           // how many plants, and how far out there are bushes, metres
 }
 struct Tuft {
     base: vec3f, height: f32,
-    bend: vec2f, count: f32, straw: f32,
-    light: vec3f, pressed: f32,
-    slope: vec2f, sun: f32, identity: u32,
+    light: vec3f, count: f32,
+    haze: vec3f, identity: u32,
+    bend: u32, slope: u32, traits: u32, extra: u32,
 }
 struct TuftDraw { vertices: u32, instances: atomic<u32>, start: u32, first: u32 }
 const PLOT = 512u;
-const BAND = 208u;
-const CELLS_PER_PLOT = PLOT * PLOT + 2u * BAND * BAND;
-const LEAVES = array(48u, 12u, 3u);
+const RING = 256u;
+const TRAIL = 256u;
+const MAX_TUFTS = 262144u;
+const CAP0 = 16384u;
+const CAP1 = 49152u;
+const CAP2 = 131072u;
+const CAP3 = 131072u;
+const CAP4 = 65536u;
+const LIST_OFF = array(0u, CAP0, CAP0 + CAP1, CAP0 + CAP1 + CAP2, CAP0 + CAP1 + CAP2 + CAP3);
+const LIST_CAP = array(CAP0, CAP1, CAP2, CAP3, CAP4);
+const LIST_TOTAL = CAP0 + CAP1 + CAP2 + CAP3 + CAP4;
+const LEAVES = array(48u, 12u, 4u, 3u);
 @group(0) @binding(3) var<uniform> grass: Meadow;
 
 fn grass_vector(p: vec3f) -> vec3f {

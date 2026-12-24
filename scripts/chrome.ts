@@ -33,6 +33,7 @@ export interface PageOptions {
 
 function findChrome(): string {
     const places = [
+        ...(process.env.CHROME ? [process.env.CHROME] : []),        // a Chrome installed somewhere else
         'C:/Program Files/Google/Chrome/Application/chrome.exe',
         'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
         `${process.env.LOCALAPPDATA ?? ''}/Google/Chrome/Application/chrome.exe`,

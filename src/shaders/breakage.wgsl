@@ -80,7 +80,7 @@ fn rotate_arm(v: vec3f, unit_axis: vec3f, sn: f32, cs: f32) -> vec3f {
 
 fn ground_gap(p: vec3f) -> vec4f {
     let track = sand_at(p);
-    let base = p-BANK_UP*track.x;
+    let base = p-F.tread_up*track.x;
     // The detailed field still contains the parent while its family
     // retires. Use the last clean ancestor for contacts in that volume.
     var limit=DEEPEST;
@@ -96,7 +96,7 @@ fn ground_gap(p: vec3f) -> vec4f {
     if (leaf.source==NONE) { return vec4f(BANK_UP,1.0); }
     let cell = leaf.edge/16.0;
     let bed = chipped_field(base,coarse(leaf,base),cell);
-    let grad = bed.xyz-dot(bed.xyz,BANK_UP)*(BANK_X*track.y+BANK_Z*track.z);
+    let grad = tread_slope(F,bed.xyz,track);
     let len = max(0.01,length(grad));
     return vec4f(grad/len,bed.w*cell/max(0.4,len));
 }

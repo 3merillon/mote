@@ -45,9 +45,11 @@ export class Air {
 
     constructor(gpu: Gpu) {
         this.gpu = gpu;
-        const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
+        // The checks read the map of cloud shadows back.
+        const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
         const table = (label: string, size: number[], dimension: GPUTextureDimension = '2d'): GPUTexture => gpu.device.createTexture({ label, size, dimension, format: 'rgba16float', usage });
-        const through = table('sunlight through air', [256, 64]), many = table('light scattered often', [32, 32]), whole = table('whole sky', [128, 16, 3]);
+        // The rows below the table hold the map of cloud shadows: sky.wgsl.
+        const through = table('sunlight through air and cloud', [768, 832]), many = table('light scattered often', [32, 32]), whole = table('whole sky', [128, 16, 3]);
         const added = table('haze', [...HAZE], '3d'), left = table('left by haze', [...HAZE], '3d');
         this.textures = [through, many, whole, added, left];
         this.looks = this.textures.map((t) => t.createView(t === whole ? { dimension: '2d-array' } : {}));

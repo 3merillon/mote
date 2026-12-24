@@ -16,7 +16,7 @@ const ROOTS = 64 * 64;
 // away even the nearest edge is 18 m away. suspended() stops at 17 m.
 const PARTICLE_SIDE = 2 * 9 + 1;
 const CELL = 0.3125;
-export type Dispatch = (label: string, program: GPUComputePipeline, group: GPUBindGroup, x: number, y: number) => void;
+export type Dispatch = (label: string, program: GPUComputePipeline, group: GPUBindGroup, x: number, y: number, z?: number) => void;
 const dot = (x: Vec3, y: Vec3) => x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
 
 export async function splatProgram(gpu: Gpu, file: 'spray' | 'kelp' | 'particles' | 'beads', layered = false): Promise<GPURenderPipeline> {
@@ -83,6 +83,7 @@ export class Surf {
     private target?: GPUTextureView;
     private groups: GPUBindGroup[] = [];
     readonly views: GPUTextureView[];
+    readonly scatter: GPUTexture[];
     private centre?: Vec3;
     private scattered = false;
     private u: Vec3 = [1, 0, 0];
@@ -127,10 +128,11 @@ export class Surf {
         this.drops = gpu.device.createBuffer({ label: 'spray', size: SIZE * SIZE * 4 * Float32Array.BYTES_PER_ELEMENT, usage: GPUBufferUsage.STORAGE });
         this.gpu = gpu;
         this.program = program;
-        this.views = [0, 1].map(() => gpu.device.createTexture({
+        this.scatter = [0, 1].map(() => gpu.device.createTexture({
             label: 'wave scatter', size: [SIZE, SIZE], format: 'rgba16float',
-            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
-        }).createView());
+            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
+        }));
+        this.views = this.scatter.map(texture => texture.createView());
     }
 
     attach(frame: GPUBuffer, ground: NonNullable<Scene['ground']>, sea: GPUBuffer, waves: GPUBuffer, source: GPUTexture, output: GPUTexture, pieces: GPUBuffer): GPUTextureView {

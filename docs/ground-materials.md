@@ -125,6 +125,19 @@ the beach takes horizontal momentum from the volume. Water still has to flow ove
 a rim to enter a dug hole. Kelp, suspended splats and fabric sample the local flow.
 Underwater light accumulates air only along the visible portion of each ray.
 
+With `?sdfCache=1`, [fractional boundaries](../src/shaders/ocean-cut.wgsl)
+use a 65 × 65 × 29 lattice around the same pressure cells. Rebuild the corners
+each time the volume advances or scrolls. The shore cache covers only moving
+parcels, so the volume calls the [same distance function](../src/shaders/solid-distance.wgsl)
+on its own grid. For a face cut by rock, intersect the zero contour with the
+edges of two triangles and average both choices of diagonal. Both neighbours
+see the same open fraction rounded to 1/255. A solid centre closes all its faces.
+The pressure step sums area times speed on each face. Project the speed on the
+open part using the pressure difference. Multiplying by area again in the
+velocity texture would damp the wave twice. An isolated cell has no pressure
+correction. Small openings relax more slowly. The faces are stationary during
+each step, so moving rubble changes the boundary without a piston impulse.
+
 This is a hybrid solver. The moving volume stores local disturbances, while the
 rest of the planet uses the travelling solution. A wake left outside the grid
 is forgotten. The free boundary follows the wave model with feedback, so the
@@ -288,3 +301,53 @@ is a precedent for local editable material.
 [Pixar's Piper](https://renderman.pixar.com/stories/piper) describes building
 a beach from several grain types and colours. It is a visual reference for the
 palette. None of these sources establishes Pocket Factory's implementation.
+
+## Grounds of the wider world
+
+22 December 2026. Until here all ground had one recipe: waves of noise with round stones on it. The visitor's world now
+has seven kinds of ground with a shape of their own. They are switched by name in [grounds.ts](../src/world/grounds.ts)
+(`?grounds=0`, `?grounds=columns,clay`, `?grounds=-wind`), and a kind left out is not in the shader at all.
+The surveyed classic world, which the older checks stand on, has none of them.
+
+| Kind | Where | What it is |
+| --- | --- | --- |
+| `columns` | Lava coast | Basalt columns half a metre across, in steps, with open joints, worn rims and rust on some |
+| `shingle` | Around the foot of the columns | Broken stones with flat faces and sharp edges |
+| `blocks` | Bare high ground | Slabs of bedrock with three sets of cracks, some open, some healed |
+| `pebbles` | Rivers and lakes | Round stones of many rocks, dark and shining where the water wets them |
+| `clay` | The drying margin of a lake | Plates that shrank, parted and curled at the rim |
+| `wind` | Dunes and packed snow | Ridges and ripples across the wind, steep on the lee side |
+| `soil` | Meadows and wetlands | Moss, litter and damp patches in the colour alone |
+
+### Shape
+
+[grounds.wgsl](../src/shaders/grounds.wgsl) gives each kind as a height over the smooth ground, worked out from the place
+alone. A level of bricks adds only what its parent could not hold: the height softened to its own cell less the height
+softened to the parent's, and never more than half a cell. Over the levels that adds up to the whole, and the slide
+between two levels stays a slide. A joint too narrow to show still darkens the ground by as much as it did.
+
+Tiles (columns and plates) are the nearest of nine jittered points, and all kinds that are laid in tiles share one search.
+Places are kept in whole steps along two axes of the site, so the pattern is exact however far from the middle it lies.
+
+### What made it slow, and what did not
+
+A small array inside a function that a loop walks through lies in slow memory on this card. Seven such arrays, of two to
+nine entries, cost more than all the new ground. Written out without them, the same work took half the time. Sharing
+code to need fewer registers, the first two guesses, changed nothing.
+
+Ground whose faces point all ways is given finer cells at shallow angles (`slope_allows`). Columns, shards and ripples
+all do that, so the lava asked for a tenth more bricks. A tenth more bricks is not a tenth more late ground: the queue
+spills over sooner, and twice as much came late on a walk at 60 frames a second. `relief_told` tells less of their
+unevenness: the lava now asks for 2 % more than the plain ground, the packed snow for 6 %, the dunes for none.
+
+### How each ground gives way
+
+[soils.ts](../src/world/soils.ts) is a table with one line for each material: how far a foot sinks, how much of what it presses
+down comes up at the rim, how deep feet can pack it, how steep a cut stands, each dry and soaked, and how high above
+the water it dries. The card names the material under the foot and under the shovel (`soil_at`). The amounts are
+chosen by eye and by common sense, not measured in the field.
+
+The square that holds prints and cuts is still one of 32 m. On the beach it lies still, in the frame of the tide pools. Away
+from it, it goes with the walker ([tread.ts](../src/world/tread.ts)) by whole columns, so a print stays where it is on the ground
+until it is more than 16 m behind. The beach keeps its own prints and gets them back. Tide pools, broken rocks
+and running water in a cut stay on the beach: a hole dug by a lake stays dry.

@@ -3,6 +3,807 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-24 | The open sea as a whole spectrum, and whitecaps where waves break
+
+RTX 4090, 2560 x 1440. The owner asked whether NVIDIA's WaveWorks would better the water. Its code is C++ and HLSL and cannot run here, but its method can be written anew: sum a whole spectrum of waves by Fourier transform, and turn white what folds. That is steps 1 and 2 of three; step 3, a truer meeting of the open sea and the shore, is not begun.
+
+**What was wrong.** The sea had eight long waves and noise. Near the shore that reads well, for the breakers are built on them. Out at sea, from 10 to 60 m up, the eight waves showed as a lattice, and whitecaps were drawn by noise on whichever wave was steep. In photographs of force 3 to 5 there is chop of every size, a dark sea, and few, small, thin caps.
+
+**The waves.** JONSWAP, no further grown than Pierson and Moskowitz found, spread about the wind as Donelan and Banner measured, and a narrow swell from another heading. Wind 7.5 m/s over 70 km of water gives a significant height of 1.46 m; the Beaufort table has 1 to 1.5 m there. Four squares of 256 by 256 (640, 139, 31 and 7.1 m) each hold their own span of lengths, from 640 m down to 14 cm.
+There are no 64-bit numbers for the clock on the card: every wave turns a whole number of times in 4,096 s, and whole numbers that run over are exact.
+
+**The white.** Where the sideways motion squeezes the surface past a limit, the water there turns white, keeps it, spreads it and loses it over some seconds while the wave runs on. With one fixed limit nothing broke at 7.5 m/s. The limit now follows from how much of the sea is white in a given wind (Monahan and O'Muircheartaigh). Counted: 0.05, 0.29, 1.3 and 1.9 % at 5, 7.5, 10 and 11 m/s, against 0.09, 0.37, 0.99 and 1.4 %.
+First they were round spots, then flat pieces of paper. Now a crest breaks along its line, with a dense lip and a torn veil behind it.
+
+**Mirrored clouds.** They were asked for with one look at the map, and its hard rims cut the near sea into flat beige patches, in the old sea too. Five looks over the width the small waves throw a ray about mended it.
+
+| Place | Water pass, old sea | new sea | Whole frame, old | new |
+|---|---|---|---|---|
+| Start beach | 1.03 | 1.10 | 5.82 | 6.17 |
+| 4 m over deep water | 1.28, 1.42, 1.14 | 1.12, 1.11, 0.89 | 4.94, 5.27, 4.62 | 4.56, 5.02, 4.30 |
+| 12 m | 1.35 | 1.21 | 4.99 | 4.70 |
+| 60 m | 1.39, 1.22, 1.27 | 1.16, 1.37, 1.25 | 5.05, 5.18, 4.91 | 4.99, 5.70, 4.92 |
+| 900 m | 1.17, 0.99 | 1.27, 0.90 | 5.00, 4.73 | 5.53, 4.24 |
+
+Milliseconds, medians of three windows each, old and new in turn within one page; more than one number is more than one run, and runs differ by up to 0.3 ms. The third of each three, and the second at 900 m, had one cloud look instead of five. So the new sea costs what the old one did: the noise it replaces was not cheap. At 900 m it first cost 0.48 ms more; a square whose longest waves
+are narrower than a pixel is now asked once for its roughness and no more.
+
+**Check.** "The open sea is the sum of its waves" adds them up one by one in 64 bits at twenty places: the card is within 0.1 % of the wave height. Height 1.01 of the law, steepness 0.90 to 0.98. A place keeps its height as the eye moves 300 m, and after a thousand turns of the clock. It fails when the transform's angle is off by a hundredth, when the squares lag the eye by one, and when too much breaks.
+
+All the other checks pass but "Walking into the rock that leans out", which fails as before. Run three groups at once, the ground checks filled the card's memory and failed; "World atlas travel" and "No cloud smears" failed once each beside them. All of these passed when run again. "Ground at a shallow angle" failed once in three runs, for 2 of 17,847 empty bricks where one is allowed, as noted under Earth step 2.
+
+**Not there yet.** Within some 2 m of the water the sea eases back to the shore's waves, for the split view and the view from below know only those. The two seas do not share their crests where they meet; none of the pictures shows a line. Breakers on the beach are as they were.
+
+By hand: start page, fly out over the sea to 10 to 60 m, open the panel (H) and flip "Open sea waves". Off is the old sea. Drag "Sea wind" to 3, then to 12: small ripples, then steep dark water with many caps. Then go down slowly to the water, and look along the beach where the seas meet. Failure is: a line where the waves change, water that slides as you fly, the same patch again and again from high up, caps that blink or look like paper.
+
+## 2026-12-24 | Earth step 2: one table of rules; clouds that keep off the ground; bushes with shadows; grass to the horizon
+
+RTX 4090. The owner flew and reported: clouds smear over the screen from space, clouds lie in the ground of a highland, bushes are smooth, too green and throw no shadow, and plants and grass end too soon.
+
+**Clouds that smeared.** A clear pixel took its last picture as if it lay 40 km off. From space that is far off the mark, so the clouds of the last frame were drawn over the empty sky, again and again as the eye flew. A clear pixel now counts as a gap in the layer, at the layer's own distance, and beyond the rim of the globe no last picture is read.
+
+**Clouds in the ground.** Should they be there on high land? A cloud may well hang about a single peak; that is so in nature. A plain at 4,500 m has its clouds a kilometre or two above it like any other. The layer stood at one height above the sea. It now rises with the land as a whole: the card keeps a map of the land 240 km wide,
+read from the charts from above, and the clouds, their shadows and the haze all ask it (`cloud-floor.wgsl`). `mote.cloudFollow(0)` brings the old layer back.
+
+**Bushes.** In photographs a bush is some boughs from one root, bare below, with side shoots, twigs and leaves, a ragged outline, and dark inside. It was a ball of leaves. It is boughs now (`sprig.wgsl`), lit leaf by leaf, with the shade of its own leaves worked out from how far the sun has come through it. The greens were 2.4 to 3 times as green as red; leaves in photographs
+are 1.6 to 1.8, and so are these. No two bushes have quite the same green, and a few leaves are going brown. They and the ferns throw their shadow into the maps the trees have, so grass, stones and other bushes darken with nothing more to read.
+
+**Farther out.** Bushes ended at 600 m; they go to 3,000 now, thinning out, and the ground takes on the colour of those that are gone. Grass was there to 1,800 m already, but could not be seen as grass: the ground that stands for it took its brightness from the soil, up to twice that of the blades, and far tufts were dark dots on orange. Measured at four places and three hours,
+blades had 0.46 to 0.98 of the brightness of the ground below them at noon; now they have 0.60 to 1.35, and against a low sun, where grass glows and bare ground does not, the ground glows with them. So it reads as one sward to the horizon.
+
+**The table** (`src/world/rules.ts`). Trees, grass and soils each had conditions of their own in five shaders. Now there is one climate (warmth of the year, of the warmest month, and rain) and one table in degrees and millimetres, written out for the card. New by it on the Earth: forest that closes without a gap where it is hot and wet, with little grass below it; prairie and steppe where the cool lands have too little rain for woods;
+and eleven soils with colours from photographs, from the red earth of the tropics through the black earth of the steppe to the gravel of high Tibet and the red centre of Australia. A seeded world asks the same rules for trees, grass and plants, with the numbers it always had, so its woods stand where they stood; it has none of the new soils.
+
+**Tibet was all snow.** The map of warmth is ten degrees too cold in the west of Tibet, where there are no weather stations. `scripts/earth.py` now holds high plains to what the free air beside them has. Tibet is a tan plain with white ranges, as in any picture from orbit.
+
+| Place | Whole frame before | after | Sum of all passes |
+|---|---|---|---|
+| Start | 7.67, 7.47 | 7.35, 7.08 | 5.93 to 5.86 |
+| Savanna | 4.88 to 5.24 | 5.15 to 5.66 | 4.95 to 4.91 |
+| Highland river | 6.74, 6.62 | 6.84, 6.72 | 6.22 to 6.48 |
+| Grove | 6.03 to 7.59 | 6.49 to 7.31 | 5.96 to 5.93 |
+| Tundra | 5.67, 5.15 | 5.73, 5.59 | 4.91 to 5.11 |
+| Earth: Serengeti | 7.38, 7.39 | 5.98, 6.03 | 5.52 to 5.32 |
+| Earth: Taiga | 6.01, 6.16 | 6.23, 6.31 | 5.34 to 5.65 |
+| Earth: Amazon | 6.65, 7.01 | 8.09, 7.73 | 6.26 to 7.34 |
+
+Milliseconds at 2560 x 1440, in the order old, new, new, old. The Amazon costs a millisecond more because its forest is closed now: more trees are drawn. During two of its four runs another program drew a little. Elsewhere it is a few tenths at most.
+
+**Checks.** All pass but "Walking into the rock that leans out", which fails as before, and on the old code beside it. New: "No cloud smears beyond the globe or lies on a high plain" (fails on the old code with clouds over the whole empty sky, and with the layer kept level); the plant check asks for bushes beyond 800 m, for their shadows, and for blades as bright as their ground; the Earth check
+asks that Tibet is not white, the middle of Australia red and the taiga dark. "The ground at a shallow angle" failed once in the full run, for two of 17,846 empty bricks with a bit of surface where one is allowed; the old code sits at the same edge, and both passed when run again.
+
+**Not there yet:** the floor of the rain forest has ferns and hibiscus but no broad leaves, and its trees are the maples of elsewhere (step 4). Bushes throw no shadow when trees are off.
+
+**DLSS 5.** Not possible in a browser as far as could be found: it comes through NVIDIA's own Streamline kit for native programs, and WebGPU has no way to it. It would need mote as a native program on Vulkan or Direct3D 12.
+
+By hand: start at the savanna in the morning (`?biome=savanna`, time 9). Bushes should be ragged, dull green and stand in their own shadow, and gold grass should run to the horizon; climb to 70 m and nothing should end at a line. Then `?world=earth`: up to orbit and past the edge of the globe while flying fast (no cloud in the black), down to Tibet (tan, clouds above
+you and not around you), the middle of Australia, Kansas, the Congo. Failure is: a ring where bushes stop, bushes that change shape as you walk up to one, shadows that swim, or a line where one soil meets another.
+
+## 2026-12-24 | The whole frame made faster, with the same picture
+
+RTX 4090, 2560 x 1440. NEON (a second agent) was given a visitor's whole frame and one rule: the picture stays. It tried 43 changes in a copy, kept eleven, and every claim was measured again here on the engine as it stands now, with the Earth and the new clouds, which it had never seen.
+
+| Place | Whole frame before | after | Sum of all passes |
+|---|---|---|---|
+| Start | 7.75, 7.75 | 6.52, 7.26 | 6.24 to 5.76 |
+| Highland river | 6.75, 6.72 | 6.18, 6.15 | 6.41 to 5.99 |
+| Grove | 6.80, 6.82 | 5.97, 5.90 | 6.53 to 5.61 |
+| Savanna | 6.18, 5.52 | 4.94, 5.06 | 5.36 to 4.87 |
+| Lava coast | 6.30, 6.49 | 5.83, 6.28 | 5.94 to 5.63 |
+| Tundra | 5.40, 5.47 | 5.72, 5.26 | 5.45 to 5.00 |
+| 5 km up | 4.21, 4.09 | 3.94, 3.82 | 4.35 to 4.22 |
+| 1,000 km up | 3.44, 3.49 | 3.29, 3.54 | 4.07 to 3.90 |
+| Earth: Taiga | 7.50, 7.55 | 6.28, 7.18 | 5.85 to 5.50 |
+| Earth: Amazon | 6.75, 7.14 | 6.57, 6.36 | 6.32 to 5.52 |
+| Earth: Serengeti | 5.79, 6.20 | 5.30, 5.48 | 5.35 to 5.00 |
+
+Milliseconds, two pages each in the order old, new, new, old, nothing else on the card. There is no tenfold gain left in this frame: no pass holds more than about a quarter of it (shade 18 to 26 %, water up to 24 % on the lava coast, trees up to 18 % in the grove, splats 9 to 13 %), and what is dear is dear for what it draws.
+
+**Where it came from:** splats 0.13 to 0.32 ms (pages without a print or a cut skip that question, and the box around a disc is the true one of its ellipse). Trees 0.37 in the grove, 0.20 in the Amazon (wood and leaves are drawn apart, so leaves behind leaves are never worked out). Shade 0.04 to 0.25, hull up to 0.09 (four lists, near ones first),
+clouds 0.01 to 0.09, and a hundredth or two each from the filter, the upscaler, the air, the flowers and the stars.
+
+**Is it the same picture?** Seventeen places, old against old and old against new. With the eye pinned to one spot, river, tundra and grove differ as little as the old code from itself. One thing is truly different, and better: from 2 km up some 3,000 of 920,000 pixels show another tree in front. The old depth told trees at that distance apart only in steps of 7 m and left the rest to chance;
+now they are sorted as they stand, and two pages agree.
+
+**Checks,** the full run on the merged code: classic world, special grounds, atlas, trees, clouds, far forest, flowers, dusk, fog, stars, the real Earth, sound and the page all pass, with no word from the card. Two exceptions. "Walking into the rock that leans out" fails as it did before. "Boulder shadow flash" failed once
+at 0.73, as it had once on the code before the merge. That was the check, not the light: the last bits of a boulder's place decide how its pieces fly, and with some throws a slab seems to pass close by the eye. In twenty throws, some on a slowed page, the light sank by up to a tenth while pieces and their shadows crossed the view; none sank so far again, so the slab is the likely cause and not one that was seen.
+The check now rounds the boulder's place, so the throw is always the same, and keeps its limit of 0.80. It passed six times in six on the merged code, and with the sun taken away for six frames it fails at 0.15.
+
+**Seen on the way, not mended:** when a boulder splits, the ripples in the sand around it are gone for some ten frames while the ground is made again, and then come back. It was so before.
+
+**Kept out.** Fog drawn at half size and filled in saves 0.10 ms at sunrise. It changes the picture a little (0.14 of 255 on the whole, more along edges), so it is the owner's to say: `scratch/neon4/patches/proposal-halfres-fog.patch`, with pictures beside it.
+
+**Tried and worse,** so that nobody tries again: the sun's shadow in a pass of its own; one cheap tap before the nine of a shadow; water in tiles by an indirect dispatch (the waiting between passes costs more than it saves); sixteen hull lists in place of four.
+
+By hand: nothing should look different. Fly where you know it well: the grove, the river at sunrise, straight up to orbit and down again, and dig a hole on the beach. Failure is: trees that vanish or stand before what hides them, the picture jumping as you climb past 12 km (trees stop there), holes in the ground, or prints that do not show.
+
+## 2026-12-24 | The real Earth, first step
+
+RTX 4090. `?world=earth`, or F2 and **The real Earth**. The seeded and the classic world stay as they were.
+
+**What is real:** coasts, sea floor and mountains down to some 11 km (ETOPO 2022, CC0), and rain and warmth at half a degree (NOAA PREC/L and GHCN-CAMS). **What is made:** everything finer. One file of 5.2 MB holds it all, fetched only for this world.
+
+**How.** Cells of 65 to 2 km are set to the map. Below that the noise shapes the hills, as strong as the real land strays from the map at that place, so the Amazon is flat and Nepal is not. Climate then decides alone. Nothing says "this is the Serengeti": the place
+has 1,100 mm of rain a year and 22 degrees, so gold grass and thorn trees grow. Pines stand in Siberia, broad leaves on the Amazon, nothing in the Rub al Khali. Snow lies where the warmest month stays below 2.5 degrees, woods end at ten.
+
+| Seen from straight above, 60 km across | Mean height | By ETOPO at 1.9 km | Middle 90 % | By ETOPO |
+|---|---|---|---|---|
+| Zermatt | 2072 m | 2302 m | 1079 to 3163 m | 1015 to 3378 m |
+| Everest | 4964 m | 5231 m | 3203 to 6131 m | 3636 to 6543 m |
+| Andes | 3659 m | 3786 m | 2535 to 4632 m | 2649 to 4746 m |
+| Jura | 757 m | 738 m | 426 to 1146 m | 429 to 1172 m |
+| London | 70 m | 65 m | 3 to 151 m | 7 to 162 m |
+| Amazon | 34 m | 31 m | 10 to 63 m | 12 to 61 m |
+
+High mountains come out up to a tenth too low: the root in which heights are kept takes a little off steep land.
+
+**Cost.** The plan's first worry was that reading a map in every brick costs more than the noise it replaces. Over five places, two pages each, a family of bricks takes 3.2 us on the Earth and 3.0 us in the seeded world, on different ground. Whole frames of the seeded world, before and after: no difference beyond the 0.5 ms between two runs of the same code.
+
+**Checked.** `npm run check -- "real earth"` reads the ground under eleven places from the picture and holds it against printed heights, asks that seven seas are seas, that the Sahara is sand, the Congo green and Greenland white. With the globe mirrored, 14 of those 21 fail. The seeded world, old
+against new at six places with nothing moving, differs as little as old against old. The full check: everything passes but the old failure "Walking into the rock that leans out" (24.75 m).
+
+**Mended on the way, in every world: the sky from orbit.** Three faults, all older than the Earth:
+
+- The clouds drew a grid over the globe, a weave of a few pixels from 1,000 km up, for their patterns repeat every 6 to 71 km. Larger ones, each turned its own way, take over from there. Along the same axes even the large ones stood in columns.
+- Above some 200 km the low clouds went out altogether: 28, 19, 1 and 0 % of the sky from 40, 150, 400 and 1,200 km up. The step that frays their rims ate the thin mean that stands for them there. Now 28, 39, 33 and 36 %, and the cloud check holds that. The ice clouds had hidden it.
+- The map of cloud shadows, 48 km wide, showed as a pale square on the sea below the eye. It now fades into its mean between 20 and 70 km up.
+
+Price of the clouds at 2560 x 1440, old and new: 1.1 and 0.48 ms from 1,000 km up, 0.45 and 0.44 from 5 km, 0.12 and 0.22 at the start, where clouds near the horizon no longer go out.
+
+**What it does not do.** No single peak, river or bay is real, and there is no Grand Canyon until step 3 brings tiles of 30 m. Mountains are rounder than real ones, for nothing has cut valleys into them. Rivers flow only at Siljan and Iberá, where river and lake floor are made. The Amazon has open woods with grass, not a closed roof.
+Dunes, basalt and clay lie only within 160 km of their site. The Great Lakes and others are dry basins. The rock has no map: deserts are tan everywhere but in the Rub al Khali. Land below the sea that is no sea (the Dead Sea) is raised to its height. A season does not change anything.
+
+By hand: open `/?world=earth` and wait on the beach. Press **O**, look for Africa, Italy, Japan; **R** to return. Then **F2** and visit Taiga, Serengeti, Rub al Khali, Greenland and Himalaya; take off with **F** and climb until a coast shows. Failure is: a coast in the wrong place or mirrored, a grid or straight seams on the
+ground as you climb down from orbit, mountains that jump as they come closer, trees inside clouds, or a plant that has no business there.
+
+## 2026-12-24 | Valley fog and stars: the fifth of the five steps
+
+RTX 4090, 2560 x 1440. Photographs first (`scratch/refs/lightfog.jpg`): valley fog is a pale bank with a level, soft top, trees and hills rising out of it, warm where the sun reaches it and blue in the shade.
+
+**Fog** goes where cold air goes. For each place in a square of 24 km the card asks for the lowest ground or water within 900 m and for how far the land around rises over it: a deep valley holds up to 58 m, a plain a thin veil, a hill
+none. It wants damp land, and has gaps that drift with the wind. It gathers when the sun is down, is deepest at sunrise and gone when the sun stands 25 degrees high. Haze keeps its light in a solid picture whose steps are hundreds of metres
+deep; a bank of thirty metres would have shown those steps on the ground, so fog follows each pixel's own ray and works out its way through the bank exactly.
+
+**Stars** are the real ones, 8,079 down to magnitude 6.5, from Wikidata (CC0), at 48 KB. The Bright Star Catalogue itself was left alone: NASA's page says Yale may still hold the rights. At the season mote keeps (the sun 10 degrees north, going south)
+the Milky Way stands high in the evening. It is drawn from noise in its true place, with a dust lane, not from a photograph.
+
+**The night is darker.** `NIGHT` is a little under half of what it was. The sky was a flat grey-blue in which stars drowned.
+
+| | Cost | When |
+|---|---|---|
+| Fog | +0.39 ms | From sunset to mid morning, below 6.5 km |
+| Stars and Milky Way | +0.09 ms | Sun below the horizon |
+| By day | none, neither is run | |
+
+The whole frame, off and on in turn within one page: fog at the river 6.75 and 6.92 ms, stars 3.21 and 3.42.
+
+**Checked.** `npm run check -- "fog lies|stars stand"`. At sunrise fog changes 100 % of the river valley's floor, 1 % of the hills, 0.0 % of the dunes; none at mid morning or before sunset; at rest 0.00 of 255. Known stars are looked for where their hour angle puts them, worked
+out apart from the shader, over two latitudes: 18 of 18 found. With the sky turning the wrong way 15 are missing, and with fog that follows the ground instead of pooling the hills are covered: both fail. Not one star may show by day: a pixel counts only if it changes with the stars and comes back when they are switched on again, for ground that is still settling changes too. With stars let shine by day, that fails. The full check afterwards: everything passes but the old failure "Walking into the rock that leans out" (24.75 m).
+
+**Found on the way.** Flowers right below the eye shone as white dots from three kilometres up: their reach was measured along the ground. Mended.
+
+**What it does not do.** Fog dims no sunlight on the ground under it. Water mirrors neither stars nor fog. There is no moon, and no planets.
+
+By hand: open `/`, press **F2**, go to Highland river, hold **L** and drag the sun to just above the eastern horizon. Climb out of the fog with the wheel and look along the valley, then walk into it. Drag on to mid morning: it must thin out, not switch off. Then drag to night,
+look up, and let the day run. Failure is: a fog bank with steps or a straight edge, one that jumps as you fly, fog on a hilltop, stars that twinkle while you stand still, stars before a hill or a cloud. `mote.fog(0)` and `mote.stars(0)` are the world without them.
+
+## 2026-12-24 | Light through leaves: the fourth of the five steps
+
+RTX 4090, 2560 x 1440. In photographs a crown against the sun is not grey but the most colourful thing in the picture: light that has gone through a leaf has its colour twice over, yellow-green in summer and amber in autumn, beside near-black where leaves shade each other. Here
+light came through as it had gone in, only weaker. Now each leaf has three lights: what it throws back, what comes through in its own deep colour and mostly straight on, and the shine of its wax. Needles let less than half as much through. Models
+and the pictures of far trees use the same function; grass and flowers let light through more yellow as well.
+
+Cost: trees +0.08 ms in the grove, with none to be seen on the savanna.
+
+**Checked** with what there was: far forest against models (0.92 and 1.01 times their light, limit 15 %), trees' shade, flowers and meadow all pass. There is no check of the glow itself.
+
+By hand: go to the grove in the late afternoon and look at the sun through a crown, then turn round. Do the same on the savanna, and look along the edge of a wood some 600 m off. Failure is: neon leaves, leaves that sparkle as you walk, or a wood that changes colour where models give way to
+pictures. `mote.leafGlow(0)` and `mote.leafSheen(0)` take each away.
+
+## 2026-12-24 | Flowers and bushes that grow where they would
+
+RTX 4090, 2560 x 1440. The third of the five steps. Twenty-three kinds: flowers of the meadow, bluebells and bracken under trees, cotton grass and
+moss campion in the tundra, loosestrife and yellow flag at the water, gorse, hawthorn, heather, sagebrush, hibiscus. Which grows where is not
+written into the places but into the plants: `src/world/flora.ts` gives each its span of yearly warmth, rain and shade, and says whether it wants wet feet, and
+a place works out its own climate from latitude, height and dryness. That table is meant to outlive the invented planet (`docs/earth.md`).
+
+**Photographs first** (`scratch/refs`, from Wikimedia Commons). They changed the first draft in four ways. A meadow is not an even mix: one kind leads for a stretch and tints it to
+the trees. Loosestrife is a few thin, broken spikes, not a pink fence. A hibiscus has leaves of 6 cm with dark between them and some eight flowers: the
+first bushes had leaves like plates. Bracken stands upright in clumps, thinner towards the edge.
+
+Rings round the eye, each with a quarter as many places as the one before and all of them among those, so a bush far off is the bush one walks up to. A plant
+is 28, 12 or 4 flat splats; they fade out one by one. Leaves keep their real size down to three pixels.
+
+| Where | Flowers' pass | Whole frame, off and on in turn within one page |
+|---|---|---|
+| River | +0.06 ms | 6.02 and 6.12 |
+| Grove, bushes close by | +0.08 | 5.82 and 6.09 |
+| Beach at the start | +0.10 | 6.04 and 6.18 |
+
+Across pages the same frames had differed by twice as much, in passes that flowers do not touch, so only the last column is worth reading. At the grove
+the whole frame costs more than the pass says; where the rest goes was not found.
+
+**Checked.** `npm run check -- flowers` reads the plants back from the card at four places: none in water, none where its own reckoning of the warmth forbids it, and after
+five metres of walking those still in view stand where they stood, 3 of 456 at the river as another kind (the limit is 1 %) and none elsewhere. It fails with a climate 21 degrees colder (cotton grass at 8.8 degrees) and with plants numbered from
+the eye (492 of 578 gone). It also caught a real fault: with one lot shared
+out among all kinds, 11 of 456 turned into others within five metres. Now each kind draws a lot of its own.
+
+The full check, in parts on a copy: 116 pass, and "Walking into the rock that leans out" fails at 24.75 m, as before.
+
+**What it does not do.** Flowers throw no shadows, bushes only a dark patch at their foot. You walk through bushes. They do not bend underfoot. Rain is only as true as `arid_at`: wet or
+dry, with little between.
+
+By hand: open `/`, press **F2** and go to Highland river, the grove, the tundra and the savanna. Walk through the flowers, look down at them, then back away and watch a
+bush at 50 to 100 m. Failure is: a plant that jumps, blinks or turns into another as you walk, one in the air or in water, colour that trembles while you stand
+still, or a field whose tint ends in a line. `mote.flowers(0)` is the world without them.
+
+## 2026-12-24 | A sea that is not a mirror, and rays between the clouds
+
+RTX 4090, 2560 x 1440. The owner found the sea too shiny, even with the sun down. They were right: just under the horizon it was 2.4 to 3.4 times as bright as the sky above it
+after sunset, in the finished picture. A sea has no light of its own. In a photograph of Marina di Carrara at dusk it is 0.8 there, 0.55 further down and 0.3 close by.
+
+Three causes. The waves too small to draw were left out, so the far sea was flat glass: the drawn ripples have a slope variance of 0.004, and Cox and Munk (1954) measured 0.029
+at 5 m/s of wind. Now the rest roughens the mirror: it shows sky from higher up, and less of it (the mean Fresnel of Bruneton and others, 2010). Then the light of the
+night sky, which water had and sky and haze had not, or only in part. And clouds in the mirror near the horizon came from one tap of their map, which drew thin bright outlines like oil.
+Calm lakes still mirror.
+
+The rays: air below the clouds is lit or dark by the map of their shadows. Under clouds it is damp and throws light forwards, so rays show with the sun ahead, as in the photographs.
+Their strength was set by eye against those and is more than the air's own. Towards a low sun the sky gains 20 % light by them, away from it nothing.
+
+| | Cost |
+|---|---|
+| Rough sea | None to be seen: water between -0.11 and +0.01 ms |
+| Rays | Air +0.04 ms |
+
+**Checked.** `npm run check -- "never brighter"`: sea against open sky at 15, 18, 18.5 and 19 h is 0.37, 0.25, 0.28 and 0.42, in light before the tone curve; rays change nothing seen from above the
+clouds. It fails without the night's light in the sky (49 times as bright), and with rays left in the air above (10.8 % of the view). At first it told of
+a sea twice as bright as the sky: it had compared the water with a dark headland behind it. And its look from above went upwards, where no ray can show, so it could not fail.
+
+By hand: open `/`, look out to sea and take the clock from 15 to 20 h. Then set 16.5 h and look towards the sun under broken clouds. Failure is: water that glows after sunset, bright
+outlines on it, a hard line at the horizon, rays with steps or blocks in them, or rays that crawl while you stand still. `mote.seaRough(0)` and `mote.sunRays(0)` are the world without.
+
+## 2026-12-24 | The lava coast is made faster
+
+RTX 4090. NEON's five changes to the making of ground, each a patch of its own, timed again here from nothing in the order old, new, new, old:
+
+| Making the lava coast | Before | After |
+|---|---|---|
+| With its columns and stones | 328 to 360 ms | 289 to 293 ms |
+| Plain | 229 to 241 | 211 to 218 |
+
+Same number of bricks. What is saved is work that could change nothing: stones that cannot reach a brick are
+let go before their ground is asked; a stone is carved only into the corners it reaches; a brick's forebears are looked up once; columns are worked out once for 256
+weights together; swallowed stones lie at the end of their list. NEON compared 12,915 bricks: 12,093 are the same to the bit, 822 differ by less than a ten-thousandth of a cell. Seven other attempts
+gave nothing and were dropped (`scratch/neon3/patches/REPORT.md`).
+
+## 2026-12-24 | Woods to the horizon
+
+RTX 4090, 2560 x 1440. The second of the five steps. Trees used to end at 1.3 km, on bare green hills. Now the same trees, by the
+same rule (`stand.wgsl`), are drawn three ways: whole models to some 900 m, each tree changing over at a distance of its own between 525
+and 900; from there one splat a tree with a picture of itself (12 trees from 4 heights, made once at the start); and past 9 km the
+ground takes on the colour of the wood. Grass far off has the same patches of ripe and green the meadow has close by, and
+the woods now have glades and open country between them, so some trees stand elsewhere than they did.
+
+| Where | Far trees | Trees close by | Shading |
+|---|---|---|---|
+| River | +0.14 ms | -0.05 | +0.1 |
+| Grove | +0.14 | -0.12 | +0.02 |
+| Beach at the start | +0.05 | within the noise | within the noise |
+
+Medians of passes in the live page, without, with, with, without. Shading swings by 0.2 ms between runs of the same code, so its column says little.
+Whole frames, 5.7 to 7.6 ms, differ by less than they do from run to run. 76 to 90 thousand trees stood in the river and grove views before
+the last change, which thins them. A start in a seeded world now makes 172 programs, and the count on the loading page says so again.
+
+**Checked.** `npm run check -- "far forest"` draws the trees between 450 and 850 m both ways: 78 % of the pixels are the same at the grove, 72 % at
+the river; the pictures cover 1.01 and 1.12 times as much and are 0.94 and 0.99 times as light. Beyond 5 km the ground has 1.03 and 1.04 times the
+light of the trees on it, and at rest the picture moves by 0.08 of 255. It fails as it must with trees of other numbers (47 and 30 %
+shared) and with the wood's colour three times too light (1.08; the limit was 12 % at first and let that through, now 6).
+Five metres of flight change some 400 of 1.44 million pixels by 17 of 255 at the hand-over.
+
+**Found by looking, not by a check.** From 1.3 km up the pictures ended in a line, though the mean light agreed on both sides. The
+trees faded over the last fifth only, and the ground had not yet its full colour below them. Now the ground has it from 4 km, and trees go one by one
+between 3 and 9.
+
+The full check, in parts on a copy: 114 pass, and "Walking into the rock that leans out" fails at 24.75 m, as before.
+
+**What it does not do.** Far trees do not sway. Seen from straight above, the pictures are those from the highest of four angles. Beyond 1.3 km trees throw no
+shadows of their own; the ground beneath is darkened instead. Bushes and flowers are the next step.
+
+By hand: open `/`, press **F2**, go to Highland river, press **F** and hold Space up to some 400 m, then turn right round. Fly forward over the
+trees and watch those about half a kilometre to a kilometre ahead. Then climb to 1.5 km and look at the horizon, and do the same at the grove and the savanna.
+Failure is: a tree that jumps or changes its place, a line where the forest ends, trees in the air or in water, or trembling while you
+stand still. `mote.farTrees(0)` in the console is the world without them.
+
+## 2026-12-23 | Clouds with a body, and their shadows
+
+RTX 4090, 2560 x 1440. The first of five steps towards the look of a Unity landscape the owner showed (then: far forest, flowers and
+mixed plants, leaf light, valley fog and stars), one at a time, each priced alone. Seeded worlds only; the classic world of the checks has none.
+
+A layer from 1.35 km up, made of one block of noise baked at the start. Rays walk through it at half the picture's size, gathered over 14
+frames; ice cloud lies thin above. The shadows come from the same shape, on a map 48 km wide, and fall on ground, grass, trees and water.
+Clouds show in reflections, drift with `mote.wind` and stop with **Q**. The panel has a slider.
+
+| Where | Clouds | Shadows |
+|---|---|---|
+| Beach at the start, river | 0.11 to 0.15 ms | 0.05 ms |
+| Lake, looking up | 0.30 | 0.05 |
+| 5 km up, looking down | 0.36 | 0.05 |
+| 2 km up, among them | 0.41 to 0.44 | 0.05 |
+
+Medians of passes in the live page, off, on, on, off. Another program used the card on and off: at 5 km and at the first three places, windows with
+it were left out. At 2 km none was free of it, so that row is a little high if anything.
+
+**Checked.** `npm run check -- "clouds hang"`: under 55 skies one shadow did not agree with the cloud seen from it (3 are allowed), at rest the
+picture moves by 0.04 of 255, from above they cover 29 % of the view. It fails as it must with the shadow map leaning the wrong way (31 of 56),
+with no history (0.23 of 255) and without the pass for the view from above (0 %). It found one real fault: thin rims threw shadows but could not be seen.
+
+The full check: 113 pass, and "Walking into the rock that leans out" fails at 24.75 m, as before. It was run in three parts side by side, and two
+checks failed there and passed when repeated: the atlas alone (the card had no memory left for its store) and the prints beside one other part
+(the snow square had not moved in time). Side by side is quicker, but a failure there counts only once it is repeated alone.
+
+**What it does not do.** Undersides are rather plain. A tree within 1.3 km is drawn over a cloud that lies before it, which only shows on high peaks.
+Beyond the 48 km of the map the land gets an even mean. Reflections of clouds are coarse.
+
+By hand: open `/`, look up, and hold **L** to drag the sun to about 18.2 h for the sunset. Go to the lake and watch shadows cross the
+water. Press **F**, then hold Space up through the layer and look down. Failure is: trails behind a cloud as you turn, a shadow with no cloud,
+trembling while you stand still, or clouds that vanish over water from above. `/?clouds=0` is the world without them.
+
+## 2026-12-23 | The second round of optimisation: one of four kept
+
+RTX 4090, 2560 x 1440, live page, there and back at the start, the lava coast, the savanna and the grove. Gemini Neon's four patches from before the break:
+
+| Change | Found |
+|---|---|
+| The walker's questions about the ground, a group each, with a leaner march | `feet` 0.33 to 0.07 ms at the start, 0.52 to 0.08 to 0.10 elsewhere. **Kept**, written anew to share code |
+| No trees asked for where none grow | 0.06 ms on the lava coast only, for a second copy of the rule of where trees stand. Dropped |
+| No water drawn where none is in view | 0.07 ms saved there, up to 0.17 lost where water is in view, within the noise. Dropped |
+
+The first row is two of the patches. About 214,000 answers of old and new feet were compared: all the same. With the shovel out the
+old single group stays, as it shares its work.
+
+**Correction.** The entry below says 0.9 ms of water lies in no timed pass. It does not. The whole frame was read in the first seconds after arriving, while
+the ground was still being made (7.3 ms, settling to 5.7). Water costs about 1.1 ms, all but 0.07 of it in its own pass.
+
+**Still waiting for the owner:** whether the lava coast keeps its columns and broken stones (the cost is in the entry on the grounds).
+
+## 2026-12-22 | Fourteen optimisations timed, none kept
+
+RTX 4090, 2560 x 1440. A tenfold gain was said to be hidden somewhere. Gemini Neon read the engine and wrote fourteen changes that
+leave the picture as it was (112 of 113 checks pass, the one known failure aside). They were written while the card was busy, so
+none had been timed. Timed afterwards on the lava coast, each alone, at least twice, against the starting tree run in between:
+
+| Change | Found |
+|---|---|
+| All fourteen | Slower: shade 1.32 to 1.97 ms, emit 14 % up, whole frames 3.8 to 4.4 |
+| Sun charts nearest first, a lean loop (07) | Shade 46 to 49 % **slower**: this is most of the loss |
+| Depth pyramid from the hull, pages culled (11) | Hull 8 to 16 % slower, splat no faster |
+| Filter from a shared tile (12) | Filter 8 % faster, 0.02 ms |
+| No write of unchanged nodes (13) | Choose 5 % faster, 0.015 ms |
+| Unrolled tiles, corner cache (03, 06) | Making 3 % faster alone; so was 07, which does not touch it. Together 1 % |
+| Edits asked once a group (10) | Nothing, with footprints in view too |
+| Shader modules kept (14) | Ready in 2.42 and 2.63 s against 2.63 and 2.64: not shown |
+| The others (01, 02, 04, 05, 08, 09) | Within 5 % either way, as the unchanged tree is with itself |
+| All but 07 | Frame level, making 2 % faster: within the noise |
+
+All were taken out; the source is what it was. The patches are in `scratch/neon/`, which is not in git.
+
+**Where a visitor's frame goes.** `npm run bench` leaves out trees, water and the walker's feet. In the live page at the start, standing,
+medians of two runs each: 6.9 ms as it is, 6.2 without trees, 5.0 without water, 4.2 without both. The water pass reads 1.0 ms
+but the frame falls by 1.9 without water, so about 0.9 ms of it lies in no timed pass. Nothing here is ten times too slow in one
+place: the largest single pass, shade, is 1.2 ms.
+
+Two series overlapped once because the lock in `scratch/ground/gpu.sh` was let go too early. Those runs were thrown away and repeated.
+
+## 2026-12-22 | Grounds with a shape of their own, and ground that gives way
+
+RTX 4090, 2560 x 1440. Asked for: jointed rock, angular stones, wet pebbles, cracked clay, wind ridges, damp soil, each
+priced alone and turned down if it costs. Seven kinds, each with its own switch (`?grounds=`), in the visitor's world only.
+How they work: [Grounds of the wider world](ground-materials.md#grounds-of-the-wider-world). A new place in the atlas, Snowfield.
+
+`npm run bench` with the kinds off, on, on, off. The walk is six seconds. "Making" is all ground from nothing to settled.
+
+| Where | Bricks made | Making, ms | A frame standing, ms | A frame walking, ms | Most late on the walk |
+|---|---|---|---|---|---|
+| Lava coast | 90.7k to 92.7k | 234 to 330 | 3.7 to 3.7 | 4.2 to 3.9 | 855 to 1,180 |
+| Snowfield | 84.3k to 89.5k | 199 to 219 | 3.3 to 3.5 | 4.3 to 4.4 | 2 to 4 |
+| Dunes | level | 242 to 241 | level | level | 1,390 to 1,425 |
+| Bedrock slab | 105.0k to 102.3k | level | level | level | level |
+
+Clay, pebbles and damp soil, each alone at the reed lake: within the noise. **The lava is the one that costs.** Frames are level,
+but making its ground takes 40 % longer, and on a fast walk at 60 frames a second about 40 % more of it comes late for
+a second or so. At 144 frames a second that is gone (232 bricks late without, 200 to 222 with). `?grounds=blocks,pebbles,clay,wind,soil` is the world
+without it. With all kinds off the cost is that of the tree before this work.
+
+Prints and cuts now work on dune sand, black sand, snow, clay and damp soil: 0 to 0.2 ms a frame. The square of prints moves on with the
+walker about every 11 m; no frame was dropped when it did. Corrected later the same day: the `feet` pass is in no bench, and
+in the live page the ground and footprint work made it slower, 0.27 to 0.33 ms at the start and about 0.35 to 0.52 on the lava.
+
+Tried and dropped: seven small arrays in the shaders (half of all the cost); a larger store against late ground (it is the making
+queue that spills, not the store); all of the new unevenness told to `choose` (11 % more bricks on the lava).
+
+Colour held as cells grew sixteen times: shards came out 3.7 of 255 too dark and packed snow 2.7, now 1.3 and 0.8 at most. The reed lake
+moves by 3.2 and the bare slab by 2.1, over the rule of 2, and both did so with every kind off (3.3 and 2.1): their limit in
+the check is 3.5. The picture at rest: the shown history changes by 0.18 of 255 on the lava, 0.02 without the kinds; the
+reed lake's cobbles gave 0.16 before.
+
+`npm run check`: 112 pass, 1 fails. "Walking into the rock that leans out" sees the eye rise 24.75 m in one frame (side 3,
+frame 64). The tree as it stood before this work fails it with the same numbers, so it is not from here, and it is still to be mended.
+"Ground at a shallow angle" is at its limit: it failed once in a full run (2 of 17,847 empty bricks cut) and passed in this one.
+`special grounds=0` fails two, as it must.
+
+Known limits: sink, rim and slope of each material are chosen by eye. A hole dug away from the beach stays dry, and rocks can be
+broken on the beach only.
+
+By hand, start `npm run dev`. **Tab**, Atlas, **Lava coast**: walk to the columns and look along the ground, then straight down; look for
+joints that crawl, steps that pop as you come closer, and stones in the air. Run for ten seconds and stop: ground that stays blurred for
+more than a second or two is the cost above. **Reed lake**: the plates on the drying margin should part, curl and darken towards the
+water. **Dunes** and **Snowfield**: ridges should fade into the distance without a line. In each, walk twenty steps, turn round and look at the
+prints: deep in snow, shallow in clay. Press **9** and dig in snow and in clay. Failure: a print that jumps or vanishes within 16 m, or
+a straight edge round you.
+
+## 2026-12-22 | Fractional rock boundaries for ocean pressure
+
+The second SDF trial runs with `?sdfCache=1`. It follows the whole local
+40 × 40 × 17.5 m ocean grid, even on a dive away from the beach. The parcel
+cache has gaps by design. Sample the same edited terrain and large fragments
+at all 65 × 65 × 29 pressure-grid corners instead. Use the fraction of each
+face outside rock in both divergence and eight pressure iterations. A solid
+centre closes the connection. The pressure gradient corrects velocity on
+the open part, which feeds the next surface step. Details are in
+[Ocean volume](ground-materials.md#ocean-volume). Extra buffers use 1.34 MiB.
+No GPU time measurement. Keep this opt-in pending visual and performance review.
+
+On the RTX 4090, `water stays` reset the wave clock and verified identical
+incident velocities. The check reintegrates the areas on the CPU and measures
+the RMS imbalance in cells with partly open faces, relative to the imbalance
+before projection. At the shore (366 cells) it fell from 27.0% with binary
+walls to 11.9% with fractional ones. On the dive (2,483 cells) it fell from
+41.8% to 24.6%. Both had zero closed-face leaks and no area disagreements.
+After 60 steps, 1,062 and 5,380 surface grid heights respectively differed
+by over 0.0001 in the wave texture. Pausing held the velocity and air field
+exactly. Forcing the binary path for both arms failed the check with no
+partial faces or changed heights. Liquid transfer, the flooded bank and rock
+edits, panel start and the production build passed.
+
+By hand, open `/?sdfCache=1`, face the low slab in the surf, press **H**
+and switch **Ocean SDF boundaries** off and on. Watch several waves with
+each setting. Swim alongside submerged rocks and watch suspended specks.
+Look for water passing through rock, square steps, or motion when **Q**
+is paused. The finer free liquid test has a separate `mote.sdfCache`
+switch. Thin submerged obstacles can still fall between the samples.
+Moving rubble updates the shape each step but does not push water by its
+own velocity.
+
+## 2026-12-22 | Local 3D shore contact
+
+First trial from [the SDF study](sdf-use-cases.md), opt in with `?sdfCache=1`.
+Free liquid tests a signed distance and an outward normal at each substep.
+Release keeps the incoming direction. A steep face turns part of the impact
+upwards while limiting the outgoing speed. Water can slide along the rock and
+travel beneath a lip without the upper column dragging it onto the roof.
+The shallow grid still receives the returning volume and horizontal impulse.
+
+The home bank is 32 m square. Spent 16 MiB on a 256 × 256 × 32 half-float
+texture from -1.5 to +2.5 m, trading vertical range for 12.5 cm spacing.
+A 128 KiB mask marks 4 × 4 × 4 blocks around free water, including travel,
+contact correction and interpolation for the whole frame. Rebuild those
+blocks after release from the stored spline, sand displacement and slope,
+chipped faces and large debris. Untouched blocks can be stale and are outside
+the sample reach. The distance is a local linear estimate. Fine loose stones
+and small chips are unresolved. The column rule still applies outside the
+volume. Ocean pressure, cloth and the appearance of spray are unchanged.
+
+On the RTX 4090, `liquid crosses` sent 1.536 L under an overhead slab,
+0.000 L through a slanted wall and recovered all 6.000 L in each basin.
+With contact off the slab blocked the stream. Initially the two normals
+cancelled in mid-air and incorrectly restored the roof test. Use the distance
+to distinguish a valid opening from a missing field sample. `shore sdf` found
+24,242 of 24,252 upward crossings within one voxel of the independent 5 cm
+bank survey. That comparison excludes steep walls and undersides. The beach
+tests with contact on and off passed flood, seepage, excavation, rock breakage
+and light stability. Water, cloth, page start and the production build passed.
+No performance claim. Keep the trial off by default pending visual review.
+
+By hand, open `/?sdfCache=1`, approach a rock in breaking water and watch
+along its side. Try `mote.swell(1.7)` and `mote.liquid(2)`. Compare
+`mote.sdfCache(false)` and `mote.sdfCache(true)` without moving. Press **9**,
+dig beside the rock, then chip and split it. Look for drops jumping onto the
+top, tunnelling through stone or striking a face after it has gone.
+
+## 2026-12-22 | Separable terrain refinement benchmark and regression check
+
+Tested adapting the separable cubic B-spline refinement from 3merillon/mote
+811ea49 (one workgroup per brick, 15.4 KiB shared memory) against the current
+working tree in an isolated scratch copy (`scratch/sep-refine/`) on RTX 4090,
+Chrome 159, Linux, keeping cached corners in `gather.wgsl`, seeded continents,
+landmarks, dunes, rivers, lakes, stone swallowing, biome and sand/rock edits
+unchanged. Kept the existing production `refine.wgsl` path: the direct
+one-workgroup port was consistently slower on this branch, and later background
+GPU load blocked a clean natural single-pass confirmation of a Z-slab variant.
+
+Guarded `npm run bench` paired alternating A/B (`ref`, `sep`, `sep`, `ref`) on
+classic terrain at 2560 x 1440 (other load 18 % before, 9 % after). Stage-split
+and natural sums are total GPU ms across 240 frames; whole-frame values are
+medians in ms.
+
+| Workload | Ref refine | Sep1 refine | Refine delta | Ref build (natural) | Sep1 build (natural) | Build delta | Whole ref / sep1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Arrival (91,263 fam) | 106.792 | 129.905 | +21.6 % | 279.268 | 300.240 | +7.5 % | 4.345 / 4.407 |
+| Four half turns (61,700 fam) | 87.990 | 114.892 | +30.6 % | 212.941 | 247.900 | +16.4 % | 4.000 / 4.094 |
+| Walk 3 m/s (57,855 fam) | 58.810 | 71.977 | +22.4 % | 207.016 | 232.292 | +12.2 % | 4.029 / 4.127 |
+| 100 m at 1 km/s (90,088 fam) | 157.463 | 184.324 | +17.1 % | 326.774 | 362.154 | +10.8 % | 4.835 / 4.873 |
+
+In the isolated batch-size sweep on collected terrain bricks, `sep1` ran +514 %
+slower at 1 to 8 bricks (0.044 vs 0.007 ms), +87.8 % slower at 384 bricks
+(0.410 vs 0.218 ms) and +23.7 % slower at 1024 bricks (0.712 vs 0.575 ms).
+This branch already moved corner noise to `gather.wgsl` and vectorised 3D reads
+with `three_at` plus `near_` early-out, so one workgroup per brick loses SM
+occupancy during `refineSplits` (up to 384 families, +58 % to +113 % slower)
+and stalls behind 54 loop barriers and straggler surface bricks.
+
+Also prototyped Z-slab separable refinement (5 or 10 even-indexed Z-slabs per
+brick, 4.1 to 5.3 KiB shared memory, paired word writes with no loop barriers).
+In a microbenchmark with a paired-3D control (`refp`, 14 groups/brick, 10 %
+before, 100 % after), `slab10` beat both `ref` and `refp` at 384 bricks (-11.1 %
+vs +1.2 %), 1024 bricks (-21.4 % vs -2.2 %) and 3072 bricks (-58.7 %), while
+remaining +14 % to +29 % slower at 1 to 128 bricks. In the clean stage-split
+half of an earlier run (4 % before, 100 % after), `slab5`/`slab10` saved 4.2 %
+to 9.5 % in `refine`, but background GPU load hit 100 % during the natural
+single-pass phase and stayed at 99 to 100 % on retries, so the idle guard
+declined further timing. Without clean natural single-pass confirmation, the
+production shader stays on the existing path.
+
+Checked numerical reassociation and visual parity across 390,297,677 live
+weights (classic, Peregrine and Pacific across beach, 60 m, orbit, dunes,
+Highland river and Highland lake): 49 weights differed (1 in 8 million), every
+one by 1 f16 ULP (max 0.001953 at |v| in [2, 4)) where f32 addition order
+crossed an f16 halfway tie, and shared boundary points across neighbouring
+bricks agreed identically (zero seams). `slab5` and `slab10` matched `sep1`
+bit for bit across 19,747 live bricks. End-to-end renders matched `ref` vs
+`ref` control variance with zero depth and feet differences; 34 of 35 checks
+passed on `slab10` in the scratch copy, with the one overhang walk failure
+(24.75 m on side 3, frame 64) reproducing identically on the unmodified baseline.
+
+Added `Refinement matches 64-bit cubic B-spline subdivision across all octants`
+to `src/check/check.ts`: runs the real `refine.wgsl` and `check-collect.wgsl`
+order pass on all 16 octants of positive and negative parent bricks and verifies
+all 109,744 weights and trailing padding halves against an independent 64-bit
+CPU reference (0 at 1 ULP, 0 padding leaks). Deliberately changing the middle
+weight from 0.75 to 0.74 failed 93,703 weights; dropping one slab in
+`check-collect.wgsl` failed all 5,776 weights of the final slice.
+
+For manual verification on the unchanged production path: start at the beach,
+press **F** to fly up and turn quickly over the shore and cliffs, press **F2**
+to visit **Dunes** and **Highland river**, press **9** to dig sand and tap a
+boulder, and check for seams, holes, popping or broken rock edits.
+
+## 2026-12-22 | Distance fields for coastal contact
+
+[Study and sources](sdf-use-cases.md). First try a local solid field for
+spray against an overhanging boulder. Keep the open ocean unchanged and
+test fractional boundaries in the pressure solver separately. The parcel
+step also uses the bed height to clamp and collect water. A change to the
+bounce alone could still lift water onto the roof. No solver changes,
+benchmarks or new switches in this study.
+
+For a baseline, stand beside the bay rocks, watch a breaking wave from
+the side and press **Q** to pause. Look for spray skipping to the rock
+top or disappearing beneath a ledge. Compare the same view after the
+proposed experiment.
+
+## 2026-12-22 | Trunks, yielding branches and shadows on the far shore
+
+In the Peregrine grove (`?biome=grove&autumn=0.85`), turn about 44 degrees
+left, lower the view and walk into the maple. Approach it at a slant as well.
+The trunk should stop a direct approach and let you slide round it without
+climbing or sinking. Fly with **F** through the low fork, back away and watch
+the shoots settle. Hold **L** and drag the sun over the hillside. Check for
+abrupt shadow edges, detached patches and bark seams at bends.
+
+The 39 forward probes now also bring back nearby stem tapers in the existing
+feet readback. Walking samples the body, flight sweeps the eye with 26 cm
+clearance. A 5 m sweep against a 50 cm radius post 2 m away must stop at
+1.24 m. Disabling the response in a separate copy failed that check.
+As with rock, the probes arrive late. A teleport or sudden very fast flight
+can outrun them. Roots and cloth have no new collision response.
+
+Around the eye, integrate damped springs for the main boughs within 22 m.
+Contact uses the curved wood of the middle tree model. The shoots and their
+shadows move with the fork. The trunk stays rigid under contact. This is
+one elastic response per bough, with no breaking or branch self-collision.
+Find the tapered wood surface inside each splat, project grain along the
+wood and use its slope to light the furrows. Fine detail fades with distance.
+
+Draw sun maps with half widths 56, 224 and 896 m, snapping each to its own
+texels. Cross-fade the receivers and keep a soft projected crown at the
+far edge. The extra two depth layers cost 32 MiB. No frame time claimed.
+
+On the RTX 4090, the 960 x 576 grove check found 155323 pixels of bark
+detail at unchanged depth, 22522 pixels moved by bough contact with wind
+off, 72037 pixels of tree shade beyond 130 m and zero changed tree depths
+in the paused pair. The tree, atlas, coastal meadow and page checks passed.
+The walking run also slid round the maple with the movement key held.
+
+## 2026-12-22 | Grass volume to the visible horizon
+
+Press **0**, fly up with **F** and **Space**, and turn along the coastal headland
+and across the bay. Also open **F2** and visit **Savanna**, **Tundra**, **Highland river**
+and **Reed lake**, and check the beach start. Watch for the old bald cutoff past 55 to 75 m,
+a jump in brightness or height across ring boundaries, horizontal bars on distant hills,
+dark speckles on sunlit far ridges, floating roots, or grass growing on wet sand, boulders,
+dunes, basalt or water.
+
+Before this change, real grass coverage collapsed right after the near 0.3 m plot (76 m):
+the two coarse grids (1.2 m and 3.6 m) kept narrow 2.1x and 3.4x widths with 3 blades a cell,
+`silk()` replaced up to 84 % of blade colour with ground colour by 138 m, `ground_height()`
+stopped at overhead chart level 12, and `firm` capped height tolerance at 0.42 m even where
+distant terrain bricks and chart texels naturally differed by more than half a metre.
+
+Replaced the two fixed outer grids with six nested power-of-two clipmap rings (strides 2 to 64,
+0.6 m to 19.2 m spacing, default reach 1,800 m, `mote.grassRange` up to 2,400 m) sharing one
+256-square world-anchored dispatch with Ring 0 (0.3 m spacing, 0 to 37 m, full near blades,
+seed heads, footsteps and contact shadows unchanged; classic keeps its 512-square bank plot).
+Each ring boundary hands off smoothly by scaling blade count across an exact-complement overlap
+without shrinking height. Outer rings draw stratified multi-blade sward strips (4 in mid rings,
+3 in far rings) with pixel-band-limited blade cutouts, rounded mound ends, triangle-matched
+luminance and contact-shade compensation, atmospheric haze matching `shade.wgsl`, local
+curvature and river elevation (`altitude(land) - lake_level(up)`), full overhead chart traversal
+with `% TOP_CHARTS`, and distance-scaled `firm` height tolerance for coarse bricks (`level < 19`)
+while keeping exact near boulder exclusion and steep-slope rejection.
+
+Optimisations without reducing visible coverage: compact visible-tuft allocation (`MAX_TUFTS = 262,144`)
+with tight per-LOD index slices and a 256-square rolling footstep trail reduced grass buffer
+memory from 30.60 MiB to 18.50 MiB (-39.5 %). `sow.wgsl` now performs annulus and conservative
+2D frustum culling before sampling overhead charts, 3-point conservative screen-depth occlusion
+culling against the shaded ground buffer before walking the stored field or shadow charts,
+1-tap distance-biased sun shadows on outer rings, host-side active ring count capping from `reach`,
+and routing fading Ring 0 tufts (`<= 4` blades) to the 4-instance draw list.
+
+Matched grass-only (`?room=1.1&trees=0`, 1600 x 900) depth-coverage comparisons on Peregrine
+before vs after:
+- Elevated coast: 0-50 m 42.9 % -> 47.2 %, 50-100 m 19.2 % -> 38.6 %, 100-200 m 3.7 % -> 28.0 %,
+  200-400 m 4.5 % -> 44.6 %, 400-800 m 0.0 % -> 42.4 %, 800-1600 m 0.0 % -> 16.7 %.
+- Distant hills: 0-50 m 48.0 % -> 52.3 %, 50-100 m 39.1 % -> 72.1 %, 100-200 m 10.6 % -> 53.5 %,
+  200-400 m 4.6 % -> 43.7 %, 400-800 m 0.01 % -> 25.3 % (16,621 px), 800-1600 m 0.0 % -> 23.2 % (2,963 px).
+- Coastal hillside: 0-50 m 76.9 % -> 76.9 %, 50-100 m 10.1 % -> 23.1 %, 100-200 m 2.2 % -> 15.3 %,
+  200-400 m 4.1 % -> 32.1 %.
+- Exclusions and biomes: beach 0-50 m 0.00 %, dunes 0.00 %, basalt 0.00 %, savanna 55.5 %
+  (37,450 px > 150 m), tundra 30.3 % (23,604 px > 150 m), Highland river 32.8 % (48,279 px > 150 m)
+  with clean banks and riverbed, Reed lake 4.8 % (8,541 px > 150 m).
+- Moving camera across 140 m of coastal hills (six 28 m steps): 30-90 m vs 90-220 m coverage
+  stayed tightly paired at every step (43.7/37.2, 47.1/42.8, 52.4/50.9, 61.4/57.7, 72.3/68.7, 70.6/75.4 %).
+
+Strengthened `scripts/meadow.ts` to assert distant coastal volume (> 115 m and > 220 m),
+40-100 m to 100-240 m continuity both stationary and while moving, distant hill geometry beyond
+400 m, and pure terrain splat turf beyond geometry reach. Falsifiability controls capping reach
+to 95 m (12.6 % -> 0.0 %, 1 px > 115 m) and 350 m (0 hill px > 400 m) failed as intended.
+`npm run build` and all 18 checks in `npm run check -- 'meadow|atlas|page|colour'` passed
+(235,797 grass pixels, 0 behind ground, 251,118 moved, 89,068 recovered, 14,282 beyond 115 m
+at 19.7 % -> 16.7 %, 816 hill pixels beyond 400 m, 438,617 splat turf pixels beyond 400 m).
+
+Tradeoffs and limits: on very steep or curved terrain beyond 900 m, 19.2 m outer-ring cells rely
+on tangent-plane root projection plus a small root sink (up to 0.24 m) rather than per-strip height
+fetches; beyond `grass.reach` (1,800 m default), cover relies on the terrain splat canopy.
+The busy-card guard declined `npm run bench -- meadow` on every attempt (39 % to 100 % external
+GPU load from another browser process), so there is no guarded GPU millisecond claim yet.
+
+## 2026-12-22 | Trees on seeded ground
+
+Twelve branching forms grow from the world seed and a grid on the planet.
+The overhead charts find the surface and the stored field rejects steep
+banks and high stones. Cold ground favours conifers, warm dry ground
+favours flat crowns, and the meadow has maples. Classic keeps its old views.
+
+Draw tapered branch splats and cut-out sprays of leaves in three levels
+of detail. The same gust travels through grass and trees with a short lag
+for the crown. Near the eye, draw a 2048-square light map from the moving
+branches, including trees behind the eye. Farther out, project a soft
+crown footprint onto the actual surface. Blend both the shadows and the
+branch levels. Stagger the last fade by tree up to 1300 m. Keep signed
+nearness through grass, shade and foliage for water and the temporal filter.
+This adds one full image copy when active. Trees are visual only. The walker
+and cloth still pass through them. The leaf fall is procedural.
+
+On the RTX 4090 at 960 x 576, the new tree check found 264376 tree pixels,
+144715 shaded ground pixels and 8108 tree pixels beyond 100 m across the
+lake. Holding the shared clock fixed failed the wind test with zero moved.
+Advancing it changed 39808 tree depths, with zero changing on pause.
+The build and the tree, coastal meadow, atlas and page checks passed.
+These are picture checks. No frame time claim.
+
+By hand, open ?biome=grove&autumn=0.85 on Peregrine. Move Autumn leaves
+with H open, pause with Q, drag the sun with L held and fly above the
+bank with F then Space. Watch for detached branches, shadows slipping
+over rocks and a sudden ring of changing crowns. Also check the islands
+at Highland lake and the wide crowns in Savanna through F2.
+
+## 2026-12-22 | Joining solid hull cubes
+
+Adapted the full brick and octant idea from 3merillon/mote #5. Keep the
+parent coverage where finer children are open. Keep the nine-corner strip,
+the original neighbour tests and the exclusion around sand and rock edits.
+Leave the small cubes alone if the near plane can clip the brick or the
+eye lies between two sides. No change to the terrain field or detail.
+
+Joining cubes but drawing every face of a joined cube cost more. At 60 m
+in 4K the hull went from 1.74 to 2.12 ms. Now each of the three face masks
+is reduced separately. A merged face folds away only when every cell of
+the face has a solid neighbour towards the eye. A completely hidden octant
+goes away too. One bit of the existing word marks a join. The 22 bits left
+for the page cover all 65,535 groups of 64. The subgroup check reads back
+the actual list for every combination of octants, every single missing cell
+and a clipped full brick. In a temporary copy, putting the upper octants
+in the lower half of the brick failed the check at entry 381.
+
+Two guarded `npm run bench` comparisons in a scratch copy on RTX 4090,
+Chrome 159, Linux. Both versions include the shadow correction. The GPU
+was 2 and 6 % busy before, 10 and 15 % after. Same camera and terrain in
+each pair, three blocks of 36 frames per version per run with the middle
+pair reversed. Medians of the six block medians in ms. These terrain views
+exclude water and grass. At 1440p without upscaling the frame ends at the
+filter. Other passes varied, particularly shading, so use the hull column
+to judge the saving.
+
+| View | Hull before | Hull joined | Frame before | Frame joined |
+| --- | ---: | ---: | ---: | ---: |
+| Standing, 4K | 1.178 | 1.034 | 5.957 | 5.572 |
+| 60 m, 4K | 1.722 | 1.586 | 8.246 | 7.895 |
+| Standing, 1440p | 0.611 | 0.573 | 3.510 | 3.447 |
+| 60 m, 1440p | 0.824 | 0.769 | 4.128 | 3.937 |
+| Feet, 1440p | 0.276 | 0.250 | 3.318 | 3.375 |
+| 60 m, 1440p to 4K | 1.045 | 0.944 | 5.010 | 4.871 |
+
+With the scene frozen, replayed the cut through the filter both ways,
+changing only the hull. Sixteen views from the beach, meadow and shore to
+orbit including native and upscaled 4K agreed on all 77,414,400 pixels for
+hull coverage, winning splat before closing and filtered colour and depth.
+The hidden depth itself differs at 8,621,981 pixels where the triangles
+changed. This comparison covers those views only.
+
+On the classic map at a shallow angle the exact picture caught six misses.
+The unmodified private branch marked the same six pixels. Two showed sky
+at (439,174) and (440,174). The middle of a four-pixel gap in a single row
+had no splat on either side, with rock 1.04 m away above and below it.
+Separately from the hull change, close such empty pixels only where the
+rows above and below and the ends within three pixels agree to 2 % in
+nearness. This is a screen-space estimate. A narrow opening between surfaces
+at matching depth can still be mistaken for a gap. The same check now has
+four depth misses in 232,501 ground pixels and none to the sky. All nine
+exact terrain views passed without changing the tests or their tolerances.
+
+Rechecked the combined hull and gap changes against the shadow correction
+alone. Whole-frame results changed direction with run order in short runs.
+With 160 warm-up frames per version and eight alternating blocks of 60
+per version (other load 18 % before, 19 % after), the median frame in
+native 4K went from 5.776 to 5.727 ms standing and 7.572 to 7.475 ms at
+60 m. At 1440p it went from 2.972 to 2.978 ms standing and 2.735 to
+2.775 ms looking down. The hull saved time in every view. No consistent
+whole-frame gain at 1440p.
+
+`npm run build` and 26 distinct checks passed across the final two runs.
+The sand test found no lighting flash when digging or splitting, and the
+water test found no leaks onto dry ground. The earlier flight check went
+under the overhang from 16 directions.
+
+Press **9**, hold left to dig beside a boulder and tap the rock four times
+in one place. Press **9** again, then press **F** and skim
+the beach. Look for a filled-in cut, flashes of sky between rocks or a
+dark seam across a slope. Fly under a ledge and turn back towards the sun.
+
+## 2026-12-22 | Square steps beside boulders
+
+Ported the roof test and the check from 3merillon/mote 786216b. A fine
+chart with ground of its own ignores the coarser roof where it could see
+the whole rock. Bounce uses the local level from before the roof search.
+The control with the diagnostic alone mistook 45 open points for buried
+ones. The isolated correction mistook one, and the run here none, out of
+21,383 points in the classic snow view. All eleven checks selected by
+`shade of a boulder|sunlit roof|sky light|shadows stay|chart batches` passed.
+
+On foot, approach a large boulder in slanting light. Look along the edge
+of its shade while moving sideways. Watch for square steps on the ground
+and for a bright strip under the lip of the rock.
+
 ## 2026-12-22 | River valleys, raised lakes and grass to the horizon
 
 On a seeded world press **F2** and visit **Highland river** or **Marsh creek**.

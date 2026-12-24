@@ -4,6 +4,8 @@
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
 @group(0) @binding(2) var<storage, read_write> drawing : Drawing;      // footprint in metres and slide of each page, then the batches
+@group(0) @binding(3) var<storage, read_write> hull_draws : array<atomic<u32>, 16>;
+@group(0) @binding(4) var<storage, read> blocks : array<u32>;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -36,10 +38,22 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // One dimension of a dispatch stops at 65,535 groups, so the batches are laid out in rows of 256.
+// Four indirect hull draws encode their bucket in firstVertex (bucket * 16), keeping firstInstance zero.
 @compute @workgroup_size(1)
 fn finish() {
     drawing.work.x = 256u;
     drawing.work.y = (atomicLoad(&drawing.work.batches) + 255u) / 256u;
     drawing.work.z = 1u;
     drawing.work.hull_corners = 9u;
+    let stride = arrayLength(&blocks) >> 2u;
+    var total = 0u;
+    for (var b = 0u; b < 4u; b++) {
+        let n = min(atomicLoad(&hull_draws[b * 4u + 1u]), stride);
+        atomicStore(&hull_draws[b * 4u], 9u);
+        atomicStore(&hull_draws[b * 4u + 1u], n);
+        atomicStore(&hull_draws[b * 4u + 2u], b * 16u);
+        atomicStore(&hull_draws[b * 4u + 3u], 0u);
+        total += n;
+    }
+    atomicStore(&drawing.work.hull_blocks, total);
 }

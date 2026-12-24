@@ -16,7 +16,19 @@ fn exposed(mask: vec2u, hidden: array<vec2u, 3>) -> vec2u {
     return mask & ~(hidden[0] & hidden[1] & hidden[2]);
 }
 
-// A page is one invocation of a 64-wide dispatch, so its index fits in 23 bits.
+// As in 3merillon/mote #5, join only complete octants. Each half holds
+// two z layers. Reduce pairs in x, y and z onto the eight low corners.
+fn full_octants(mask: vec2u) -> vec2u {
+    let rows = mask & (mask >> vec2u(1u));
+    let squares = rows & (rows >> vec2u(4u));
+    return squares & (squares >> vec2u(16u)) & vec2u(0x505u);
+}
+
+// At most 65,535 groups of 64 pages fit in one dispatch. Bit 22 marks
+// an octant at its even low corner, or the whole brick at code 1.
+const JOINED = 1u << 22u;
+const WHOLE_BRICK = JOINED | (1u << 23u);
+
 fn hull_entry(page: u32, block: u32, hidden: array<vec2u, 3>) -> u32 {
     let half_ = block >> 5u;
     let sides = vec3u(hidden[0][half_], hidden[1][half_], hidden[2][half_]);
@@ -32,7 +44,8 @@ fn hull_corner(entry: u32, v: u32) -> u32 {
     // Fold each hidden face onto its shared edge. The two end faces lose
     // their outer pair of corners. The middle face loses just its tip (6).
     // The remaining triangles keep their exact edges, diagonals and winding.
-    var corner_bits = array<u32, 9>(3u, 1u, 2u, 0u, 6u, 0u, 4u, 1u, 5u)[v];
+    // Bits packed 3 per corner: (3, 1, 2, 0, 6, 0, 4, 1, 5) = 0x0530608bu.
+    var corner_bits = (0x0530608bu >> (v * 3u)) & 7u;
     if ((hidden & 4u) != 0u && v < 2u) { corner_bits = 2u; }
     if ((hidden & 1u) != 0u && v == 4u) { corner_bits = 0u; }
     if ((hidden & 2u) != 0u && v > 6u) { corner_bits = 4u; }

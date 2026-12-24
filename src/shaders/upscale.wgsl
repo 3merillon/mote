@@ -28,6 +28,8 @@
 @group(0) @binding(7) var<storage, read_write> far : array<f32>;
 
 override DIRECT: bool = false;
+override OPT_TILE: bool = false;
+var<workgroup> wg_tap : array<vec4f, 100>;
 const PI = 3.14159265;
 const SKY = -1.0;
 const ENDLESS = 1e30;
@@ -106,23 +108,40 @@ fn keep_history(pixel: vec2u, value: vec4f) {
 }
 
 @compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) id: vec3u) {
+fn main(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: vec3u) {
     let shown = vec2f(U.shown_width, U.shown_height);
+    let size = vec2f(F.width, F.height);
+    let last = vec2i(size) - 1;
+    if (OPT_TILE) {
+        let lidx = lid.y * 8u + lid.x;
+        let origin = vec2i(wg.xy * 8u) - vec2i(1);
+        for (var step_ = 0u; step_ < 2u; step_++) {
+            let t = lidx + step_ * 64u;
+            if (t >= 100u) { break; }
+            let gp = clamp(origin + vec2i(i32(t % 10u), i32(t / 10u)), vec2i(0), last);
+            let raw = textureLoad(picture, gp, 0);
+            wg_tap[t] = vec4f(squeeze(scrub(raw.rgb) * F.exposure), raw.w);
+        }
+        workgroupBarrier();
+    }
     if (f32(id.x) >= shown.x || f32(id.y) >= shown.y) { return; }
     let slot = u32(id.y) * u32(shown.x) + u32(id.x);
-    let size = vec2f(F.width, F.height);
     let uv = (vec2f(id.xy) + 0.5) / shown;
     let at = uv * size;                     // in the picture drawn, as if it had not been shifted
     let src = at - 0.5 + F.shift;           // in its pixel numbers: pixel i's sample lies at i + 0.5 - shift
     let base = vec2i(round(src));
-    let last = vec2i(size) - 1;
 
     // This frame's 3x3, and the nearest surface in it: a thin stone before the hills carries its own motion.
     var taps : array<vec4f, 9>;
     var nearest = 0.0;
     var farthest = ENDLESS;
     for (var k = 0; k < 9; k++) {
-        let sample_ = textureLoad(picture, clamp(base + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), last), 0);
+        var sample_ : vec4f;
+        if (OPT_TILE) {
+            sample_ = wg_tap[(lid.y + u32(k / 3)) * 10u + (lid.x + u32(k % 3))];
+        } else {
+            sample_ = textureLoad(picture, clamp(base + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), last), 0);
+        }
         // Only the water pass writes a signed distance. Keep the sign on the central tap for the blend.
         let c = vec4f(sample_.rgb, abs(sample_.w));
         taps[k] = sample_;
@@ -208,7 +227,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     for (var k = 0; k < 9; k++) {
         let w = wx[k % 3] * wy[k / 3];
-        let c = squeeze(scrub(taps[k].rgb) * F.exposure);
+        let c = select(squeeze(scrub(taps[k].rgb) * F.exposure), taps[k].rgb, OPT_TILE);
         sum += c * w;
         weights += w;
         let y = ycocg(c);

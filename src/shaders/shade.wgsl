@@ -1,4 +1,4 @@
-//! uses light chart sun dome air sky sand fracture shard
+//! uses light chart sun dome air sky sand fracture shard field stand hills
 // WHY: closes gaps, then turns the winning splat of each pixel into light. One look-up a pixel: the
 // material was worked out when the splat was made, so this costs the same whatever the world is made of.
 
@@ -30,6 +30,7 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 @group(0) @binding(23) var left_ : texture_3d<f32>;
 
 @group(0) @binding(26) var<uniform> pieces : array<Shard,96>;
+@group(0) @binding(27) var clouds_ : texture_2d<f32>;           // cloud-draw.wgsl
 
 // Soft contact in the sand and a short shadow along the sun ray.
 // The charts already contain the opening in the parent boulder.
@@ -88,6 +89,25 @@ fn mineral(p:vec3f) -> f32 {
 
 fn near_at(p: vec2i) -> f32 { return bitcast<f32>(seen[u32(p.y) * u32(F.width) + u32(p.x)].y); }
 
+// A grazing view can miss a whole short run in one row above the hull.
+// Only close empty pixels if the rows on both sides and both ends of the
+// run agree on depth. A skyline or a gap between two slopes stays open.
+fn enclosed_run(p: vec2i, width: i32) -> bool {
+    let above = near_at(p - vec2i(0, 1));
+    if (above <= 1.1e-5 || p.x < 3 || p.x >= width - 3) { return false; }
+    let tolerance = above * 0.02;
+    if (abs(near_at(p + vec2i(0, 1)) - above) > tolerance) { return false; }
+    for (var side = -1; side <= 1; side += 2) {
+        let q = p + vec2i(side, 0);
+        if (abs(near_at(q - vec2i(0, 1)) - above) > tolerance ||
+            abs(near_at(q + vec2i(0, 1)) - above) > tolerance) { return false; }
+        var end = near_at(p + vec2i(2 * side, 0));
+        if (end == 0.0) { end = near_at(p + vec2i(3 * side, 0)); }
+        if (abs(end - above) > tolerance) { return false; }
+    }
+    return true;
+}
+
 // What a pixel shows. A pixel is a gap when the hull is nearer than its splat, or when its splat lies well
 // behind nearly all its neighbours. It then takes a neighbour's splat: the furthest of those that lie in
 // front, which is the surface the gap belongs to and not something passing before it.
@@ -103,14 +123,17 @@ fn settle(p: vec2i) -> vec2u {
     var floor_ = solid;
     if (!gap) {
         if (p.x < 1 || p.y < 1 || p.x >= size.x - 1 || p.y >= size.y - 1) { return hit; }
-        // Seven of eight neighbours must be nearer. If both sides miss, the other six cannot suffice.
+        // Seven of eight neighbours must be nearer, except inside a short enclosed run.
         let threshold = mine * 1.02 + 1e-5;
         var before = u32(near_at(p + vec2i(-1, 0)) > threshold) + u32(near_at(p + vec2i(1, 0)) > threshold);
-        if (before == 0u) { return hit; }
-        for (var i = -1; i <= 1; i++) {
-            before += u32(near_at(p + vec2i(i, -1)) > threshold) + u32(near_at(p + vec2i(i, 1)) > threshold);
+        if (before == 0u) {
+            if (mine != 0.0 || !enclosed_run(p, size.x)) { return hit; }
+        } else {
+            for (var i = -1; i <= 1; i++) {
+                before += u32(near_at(p + vec2i(i, -1)) > threshold) + u32(near_at(p + vec2i(i, 1)) > threshold);
+            }
+            if (before < 7u) { return hit; }
         }
-        if (before < 7u) { return hit; }
         gap = true;
         floor_ = threshold;
     }
@@ -144,8 +167,6 @@ fn settle(p: vec2i) -> vec2u {
     return hit;
 }
 
-const NIGHT = vec3f(0.0013, 0.0019, 0.0034);        // it is never quite dark
-
 // Light on a place in the open air. `rel` is seen from the eye, metres.
 fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cell: f32) -> vec3f {
     let from_middle = rel - F.middle;
@@ -153,6 +174,7 @@ fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cel
     let high = max(0.0, length(from_middle) * 0.001 - SEA);
     let sun_mu = dot(F.sun, up);
     var sun = SUN_POWER * sun_through(high, sun_mu);
+    if (sun.x > 0.0) { sun *= cloud_free(rel); }
     let open = sun;
     if (dot(n, F.sun) > 0.0 && sun.x > 0.0 && (F.flags & NO_SHADOWS) == 0u) { sun *= sun_free(rel, n, cell, 12u); }
 
@@ -189,6 +211,19 @@ fn in_the_open(rel: vec3f, colour: vec3f, n: vec3f, rough: f32, view: vec3f, cel
     return light * mix(vec3f(1.0), textureSampleLevel(left_, level_, w, 0.0).rgb, first) + textureSampleLevel(added, level_, w, 0.0).rgb * first;
 }
 
+// What the clouds put before a pixel, and what they leave of the light behind. Drawn at half the size, on a grid that does
+// not take part in the picture's shift.
+fn cloud_before(at: vec2f) -> vec4f {
+    // From up there they stand before trees and water too: cloud-over.wgsl.
+    if (F.clouds.y <= 0.0 || F.high > F.clouds.y) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    return textureSampleLevel(clouds_, level_, (at - F.shift) / vec2f(F.width, F.height), 0.0);
+}
+// The sun's rays through gaps in the clouds, all the way along: haze.wgsl.
+fn rays_before(at: vec2f) -> vec3f {
+    if (F.clouds.x <= 0.0 || F.beams <= 0.0 || F.high > F.clouds.z) { return vec3f(0.0); }
+    let much = textureSampleLevel(added, level_, vec3f(at / vec2f(F.width, F.height), 1.0), 0.0).a;
+    return much * SUN_POWER * sun_through(0.7, dot(F.sun, normalize(-F.middle)));
+}
 fn open_sky(view: vec3f) -> vec3f {
     if ((F.flags & MAGENTA_SKY) != 0u) { return vec3f(2.0, 0.0, 2.0); }
     let up = normalize(-F.middle);
@@ -204,7 +239,9 @@ fn open_sky(view: vec3f) -> vec3f {
         // And the glare it makes in any eye.
         r.light += r.left * SUN_POWER * (0.5 * exp(-0.45 * max(off - 1.0, 0.0)) + 0.03 * exp(-0.06 * off));
     }
-    return r.light + NIGHT * r.left;
+    // Starlight and the glow of the high air come from all sides. Dimmed like a star's own ray, the horizon went brown, and the
+    // sea, which mirrors them whole, stood brighter than the sky above it.
+    return r.light + NIGHT;
 }
 
 @compute @workgroup_size(8, 8)
@@ -215,7 +252,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let hit = settle(vec2i(id.xy));
     if (hit.y == 0u) {
         var light = vec3f(0.0);
-        if ((F.flags & PLAIN_LIGHT) != 0u) { light = sky(view); } else { light = open_sky(view); }
+        if ((F.flags & PLAIN_LIGHT) != 0u) { light = sky(view); } else {
+            let cloud = cloud_before(at);
+            if (cloud.a > 0.0) {
+                light = max(open_sky(view) + rays_before(at), vec3f(0.0)) * cloud.a + cloud.rgb;
+            } else {
+                light = cloud.rgb;
+            }
+        }
         textureStore(picture, id.xy, vec4f(light, 0.0));
         textureStore(offsets, id.xy, vec4u(0u));
         return;
@@ -259,21 +303,22 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let slide = bitcast<f32>(drawing.list[index].y);
     // One pixel in sixteen says what it shows. A brick is some twenty pixels wide.
     if (((id.x + 4u * id.y) & 15u) == (F.turn & 15u)) { atomicStore(&sight[index], F.clock); }
+    // The splat's true middle, as seen from this pixel's middle, in pixels: 12 bits an axis over +-8.
+    var rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(disc.at);
     var colour = unpack_colour(material);
     let own = unpack_normal(disc.facing);
     var n = own;
     if (slide < 1.0) {
         let old = look[elder_from(F) + hit.x];
-        n = normalize(mix(elder_normal(old, own), own, slide));
+        let old_n = elder_normal(old, own);
+        n = normalize(mix(old_n, own, slide));
         colour = mix(elder_colour(old, colour), colour, slide);
+        rel += old_n * (unpack_slide(disc.at) * pages[index].spacing * (1.0 - slide));
     }
     if ((F.flags & SHOW_PAGES) != 0u) {
         let h = hash(index);
         colour = vec3f(unit(h), unit(hash(h)), unit(hash(h + 7u))) * 0.8 + 0.1;
     }
-    // The splat's true middle, as seen from this pixel's middle, in pixels: 12 bits an axis over +-8.
-    var rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(disc.at)
-            + elder_normal(look[elder_from(F) + hit.x], own) * (unpack_slide(disc.at) * pages[index].spacing * (1.0 - slide));
     let cut = quarry(rel,n,material);
     n = cut.n;
     rel += cut.shift;
@@ -288,23 +333,33 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let tag = select(code,32u+((code-32u)>>4u)*2u+(code&1u),code>=32u);
         let pair = tag%15u+1u;
         let mass = mix(f32(pair/4u),f32(pair&3u),slide)/3.0;
-        let straw = clamp(F.pasture.y+0.32*f32(tag/15u),0.0,1.0);
         let distance = length(rel);
+        let straw = clamp(F.pasture.y+0.32*f32(tag/15u)+ripe_from(rel,distance,pages[index].spacing),0.0,1.0);
         let density = min(1.0,F.pasture.x*sqrt(F.pasture.z));
-        let shade = mix(vec3f(0.061,0.096,0.019),vec3f(0.27,0.158,0.044),straw*straw);
-        let canopy = shade*(0.54+2.7*colour.g);
+        let shade = mix(vec3f(0.061,0.096,0.019),vec3f(0.262,0.170,0.058),straw*straw);
+        // Little of the soil is seen between them: by its colour alone, pale ground stood twice as bright as the grass on it.
+        // Blades stand up: a low sun still finds them, and against it they glow (sow.wgsl). Flat ground does neither.
+        let sun_up = max(0.0,dot(F.sun,normalize(rel-F.middle)));
+        let against = pow(clamp(dot(rel,F.sun)/max(distance,0.01),0.0,1.0),4.0);
+        let stands = min(vec3f(3.0),(0.10+0.34*sun_up+0.24*against*vec3f(1.13,1.03,0.42))/(0.44*max(sun_up,0.12)));
+        let canopy = shade*(0.66+0.38*colour.g)*mix(vec3f(1.0),stands,0.85*smoothstep(0.0,0.06,sun_up));
         let blend = smoothstep(9.0,48.0,distance);
-        colour = mix(colour,canopy,blend*density*sqrt(mass));
+        colour = mix(colour,canopy,blend*density*min(1.0,1.45*sqrt(mass)));
+    }
+    if (F.woods.z>0.0 && (F.flags & (PLAIN_LIGHT|SHOW_PAGES))==0u) {
+        colour = wooded(colour,rel,n,pages[index].spacing);
+        // Neither boughs nor blades shine as bare ground does.
+        rough = max(rough,smoothstep(300.0,900.0,length(rel))*0.9);
     }
     if (sand.w>0.0 || any(sand.yz!=vec2f(0))) {
-        rel += BANK_UP*sand.x;
+        rel += F.tread_up*sand.x;
         n = sand_normal(n,sand);
         let pressed = smoothstep(0.0,0.014,-sand.x);
         // Dampen the undisturbed ripple normal through the cut.
-        let fresh = smoothstep(0.002,0.08,abs(sand.x))*smoothstep(0.65,0.95,dot(own,BANK_UP));
-        n = normalize(mix(n,sand_normal(BANK_UP,sand),0.72*fresh));
-        colour *= 1.0 - 0.4*pressed - 0.05*sand.w + 0.14*pressed*fresh;
-        rough = mix(rough,0.57,pressed);
+        let fresh = smoothstep(0.002,0.08,abs(sand.x))*smoothstep(0.65,0.95,dot(own,F.tread_up));
+        n = normalize(mix(n,sand_normal(F.tread_up,sand),0.72*fresh));
+        colour *= 1.0 - F.tread_dark*pressed - 0.05*sand.w + 0.14*pressed*fresh;
+        rough = mix(rough,F.tread_rough,pressed);
     }
     if (cut.fresh>0.0) {
         let point=bank_point(F,rel);
@@ -330,6 +385,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         light = in_the_open(select(rel, ray_of(at) / bitcast<f32>(hit.y), wide), colour, n, rough, view, pages[index].spacing * (2.0 - slide));
     }
     if (F.breaks+F.destroyed>0u) { light *= chip_shadow(ray_of(at)/bitcast<f32>(hit.y)); }
+    // From below, only a peak that stands among them has any before it.
+    if (F.clouds.y > 0.0 && (F.flags & PLAIN_LIGHT) == 0u && length(rel - F.middle) * 0.001 - SEA > F.cloud_least) {
+        let cloud = cloud_before(at);
+        light = light * cloud.a + cloud.rgb;
+    }
     textureStore(picture, id.xy, vec4f(light, min(bitcast<f32>(hit.y) * F.deep, 60000.0)));
     let scale = F.focal / max(dot(rel, F.ahead), F.near);
     let middle = axis_of(F) + vec2f(dot(rel, F.right), -dot(rel, F.up)) * scale;

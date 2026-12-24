@@ -173,9 +173,9 @@ fn submerged(bed: vec4f, view: vec3f, up: vec3f, exit: f32, depth: f32, at: vec2
     let forward = dot(view, F.ahead);
     let rock = F.deep / max(1e-12, bed.w * forward);
     let mu = dot(up, F.sun);
-    let sunlight = SUN_POWER * sun_through(0.0, mu);
+    let sunlight = SUN_POWER * sun_through(0.0, mu) * cloud_free(vec3f(0.0));
     let uv = inset(vec2f((mu + 0.3) / 1.3, 0.0), vec2f(128.0, 16.0));
-    let horizon = textureSampleLevel(whole, level_, uv, 0, 0.0).rgb + vec3f(0.0013, 0.0019, 0.0034);
+    let horizon = textureSampleLevel(whole, level_, uv, 0, 0.0).rgb + NIGHT;
     let zenith = textureSampleLevel(whole, level_, uv, 1, 0.0).rgb;
     let light = -refract(-F.sun, up, 0.75);
     let lagoon = sea.lagoon;

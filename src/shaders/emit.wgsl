@@ -21,6 +21,10 @@ const SINK   = 1.3;             // cells: the hull stays this far below, so it n
 
 // The same near stones are tested at thousands of points and at both levels.
 var<workgroup> stones_here : array<Stone, ROOM_ - ROOM_FAR>;
+var<workgroup> own_stones : array<u32, ROOM_ - ROOM_FAR>;
+var<workgroup> elder_stones : array<u32, ROOM_ - ROOM_FAR>;
+var<workgroup> own_count : u32;
+var<workgroup> elder_count : u32;
 var<workgroup> point : array<f32, 4913>;
 var<workgroup> mask : array<atomic<u32>, 128>;      // the cells that give a splat, by rank
 var<workgroup> before : array<u32, 128>;
@@ -33,6 +37,7 @@ var<workgroup> solid : array<atomic<u32>, 2>;
 // The wide waves of the land at the brick's corners: relief, dryness, colour. See `land_between`.
 var<workgroup> lands : array<vec4f, 8>;
 var<workgroup> kinds : array<vec3f, 8>;
+var<workgroup> patches : array<f32, 8>;
 var<workgroup> lean : array<atomic<i32>, 3>;
 var<workgroup> least : atomic<i32>;
 var<workgroup> low : array<atomic<i32>, 3>;
@@ -61,11 +66,24 @@ fn sample(base: u32, p: vec3f) -> vec4f {
 
 // The surface as it is drawn at a level: the ground, or a stone that stands out of it. `on` is that stone.
 struct Surface { field : vec4f, on : i32 }
-fn with_stones(list: u32, ground: vec4f, p: vec3f, level: u32) -> Surface {
+fn with_own(ground: vec4f, p: vec3f, count: u32) -> Surface {
     var r = Surface(ground, -1);
-    for (var k = 0u; k < lists[list].near; k++) {
+    for (var a = 0u; a < count; a++) {
+        let k = own_stones[a];
         let s = stones_here[k];
-        if (s.size > level || s.size + SWALLOWED <= level) { continue; }
+        let off = p - s.at;
+        let most = s.bound + 3.0;
+        if (dot(off, off) > most * most) { continue; }
+        let d = stone_at(s, p);
+        if (d.w < r.field.w) { r = Surface(d, i32(k)); }
+    }
+    return r;
+}
+fn with_elder(ground: vec4f, p: vec3f, count: u32) -> Surface {
+    var r = Surface(ground, -1);
+    for (var a = 0u; a < count; a++) {
+        let k = elder_stones[a];
+        let s = stones_here[k];
         let off = p - s.at;
         let most = s.bound + 3.0;
         if (dot(off, off) > most * most) { continue; }
@@ -75,11 +93,11 @@ fn with_stones(list: u32, ground: vec4f, p: vec3f, level: u32) -> Surface {
     return r;
 }
 // The parent's surface, in cells of the child. Beyond the parent's edge it goes straight on.
-fn elder_at(list: u32, job: Job, p: vec3f) -> Surface {
+fn elder_at(job: Job, p: vec3f, elder_n: u32) -> Surface {
     let q = vec3f(vec3u(job.octant & 1u, (job.octant >> 1u) & 1u, job.octant >> 2u)) * 16.0 + p;
     let c = clamp(q, vec3f(0.0), vec3f(31.998));
     let v = sample(job.source * STRIDE, c * 0.5);
-    return with_stones(list, vec4f(v.xyz, 2.0 * v.w + dot(v.xyz, q - c)), p, job.level - 1u);
+    return with_elder(vec4f(v.xyz, 2.0 * v.w + dot(v.xyz, q - c)), p, elder_n);
 }
 
 // Where a brick is small beside a wave, its corners say enough for all splats between. Levels from LAND_SMOOTH
@@ -92,7 +110,12 @@ fn land_between(spot: Spot, p: vec3f, level: u32) -> Land {
         mix(mix(lands[4], lands[5], f.x), mix(lands[6], lands[7], f.x), f.y), f.z);
     let kind = mix(mix(mix(kinds[0], kinds[1], f.x), mix(kinds[2], kinds[3], f.x), f.y),
         mix(mix(kinds[4], kinds[5], f.x), mix(kinds[6], kinds[7], f.x), f.y), f.z);
-    return Land(v.x, v.y, v.z, v.w, kind, ROOT_BITS + 3u - level, FOLD_BITS - level);
+    var patch_ = NO_PATCH;
+    if (EARTHLIKE && level >= PATCH_SMOOTH) {
+        patch_ = mix(mix(mix(patches[0], patches[1], f.x), mix(patches[2], patches[3], f.x), f.y),
+            mix(mix(patches[4], patches[5], f.x), mix(patches[6], patches[7], f.x), f.y), f.z);
+    }
+    return Land(v.x, v.y, v.z, v.w, kind, patch_, ROOT_BITS + 3u - level, FOLD_BITS - level);
 }
 
 // A cell's turn. The coarsest choice of eighth changes fastest, so the first cells in line are spread over
@@ -112,17 +135,30 @@ fn rank_of(c: vec3u, seed: u32) -> u32 {
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
     let job = lists[group.x].job;
-    if (l < lists[group.x].near) { stones_here[l] = lists[group.x].stones[l]; }
+    let near_n = lists[group.x].near;
+    if (l < near_n) { stones_here[l] = lists[group.x].stones[l]; }
     workgroupBarrier();
     let base = job.target_ * STRIDE;
     let h = cell_size(job.level);
     let seed = corner_hash(job.at, job.level);
     let list = group.x;
     let corner = corner_of(job.at, job.level);
+    if (l == 0u) {
+        var o = 0u;
+        var e = 0u;
+        for (var k = 0u; k < near_n; k++) {
+            let sz = stones_here[k].size;
+            if (sz <= job.level && sz + SWALLOWED > job.level) { own_stones[o] = k; o++; }
+            if (job.source != NONE && sz <= job.level - 1u && sz + SWALLOWED > job.level - 1u) { elder_stones[e] = k; e++; }
+        }
+        own_count = o;
+        elder_count = e;
+    }
     if (l < 8u && job.level >= LAND_SMOOTH) {
         let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
         lands[l] = vec4f(lists[list].corners[l].x, arid_at(spot), wide_tone(spot, ROOT_BITS + 3u - job.level), folds(spot, FOLD_BITS - job.level, 99u));
         if (job.level >= 14u) { kinds[l] = rock_kind(spot); }
+        if (EARTHLIKE && job.level >= PATCH_SMOOTH) { patches[l] = lists[list].patches[l]; }
     }
 
     // The field at the 17 x 17 x 17 corners of the cells.
@@ -136,9 +172,35 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
                 s += select(1.0, 4.0, y == 1u) * select(1.0, 4.0, z == 1u) * (h.x + 4.0 * h.y + h.z);
             }
         }
-        point[i] = with_stones(list, vec4f(0.0, 0.0, 0.0, s / 216.0), vec3f(c), job.level).field.w;
+        point[i] = s / 216.0;
     }
     workgroupBarrier();
+
+    // Carve each active stone into only the corners inside its reach, all lanes on one stone at a time.
+    let own_n = workgroupUniformLoad(&own_count);
+    let elder_n = workgroupUniformLoad(&elder_count);
+    for (var a = 0u; a < own_n; a++) {
+        let s = stones_here[own_stones[a]];
+        let most = s.bound + 3.0;
+        let lo_i = max(vec3i(floor(s.at - most)), vec3i(0));
+        let hi_i = min(vec3i(ceil(s.at + most)), vec3i(16));
+        if (all(lo_i <= hi_i)) {
+            let lo_c = vec3u(lo_i);
+            let span = vec3u(hi_i - lo_i + 1);
+            let vol = span.x * span.y * span.z;
+            let most2 = most * most;
+            for (var t = l; t < vol; t += 256u) {
+                let c = lo_c + vec3u(t % span.x, (t / span.x) % span.y, t / (span.x * span.y));
+                let off = vec3f(c) - s.at;
+                if (dot(off, off) <= most2) {
+                    let idx = c.x + POINTS * (c.y + POINTS * c.z);
+                    let d = stone_at(s, vec3f(c)).w;
+                    if (d < point[idx]) { point[idx] = d; }
+                }
+            }
+        }
+        workgroupBarrier();
+    }
 
     // One lane owns a column of 16 cells. Remember just the crossings in z.
     var hits = 0u;
@@ -152,8 +214,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         if (lo < STANDS && hi > -BAND) { atomicOr(&octants, 1u << ((c.x >> 3u) | ((c.y >> 3u) << 1u) | ((c.z >> 3u) << 2u))); }
         // A small stone can look out between the corners. Without those cells it was an arc or a few specks.
         var crossed = lo < 0.0 && hi >= 0.0;
-        if (!crossed && lo < 1.0 && hi > -1.0) {
-            let d = with_stones(list, vec4f(0.0, 0.0, 0.0, 0.5 * (lo + hi)), vec3f(c) + 0.5, job.level);
+        if (!crossed && lo < 1.0 && hi > -1.0 && own_n > 0u) {
+            let d = with_own(vec4f(0.0, 0.0, 0.0, 0.5 * (lo + hi)), vec3f(c) + 0.5, own_n);
             crossed = d.on >= 0 && abs(d.field.w) < 0.45 * dot(abs(d.field.xyz), vec3f(1.0));
         }
         if (crossed) {
@@ -216,67 +278,78 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         let dice = hash2(seed, id);
         var p = c + 0.1 + 0.8 * vec3f(unit(dice), unit(hash(dice)), unit(hash(dice + 1u)));
         for (var step = 0u; step < 3u; step++) {
-            let s = with_stones(list, sample(base, p), p, job.level).field;
+            let s = with_own(sample(base, p), p, own_n).field;
             let pull = s.xyz * (s.w / max(dot(s.xyz, s.xyz), 0.05));
             p = clamp(p - pull, c - 0.25, c + 1.25);
             p = clamp(p, vec3f(0.0), vec3f(15.998));
         }
-        let end = with_stones(list, sample(base, p), p, job.level);
+        let end = with_own(sample(base, p), p, own_n);
         let n = normalize(end.field.xyz + vec3f(0.0, 1e-5, 0.0));
-        let spot = Spot(corner, p * h);
-        let terrain = land_between(spot, p, job.level);
-        let place_ = place_at(spot, h, terrain, select(end.field.w * h, 0.0, end.on >= 0));
-        let bare = bare_of(place_, spot, job.level);
-        let own = skin(list, place_, 0u, bare.x, p, n, job.level, end.on);
         let facing = pack_normal(n);
-        var colour = pack_colour(own.colour);
-        if (place_.beach>0.0) {
-            colour = (colour & ~STONE_BIT) | select(0u,STONE_BIT,own.solid);
-        }
-        var elder_rough = own.rough;
-        var elder_up = dot(n,place_.up);
-        var elder_stone = own.solid;
+        var bends = vec2f(0.0);
+        if (end.on >= 0) { bends = vec2f(stone_bend_n(stones_here[end.on], p, end.field.xyz)); }
 
-        var bend = 0.0;
-        if (end.on >= 0) { bend = stone_bend(lists[list].stones[end.on], p); }
-        var elder_bend = bend;
-
-        // The same spot on the parent: along the parent's normal until the parent's field is zero. The way is
-        // kept in few bits, so the last steps follow the way as it was kept.
+        // The same spot on the parent: along the parent's normal until the parent's field is zero. Both surfaces are found
+        // before either is coloured, so that a thread need not carry all it knows of the place through the search.
         var slide = 0.0;
-        var old = pack_elder(unpack_normal(facing), unpack_colour(colour), n, own.colour);
-        if (job.source != NONE) {
-            var way = n;
+        var q = p;
+        var way = n;
+        var ons = vec2i(end.on);
+        let last = job.source != NONE;
+        if (last) {
             var there : Surface;
             for (var step = 0u; step < 3u; step++) {
-                there = elder_at(list, job, p + way * slide);
+                there = elder_at(job, p + way * slide, elder_n);
                 let turned = normalize(there.field.xyz + vec3f(0.0, 1e-5, 0.0));
                 if (step == 0u) { way = turned; }
                 slide = clamp(slide - there.field.w / max(dot(there.field.xyz, way), 0.35), -SLIDE, SLIDE);
                 way = turned;
             }
-            let q = p + way * slide;
-            let look_there = skin(list, place_, 1u, bare.y, q, way, job.level - 1u, there.on);
-            old = pack_elder(unpack_normal(facing), unpack_colour(colour), way, look_there.colour);
-            elder_rough = look_there.rough;
-            elder_up = dot(way,place_.up);
-            elder_stone = look_there.solid;
-            elder_bend = 0.0;
-            if (there.on >= 0) { elder_bend = stone_bend(lists[list].stones[there.on], q); }
-            way = elder_normal(old, unpack_normal(facing));
-            there = elder_at(list, job, p + way * slide);
-            slide = clamp(slide - there.field.w / max(dot(there.field.xyz, way), 0.35), -SLIDE, SLIDE);
+            q = p + way * slide;
+            ons.y = there.on;
+            bends.y = 0.0;
+            if (there.on >= 0) { bends.y = stone_bend(stones_here[there.on], q); }
+        }
+
+        let spot = Spot(corner, p * h);
+        var terrain = land_between(spot, p, job.level);
+        // Under a stone the ground has no colour to work out. Whether it is clay still matters: no grass grows there.
+        let here = terrain.patch_;
+        let stony = EARTHLIKE && ons.x >= 0 && ons.y >= 0 && here != NO_PATCH;
+        if (stony) { terrain.patch_ = COVERED; }
+        let place_ = place_at(spot, h, terrain, select(end.field.w * h, 0.0, end.on >= 0));
+        let bare = bare_of(place_, spot, job.level);
+        // The splat's own look, then its parent's: written out twice, not kept in arrays, which are slow.
+        let under = under_at(place_, 0u, bare.x, n, job.level);
+        var under_there = under;
+        if (last) { under_there = under_at(place_, 1u, bare.y, way, job.level - 1u); }
+        let beach = place_.beach;
+        let grown = growth_at(place_, vec2f(dot(n,place_.up),dot(way,place_.up)), terrain.arid);
+        var clay = select(0.0, place_.coat.cover.x, place_.coat.kind==PLATE);
+        if (stony) { clay = clay_at(here, place_.up, place_.elevation); }
+        let grows = EARTHLIKE && beach<0.12 && clay<=0.2;
+        let own = skin(list, under, p, n, job.level, ons.x);
+        var elder = own;
+        if (last) { elder = skin(list, under_there, q, way, job.level - 1u, ons.y); }
+        var colour = pack_colour(own.colour);
+        // Feet leave no print in a stone (`loose_at`).
+        if (beach>0.0 || EARTHLIKE) {
+            colour = (colour & ~STONE_BIT) | select(0u,STONE_BIT,own.solid);
+        }
+        let old = pack_elder(unpack_normal(facing), unpack_colour(colour), way, elder.colour);
+        if (last) {
+            // The way is kept in few bits, so the last step follows the way as it was kept.
+            let kept_way = elder_normal(old, unpack_normal(facing));
+            let there = elder_at(job, p + kept_way * slide, elder_n);
+            slide = clamp(slide - there.field.w / max(dot(there.field.xyz, kept_way), 0.35), -SLIDE, SLIDE);
         }
         let splat = chunks[i / CHUNK] * CHUNK + i % CHUNK;
-        place[splat] = Splat(pack_place(p / 16.0, slide), facing | pack_bend(bend, elder_bend));
-        var finish = pack_rough(own.rough, elder_rough);
+        place[splat] = Splat(pack_place(p / 16.0, slide), facing | pack_bend(bends.x, bends.y));
+        var finish = pack_rough(own.rough, elder.rough);
         // Ordinary soil has roughness 14/15 at both levels. Either
         // nibble below two is unused by terrain (minimum roughness 0.18).
         // Keep the underlying colour for shadows and the density switch.
-        if (EARTHLIKE && finish==0xee000000u && place_.beach<0.12) {
-            let slope = vec2f(dot(n,place_.up),elder_up)*vec2f(f32(!own.solid),f32(!elder_stone));
-            finish = canopy_at(place_,slope,terrain.arid);
-        }
+        if (grows && finish==0xee000000u) { finish = canopy_at(grown, vec2<bool>(own.solid, elder.solid)); }
         look[splat] = colour | finish;
         look[elder_from(F) + splat] = old;
         faces[i >> 8u] = facing;
@@ -304,7 +377,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             corner, 16.0 * h,
             middle * h, reach * h,
             axis, select(sqrt(max(0.0, 1.0 - close * close)), 2.0, close <= 0.05 || count == 0u),
-            h, count, job.level, sqrt(max(0.0, 1.0 - dot(sum, sum) / pow(4096.0 * f32(max(count, 1u)), 2.0))),
+            h, count, job.level, sqrt(max(0.0, 1.0 - dot(sum, sum) / pow(4096.0 * f32(max(count, 1u)), 2.0))) * relief_told(corner, job.level),
         );
         table[hull_from(F) + 2u * job.node] = atomicLoad(&solid[0]);     // a bit for each solid block of 4 cells
         table[hull_from(F) + 2u * job.node + 1u] = atomicLoad(&solid[1]);

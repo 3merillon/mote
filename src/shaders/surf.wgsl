@@ -29,7 +29,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let local = vec2f(id.xy) + 0.5 - size * 0.5 - sea.offset;
     let up = normalize(-F.middle);
     let p = sea.cell * (local.x * sea.across + local.y * sea.along) - up * sea.height;
-    let under = p - BANK_UP*sand_at(p).x;
+    let under = p - F.tread_up*sand_at(p).x;
     let leaf = leaf_at(under);
     // Distance to solid at the interface, also beside a wall or below an arch.
     // Limit depth to keep the fastest disturbance below the grid's stability limit.

@@ -104,12 +104,12 @@ fn contact(@builtin(global_invocation_id) id: vec3u) {
     let p = knots[id.x].p;
     let q = L.origin + world(p);
     let edit = sand_at(q);
-    let base = q-BANK_UP*edit.x;
+    let base = q-F.tread_up*edit.x;
     let node = leaf_at(base);
     var plane = vec4f(0,0,0,-1e6);
     if (node.source != NONE && node.edge < 2.0) {
         let bed = chipped_field(base,coarse(node,base),node.edge/16.0);
-        let v = vec4f(bed.xyz-dot(bed.xyz,BANK_UP)*(BANK_X*edit.y+BANK_Z*edit.z),bed.w);
+        let v = vec4f(tread_slope(F,bed.xyz,edit),bed.w);
         let g = max(length(v.xyz),0.001);
         let n = local(v.xyz/g);
         let gap = v.w*(node.edge/16.0)/max(g,0.4);

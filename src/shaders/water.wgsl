@@ -1,4 +1,4 @@
-//! uses field forest stored light chart sun air sky sea swell breaker current wind offshore meniscus volume dive
+//! uses field forest stored light chart sun air sky sea swell breaker current wind offshore meniscus volume dive open open-draw
 // WHY: water changes the light reaching the eye from the splats underneath. Intersect the sea in
 // metres from the eye. Swell moves the shore. Smaller waves scatter the reflection.
 
@@ -142,7 +142,7 @@ fn slopes(rel: vec3f, up: vec3f, footprint: f32) -> vec4f {
                         for (var j = i; j < 12u; j++) { variance += trains[j].slope * trains[j].slope; }
                         break;
                     }
-                    let resolved = 1.0 - smoothstep(0.8, PI, kf);
+                    let resolved = 1.0 - smoothstep(0.45, 1.9, kf);
                     variance += t.slope * t.slope * (1.0 - resolved * resolved);
                 }
             }
@@ -157,7 +157,7 @@ fn slopes(rel: vec3f, up: vec3f, footprint: f32) -> vec4f {
                     for (var j = i; j < 12u; j++) { variance += trains[j].slope * trains[j].slope; }
                     break;
                 }
-                let resolved = 1.0 - smoothstep(0.8, PI, kf);
+                let resolved = 1.0 - smoothstep(0.45, 1.9, kf);
                 let angle = dot(t.direction, rel) * t.k + t.phase + dot(t.direction, gusts.drift) * min(t.k, 32.0);
                 let bent = angle + dot(bend, t.direction.xy);
                 let pair = vec2f(cos(bent), sin(bent));
@@ -184,7 +184,7 @@ fn slopes(rel: vec3f, up: vec3f, footprint: f32) -> vec4f {
             if (kf >= PI) {
                 variance += t.slope * t.slope;
             } else {
-                let resolved = 1.0 - smoothstep(0.8, PI, kf);
+                let resolved = 1.0 - smoothstep(0.45, 1.9, kf);
                 variance += t.slope * t.slope * (1.0 - resolved * resolved);
             }
         }
@@ -204,7 +204,7 @@ fn slopes(rel: vec3f, up: vec3f, footprint: f32) -> vec4f {
             variance += t.slope * t.slope;
             continue;
         }
-        let resolved = 1.0 - smoothstep(0.8, PI, kf);
+        let resolved = 1.0 - smoothstep(0.45, 1.9, kf);
         let angle = dot(t.direction, rel) * t.k + t.phase + dot(t.direction, gusts.drift) * min(t.k, 32.0);
         // Longer waves bend the next trains. This breaks up straight, evenly spaced crests
         // without drawing a repeating texture or anchoring any pattern to the camera.
@@ -310,6 +310,26 @@ fn distant_bank(view: vec3f, mirror: vec3f, up: vec3f, sky: vec3f, distance: f32
     return sky + reflected * (0.85 * sea.reflection * trust / max(0.001, weight));
 }
 
+// Out at sea a pixel holds thousands of small faces, and the wind tilts them. What the eye sees at a flat angle are those that lean
+// towards it: they mirror less than flat water would, and a higher part of the sky. Photographs show a windy sea clearly
+// darker than the sky right up to the horizon. How far the faces tilt was measured from the air by Cox and Munk (1954), and
+// what the whole lot mirrors is fitted by Bruneton, Neyret and Holzschuch (2010).
+struct Faces { spread : f32, hidden : f32 }        // variance of their slope one way, and how many of the waves are too small to see
+fn faces(drawn: f32, long_side: f32) -> Faces {
+    let wind = 5.0 * sea.wind * min(1.0, sea.waves);      // metres a second
+    // Each doubling of wavelength from a centimetre to a few metres holds about as much of the slope as the next.
+    let hidden = sea.rough * clamp((log2(max(long_side, 1e-3)) + 7.0) / 9.0, 0.0, 1.0);
+    return Faces(max(0.5 * drawn, hidden * 0.5 * (0.003 + 0.00512 * wind)), hidden);
+}
+fn mirrors(cosine: f32, tilt: Faces) -> f32 {
+    let sigma = sqrt(tilt.spread) * min(1.0, sea.rough);
+    return 0.0204 + 0.9796 * pow(1.0 - cosine, 5.0 * exp(-2.69 * sigma)) / (1.0 + 22.7 * pow(sigma, 1.5));
+}
+fn mirrored_way(mirror: vec3f, up: vec3f, cosine: f32, tilt: Faces) -> vec3f {
+    let flat_ = 1.0 - cosine;
+    return normalize(mirror + up * (2.5 * tilt.hidden * sqrt(tilt.spread) * flat_ * flat_));
+}
+
 // Haze between the surface and the eye. Subtract the corresponding haze from a shallow bed before
 // absorption so the air appears only once. The same mapping as in_the_open in shade.wgsl.
 fn mist(uv: vec2f, away: f32) -> Glow {
@@ -366,6 +386,7 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
     var distance = 0.0;
     var mean_distance = 0.0;
     var visible = 1.0;
+    var share_open = 0.0;      // of the open sea's height. The shore's waves have the rest of the energy
     if (h <= sea.peak + sea.port + 0.025) {
         // Below water the opaque bed hides every crossing behind it. Above water
         // a wave behind a stone can still darken the exposed rock.
@@ -385,11 +406,14 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
         // Near the horizon many wavelengths fit in a single pixel. Ease the displacement
         // out there, leaving the small ripples to the roughness calculation.
         visible = (1.0 - smoothstep(160.0, 420.0, mean)) * smoothstep(0.004, 0.045, down);
-        let scale = visible * sea.swell;
+        let width = mean / F.focal;
+        let open_ = select(open_share(view * mean, width / sqrt(max(down, 0.015))), 0.0, h > 12000.0);
+        share_open = sqrt(open_);
+        let scale = visible * sea.swell * sqrt(1.0 - open_);
         mean_distance = mean;
         distance = mean;
-        if (scale > 0.0 || sea.feedback>0.0) {
-            let reach = visible * sea.peak / down;
+        if (scale > 0.0 || sea.feedback>0.0 || open_ > 0.0) {
+            let reach = visible * (sea.peak + sqrt(open_) * open.peak) / down;
             let forward = dot(view, F.ahead);
             if (pool.distance<=0.0 && bed.w * ((mean - reach) * forward) >= F.deep) {
                 return bed;
@@ -398,7 +422,8 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
             if (FAST_HILIMIT && pool.distance <= 0.0 && h <= 12000.0 && bed.w > 0.0 && forward > 0.0) {
                 hi_limit = min(reach, F.deep / (bed.w * forward) - mean);
             }
-            distance += crossing(view * mean, view, down, scale, reach, hi_limit);
+            if (open_ > 0.0) { if (visible > 0.0) { distance += open_crossing(view * mean, view, down, scale, visible * sqrt(open_), hi_limit, width); } }
+            else { distance += crossing(view * mean, view, down, scale, reach, hi_limit); }
         }
     }
     let trapped = pool.distance>0.0;
@@ -406,7 +431,8 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
         distance = mix(min(distance,pool.distance+2.0),pool.distance,pool.weight);
         mean_distance = distance;
     }
-    let scale = visible*sea.swell*select(1.0,1.0-pool.weight,trapped);
+    let old = sqrt(max(0.0, 1.0 - share_open * share_open));
+    let scale = visible*sea.swell*old*select(1.0,1.0-pool.weight,trapped);
     let rel = view * distance;
     let z = dot(rel, F.ahead);
     var path = (F.deep / max(bed.w, 1e-20) - z) * (distance / z);
@@ -450,7 +476,9 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
                   * smoothstep(35.0, 105.0, flat_at) * (1.0 - smoothstep(0.11, 0.23, mu))
                   * smoothstep(0.34, 1.60, long_side);
     let spread = mix(footprint, max(footprint, long_side * 0.39), far_water);
-    var slope = slopes(view * mix(distance, flat_at, far_water), up, spread)+riffles(rel,spread);
+    var slope = riffles(rel, spread);
+    if (old > 0.0) { slope += slopes(view * mix(distance, flat_at, far_water), up, spread) * vec4f(vec3f(old), old * old); }
+    let open_ = open_water(rel, up, view, long_side, flat_at / F.focal, share_open);
     if (trapped) { slope *= mix(vec4f(1),vec4f(0.28,0.28,0.28,0.0784),pool.weight); }
     let front = breaker(rel, up, scale);
     var wave = Surface(vec3f(0.0), 0.0, vec3f(0.0), 0.0);
@@ -459,34 +487,41 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
         // A patch of wind bends neighbouring crests together.
         let bend = slope.xyz * min(16.0, 0.5 * long_side + 8.0);
         let filtered = offshore(view * flat_at + bend, up, view, long_side, flat_at / F.focal);
-        wave.gradient = mix(wave.gradient, filtered, far_water);
+        wave.gradient = mix(wave.gradient, filtered * old, far_water);
     }
-    let swell = long_swell(view, up, flat_at, mu, long_side, slope.xyz);
+    var swell = vec4f(0.0);
+    if (old > 0.0) { swell = long_swell(view, up, flat_at, mu, long_side, slope.xyz) * old; }
+    slope += vec4f(open_.slope, 0.0);
     if (!trapped) { wave.gradient += swell.xyz; }
     else { wave.gradient += pool.slope*pool.weight; }
     let n = wave_normal(rel, up, scale, wave, slope.xyz, front.tilt);
     let mirror = reflect(view, n);
     let cosine = clamp(-dot(n, view), 0.0, 1.0);
-    let omc = 1.0 - cosine;
-    let omc2 = omc * omc;
-    let fresnel = 0.0204 + 0.9796 * omc2 * omc2 * omc;
+    var tilt = faces(max(0.00048, 0.00048 + 0.38 * slope.w + 0.004 * sea.swell * sea.swell * (1.0 - visible * visible)), long_side);
+    let there = share_open * share_open;
+    tilt = Faces(mix(tilt.spread, max(0.0004, 0.5 * open_.rough), there), mix(tilt.hidden, sea.rough * open_.hidden, there));
+    let fresnel = mirrors(cosine, tilt);
+    let skyward = mirrored_way(mirror, up, cosine, tilt);
     let sun_mu = dot(F.sun, up);
     let sunward = normalize(F.sun - up * sun_mu + up * 1e-5);
     let table = inset(vec2f((sun_mu + 0.3) / 1.3, 0.0), vec2f(128.0, 16.0));
-    let horizon = textureSampleLevel(whole, level_, table, 0, 0.0).rgb + vec3f(0.0013, 0.0019, 0.0034);
+    let horizon = textureSampleLevel(whole, level_, table, 0, 0.0).rgb + NIGHT;
     let zenith = textureSampleLevel(whole, level_, table, 1, 0.0).rgb;
     let side = textureSampleLevel(whole, level_, table, 2, 0.0).rgb;
-    let sky_light = max(vec3f(0.0), horizon + zenith * max(dot(mirror, up), 0.0) + side * dot(mirror, sunward));
+    let sky_light = cloud_mirrored(rel, skyward, 3.4 * sqrt(tilt.spread), up, sun_mu, horizon + 0.55 * zenith,
+                                   max(vec3f(0.0), horizon + zenith * max(dot(skyward, up), 0.0) + side * dot(skyward, sunward)));
     var reflected = sky_light;
-    if (far_water < 1.0) { reflected = bank(rel, mirror, up, sky_light, select(wave.height,above_sea(rel,vertical),trapped), distance); }
-    if (far_water > 0.0) {
-        reflected = mix(reflected, distant_bank(view, mirror, up, sky_light, distance), far_water);
+    let soft = max(far_water, there);       // one ray to a facet cut the wooded shore into slivers
+    if (soft < 1.0) { reflected = bank(rel, mirror, up, sky_light, select(wave.height,above_sea(rel,vertical),trapped), distance); }
+    if (soft > 0.0) {
+        reflected = mix(reflected, distant_bank(view, mirror, up, sky_light, distance), soft);
     }
     var sun = SUN_POWER * sun_through(0.0, sun_mu);
     if (sun.x > 0.0 && (F.flags & NO_SHADOWS) == 0u) {
         sun *= sun_free(rel, up, max(0.02, z / F.focal), 4u);
     }
-    let rough2 = max(0.00048, 0.00048 + 0.38 * slope.w + 0.004 * sea.swell * sea.swell * (1.0 - visible * visible));
+    sun *= cloud_free(rel);
+    let rough2 = 2.0 * tilt.spread;
     let off = 1.0 - clamp(dot(mirror, F.sun), -1.0, 1.0);
     reflected += sea.glint * sun * exp(-0.5 * off / rough2) / (16.0 * PI * rough2);
 
@@ -494,7 +529,7 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
     // Light through the back of a thin crest. Let the sun charts dim it in the lee of a rock.
     let vs = clamp(dot(view, F.sun), 0.0, 1.0);
     let vs2 = vs * vs;
-    let through_crest = smoothstep(0.045, 0.38, wave.height) * (vs2 * vs2);
+    let through_crest = smoothstep(0.045, 0.38, wave.height + 0.5 * open_.height) * (vs2 * vs2);
     let deep = sea.tint * (light + 0.55 * through_crest * sun);
 
     let screen_uv = at / size;
@@ -549,7 +584,8 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
         white = breaker(rel, up, sea.swell);
     }
     let thickness = path * max(mu, 0.08);
-    var foam = max(swell.w, froth(rel, up, wave, thickness, spread, white));
+    var foam = max(swell.w, froth(rel, up, wave, thickness, spread, white) * old);
+    foam = max(foam, open_foam(rel, open_, spread));
     if (sea.stream>0.0 && thickness<0.68 && spread<0.18) {
         let stream = downstream(rel);
         let shoal = length(stream)*smoothstep(0.02,0.12,thickness)*(1.0-smoothstep(0.13,0.68,thickness));
@@ -670,11 +706,13 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
     let mean = crossing_.x;
     let down = crossing_.y;
     let visible = (1.0 - smoothstep(160.0, 420.0, mean)) * smoothstep(0.004, 0.045, down);
-    let swell_scale = visible * sea.swell;
+    let width = mean / F.focal;
+    let open_ = open_share(view * mean, width / sqrt(max(down, 0.015)));
+    let swell_scale = visible * sea.swell * sqrt(1.0 - open_);
     var mean_distance = mean;
     var distance = mean;
-    if (swell_scale > 0.0 || sea.feedback > 0.0) {
-        let reach = visible * sea.peak / down;
+    if (swell_scale > 0.0 || sea.feedback > 0.0 || open_ > 0.0) {
+        let reach = visible * (sea.peak + sqrt(open_) * open.peak) / down;
         let forward = dot(view, F.ahead);
         if (pool.distance <= 0.0 && bed.w * ((mean - reach) * forward) >= F.deep) {
             textureStore(water_hit_out, id.xy, vec4u(0u));
@@ -685,14 +723,15 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
         if (FAST_HILIMIT && pool.distance <= 0.0 && bed.w > 0.0 && forward > 0.0) {
             hi_limit = min(reach, F.deep / (bed.w * forward) - mean);
         }
-        distance += crossing(view * mean, view, down, swell_scale, reach, hi_limit);
+        if (open_ > 0.0) { if (visible > 0.0) { distance += open_crossing(view * mean, view, down, swell_scale, visible * sqrt(open_), hi_limit, width); } }
+        else { distance += crossing(view * mean, view, down, swell_scale, reach, hi_limit); }
     }
     let trapped = pool.distance > 0.0;
     if (trapped) {
         distance = mix(min(distance, pool.distance + 2.0), pool.distance, pool.weight);
         mean_distance = distance;
     }
-    let scale = visible * sea.swell * select(1.0, 1.0 - pool.weight, trapped);
+    let scale = swell_scale * select(1.0, 1.0 - pool.weight, trapped);
     let rel = view * distance;
     let z = dot(rel, F.ahead);
     let path = (F.deep / max(bed.w, 1e-20) - z) * (distance / z);
@@ -729,6 +768,7 @@ fn sun_pass(@builtin(global_invocation_id) id: vec3u) {
     if ((F.flags & NO_SHADOWS) == 0u && sun_through(0.0, sun_mu).x > 0.0) {
         free = sun_free(rel, up, max(0.02, z / F.focal), 4u);
     }
+    if (free > 0.0) { free *= cloud_free(rel); }
     textureStore(water_sun_out, id.xy, vec4f(free, 0.0, 0.0, 0.0));
 }
 
@@ -801,7 +841,9 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
     let down = crossing_.y;
     let visible = (1.0 - smoothstep(160.0, 420.0, mean)) * smoothstep(0.004, 0.045, down);
     let trapped = pool.distance > 0.0;
-    let scale = visible * sea.swell * select(1.0, 1.0 - pool.weight, trapped);
+    let share_open = sqrt(open_share(view * mean, mean / F.focal / sqrt(max(down, 0.015))));
+    let old = sqrt(max(0.0, 1.0 - share_open * share_open));
+    let scale = visible * sea.swell * old * select(1.0, 1.0 - pool.weight, trapped);
     let rel = view * distance;
     let z = dot(rel, F.ahead);
     let path = max(0.0, (F.deep / max(bed.w, 1e-20) - z) * (distance / z));
@@ -815,7 +857,9 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
                   * smoothstep(35.0, 105.0, flat_at) * (1.0 - smoothstep(0.11, 0.23, mu))
                   * smoothstep(0.34, 1.60, long_side);
     let spread = mix(footprint, max(footprint, long_side * 0.39), far_water);
-    var slope = slopes(view * mix(distance, flat_at, far_water), up, spread)+riffles(rel,spread);
+    var slope = riffles(rel, spread);
+    if (old > 0.0) { slope += slopes(view * mix(distance, flat_at, far_water), up, spread) * vec4f(vec3f(old), old * old); }
+    let open_ = open_water(rel, up, view, long_side, flat_at / F.focal, share_open);
     if (trapped) { slope *= mix(vec4f(1), vec4f(0.28, 0.28, 0.28, 0.0784), pool.weight); }
     let front = breaker(rel, up, scale);
     var wave = Surface(vec3f(0.0), 0.0, vec3f(0.0), 0.0);
@@ -823,38 +867,44 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
     if (far_water > 0.0) {
         let bend = slope.xyz * min(16.0, 0.5 * long_side + 8.0);
         let filtered = offshore(view * flat_at + bend, up, view, long_side, flat_at / F.focal);
-        wave.gradient = mix(wave.gradient, filtered, far_water);
+        wave.gradient = mix(wave.gradient, filtered * old, far_water);
     }
-    let swell = long_swell(view, up, flat_at, mu, long_side, slope.xyz);
+    var swell = vec4f(0.0);
+    if (old > 0.0) { swell = long_swell(view, up, flat_at, mu, long_side, slope.xyz) * old; }
+    slope += vec4f(open_.slope, 0.0);
     if (!trapped) { wave.gradient += swell.xyz; }
     else { wave.gradient += pool.slope * pool.weight; }
     let n = wave_normal(rel, up, scale, wave, slope.xyz, front.tilt);
     let mirror = reflect(view, n);
     let cosine = clamp(-dot(n, view), 0.0, 1.0);
-    let omc = 1.0 - cosine;
-    let omc2 = omc * omc;
-    let fresnel = 0.0204 + 0.9796 * omc2 * omc2 * omc;
+    var tilt = faces(max(0.00048, 0.00048 + 0.38 * slope.w + 0.004 * sea.swell * sea.swell * (1.0 - visible * visible)), long_side);
+    let there = share_open * share_open;
+    tilt = Faces(mix(tilt.spread, max(0.0004, 0.5 * open_.rough), there), mix(tilt.hidden, sea.rough * open_.hidden, there));
+    let fresnel = mirrors(cosine, tilt);
+    let skyward = mirrored_way(mirror, up, cosine, tilt);
     let sun_mu = dot(F.sun, up);
     let sunward = normalize(F.sun - up * sun_mu + up * 1e-5);
     let table = inset(vec2f((sun_mu + 0.3) / 1.3, 0.0), vec2f(128.0, 16.0));
-    let horizon = textureSampleLevel(whole, level_, table, 0, 0.0).rgb + vec3f(0.0013, 0.0019, 0.0034);
+    let horizon = textureSampleLevel(whole, level_, table, 0, 0.0).rgb + NIGHT;
     let zenith = textureSampleLevel(whole, level_, table, 1, 0.0).rgb;
     let side = textureSampleLevel(whole, level_, table, 2, 0.0).rgb;
-    let sky_light = max(vec3f(0.0), horizon + zenith * max(dot(mirror, up), 0.0) + side * dot(mirror, sunward));
+    let sky_light = cloud_mirrored(rel, skyward, 3.4 * sqrt(tilt.spread), up, sun_mu, horizon + 0.55 * zenith,
+                                   max(vec3f(0.0), horizon + zenith * max(dot(skyward, up), 0.0) + side * dot(skyward, sunward)));
     var reflected = sky_light;
-    if (far_water < 1.0) { reflected = bank(rel, mirror, up, sky_light, select(wave.height, above_sea(rel, vertical), trapped), distance); }
-    if (far_water > 0.0) {
-        reflected = mix(reflected, distant_bank(view, mirror, up, sky_light, distance), far_water);
+    let soft = max(far_water, there);       // one ray to a facet cut the wooded shore into slivers
+    if (soft < 1.0) { reflected = bank(rel, mirror, up, sky_light, select(wave.height, above_sea(rel, vertical), trapped), distance); }
+    if (soft > 0.0) {
+        reflected = mix(reflected, distant_bank(view, mirror, up, sky_light, distance), soft);
     }
     let sun = SUN_POWER * sun_through(0.0, sun_mu) * sun_factor;
-    let rough2 = max(0.00048, 0.00048 + 0.38 * slope.w + 0.004 * sea.swell * sea.swell * (1.0 - visible * visible));
+    let rough2 = 2.0 * tilt.spread;
     let off = 1.0 - clamp(dot(mirror, F.sun), -1.0, 1.0);
     reflected += sea.glint * sun * exp(-0.5 * off / rough2) / (16.0 * PI * rough2);
 
     let light = max(horizon + 0.55 * zenith, vec3f(0.0)) + sun * max(sun_mu, 0.0) / PI;
     let vs = clamp(dot(view, F.sun), 0.0, 1.0);
     let vs2 = vs * vs;
-    let through_crest = smoothstep(0.045, 0.38, wave.height) * (vs2 * vs2);
+    let through_crest = smoothstep(0.045, 0.38, wave.height + 0.5 * open_.height) * (vs2 * vs2);
     let deep = sea.tint * (light + 0.55 * through_crest * sun);
 
     let screen_uv = at / size;
@@ -892,7 +942,8 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
         white = breaker(rel, up, sea.swell);
     }
     let thickness = path * max(mu, 0.08);
-    var foam = max(swell.w, froth(rel, up, wave, thickness, spread, white));
+    var foam = max(swell.w, froth(rel, up, wave, thickness, spread, white) * old);
+    foam = max(foam, open_foam(rel, open_, spread));
     if (sea.stream>0.0 && thickness<0.68 && spread<0.18) {
         let stream = downstream(rel);
         let shoal = length(stream)*smoothstep(0.02,0.12,thickness)*(1.0-smoothstep(0.13,0.68,thickness));

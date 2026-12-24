@@ -104,7 +104,9 @@ fn noise_in(s: Spot, bits: u32, seed: u32) -> f32 {
 }
 
 // The lie of the land, in waves of 33 km and more: where mountains are, and where it is dry.
+const ROUGH = 450.0;            // metres by which mountains stray from the map of the Earth
 fn relief_at(s: Spot) -> f32 {
+    if (MAPPED) { return min(1.0, pow(earth_rough(normalize(metres(s))) / ROUGH, 0.6)); }
     let mountain = smoothstep(0.02, 0.40, noise_in(s, 27u, 11u) + 0.5 * noise_in(s, 25u, 12u) + 0.35 * noise_in(s, 23u, 15u) + 0.04);
     let up = normalize(metres(s));
     let hills = region(up,BANK_UP)*smoothstep(0.004,0.016,length(up-BANK_UP));
@@ -112,9 +114,12 @@ fn relief_at(s: Spot) -> f32 {
     return mountain*(1.0-sheltered)+hills*(0.28+0.43*mountain);
 }
 fn arid_at(s: Spot) -> f32 {
-    let belt = (abs(normalize(metres(s)).y) - 0.40) / 0.22;
+    let up = normalize(metres(s));
+    if (max(max(basin(up), region(up, SITE_TUNDRA)), max(region(up, SITE_BASALT), region(up, SITE_LAGOON))) >= 1.0) { return 0.0; }
+    if (MAPPED) { return moisture(up, 0.0); }
+    let belt = (abs(up.y) - 0.40) / 0.22;
     let rain = smoothstep(0.0, 0.3, noise_in(s, 28u, 13u) + 0.5 * noise_in(s, 24u, 14u) + 0.35 * exp(-belt * belt) - 0.12);
-    return moisture(normalize(metres(s)),rain);
+    return moisture(up, rain);
 }
 // How rocky a place is, 0 to 1, in waves of 16 and 8 m, and more so in the mountains.
 fn rockiness(s: Spot, relief: f32) -> f32 {
@@ -173,6 +178,16 @@ fn base_height(p: vec3f) -> f32 { return length(p) - RADIUS; }
 fn steepness(level: u32, relief: f32, rock: f32, high: f32) -> vec2f {
     if (level >= 14u) { return vec2f(mix(0.034, 0.088, rock), 0.75 * rock); }
     let e = f32(level);
+    if (MAPPED) {
+        // The map holds waves down to some 20 km, so the first of ours are 16 km long. Finer ones stray from it by as much as the Earth does there: `STRAYS` is what all the
+        // levels below add up to at a strength of 0.165 for each. Flat land has little of it in long waves and more in short ones.
+        if (level <= LAST_SET - 1u) { return vec2f(0.0); }
+        // Mountains are steepest over a kilometre or two. Measured from straight above, place by place: the numbers are in docs/log.md.
+        let strays = 0.165 * ROUGH * pow(relief, 1.0 / 0.6) / STRAYS * mix(0.5, 0.95, relief) * exp2(0.36 * max(0.0, e - 8.0) * (1.0 - relief))
+            * mix(1.0, 1.75, relief * smoothstep(8.0, 10.0, e));
+        let least = 0.010 * exp2(-0.36 * (14.0 - e)) * clamp(abs(high) / 80.0, 0.3, 1.0);
+        return vec2f(clamp(max(strays, least), 0.0, 0.245), 0.75 * relief);
+    }
     if (level <= 3u) { return vec2f(0.0015, 0.0); }
     let wild = select(clamp((high - 100.0) / 1900.0, 0.25, 1.5), 1.0, level < 7u);
     let mountain = 0.165 * wild * exp2(-0.62 * max(0.0, 8.0 - e));
@@ -181,8 +196,9 @@ fn steepness(level: u32, relief: f32, rock: f32, high: f32) -> vec2f {
 }
 // Mountain ranges stand on land that is lifted as a whole. One level does it, coarse enough to hold it and fine
 // enough for the shape of the ranges.
+const STRAYS = 430.0;
 const LIFTED = 6u;              // cells of 4 km
-fn lift(relief: f32) -> f32 { return 2300.0 * relief * relief; }
+fn lift(relief: f32) -> f32 { return select(2300.0 * relief * relief, 0.0, MAPPED); }
 
 fn octave(n: f32, steep: vec2f) -> f32 {
     let ridge = 0.34 - abs(n) * 1.5;
@@ -205,12 +221,14 @@ fn kept(wave: f32, h: f32) -> vec2f {       // for cells of h, and of 2 h
 struct Place {
     mineral : vec4f,
     deposit : f32,
+    soil : vec3f,           // what lies bare between the plants
     up    : vec3f,
     relief : f32,
     sand  : f32,
     beach : f32,
     elevation : f32,
     alluvium : f32,
+    lowland : f32,      // `basin`
     strand : vec2f,
     fleck : vec2f,
     snow  : f32,
@@ -221,6 +239,7 @@ struct Place {
     rust  : vec2f,      // and grey to rust
     moss  : vec2f,      // light or dark
     grain : vec2f,
+    coat  : Coat,       // grounds.wgsl
 }
 
 // The wide waves of the colour, from 16 km to 16 m, each a quarter of the one before: those at least `least`
@@ -347,11 +366,14 @@ fn ledge(s: Spot, high: f32, bent: f32, kind: vec3f, k: u32) -> f32 {
     return kind.x * sum * array<f32, 5>(0.85, 0.80, 0.70, 0.60, 0.50)[k];
 }
 
-struct Land { relief : f32, arid : f32, tone : f32, fold : f32, kind : vec3f, from_ : u32, folds_from : u32 }       // `tone` holds the waves of 2^from_ steps and more, `fold` those of 2^folds_from
-fn land_at(s: Spot) -> Land { return Land(relief_at(s), arid_at(s), 0.0, 0.0, rock_kind(s), 99u, 99u); }
+const NO_PATCH = -99.0;         // `patch_` is not known: ask for it where it matters
+struct Land { relief : f32, arid : f32, tone : f32, fold : f32, kind : vec3f, patch_ : f32, from_ : u32, folds_from : u32 }       // `tone` holds the waves of 2^from_ steps and more, `fold` those of 2^folds_from
+fn land_at(s: Spot) -> Land { return Land(relief_at(s), arid_at(s), 0.0, 0.0, rock_kind(s), NO_PATCH, 99u, 99u); }
 
 fn snow_on(up: vec3f, high: f32) -> f32 {
     // A windswept belt at the tree line leaves the low ground bare.
+    // Snow lies all year where the warmest month stays below some 2.5 degrees. Around the tree line the ground is bare.
+    if (MAPPED) { return high / 3200.0 + 0.875 - (earth_climate(up).z - 2.5) / 20.8; }
     let frost = mix(1.5*smoothstep(0.60,1.0,abs(up.y)),0.69,region(up,SITE_TUNDRA));
     return high / 3200.0 + frost;
 }
@@ -375,8 +397,11 @@ fn place_at(s: Spot, h: f32, land: Land, above: f32) -> Place {
     let bay = bay_local(s);
     r.mineral = minerals(r.up, land.arid, high);
     r.elevation = high-lake_level(r.up);
-    r.alluvium = basin(r.up)*(1.0-smoothstep(-0.14,0.46,r.elevation));
+    r.lowland = basin(r.up);
+    r.alluvium = r.lowland*(1.0-smoothstep(-0.14,0.46,r.elevation));
     r.deposit = sediment(r.up,high);
+    r.soil = vec3f(0.155, 0.100, 0.060);
+    if (MAPPED) { r.soil = soil_by(climate_of(r.up, high, land.arid), r.up); }
     r.beach = max(sand_cover(bay),r.deposit);
     for (var bits = 9u; bits < 10u; bits--) {           // 2 m down to 4 mm. After 0 it wraps round
         let keep = kept(f32(1u << bits) * STEP, h);
@@ -395,12 +420,19 @@ fn place_at(s: Spot, h: f32, land: Land, above: f32) -> Place {
     let beds = beds_at(s, high, bent, land.kind, h);
     r.beds = beds.tone;
     r.rust = beds.rust;
+    if (EARTHLIKE && h <= 16.0) {
+        var patch_ = land.patch_;
+        if (patch_ == NO_PATCH && (r.rock.x > 0.6 || basin(r.up) > 0.0 || region(r.up, SITE_BASALT) > 0.0)) { patch_ = patch_at(s); }
+        r.coat = coat_at(s, r.up, r.elevation, h, r.rock.x, patch_);
+    }
     r.sand = land.arid * (1.0 - 0.8 * land.relief);
     if (r.deposit > 0.0) {
         // Flecks stay locked to whole steps even on the far side of the globe.
         r.fleck = 0.51*(unit(corner_hash(s.at+vec3i(floor(s.rest/STEP)),804u))-0.5)*kept(0.01,h);
         r.strand = vec2f(0.58*(1.0-smoothstep(0.06,1.34,high)));
-    } else if (r.beach > 0.0) {
+    } else if (r.beach == 0.0) {
+        if (WITH_SOIL && EARTHLIKE && h < 0.008) { r.fleck = 0.6*(unit(corner_hash(s.at+vec3i(floor(s.rest/STEP)),805u))-0.5)*kept(0.03,h); }
+    } else {
         // Two sizes of quartz fragments, counted from the same place in the
         // bay at every level. Average the contrast away as a cell covers more.
         if (h < 0.008) {
@@ -443,12 +475,15 @@ fn ground_colour(s: Place, n: vec3f, k: u32) -> vec3f {
     let rock = s.rock[k];
     let sort = mix(vec3f(0.262, 0.248, 0.232), vec3f(0.318, 0.238, 0.166), 0.5 + 0.5 * clamp(s.rust[k], -1.0, 1.0));
     let stone = stone_colour(s.mineral) * sort * (1.0 + 0.58 * clamp(s.beds[k], -1.3, 1.5)) * (1.0 + 0.55 * grain);
-    let soil = vec3f(0.155, 0.100, 0.060) * (1.0 + 0.6 * grain);
+    // Dead leaves and wet black earth gather in patches between the living.
+    let litter = select(0.0, smoothstep(-0.06, 0.34, grain + 0.75 * (s.moss[k] - 0.5)), WITH_SOIL && EARTHLIKE);
+    let soil = mix(s.soil, vec3f(0.062, 0.042, 0.027), 0.72 * litter) * (1.0 + 0.6 * grain);
     let moss = mix(vec3f(0.085, 0.130, 0.035), vec3f(0.175, 0.190, 0.060), s.moss[k]) * (1.0 + 0.7 * grain);
     let level = dot(n, s.up);
     let flat_ = smoothstep(0.62, 0.86, level + 0.12 * grain) * (1.0 - 0.75 * s.alpine);
     let plants = mix(moss,vec3f(0.24,0.156,0.055)*(1.0+grain*0.6),s.mineral.x);
-    let life = mix(plants,vec3f(0.128,0.114,0.072)*(1.0+grain*0.6),s.mineral.w);
+    var life = mix(plants,vec3f(0.128,0.114,0.072)*(1.0+grain*0.6),s.mineral.w);
+    life = mix(life, mix(vec3f(0.070, 0.047, 0.028), vec3f(0.215, 0.148, 0.074), clamp(0.5 + 1.5 * grain + 1.6 * s.fleck[k], 0.0, 1.0)), 0.55 * litter * (1.0 - s.mineral.x));
     let upland = mix(mix(stone, soil, 0.35 * (1.0 - rock)*(1.0-s.mineral.y)), life,
         flat_ * (1.0 - 0.8 * rock)*(1.0-0.93*s.mineral.y));
     // Grey shingle in fast clear water, finer dark silt in the marsh.
@@ -457,13 +492,50 @@ fn ground_colour(s: Place, n: vec3f, k: u32) -> vec3f {
     let gravel = mix(silt*(1.0+0.81*grain),0.72*stone,0.17+0.54*rock);
     let ground = mix(upland,gravel,s.alluvium*smoothstep(0.38,0.84,level));
     let snow = snow_cover(s, n, k, level);
-    let sand = mix(vec3f(0.46,0.35,0.21),vec3f(0.52,0.216,0.079),s.mineral.x) * (1.0 + 0.25 * grain);
+    let ripple = 0.16 * select(0.0, s.coat.tone[k], s.coat.kind == DUNE);
+    var dust = mix(vec3f(0.46,0.35,0.21),vec3f(0.52,0.216,0.079),s.mineral.x);
+    if (MAPPED) { dust = mix(s.soil, dust, s.deposit); }
+    let sand = dust * (1.0 + 0.25 * grain + ripple);
     let all = mix(mix(ground, sand, s.sand * smoothstep(0.55, 0.8, level)), vec3f(0.80, 0.83, 0.88), snow);
     let beach = mix(vec3f(0.62,0.493,0.325),vec3f(0.245,0.154,0.084),s.strand[k]);
     var grains = mix(vec3f(0.75,0.68,0.52),vec3f(0.61,0.265,0.091),s.mineral.x);
     grains = mix(grains,vec3f(0.042,0.043,0.049),s.mineral.y);
-    let quartz = mix(beach,grains*(1.0-0.84*s.strand[k]),s.deposit)*(1.0 + 0.33*grain + s.fleck[k]);
-    return clamp(mix(all, quartz, s.beach*smoothstep(0.52,0.83,level)), vec3f(0.0), vec3f(1.0));
+    let quartz = mix(beach,grains*(1.0-0.84*s.strand[k]),s.deposit)*(1.0 + 0.33*grain + s.fleck[k] + ripple);
+    return clamp(coated(s, mix(all, quartz, s.beach*smoothstep(0.52,0.83,level)), level, k), vec3f(0.0), vec3f(1.0));
+}
+
+// The grounds with a shape of their own go over the plain ones.
+fn coated(s: Place, under: vec3f, level: f32, k: u32) -> vec3f {
+    let c = s.coat;
+    if (!EARTHLIKE || c.kind == PLAIN || c.kind == DUNE) { return under; }
+    let grain = s.grain[k];
+    var colour = under;
+    if (c.kind == BLOCK) {
+        // Moss and dirt lie in the cracks of rock that is not too high for them.
+        let dirt = mix(vec3f(0.030, 0.027, 0.023), vec3f(0.060, 0.085, 0.026), (1.0 - s.alpine) * smoothstep(0.35, 0.75, level) * s.moss[k]);
+        // What lies bare is the rock itself, washed clean of soil.
+        let bare = stone_colour(s.mineral) * mix(vec3f(0.262, 0.248, 0.232), vec3f(0.318, 0.238, 0.166), 0.5 + 0.5 * clamp(s.rust[k], -1.0, 1.0))
+            * (1.0 + 0.40 * grain + 0.22 * c.tone[k] + 0.35 * clamp(s.beds[k], -1.0, 1.0));
+        colour = mix(mix(colour, bare, 0.8 * c.cover[k]), dirt, 0.85 * c.joint[k]);
+    }
+    if (c.kind == COLUMN) {
+        // Grey where it broke lately, browner where it has weathered, rusty along the joints of some columns.
+        let fresh = mix(vec3f(0.062, 0.066, 0.074), vec3f(0.128, 0.121, 0.111), 0.5 + 0.38 * c.tone[k] + 0.42 * grain);
+        let iron = smoothstep(0.62, 0.90, c.iron + 0.30 * grain) * (0.45 + 0.55 * smoothstep(0.02, 0.30, c.joint[k]));
+        var rock = mix(fresh, vec3f(0.205, 0.098, 0.046) * (1.0 + 0.5 * grain), 0.62 * iron);
+        // Lichen keeps off what the sea reaches.
+        let lichen = (1.0 - c.shore) * smoothstep(0.62, 0.86, s.moss[k] + 0.22 * grain) * smoothstep(0.55, 0.85, level);
+        rock = mix(rock, vec3f(0.262, 0.268, 0.196), 0.50 * lichen);
+        rock = mix(rock, vec3f(0.017, 0.016, 0.016), 0.92 * min(1.0, c.joint[k] / max(c.cover[k], 0.02)));
+        colour = mix(colour, rock * (1.0 - 0.45 * c.shore), c.cover[k]);
+    }
+    if (c.kind == PLATE) {
+        let damp = 1.0 - smoothstep(0.10, 0.62, s.elevation + 0.10 * grain);
+        let pale = select(vec3f(0.345, 0.312, 0.262), vec3f(0.330, 0.268, 0.190), s.up.y < 0.0);
+        let mud = mix(pale, vec3f(0.118, 0.090, 0.062), damp) * (1.0 + 0.13 * c.tone[k] + 0.20 * grain);
+        colour = mix(colour, mix(mud, vec3f(0.036, 0.028, 0.020), 0.9 * min(1.0, c.joint[k] / max(c.cover[k], 0.02))), c.cover[k] * smoothstep(0.55, 0.8, level));
+    }
+    return colour;
 }
 
 fn spline(t: f32) -> vec4f {

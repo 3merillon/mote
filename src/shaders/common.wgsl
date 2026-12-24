@@ -54,12 +54,31 @@ struct Frame {
     haze_near : f32,    // the stretch the haze is worked out for, kilometres from the eye
     haze_far : f32,
     exposure : f32,     // the eye gets used to the dark
+    beams : f32,        // how much the damp air under clouds shows the sun's rays
     sky_charts : u32,   // 0: so far away that the skyline does not matter
     bounce  : f32,      // light thrown back by the ground, times what is true
     shift   : vec2f,    // the picture is moved by under a pixel each frame, for the upscaler: pixels
     pasture : vec4f,    // density, straw, blade height and ground flag
     chunks  : u32,      // the scene's chunks of 64 splats: where the second part of a shared store begins
+    // Where the layer that feet and the shovel shape lies: src/world/tread.ts.
+    tread_root : vec3i,
+    tread_reach : f32,  // it is asked for no further above and below its plane than this
+    tread_x : vec3f,
+    tread_dark : f32,   // light lost where it is pressed down
+    tread_up : vec3f,
+    tread_rough : f32,  // and how rough it is there
+    tread_z : vec3f,
+    tread_rest : vec3f,
+    // Clouds between a place and the sun: `cloud_free` in sky.wgsl. Two rows give the place on the map of their shadows.
+    cloud_s : vec4f,
+    cloud_t : vec4f,
+    woods   : vec4f,    // density of the trees, autumn, how far out they are drawn in metres (0: no far forest), and how many bushes there are
+    clouds  : vec4f,    // strength of their shadows (0: no clouds), the layer's floor and ceiling over the eye in km, light left beyond the map
+    cloud_least : f32,  // the lowest floor the layer has anywhere near. All three heights are filled in on the card: cloud-floor.wgsl
 }
+
+const CLOUD_MAP = vec2f(768.0, 768.0);     // texels of the map of cloud shadows
+const CLOUD_ROW = 64.0;                    // and the first of its rows in the sheet it shares: sky.wgsl
 
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift
 // (src/gpu/upscaler.ts). Every pass that goes between a pixel and a direction asks here, or the passes would draw
@@ -281,6 +300,15 @@ fn bank_vector(p: vec3f) -> vec3f {
 fn bank_local(p: vec3f) -> vec3f {
     return vec3f(dot(p,BANK_X),dot(p,BANK_UP),dot(p,BANK_Z));
 }
+// The same for the loose layer, which follows the walker to other grounds. On the beach the two frames are one.
+fn tread_point(f: Frame, p: vec3f) -> vec3f {
+    let v = vec3f(f.eye_at-f.tread_root)*f.unit + (f.eye_rest-f.tread_rest+p);
+    return vec3f(dot(v,f.tread_x),dot(v,f.tread_up),dot(v,f.tread_z));
+}
+// The field's slope with the slope of that layer taken off.
+fn tread_slope(f: Frame, bed: vec3f, edit: vec4f) -> vec3f {
+    return bed-dot(bed,f.tread_up)*(f.tread_x*edit.y+f.tread_z*edit.z);
+}
 fn removed(f:Frame,i:u32) -> vec4f { return array(f.owner0,f.owner1,f.owner2,f.owner3)[i]; }
 fn boulder(f:Frame,i:u32) -> vec4f { return array(f.mass0,f.mass1,f.mass2,f.mass3)[i]; }
 fn major(f:Frame,i:u32) -> vec4f { return array(f.long0,f.long1,f.long2,f.long3)[i]; }
@@ -299,6 +327,6 @@ fn near_edits(f: Frame, p: vec3f, r: f32) -> bool {
         }
     }
     if (f.edits.z<=f.edits.x) { return false; }
-    let q = bank_point(f,p);
-    return abs(q.y)<6.0+r && all(q.xz+r>=f.edits.xy) && all(q.xz-r<=f.edits.zw);
+    let q = tread_point(f,p);
+    return abs(q.y)<f.tread_reach+r && all(q.xz+r>=f.edits.xy) && all(q.xz-r<=f.edits.zw);
 }

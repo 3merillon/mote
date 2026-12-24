@@ -6,6 +6,7 @@ export interface Desk {
     /** The Work of the frame, then the pages drawn, then the batches of chunks: `Drawing`, common.wgsl. */
     readonly drawing: GPUBuffer;
     readonly blocks: GPUBuffer;
+    readonly hullDraws: GPUBuffer;
     /** When each page was last on screen. */
     readonly sight: GPUBuffer;
 }

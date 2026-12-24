@@ -46,7 +46,7 @@ fn corner(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Dis
     var sand = vec4f(0);
     if (F.edits.z>F.edits.x) { sand = loose_at(rel,look[id]); }
     if (sand.w>0.0 || any(sand.yz!=vec2f(0))) {
-        rel += BANK_UP*sand.x;
+        rel += F.tread_up*sand.x;
         normal = sand_normal(normal,sand);
     }
     let radius = bitcast<f32>(drawing.list[index].x) * stretch_sand(sand)*extra;

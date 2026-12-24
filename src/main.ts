@@ -13,16 +13,24 @@ import { NoGpu, openGpu, type Gpu } from './gpu/device.ts';
 import { Renderer } from './gpu/frame.ts';
 import { Governor } from './gpu/governor.ts';
 import { parseWarmup, warmShadePipeline, type WarmupReport } from './gpu/warmup.ts';
+import { Trunks } from './world/trunks.ts';
+import { Trees } from './gpu/trees.ts';
+import { Clouds } from './gpu/clouds.ts';
+import { Mist } from './gpu/mist.ts';
+import { Stars } from './gpu/stars.ts';
 import { Meadow } from './gpu/meadow.ts';
+import { ShoreSolid } from './gpu/solid-sdf.ts';
 import { Water } from './gpu/water.ts';
 import { sandMap } from './gpu/sand.ts';
 import { itemWheel } from './items.ts';
-import { classic, planet, sites, nextWorld, waterAt, type Site } from './world/atlas.ts';
+import { classic, mapped, planet, sites, nextWorld, waterAt, type Site } from './world/atlas.ts';
 import { BAY, beach, meadow, shore, waterline } from './world/coast.ts';
 import { Loading } from './loading.ts';
 import { Panel, showTrouble, type Control, type Slide } from './panel.ts';
 import { buildMarbles, marbleField, type Marbles } from './scene/marbles.ts';
 import { Day, sunHeight } from './world/day.ts';
+import { grounds } from './world/grounds.ts';
+import { soil } from './world/soils.ts';
 import { MOST_FAMILIES, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf, type Ground } from './world/ground.ts';
 import { Steady } from './steady.ts';
 import { oceanAt, swimming } from './world/current.ts';
@@ -87,7 +95,13 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const withCloth = options.get('cloth') === '1';
     // Load the shore tools alongside the water pipelines. Marbles need neither.
     const layers = options.get('kelpSamples') === '4';
-    const [sea, { spade }] = await Promise.all([Water.load(gpu, layers), import('./world/spade.ts')]);
+    const cache = options.get('sdfCache') === '1';
+    const [sea, { spade }, solid] = await Promise.all([
+        Water.load(gpu, layers, false, false, cache), import('./world/spade.ts'),
+        cache ? ShoreSolid.load(gpu) : undefined,
+    ]);
+    sea.swash.solid = solid;
+    sea.surf.ocean.fractional = cache && options.get('sdfOcean') !== '0';
     sea.surf.layered = layers;
     sea.enabled = options.get('water') !== '0';
     renderer.water = sea;
@@ -99,17 +113,39 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const strength = Number(options.get('rocks') ?? 1);
     const outcrops = Number.isFinite(strength) ? Math.max(0,Math.min(1,strength)) : 1;
     sandMap(gpu,sand>0);
-    const [scene, grass]: [Ground, Meadow] = await Promise.all([
+    const [scene, grass, trees, clouds, mist, stars]: [Ground, Meadow, Trees | undefined, Clouds | undefined, Mist | undefined, Stars | undefined] = await Promise.all([
         buildGround(gpu, roomOf(share), { aspect, beach: sand, outcrops }), Meadow.load(gpu, sand),
+        classic ? undefined : Trees.load(gpu, sand), classic ? undefined : Clouds.load(gpu),
+        classic ? undefined : Mist.load(gpu), classic ? undefined : Stars.load(gpu),
     ]);
     renderer.meadow = grass;
+    if (trees) {
+        renderer.trees = trees;
+        if (options.get('trees') === '0') trees.density = 0;
+    }
+    if (clouds) {
+        renderer.clouds = clouds;
+        const share = Number(options.get('clouds') ?? clouds.amount);
+        if (Number.isFinite(share)) clouds.amount = Math.min(1, Math.max(0, share));
+    }
+    if (mist) {
+        renderer.mist = mist;
+        if (options.get('fog') === '0') mist.amount = 0;
+    }
+    if (stars) {
+        renderer.stars = stars;
+        if (options.get('stars') === '0') stars.strength = 0;
+    }
     if (options.get('grass') === '0') grass.density = 0;
+    if (options.get('flowers') === '0') grass.flowers = 0;
     await renderer.setScene(scene);
     camera.round = true;
     renderer.round = true;
     const cloth = await drapery(gpu, camera, sea, options.get('wash') === '1', withCloth);
+    sea.open.amount = options.get('openSea') === '0' ? 0 : 1;
     if (options.get('calm') === '1') sea.waves = 0;
     const walker = new Walker();
+    const trunks = new Trunks();
     const audio = new WorldSound();
     const day = new Day(BAY, withCloth ? HOURS : 16.65);
     look.sun = day.sun;
@@ -120,14 +156,18 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     window.addEventListener('blur', () => { dragging = false; });
     camera.grab = (x) => { if (dragging) at_(day.hours + x * DRAG); return dragging; };
     const shovel = spade(gpu, renderer, camera, sea, sand, cloth.release);
-    renderer.onFeet = (from, heights, probes, rays) => {
+    renderer.onFeet = (from, heights, probes, rays, stems) => {
+        if (trees) trunks.hear(from, stems);
         walker.hear(from, heights, probes);
         shovel.hear(rays,from.at);
     };
     let swim = options.has('swim') && options.get('swim') !== '0';
     camera.guide = (_, wish) => walker.guide(camera, sea.enabled && swim && !camera.walking
         ? swimming(camera.eye, wish, sea) : wish);
-    camera.halt = () => walker.halt(camera);
+    camera.halt = (_, seconds) => {
+        walker.halt(camera);
+        if (trees && trees.density > 0) trunks.halt(camera, seconds, trees.body);
+    };
     // The ground on screen is fine enough once no more than 0.2 % of its bricks are too coarse: the mark the log
     // measured cold starts by (2026-12-18, "Ground that settles").
     const settled = (): number => {
@@ -148,7 +188,10 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         walk(false);
         walker.forget();
         renderer.upscaler.forget();
+        clouds?.forget();
+        mist?.forget();
         launching = 0.45;
+        if (mapped) { day.move(typeof to === 'string' ? BAY : to.centre); look.sun = day.sun; }
         if (typeof to !== 'string') {
             const landing = to.id === 'lake' || to.id === 'fen' ? 17000 : 0;
             const point = to.centre.map((v,i) => v * RADIUS + landing * to.east[i]!) as Vec3;
@@ -187,7 +230,11 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     };
     const visit = (id: string) => {
         const site = sites.find(s => s.id === id);
-        if (site && !classic) travel(site);
+        if (id === 'grove' && trees) {
+            travel('meadow');
+            camera.turn(2.55);
+            camera.pitch = 0.26;
+        } else if (site && !classic) travel(site);
         else if (id === 'beach' || id === 'meadow' || id === 'hills' || id === 'water' || id === 'rocks') travel(id);
         else return false;
         return true;
@@ -242,15 +289,31 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         { label: 'Run waves and wind', key: 'Q', state: () => sea.running, act: () => { sea.running = !sea.running; } },
     ];
     type WaterSetting = 'waves' | 'swell' | 'foam' | 'interaction' | 'breakers' | 'port' | 'rim' | 'spray' | 'caustics' | 'wind' | 'offshore' | 'rollers'
-        | 'ocean' | 'lagoon' | 'silt' | 'bubbles' | 'lens' | 'current' | 'kelpRange' | 'flecks' | 'kelp' | 'damp' | 'clarity' | 'reflections' | 'glint' | 'refraction';
+        | 'ocean' | 'lagoon' | 'silt' | 'bubbles' | 'lens' | 'current' | 'kelpRange' | 'flecks' | 'kelp' | 'damp' | 'clarity' | 'reflections' | 'glint' | 'rough' | 'refraction';
     const seaLever = (name: WaterSetting, low: number, high: number) => (value?: number): number => {
         if (value !== undefined && Number.isFinite(value)) sea[name] = Math.min(high, Math.max(low, value));
         return sea[name];
     };
-    const plant = (name: 'height' | 'density' | 'reach' | 'season', low: number, high: number) => (value?: number) => {
+    const openLever = (name: 'amount' | 'wind' | 'fetch' | 'chop' | 'swellHeight' | 'swellLength' | 'whitecaps' | 'last' | 'shoal' | 'deep', low: number, high: number) => (value?: number): number => {
+        if (value !== undefined && Number.isFinite(value)) sea.open[name] = Math.min(high, Math.max(low, value));
+        return sea.open[name];
+    };
+    const openSea = openLever('amount', 0, 1), seaWind = openLever('wind', 0, 20);
+    const plant = (name: 'height' | 'density' | 'reach' | 'season' | 'flowers' | 'brush', low: number, high: number) => (value?: number) => {
         if (value !== undefined && Number.isFinite(value)) grass[name] = Math.min(high, Math.max(low, value));
         return grass[name];
     };
+    const forest = (name: 'density' | 'reach' | 'autumn' | 'response' | 'grain' | 'shade' | 'crowns' | 'glow' | 'sheen', low: number, high: number) => (value?: number) => {
+        if (trees && value !== undefined && Number.isFinite(value)) trees[name] = Math.min(high, Math.max(low, value));
+        return trees?.[name] ?? 0;
+    };
+    const sky = (name: 'amount' | 'shade' | 'low' | 'depth' | 'thick' | 'wisps' | 'beams' | 'most' | 'follow', low: number, high: number) => (value?: number) => {
+        if (clouds && value !== undefined && Number.isFinite(value)) clouds[name] = Math.min(high, Math.max(low, value));
+        return clouds?.[name] ?? 0;
+    };
+    const overcast = sky('amount', 0, 1);
+    const autumn = forest('autumn', 0, 1);
+    if (options.has('autumn')) autumn(Number(options.get('autumn') || 1));
     const wind = seaLever('wind', 0, 2);
     const swell = seaLever('swell', 0, 2.5);
     const foam = seaLever('foam', 0, 2);
@@ -259,12 +322,22 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const interaction = seaLever('interaction', 0, 1);
     const ocean = seaLever('ocean', 0, 1);
     const tideSlide: Slide[] = [
+        ...(clouds ? [{ label: 'Clouds', least: 0, most: 1, step: 0.01, value: overcast, said: () => overcast() === 0 ? 'None' : Math.round(overcast() * 100) + '%', set: overcast }] : []),
+        ...(trees ? [{ label: 'Autumn leaves', least: 0, most: 1, step: 0.01, value: autumn, said: () => Math.round(autumn() * 100) + '%', set: autumn }] : []),
         { label: 'Coastal wind', least: 0, most: 2, step: 0.05, value: () => wind(), said: () => wind().toFixed(2) + '×', set: wind },
         { label: 'Sea level', least: -5, most: 5, step: 0.05, value: () => tide(), said: () => tide().toFixed(2) + ' m', set: tide },
         { label: 'Swell', least: 0, most: 2.5, step: 0.05, value: () => swell(), said: () => swell().toFixed(2) + '×', set: swell },
+        // Off: the sea as it was before, so that the two can be held against each other from one spot.
+        { label: 'Open sea waves', least: 0, most: 1, step: 1, value: () => openSea(), said: () => openSea() ? 'On' : 'Off', set: openSea },
+        { label: 'Sea wind', least: 0, most: 15, step: 0.5, value: () => seaWind(), said: () => seaWind().toFixed(1) + ' m/s', set: seaWind },
         { label: 'Foam', least: 0, most: 2, step: 0.05, value: () => foam(), said: () => foam().toFixed(2) + '×', set: foam },
         { label: 'Breaking waves', least: 0, most: 1.5, step: 0.05, value: () => breakers(), said: () => breakers().toFixed(2) + '×', set: breakers },
         { label: '3D currents', least: 0, most: 1, step: 0.05, value: () => ocean(), said: () => Math.round(ocean() * 100) + '%', set: ocean },
+        ...(cache ? [{
+            label: 'Ocean SDF boundaries', least: 0, most: 1, step: 1,
+            value: () => Number(sea.surf.ocean.fractional), said: () => sea.surf.ocean.fractional ? 'On' : 'Off',
+            set: (value: number) => { sea.surf.ocean.fractional = value === 1; },
+        }] : []),
         { label: 'Wave rebound', least: 0, most: 1, step: 0.05, value: () => interaction(), said: () => Math.round(interaction() * 100) + '%', set: interaction },
         { label: 'Spray', least: 0, most: 2, step: 0.05, value: () => spray(), said: () => spray().toFixed(2) + '×', set: spray },
     ];
@@ -291,6 +364,16 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             seed: () => planet, newWorld: nextWorld, visit,
             time: (hours?: number) => { if (hours !== undefined) at_(hours); return day.hours; },
             ...cloth.levers, drop,
+            trail: shovel.trail, soil,
+            // They are part of the shaders. The page starts again with others.
+            grounds: (which?: string) => {
+                if (which !== undefined) {
+                    const address = new URL(location.href);
+                    address.searchParams.set('grounds', which);
+                    location.href = address.href;
+                }
+                return { ...grounds };
+            },
             tracks: () => ({ litres: shovel.sand.litres, prints: shovel.sand.prints, trapped: shovel.pools.litres }),
             broken: () => ({sites:renderer.cuts.length, boulders:renderer.rubble.length, fragments:renderer.fragmentCount}),
             fracture: (amount?: number) => {
@@ -298,6 +381,19 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
                 return renderer.fracture;
             },
             poolVolume: () => shovel.pools.measure(gpu.device,sandMap(gpu).pools),
+            sdfOcean: (on?: boolean) => {
+                if (solid && on !== undefined) sea.surf.ocean.fractional = on;
+                return sea.surf.ocean.fractional;
+            },
+            sdfCache: (on?: boolean) => {
+                if (solid && on !== undefined) solid.enabled = on;
+                if (!solid && on) {
+                    const url = new URL(location.href);
+                    url.searchParams.set('sdfCache','1');
+                    location.href = url.href;
+                }
+                return solid?.enabled ?? false;
+            },
             swash: (on?:boolean) => sea.swash.enabled=on ?? sea.swash.enabled,
             liquid: (rate?: number) => {
                 if (rate!==undefined && Number.isFinite(rate)) sea.swash.volume=Math.min(2,Math.max(0,rate));
@@ -335,8 +431,17 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
                 }
                 return sand;
             },
-            grass: plant('density',0,1.5), grassHeight: plant('height',0.3,1.5),
-            grassRange: plant('reach',25,400), straw: plant('season',0,1),
+            clouds: overcast, cloudShade: sky('shade', 0, 1), cloudBase: sky('low', 0.3, 8), cloudDepth: sky('depth', 0.3, 6), cloudFollow: sky('follow', 0, 1),
+            cloudThick: sky('thick', 2, 200), cloudWisps: sky('wisps', 0, 2), sunRays: sky('beams', 0, 12), cloudFrames: sky('most', 1, 64),
+            fog: (amount?: number) => { if (mist && amount !== undefined && Number.isFinite(amount)) mist.amount = Math.min(1.5, Math.max(0, amount)); return mist?.amount ?? 0; },
+            stars: (strength?: number) => { if (stars && strength !== undefined && Number.isFinite(strength)) stars.strength = Math.min(4, Math.max(0, strength)); return stars?.strength ?? 0; },
+            milkyWay: (strength?: number) => { if (stars && strength !== undefined && Number.isFinite(strength)) stars.way = Math.min(4, Math.max(0, strength)); return stars?.way ?? 0; },
+            branchResponse: forest('response',0,1.5), bark: forest('grain',0,1.5), treeShade: forest('shade',0,1.5),
+            trees: forest('density',0,1.5), treeRange: forest('reach',100,1300),
+            treeCrowns: forest('crowns',300,1300), leafGlow: forest('glow',0,3), leafSheen: forest('sheen',0,3),
+            farTrees: (metres?: number) => { if (trees?.far && metres !== undefined && Number.isFinite(metres)) trees.far.reach = Math.min(10000, Math.max(0, metres)); return trees?.far?.reach ?? 0; }, autumn,
+            flowers: plant('flowers',0,1.5), bushReach: plant('brush',300,3400), grass: plant('density',0,1.5), grassHeight: plant('height',0.3,1.5),
+            grassRange: plant('reach',25,2400), straw: plant('season',0,1),
             ground: scene, walker, governor, sound: audio.sound, volume: audio.gain,
             level: tide, swell, foam, spray, breakers, port: seaLever('port', 0, 0.8), rim: seaLever('rim', 0, 2),
             interaction, caustics: seaLever('caustics', 0, 2),
@@ -349,10 +454,13 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             silt: seaLever('silt', 0, 2), bubbles: seaLever('bubbles', 0, 2),
             ocean, oceanAt: (point = camera.eye) => oceanAt(point, sea),
             lens: seaLever('lens', 0, 2), current: seaLever('current', 0, 2), kelpRange: seaLever('kelpRange', 10, 60),
+            openSea, seaWind, seaFetch: openLever('fetch', 1, 2000), seaChop: openLever('chop', 0, 1.3),
+            seaSwell: openLever('swellHeight', 0, 4), seaSwellLength: openLever('swellLength', 30, 300),
+            whitecaps: openLever('whitecaps', 0, 10), whitecapsFor: openLever('last', 0.3, 20), openFrom: openLever('shoal', 0, 60), openWhole: openLever('deep', 1, 200),
             offshore: seaLever('offshore', 0, 1), rollers: seaLever('rollers', 0, 2),
             wind, damp: seaLever('damp', 0, 1), waves: seaLever('waves', 0, 3),
             clarity: seaLever('clarity', 0.1, 4), reflections: seaLever('reflections', 0, 1),
-            glint: seaLever('glint', 0, 4), refraction: seaLever('refraction', 0, 2),
+            glint: seaLever('glint', 0, 4), seaRough: seaLever('rough', 0, 2), refraction: seaLever('refraction', 0, 2),
             tint: (r?: number, g?: number, b?: number) => {
                 if (r !== undefined && g !== undefined && b !== undefined && [r, g, b].every(v => v >= 0 && v <= 1)) sea.tint = [r, g, b];
                 return [...sea.tint];
@@ -407,6 +515,17 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             grass.moving = sea.running;
             grass.foot = camera.walking && ready && launching<=0 && Number.isFinite(walker.clearance) ? walker.clearance : -1;
             if (sea.running) grass.time += gap;
+            if (trees) {
+                trees.time = grass.time;
+                trees.wind = grass.wind;
+                trees.moving = grass.moving;
+                trees.body = camera.walking ? Math.min(1.34, Math.max(0, walker.clearance - 0.31)) : 0;
+            }
+            if (clouds) {
+                clouds.time = grass.time;
+                clouds.wind = grass.wind;
+            }
+            if (mist) mist.time = grass.time * Math.min(1, grass.wind);
             audio.listen(camera, walker.clearance, look.sun, sea);
             if (day.running) { day.step(seconds); look.sun = day.sun; }
             worst = Math.max(worst, renderer.drawn.worst);
@@ -573,7 +692,7 @@ async function start(loading: Loading): Promise<void> {
                 panel.row('Drawn inside', `${renderer.width} x ${renderer.height}`);
                 panel.row('Shown at', `${canvas.width} x ${canvas.height}`);
                 stage.rows(panel);
-                const names = ['choose', 'build', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter', ...(renderer.meadow ? ['meadow'] : []), ...(renderer.water?.enabled ? ['water'] : []), ...(renderer.cloth ? ['cloth'] : []), 'upscale', 'present'];
+                const names = ['choose', 'build', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter', ...(renderer.clouds ? ['cloud shadows', 'clouds'] : []), ...(renderer.stars ? ['stars'] : []), ...(renderer.meadow ? ['meadow'] : []), ...(renderer.trees ? ['trees', 'far trees'] : []), ...(renderer.water?.enabled ? ['water'] : []), ...(renderer.cloth ? ['cloth'] : []), ...(renderer.mist ? ['fog'] : []), 'upscale', 'present'];
                 names.forEach((name, i) => {
                     const t = renderer.timer.mean.get(name);
                     if (t !== undefined) panel.row(name[0]!.toUpperCase() + name.slice(1), `${t.toFixed(2)} ms`, i === 0);

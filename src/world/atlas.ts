@@ -1,10 +1,13 @@
 /** WHY: one repeatable seed for the field, geography and travel destinations.
  * Keep the seed in the URL so copying it or reloading returns to this planet. */
 import type { Vec3 } from '../camera.ts';
+import { placeOf, turned } from './earth.ts';
 
 const query = new URLSearchParams(globalThis.location?.search);
 export const classic = query.get('world') === 'classic';
-export const planet = classic ? 'Classic' : query.get('seed')?.trim() || 'Peregrine';
+/** The real Earth, from maps: earth.ts. */
+export const mapped = query.get('world') === 'earth';
+export const planet = classic ? 'Classic' : mapped ? 'Earth' : query.get('seed')?.trim() || 'Peregrine';
 
 function numberOf(text: string) {
     let n = 2166136261;
@@ -20,9 +23,18 @@ export function nextWorld(name?: string) {
     location.href = next.href;
 }
 
+/** Loads the page again, on the real Earth. */
+export function visitEarth() {
+    const next = new URL(location.href);
+    for (const key of ['seed', 'cloth', 'meadow', 'biome', 'scene', 'water']) next.searchParams.delete(key);
+    next.searchParams.set('world', 'earth');
+    location.href = next.href;
+}
+
 // Keep the climatic belts plausible and the destinations on the sunlit
 // side in the afternoon. Move their centres with the rest of the terrain.
 function site(id: string, lat: number, lon: number, title: string, description: string) {
+    if (mapped) { const { up, east } = placeOf(lat, lon); return { id, title, description, centre: up, east }; }
     const n = numberOf(planet + '/' + id);
     const a = ((lat + ((n % 997) / 997 - 0.5) * 6) * Math.PI) / 180;
     const b = ((lon + ((Math.floor(n / 997) % 991) / 991 - 0.5) * 9) * Math.PI) / 180;
@@ -31,7 +43,22 @@ function site(id: string, lat: number, lon: number, title: string, description: 
     return { id, title, description, centre, east };
 }
 
-export const sites = [
+// On the Earth the same grounds lie where they are found. The two shores must have the land to the east, the lakes a river from the west.
+export const sites = mapped ? [
+    site('lagoon', -22.70, 113.67, 'Ningaloo Reef', 'Western Australia: limestone and pale sand'),
+    site('basalt', 57.28, -6.46, 'Talisker Bay', 'Isle of Skye: black sand and basalt columns'),
+    site('lake', 60.86, 14.80, 'Siljan', 'Dalarna, Sweden: clear water and sedges'),
+    site('fen', -28.55, -57.15, 'Iberá', 'Corrientes, Argentina: reeds and silty water'),
+    site('savanna', -2.43, 34.82, 'Serengeti', 'Tanzania: golden bunchgrass'),
+    site('dunes', 20.0, 52.0, 'Rub al Khali', 'Arabia: the largest sea of sand'),
+    site('tundra', 65.5, -98.0, 'Barren Grounds', 'Nunavut, Canada: short grass and cold granite'),
+    site('snow', 72.58, -38.46, 'Greenland', 'The top of the ice sheet, 3,200 m up'),
+    site('amazon', -3.10, -60.60, 'Amazon', 'Brazil: forest to the horizon'),
+    site('alps', 46.60, 8.05, 'Alps', 'Switzerland: the Bernese Oberland'),
+    site('himalaya', 27.80, 86.72, 'Himalaya', 'Nepal: below Everest'),
+    site('taiga', 61.5, 101.0, 'Taiga', 'Middle Siberia: pine and birch'),
+    site('steppe', 46.0, 113.4, 'Steppe', 'Eastern Mongolia: open grass'),
+] : [
     site('lagoon', -6, -64, 'Lagoon', 'Limestone and pale sand'),
     site('basalt', 48, -6, 'Lava coast', 'Black sand and fractured basalt'),
     site('lake', 44, -45, 'Highland lake', 'Clear water and sedges'),
@@ -39,6 +66,7 @@ export const sites = [
     site('savanna', 9, -85, 'Savanna', 'Golden bunchgrass'),
     site('dunes', 27, -55, 'Dunes', 'Windblown iron sand'),
     site('tundra', 60, -76, 'Tundra', 'Short grass and cold granite'),
+    site('snow', 75, -52, 'Snowfield', 'Ridges of wind-packed snow'),
 ];
 export type Site = (typeof sites)[number];
 // Survey each inlet in metres west and north of its lake. The last
@@ -56,8 +84,10 @@ function inlet(id: string, level: number, grade: number, width: number) {
     const phase = (numberOf(planet+'/river/'+id) % 6283) * 0.001;
     return { centre, west, north, level, grade, width, phase };
 }
-const highland = inlet('lake',168,0.0012,20);
-const lowland = inlet('fen',32,0.00042,11);
+const highland = inlet('lake',mapped ? 161 : 168,0.0012,20);
+const lowland = inlet('fen',mapped ? 65 : 32,0.00042,11);
+/** How deep the lakes are and how high the land around them rises: Siljan and the Iberá marshes, metres. */
+const basins = mapped ? [130, 190, 14, 16] : [160, 500, 160, 500];
 
 // Keep the bank landing and swimmer in step with channel() in biome.wgsl.
 function channel(r: typeof highland, x: number) {
@@ -74,7 +104,7 @@ function bank(r: typeof highland, id: string, title: string, description: string
     const p = r.centre.map((v,i) => v*radius+x*r.west[i]!+(bend+width+(id==='creek' ? 22 : 9))*r.north[i]!);
     return { id, title, description, centre: p.map(v => v/Math.hypot(...p)) as Vec3, east: r.north };
 }
-sites.push(bank(highland,'river','Highland river','Fast bends above the lake'),
+sites.push(bank(highland,'river',mapped ? 'Österdalälven' : 'Highland river',mapped ? 'The river into Siljan, its bends made here' : 'Fast bends above the lake'),
            bank(lowland,'creek','Marsh creek','Slow water through reeds'));
 
 function catchment(up: Vec3, tide: number) {
@@ -96,12 +126,27 @@ function catchment(up: Vec3, tide: number) {
     return { level, grade:weight*r.grade, gradient, drift, x, y, west:r.west, north:r.north, stream: weight>0 && x>13500 && x<36800 && Math.abs(y)<1000, weight };
 }
 
+// East and north of a site in steps of 1/1024, so that a place's distance along them comes out
+// in whole numbers (`flat_at` in grounds.wgsl), however far from the site it lies.
+function axes({ centre, east }: Site) {
+    const north = centre.map((_, i) => centre[(i+1)%3]! * east[(i+2)%3]! - centre[(i+2)%3]! * east[(i+1)%3]!) as Vec3;
+    return [east, north].map((v) => 'vec3i(' + v.map((x) => Math.round(1024 * x)).join(',') + ')');
+}
+
+/** How far a site's own ground and climate reach, as squares of the way through the globe: 255 to 830 km in a made world, 60 to 160 on the Earth. */
+const reach = mapped ? [0.0000887, 0.000631] : [0.0016, 0.017];
+
 export const mapConstants = [
     'const HIGHLAND = vec4f('+[highland.level,highland.grade,highland.width,highland.phase].join(',')+');',
     'const LOWLAND = vec4f('+[lowland.level,lowland.grade,lowland.width,lowland.phase].join(',')+');',
     'const EARTHLIKE = ' + !classic + ';',
+    'const MAPPED = ' + mapped + ';',
+    'const EARTH_TURNED = ' + turned.toFixed(9) + ';',
+    'const REGION = vec2f(' + reach.map((r) => r.toFixed(9)).join(',') + ');',
+    'const BASINS = vec4f(' + basins.join(',') + ');',
     'const WORLD_SEED = ' + worldSeed + 'u;',
     ...sites.map(({ id, centre }) => 'const SITE_' + id.toUpperCase() + ' = vec3f(' + centre.join(',') + ');'),
+    ...sites.map((s) => 'const AXES_' + s.id.toUpperCase() + ' = array<vec3i, 2>(' + axes(s).join(',') + ');'),
 ].join('\n');
 
 // Same chord distances as region() in biome.wgsl. The water patch follows
@@ -110,7 +155,7 @@ export function regionAt(direction: Vec3, id: string) {
     if (classic) return 0;
     const centre = sites.find((s) => s.id === id)!.centre;
     const d = direction.reduce((sum, x, i) => sum + (x - centre[i]!) ** 2, 0);
-    const t = Math.max(0, Math.min(1, (d - 0.0016) / (0.017 - 0.0016)));
+    const t = Math.max(0, Math.min(1, (d - reach[0]!) / (reach[1]! - reach[0]!)));
     return 1 - t * t * (3 - 2 * t);
 }
 

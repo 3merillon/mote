@@ -3,6 +3,8 @@
  * makes sure no GPU error stays hidden. WebGPU reports most mistakes only as events nobody sees.
  */
 
+import { mapped } from '../world/atlas.ts';
+
 /** No slower path is built for browsers without these: see docs/plan.md, "Language and tools". */
 const REQUIRED: Readonly<Record<string, string>> = {
     'atomic-vec2u-min-max': '64-bit atomics',
@@ -85,5 +87,7 @@ export async function openGpu(onError: (message: string) => void): Promise<Gpu> 
         if (info.reason !== 'destroyed') report(`The graphics card stopped drawing (${info.message || 'no reason given'}). Reload the page to start again.`);
     });
     const { vendor, architecture } = adapter.info;
-    return { device, card: [vendor, architecture].filter(Boolean).join(' ') || 'unknown', timed, errors };
+    const gpu: Gpu = { device, card: [vendor, architecture].filter(Boolean).join(' ') || 'unknown', timed, errors };
+    if (mapped) await (await import('./earth.ts')).earthly(gpu);
+    return gpu;
 }

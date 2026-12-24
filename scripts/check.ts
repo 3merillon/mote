@@ -1,14 +1,24 @@
 /**
  * WHY: `npm run check`. Runs src/check/check.ts in real Chrome on the real card and prints what it found, then opens
  * the page a visitor opens and checks that it starts. Anything the browser said in its console fails the run too.
- * `npm run check -- flight` runs only the checks with that word in their name.
+ * `npm run check -- flight` runs only the checks with that word in their name. `npm run check -- special grounds=0` asks the
+ * checks of the special grounds of a world made otherwise, here without them.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { openPage, ready } from './chrome.ts';
 import { atlasHolds } from './atlas.ts';
+import { treesHold } from './trees.ts';
 import { meadowHolds } from './meadow.ts';
 import { sandHolds } from './sand.ts';
+import { soilsHold } from './soils.ts';
 import { clothHolds } from './cloth.ts';
+import { cloudsHold, cloudsKeepOff } from './clouds.ts';
+import { fogHolds, starsHold } from './night.ts';
+import { earthHolds } from './earth.ts';
+import { openSeaHolds } from './open-sea.ts';
+import { duskHolds } from './dusk.ts';
+import { farHolds } from './far.ts';
+import { floraHolds } from './flora.ts';
 import { soundHolds } from './sound.ts';
 import { serve } from './serve.ts';
 
@@ -118,44 +128,109 @@ async function checkPage(url: string): Promise<Outcome> {
 }
 
 const ATLAS = 'World atlas travel and seed repeatability';
+const TREES = 'Trees shade the ground and move in the wind';
 const MEADOW = 'Coastal meadow moves and recovers';
+const SHORE = 'Shore SDF follows the flooded bank';
 const SAND = 'Sand moves, holds footprints and floods';
+const SOILS = 'Every soft ground takes prints in its own way';
 const CLOTH = 'Cloth drapes, lifts, releases and makes a wake';
 const SOUND = 'World sound after a gesture';
+const CLOUDS = 'Clouds hang where their shadows say, hold still and cover the sea from above';
+const APART = 'No cloud smears beyond the globe or lies on a high plain';
+const FAR = 'The far forest is the near one, and the hills beyond keep its light';
+const FLORA = 'Flowers and bushes keep their place and grow only where they may';
+const OPEN = 'The open sea is the sum of its waves, as high and as white as the wind makes it, and stays where it is';
+const DUSK = 'The sea is never brighter than its sky, and rays stay below the clouds';
+const FOG = 'Fog lies in the valley at sunrise, not on the hills nor in the desert, and is gone by day';
+const STARS = 'The stars stand where they truly stand, behind the ground, and not by day';
+const EARTH = 'The real Earth has its cities, seas, sand and ice where they are';
 const server = await serve();
 let failed = 0;
 try {
-    // These ground, lighting and water references use surveyed coordinates.
-    const page = await openPage(`${server.url}check.html?world=classic${only ? `&only=${encodeURIComponent(only)}` : ''}`);
-    try {
-        await ready(page, 570);
-        const outcomes = await page.evaluate<Outcome[]>('window.outcomes');
-        for (const o of outcomes) {
-            console.log(`${o.pass ? 'pass' : 'FAIL'}  ${o.name}: ${o.detail}`);
-            if (!o.pass) failed++;
+    // The ground, lighting and water references use surveyed coordinates of the classic world. The grounds with a shape of
+    // their own lie only in the visitor's.
+    let ran = 0;
+    for (const world of only?.includes('special') ? [`special&${process.argv[3] ?? ''}`] : ['world=classic', 'special']) {
+        const page = await openPage(`${server.url}check.html?${world}${only ? `&only=${encodeURIComponent(only)}` : ''}`);
+        try {
+            await ready(page, 570);
+            const outcomes = await page.evaluate<Outcome[]>('window.outcomes');
+            ran += outcomes.length;
+            for (const o of outcomes) {
+                console.log(`${o.pass ? 'pass' : 'FAIL'}  ${o.name}: ${o.detail}`);
+                if (!o.pass) failed++;
+            }
+            for (const { name, url } of await page.evaluate<{ name: string; url: string }[]>('window.pictures')) {
+                mkdirSync('scratch', { recursive: true });
+                const file = `scratch/fail-${name.replace(/\W+/g, '-')}.png`;
+                writeFileSync(file, Buffer.from(url.split(',')[1]!, 'base64'));
+                console.log(`      ${file}: the splats, the exact picture, and where they differ`);
+            }
+            for (const text of page.trouble) { console.log(`FAIL  the browser said: ${text}`); failed++; }
+        } finally {
+            await page.close();
         }
-        for (const { name, url } of await page.evaluate<{ name: string; url: string }[]>('window.pictures')) {
-            mkdirSync('scratch', { recursive: true });
-            const file = `scratch/fail-${name.replace(/\W+/g, '-')}.png`;
-            writeFileSync(file, Buffer.from(url.split(',')[1]!, 'base64'));
-            console.log(`      ${file}: the splats, the exact picture, and where they differ`);
-        }
-        if (outcomes.length === 0 && !named(PAGE) && !named(SOUND) && !named(CLOTH) && !named(SAND) && !named(MEADOW) && !named(ATLAS)) { console.log('FAIL  no check ran'); failed++; }
-        for (const text of page.trouble) { console.log(`FAIL  the browser said: ${text}`); failed++; }
-    } finally {
-        await page.close();
     }
+    if (ran === 0 && !named(PAGE) && !named(SOUND) && !named(CLOTH) && !named(SAND) && !named(SOILS) && !named(SHORE) && !named(TREES) && !named(MEADOW) && !named(ATLAS) && !named(CLOUDS) && !named(APART) && !named(FAR) && !named(FLORA) && !named(DUSK) && !named(OPEN) && !named(FOG) && !named(STARS) && !named(EARTH)) { console.log('FAIL  no check ran'); failed++; }
     if (named(ATLAS)) {
         try { console.log(`pass  ${ATLAS}: ${await atlasHolds(server.url)}`); }
         catch (error) { console.log(`FAIL  ${ATLAS}: ${error}`); failed++; }
+    }
+    if (named(TREES)) {
+        try { console.log(`pass  ${TREES}: ${await treesHold(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${TREES}: ${error}`); failed++; }
+    }
+    if (named(CLOUDS)) {
+        try { console.log(`pass  ${CLOUDS}: ${await cloudsHold(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${CLOUDS}: ${error}`); failed++; }
+    }
+    if (named(APART)) {
+        try { console.log(`pass  ${APART}: ${await cloudsKeepOff(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${APART}: ${error}`); failed++; }
+    }
+    if (named(FAR)) {
+        try { console.log(`pass  ${FAR}: ${await farHolds(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${FAR}: ${error}`); failed++; }
+    }
+    if (named(FLORA)) {
+        try { console.log(`pass  ${FLORA}: ${await floraHolds(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${FLORA}: ${error}`); failed++; }
+    }
+    if (named(OPEN)) {
+        try { console.log(`pass  ${OPEN}: ${await openSeaHolds(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${OPEN}: ${error}`); failed++; }
+    }
+    if (named(DUSK)) {
+        try { console.log(`pass  ${DUSK}: ${await duskHolds(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${DUSK}: ${error}`); failed++; }
+    }
+    if (named(FOG)) {
+        try { console.log(`pass  ${FOG}: ${await fogHolds(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${FOG}: ${error}`); failed++; }
+    }
+    if (named(STARS)) {
+        try { console.log(`pass  ${STARS}: ${await starsHold(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${STARS}: ${error}`); failed++; }
+    }
+    if (named(EARTH)) {
+        try { console.log(`pass  ${EARTH}: ${await earthHolds(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${EARTH}: ${error}`); failed++; }
     }
     if (named(MEADOW)) {
         try { console.log(`pass  ${MEADOW}: ${await meadowHolds(server.url)}`); }
         catch (error) { console.log(`FAIL  ${MEADOW}: ${error}`); failed++; }
     }
+    if (named(SHORE)) {
+        try { console.log(`pass  ${SHORE}: ${await sandHolds(server.url, true)}`); }
+        catch (error) { console.log(`FAIL  ${SHORE}: ${error}`); failed++; }
+    }
     if (named(SAND)) {
         try { console.log(`pass  ${SAND}: ${await sandHolds(server.url)}`); }
         catch (error) { console.log(`FAIL  ${SAND}: ${error}`); failed++; }
+    }
+    if (named(SOILS)) {
+        try { console.log(`pass  ${SOILS}: ${await soilsHold(server.url)}`); }
+        catch (error) { console.log(`FAIL  ${SOILS}: ${error}`); failed++; }
     }
     if (named(CLOTH)) {
         try { console.log(`pass  ${CLOTH}: ${await clothHolds(server.url)}`); }

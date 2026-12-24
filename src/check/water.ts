@@ -9,6 +9,7 @@ import { COMMON, computeProgram } from '../gpu/programs.ts';
 import { Water } from '../gpu/water.ts';
 import { swimming } from '../world/current.ts';
 import { sandMap } from '../gpu/sand.ts';
+import { boundaryHolds } from './ocean-cut.ts';
 import { oceanHolds, oceanParityHolds, surfaceParityHolds } from './ocean.ts';
 import { BAY, shore } from '../world/coast.ts';
 import { Day } from '../world/day.ts';
@@ -51,7 +52,7 @@ export async function waterHolds(gpu: Gpu,
     const shoreFov = camera.fov;
     renderer.deep = 6;
     renderer.look.sun = new Day(BAY, 16.65).sun;
-    const sea = renderer.water = await Water.load(gpu, true, true, true);
+    const sea = renderer.water = await Water.load(gpu, true, true, true, true);
     sea.swell = 0;
     const ground = await buildGround(gpu, roomOf(0.65));
     try {
@@ -163,6 +164,7 @@ export async function waterHolds(gpu: Gpu,
         // same incident waves at the same instant, first without spray, then without rock.
         sea.swell = 1.8;
         sea.interaction = 1;
+        const cutBank = await boundaryHolds(gpu,sea,render);
         let spray = 0;
         for (let j = 0; j < 120; j++) {
             render(j / 60, 0, false);
@@ -245,6 +247,7 @@ export async function waterHolds(gpu: Gpu,
         await settle(gpu, renderer, ground, camera);
         // Repeat offshore. The ledge alone barely reaches the breakers.
         sea.interaction = 1;
+        const cutDeep = await boundaryHolds(gpu,sea,render);
         for (let j = 0; j <= 48; j++) render(1.2 + j / 60, 0, false);
         const ocean = await oceanHolds(gpu, sea, true);
         const movingSea = await draw(2, 0);
@@ -546,6 +549,6 @@ export async function waterHolds(gpu: Gpu,
         camera.fov = shoreFov;
         const parity = await oceanParityHolds(gpu, renderer, sea, ground, camera, shoreEye, shoreRight, shoreHeading, shorePitch, settle, read);
         const surfParity = await surfaceParityHolds(gpu, renderer, sea, ground, camera, shoreEye, shoreRight, shoreHeading, shorePitch, settle, read);
-        return words + ', shore ' + bank + ', dive ' + ocean + ', ' + parity + ', ' + surfParity + ', ' + waves + ', ' + coast + ', ' + seam + ', ' + lagoon + ', ' + waterMotion + ', ' + visible + ', ' + distant + ', ' + beyond;
+        return words + ', cut shore ' + cutBank + ', cut dive ' + cutDeep + ', shore ' + bank + ', dive ' + ocean + ', ' + parity + ', ' + surfParity + ', ' + waves + ', ' + coast + ', ' + seam + ', ' + lagoon + ', ' + waterMotion + ', ' + visible + ', ' + distant + ', ' + beyond;
     } finally { ground.destroy(); }
 }

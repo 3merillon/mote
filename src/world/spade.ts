@@ -7,8 +7,17 @@ import type { Renderer } from '../gpu/frame.ts';
 import type { Water } from '../gpu/water.ts';
 import type { Gpu } from '../gpu/device.ts';
 import { sandMap } from '../gpu/sand.ts';
-import { Sand, LEFT, BACK, SIDE, SCALE } from './sand.ts';
+import { Sand, LEFT, BACK, SIDE, SCALE, type Layer } from './sand.ts';
+import { SOILS, wetness, type Soil } from './soils.ts';
+import { around, bank, from as placeOf, local, moved } from './tread.ts';
+import { RADIUS } from './ground.ts';
 
+const HALF = SIDE/SCALE/2;
+const EDGE = 5;                 // metres from the edge of the square where it is moved on
+// How far the beach keeps the square, metres: its prints and pools are in sight that far.
+const BEACHHEAD = 220;
+
+const inside = (x: number, z: number) => x>=LEFT+1 && x<=LEFT+2*HALF-1 && z>=BACK+1 && z<=BACK+2*HALF-1;
 function onBank(x: number, y: number, z: number) {
     return x>=LEFT+1 && x<=LEFT+SIDE/SCALE-1 && z>=BACK+1 && z<=BACK+SIDE/SCALE-1 && y>=-1.3 && y<=3.5;
 }
@@ -26,7 +35,7 @@ export function spade(gpu: Gpu, renderer: Renderer, camera: Camera, sea: Water, 
     const damage=new Map<string,number>();
     let body:Boulder|undefined;
     let stone: { at:Vec3; normal:Vec3; colour:Vec3 } | undefined;
-    let aim: { x:number; y:number; z:number; wet:number; dx:number; dz:number } | undefined;
+    let aim: { x:number; y:number; z:number; wet:number; dx:number; dz:number; soil:Soil } | undefined;
     const stop = () => { action = undefined; };
     const equip = (on: boolean) => {
         stop();
@@ -40,7 +49,7 @@ export function spade(gpu: Gpu, renderer: Renderer, camera: Camera, sea: Water, 
             sand.protect(aim,aim.y,rim);
             if (sand.apply(action,aim,0,upload)) {
                 map.strike=true;
-                pools.survey(aim.x,aim.z);
+                if (map.frame===bank) pools.survey(aim.x,aim.z);
             }
         }
         next = performance.now()+145;
@@ -85,10 +94,45 @@ export function spade(gpu: Gpu, renderer: Renderer, camera: Camera, sea: Water, 
     window.addEventListener('pointercancel',stop,true);
     window.addEventListener('blur',stop);
     document.addEventListener('pointerlockchange',stop);
-    const wetness = (y: number) => sea.enabled ? Math.min(1,Math.max(0,1.1-(y-sea.level)*1.6)) : 0;
+    // Metres above the nearest water: the tide on the beach, the river or the lake inland.
+    const above = (y: number) => !sea.enabled ? 1e3 : map.frame===bank ? y-sea.level : y-sea.medium.level;
+    // The beach has a square of its own that lies still. Elsewhere one goes with the walker, laid at the first soft step.
+    let beach: Layer | undefined, laid = 0;
+    const layAt = (p: Vec3, soil: Soil) => {
+        const old = map.frame;
+        const [x,,z] = local(bank,p);
+        const near = Math.hypot(x-LEFT-HALF,z-BACK-HALF)<BEACHHEAD && Math.abs(Math.hypot(...p)-RADIUS)<BEACHHEAD;
+        if (near) {
+            if (old===bank) return;
+            map.lay(bank);
+            sand.swap(beach);
+            beach = undefined;
+        } else {
+            const [a,b,c] = local(old,p);
+            const off = [a-LEFT-HALF,c-BACK-HALF];
+            const most = Math.max(Math.abs(off[0]!),Math.abs(off[1]!));
+            if (old!==bank && most<HALF-EDGE && Math.abs(b)<old.reach-6) return;
+            if (old!==bank && most<2*HALF) {
+                const go = off.map(v => Math.round(v*SCALE));
+                // Prints are measured from the ground, so the plane may follow the walker up a slope.
+                map.carry(go[0]!,go[1]!,moved(old,go[0]!,go[1]!,b));
+                sand.carry(go[0]!,go[1]!);
+                for (const m of marks) { m.x-=go[0]!/SCALE; m.z-=go[1]!/SCALE; }
+                if (last) last = { x:last.x-go[0]!/SCALE, z:last.z-go[1]!/SCALE };
+            } else {
+                map.lay(around(p,soil.dark,soil.rough));
+                const off_ = sand.swap();
+                if (old===bank) beach = off_;
+                marks.length = 0;
+                last = undefined;
+            }
+        }
+        aim = undefined;
+        laid = performance.now();
+    };
     // Sample the same incident waves as the camera. Limit work to recent
     // footfalls. Only moving water transports the loose lip of each print.
-    const marks: { x:number; z:number; y:number; p:Vec3; remaining:number }[] = [];
+    const marks: { x:number; z:number; y:number; p:Vec3; foot:Vec3; soil:Soil; remaining:number }[] = [];
     let rinsed = 0, settled = 0;
     const hear = (rays: Float32Array, from: Vec3) => {
         if (!cover || document.documentElement.dataset.ready!=='true') return;
@@ -97,7 +141,7 @@ export function spade(gpu: Gpu, renderer: Renderer, camera: Camera, sea: Water, 
             sand.tick(upload);
             settled = now+1000/90;
         }
-        if (sea.enabled && sea.running && sea.seconds-rinsed>=0.12 && sand.wash>0 && sea.rise>0) {
+        if (sea.enabled && sea.running && sea.medium.fresh<0.5 && sea.seconds-rinsed>=0.12 && sand.wash>0 && sea.rise>0) {
             rinsed = sea.seconds;
             for (let i=marks.length-1;i>=0;i--) {
                 const m=marks[i];
@@ -122,7 +166,11 @@ export function spade(gpu: Gpu, renderer: Renderer, camera: Camera, sea: Water, 
                 body={key:[size,...cell].join('/'),cell,size,centre:triple(21),long:triple(25),short:triple(29),
                     height:rays[34],colour:stone.colour};
             }
-            aim = rays[7]>0 && onBank(x,y,z) ? {x,y,z,wet:wetness(y+sand.height(x,z)),dx:rays[5],dz:rays[6]} : undefined;
+            const soil = SOILS[rays[7]!-1];
+            // Answers are a few frames old, and count from where the square lay then.
+            const known = soil && performance.now()>laid+250 && (map.frame===bank ? onBank(x,y,z) : inside(x,z));
+            const high = map.frame===bank ? y : y+Math.hypot(...map.frame.root)/256-RADIUS;
+            aim = known ? {x,y,z,soil,wet:wetness(soil,above(high+sand.height(x,z))),dx:rays[5],dz:rays[6]} : undefined;
             if (aim) for (let j=0;j<64;j++) {
                 const slot=2+Math.floor(j/3);
                 rim[j]=rays[4*(slot<12 ? slot : slot+1)+1+j%3];
@@ -130,8 +178,28 @@ export function spade(gpu: Gpu, renderer: Renderer, camera: Camera, sea: Water, 
             if (action && performance.now()>=next) stroke();
         }
         const centre=12*4;
-        const x=rays[centre+1], y=rays[centre+2], z=rays[centre+3];
-        if (!camera.walking || !onBank(x,y,z) || (sea.enabled && y<sea.level-0.35)) {
+        let x=rays[centre+1], y=rays[centre+2], z=rays[centre+3];
+        let soil: Soil | undefined = x || y || z ? SOILS[0] : undefined;
+        const drop=rays[centre];
+        const under=from.map(v=>v*(1+drop/Math.hypot(...from))) as Vec3;
+        if (soil) { if (map.frame!==bank && camera.walking) layAt(from,soil); }
+        else if (camera.walking && drop<0 && drop>-3) {
+            // Away from the beach the card names the ground, and its place is worked out here, where numbers are long enough.
+            soil=SOILS[rays[24*4+3]!-1];
+            if (soil) {
+                layAt(under,soil);
+                [x,,z]=local(map.frame,under);
+                y=Math.hypot(...under)-RADIUS;
+                if (map.frame===bank) soil=undefined;
+                else {
+                    // One look for the whole square. It leans to what is trodden now, too slowly to see.
+                    map.frame.dark+=0.06*(soil.dark-map.frame.dark);
+                    map.frame.rough+=0.06*(soil.rough-map.frame.rough);
+                }
+            }
+        }
+        const dry = map.frame===bank ? onBank(x,y,z) : inside(x,z);
+        if (!camera.walking || !soil || !dry || above(y)<-0.35) {
             last=undefined;
             return;
         }
@@ -141,9 +209,9 @@ export function spade(gpu: Gpu, renderer: Renderer, camera: Camera, sea: Water, 
             if (d<1.8) {
                 const right = sand.prints%2===1;
                 const offset = (right ? 0.092 : -0.092)/d;
-                const at={x:x+offset*dz,z:z-offset*dx,wet:wetness(y),dx:0,dz:0};
+                const at={x:x+offset*dz,z:z-offset*dx,soil,wet:wetness(soil,above(y)),dx:0,dz:0};
                 if (sand.apply(right ? 'right' : 'left',at,Math.atan2(dx,dz)+(right ? 0.10 : -0.10),upload)) {
-                    marks.push({x:at.x,z:at.z,y,p:from,remaining:22});
+                    marks.push({x:at.x,z:at.z,y,p:from,foot:under,soil,remaining:22});
                     if (marks.length>96) marks.shift();
                 }
             }
@@ -170,7 +238,17 @@ export function spade(gpu: Gpu, renderer: Renderer, camera: Camera, sea: Water, 
         const count=renderer.scars.find(s=>near(s.at)<0.075)?.blows ?? 0;
         return 'Tap left to strike rock · '+count+'/4 · 9 to stow';
     }
-    const hint = () => !renderer.digging ? '' : stone ? rockHint() : !aim ? 'Aim at nearby sand · 9 to stow'
+    const hint = () => !renderer.digging ? '' : stone ? rockHint() : !aim ? 'Aim at soft ground nearby · 9 to stow'
         : 'Left dig · Right pour · '+sand.litres.toFixed(1)+' L · 9 to stow';
-    return { sand, pools, equip, stop, hint, hear, toggle: () => equip(!renderer.digging) };
+    /** The prints still in reach of the waves or the walker: how deep, and where they are deepest. */
+    const trail = () => marks.map(m => {
+        let least = 0, x = m.x, z = m.z;
+        for (let i=-12;i<=12;i++) for (let j=-12;j<=12;j++) {
+            // In the middle of a pad, not at the tip of a toe.
+            const h = Math.min(...[[0,0],[2,0],[-2,0],[0,2],[0,-2]].map(([a,b])=>-sand.height(m.x+(i+a!)/SCALE,m.z+(j+b!)/SCALE)));
+            if (h>least) { least=h; x=m.x+i/SCALE; z=m.z+j/SCALE; }
+        }
+        return { soil:m.soil.name, deep:-sand.height(x,z), at:placeOf(map.frame,x,local(map.frame,m.foot)[1],z) };
+    });
+    return { sand, pools, trail, equip, stop, hint, hear, toggle: () => equip(!renderer.digging) };
 }
