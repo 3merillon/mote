@@ -7,7 +7,7 @@ import { bind, computeProgram } from './programs.ts';
 
 const SEA = 6371, AIR = 100;        // kilometres, as in air.wgsl
 const PEAK = 15;                    // no mountain is higher
-const HAZE = [160, 90, 64] as const;         // the last as HAZE_DEEP in sky.wgsl
+const HAZE = [160, 90, 32] as const;
 const SKY = [128, 256] as const;    // as in sky.wgsl
 
 interface Programs { through: GPUComputePipeline; again: GPUComputePipeline; whole: GPUComputePipeline; haze: GPUComputePipeline; sky: GPUComputePipeline }

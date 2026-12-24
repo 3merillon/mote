@@ -60,19 +60,6 @@ fn ask(@builtin(global_invocation_id) id: vec3u) {
     answers[id.x] = vec4f(free, answers[id.x].y, sky.share, answers[id.x].w);
 }
 
-// The same places asked from close by, where ground and charts are several times as fine. Blocked even from a cell and a bit over its ground,
-// a place surely lies in the shade: the ground from far away and from near is not the same to a cell.
-@compute @workgroup_size(64)
-fn ask_close(@builtin(global_invocation_id) id: vec3u) {
-    if (id.x >= arrayLength(&points)) { return; }
-    let p = points[id.x];
-    if (p.there == 0u) { return; }
-    let rel = from_eye(F, p.at) + p.rest + p.n * (1.2 * p.cell);
-    var free = 0.0;
-    if (dot(p.n, F.sun) > 0.0) { free = sun_free(rel, p.n, 0.25 * p.cell, 12u); }
-    answers[id.x].y = free;
-}
-
 // Texels of the sun's charts far under all eight round them, on each layer, and from 64 on how much of a layer holds anything. Each
 // is a spot of light in a shadow (`depth` in chart-sun.wgsl closes them).
 @group(0) @binding(13) var<storage, read_write> counts : array<atomic<u32>>;

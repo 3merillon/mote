@@ -145,7 +145,6 @@ export class Walker {
         this.hurry(camera, t, seconds);
         const high = Number.isFinite(this.nearest) ? this.nearest : t.r - TOP;
         renderer.deep = Math.max(0.1, Number.isFinite(this.nearest) ? this.nearest : 100);
-        renderer.below = Number.isFinite(this.clearance) ? Math.min(1, Math.max(0, (renderer.deep / Math.max(0.1, this.clearance) - 0.5) / 0.4)) : 1;
         renderer.speed = [...camera.motion];
         const { swing } = camera;
         const busy = Math.hypot(...camera.motion) > 0.02 * Math.min(1, Math.max(0.1, high)) || Math.hypot(...swing) > 0.01;

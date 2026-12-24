@@ -3,63 +3,6 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
-## 2026-12-24: shadows that keep their shape on the way out, and haze without bands
-
-The owner flew backwards from a mountain in the afternoon, the sun 2.6 degrees high: the shadows of whole mountains went out bit by bit,
-flickered at full speed, showed the squares of their charts, and lay a step away from their stones. Five causes, each found by asking the
-charts one by one at the places that changed.
-
-**Held too far off the ground.** Every place is lifted off its own ground by a texel or so towards the sun, and the more the lower the sun: here
-20 to 40 texels, on a chart of 16 m a texel a kilometre. A ridge 700 m off threw no shadow into the hollow behind it. The lift has a
-limit now (`GRAZING`). Places in the sun that see none of it from close by: 1.1 of 100 round the mountain below before, 1 of 10,000 now.
-
-**Half a light in every hollow.** The width of a soft edge went by the highest thing about, not by what throws the shadow. Now by that.
-
-**Charts with a hole.** Each left its middle to the next finer one. In the frame in which one of the two was drawn anew, or with the eye drawn
-back so fast that they lay apart, neither knew a mountain. Every chart holds all the ground in its ball now, the middle in coarser
-cells, and they are asked from the finest on, each for the share that is left. And they were asked in the wrong order for one frame whenever
-there was a gap between two that went out.
-
-| The way out to orbit, of a million places | before | now |
-| --- | ---: | ---: |
-| jump by more than a quarter of the sun in a frame | 43 | 2 |
-| by more than half | 3 | 0 |
-
-**Texels four to six times as long as they are wide.** A low sun sees the ground from the side, a strip across the middle of a square chart.
-The chart is squeezed until the strip fills it. Against the same places asked from close by, the light was off by 8.5 % of the sun on
-the mean before, by 4.0 % now; 500 m further back 7.3 and 2.9 %. Shadows begin at their stones, and their edges have no teeth.
-
-**The further from what throws it, the softer.** By the sun's own width alone the shadows of mountains lay on the plain as if cut out, seen from
-100 km up. They widen by up to two and a half times that now, half of it at a kilometre (`mote.softer`); a stone's shadow stays as it was.
-A wide edge takes 24 samples, for with eight it showed eight times beside itself.
-
-**Bricks in no chart.** Ground behind a ridge is kept in large bricks. One that stuck out over a chart's rim was left out of it, though the
-chart is trusted up to there. Counted on rough mountains from 100 places in the shade: up to 3 of 100 places that lie in shade were lit,
-now none. Bricks that touch the ball go in.
-
-**What it costs.** The shading of a 4K picture in ms, every pixel drawn, still and in flight:
-
-| View | before | now |
-| --- | ---: | ---: |
-| 90 m over stones, towards the sun | 5.1, 5.0 | 6.3, 6.0 |
-| 3 km over mountains | 3.5, 5.5 | 6.4, 6.8 |
-| 73 km up | 2.2, 2.4 | 3.5, 3.8 |
-
-The owner's word: it may cost something, these are real faults.
-
-**Still open: the edges themselves.** Where something higher begins close behind a shadow's edge, the edge has a step of up to a fifth of the sun, for one
-width serves the whole neighbourhood of a place. Each thing about spreading its shade over its own width has none (0.02 to 0.10 on twelve outlines
-worked through, against 0.16 to 0.39). But it took 14 ms of shading where this takes 6, and 8 to 12 with the places left out that lie clear of any edge.
-
-**What did not help, so nobody tries it again.** A larger lift (3.5 cells instead of 2.5) quiets the last flicker beside pebbles and lets the
-sun in under three times as many stones. Wider discs on thinned charts were there against pinholes; without them there are none either
-(0 on 36 charts), and shadows are steadier.
-
-**Bands in the haze.** The haze is kept as a solid picture, 160 x 90 rays and 32 steps deep, and read along a straight line between two steps.
-Some kilometres up nearly all of the air lies inside a single step before the ground, and the steps showed as bands across the shade of
-mountains, 3 of 255 in red at half past three from 23 km and 9 in the evening. It has 64 steps now, and from 5 to 7 km up on each
-pixel works out its own air.
-
 ## 2026-12-24: straight down with C, a panel in sections, and keys that can be changed
 
 The panel, the keys, the settings and the flight come over from the branch with the woods, without anything of the woods.
@@ -92,8 +35,8 @@ With forwards held as well, a flight at 700 m/s stayed 26 to 35 m up, went 3 km 
 94 m where nothing was in its way. Now it goes straight on and sinks: to a metre or two at 40 m/s, 4 to 7 m at 200 m/s and about
 20 m at 700 m/s. Mountains ahead at 2,000 m/s still turn it, by up to 390 m in 9 km.
 
-**Holes that this flight had.** The old one pushed the eye out of rock afterwards, the new one hardly does (30 m/s at most), so whatever it
-does not see coming it flies into. Each of these was seen in ground made up for the checks (`src/check/pretend.ts`), and then over the real
+**Holes that this flight had.** The old one pushed the eye out of rock afterwards, the new one never does, so whatever it does not
+see coming it flies into. Each of these was seen in ground made up for the checks (`src/check/pretend.ts`), and then over the real
 one:
 
 - The points along the way lie 4 to 15 m apart at 200 to 700 m/s, with room for a boulder between them. The three answers before the

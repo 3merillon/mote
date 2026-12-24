@@ -34,7 +34,7 @@ first. Read both before changing anything, and add to the log when a step ends.
 - **Light** (step 6) is worked out for each pixel in every frame, from pictures of the ground that are drawn a few at a time:
   `src/gpu/charts.ts` and `chart.wgsl`. The sun's charts give shadows (`sun.wgsl`), the charts from straight above give the skyline, and so
   sky light and bounce (`dome.wgsl`). Charts are nested around the eye, each twice as wide as the one before; a brick goes into the
-  smallest that holds it, and on the sun's charts coarser cells of the same ground fill the middle. The air (`air.wgsl`, `sky.wgsl`, `src/gpu/air.ts`) gives the sky, the sun's colour and the haze. The marbles
+  smallest that holds it. The air (`air.wgsl`, `sky.wgsl`, `src/gpu/air.ts`) gives the sky, the sun's colour and the haze. The marbles
   and the checks of shape and colour use plain light (`lit` in `light.wgsl`, `Look.plain`): a sun nothing hides and no air.
 - `src/gpu/governor.ts` paces the making of ground and nothing else: what a frame has left within a beat of the screen, and at
   least `seenMs` (6 ms, `mote.making`) while ground on screen is too coarse. It never changes how fine the ground is: it once did,
@@ -67,9 +67,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   fast it goes along the ground, never sideways out of a slope. Pushed along the way out of the rock, C slid down every hillside and boulders threw the
   eye up. Space and C are `camera.lift`, straight up and down in both ways to fly, and no part of the wish that is bent. The points of the
   last few answers count together (`older`), for at speed a boulder has room between two points of one, near rock nobody goes faster than the first
-  answer about the way allows (`blind`), and an eye that slides along a wall asks about its own way and the keys' way in turns. Only `Walker.stand`
-  pushes an eye out of rock, at 30 m/s at most, for ground that grows finer round it: too slow for a fast flight that went in, so whoever changes this
-  runs `npm run check -- "fast flight into"`.
+  answer about the way allows (`blind`), and an eye that slides along a wall asks about its own way and the keys' way in turns. Nothing pushes an eye out of
+  rock that went in: whoever changes this runs `npm run check -- "fast flight into"`.
 - **Coming down is held back by the sinking alone** (`sinking` in approach.ts), never by the speed as a whole: so a dive bends into a glide, and 680 m/s
   at 40 m stays 680. Only steeply at the ground, more than 37 degrees and wholly from 64, it comes to rest where it was going. Ground that rises against
   a level flight is no sinking: held back as gently, every mountain lifted a flight further, and it flew 3 km over their tops. Only who comes down is
@@ -110,8 +109,7 @@ first. Read both before changing anything, and add to the log when a step ends.
   `LONGEST_START`. Only then is the panel shown and `dataset.ready` set, which the checks wait for. A browser or card that
   cannot run mote throws `NoGpu`, and the page shows the about card with its words instead of the canvas; that card also stands
   without scripts. The hints on the loading screen name actions of the table of keys (`data-keys`), and `Loading.name` writes what is printed
-  on those keys. Behind it only what it hints at works already (`EARLY` in `panel.ts`), and no key for flying or walking moves
-  the eye (O still goes to orbit): `npm run check -- behind`.
+  on those keys. Behind it only what it hints at works already (`EARLY` in `panel.ts`), and no key moves the eye: `npm run check -- behind`.
 - **What stands in the panel is in `src/sections.ts`**, as plain lists of switches, buttons, sliders, choices and readouts: a control more is
   a line there, with its key, if it has one, in the table of `src/keys.ts`. Switches for looking at the engine itself do not belong there: they are
   `mote.show({...})`. What a person sets is kept by `src/store.ts` in one versioned piece of text; every reader takes anything it finds there and
@@ -198,42 +196,24 @@ first. Read both before changing anything, and add to the log when a step ends.
   ground that has become finer or coarser since a chart was drawn shades itself in patches. Too much: spots of light stand in shadows
   (four times as many with 2 texels as with 1.6), and in a coarse chart stones rise out of the thin end of a hill's shadow and shine.
   Whatever switches between charts must fade, or shadows jump as the eye moves.
-- **The lift has a limit** (`GRAZING`): it grows as one over the height of the sun, and on a chart of 16 m a texel it came to a kilometre. A
-  ridge 700 m off threw no shadow into the hollow behind it, so as the eye drew back to where that chart was read, whole mountains lost
-  their shade bit by bit, and snow, which gleams at such angles, shone in it. "Mountains keep their shadows while the eye draws back" holds it.
 - The lift goes straight towards the sun. Lifted the way the ground faces, the point also moves across the light, by nearly all of the
   lift where the light grazes: at dusk the thin end of a hill's shadow showed bright streaks. (Every place was once asked both ways. The
   second look took as long again and brought shadows no nearer to those of charts twice as fine.) The check's own rays to the sun
   (`march_there`) are lifted both ways: the march knows the ground to a cell or two only.
 - **Most charts have nothing in the way of the sun for any of 64 neighbouring pixels.** So a group of pixels asks each chart once, for a
-  box round all they show (`asked.wgsl`), and a pixel only those that said yes, with the finer ones that hold a part of the box. That answer,
-  `may_shade`, may say no only where `shut_in` would say 0 for every place in the box: change the two together, or whole squares of shade go
-  missing.
-- **Every chart of the sun holds all the ground in its ball**, and `sun_free_of` asks them from the finest on. Of what stands close to a place the
-  first that is sure of it tells (`sure_of`); near its rim, or while it is still coming in, the next one tells the share that is left. Of
-  what stands further towards the sun than the finer ones reach (`reached`) each tells in full. So the shares always add up to one, however
-  far apart the charts lie. When each left a hole for the next finer one, a hillside lost its shadow in the one frame in which its neighbour
-  was drawn anew, and with the eye pulled back at full speed a mountain fell between two charts. Close and far must be looked up apart: with
-  one look for both, a coarser chart's view of a pebble at hand counted as something far off.
-- The order is by level and nothing else (`in_line`), with those that go out for good first. Counted from how many of them there were, the
-  coarsest chart spoke first for one frame whenever there was a gap between two: 2,000 of a million places jumped on the way to orbit.
-- The next chart takes over from `RIM_FROM` to `RIM_TO`. Beside a pebble two charts differ by a texel of half-shade: begun at 0.8, places
-  went dark and light again in fast flight. For the same reason a disc on a chart is never drawn wider than it is.
-- **A low sun sees the ground from the side**, a strip across the middle of its chart: a texel lay over four to six times as much ground one way
-  as the other, so shadows had teeth and began a step away from their stones. So the chart is squeezed upwards until the strip fills it
-  (`squeezed` in `charts.ts`, `flat_` in the shaders, `mote.relief`), and its middle lies as deep as the ground does. Lengths differ the two
-  ways on it: whatever counts in texels must say which way. `up` in a chart's record is over `flat_` already.
-- A shadow is looked up smoothly (`cubic_shut` in `sun.wgsl`): two texels alone leave a kink at each texel's edge, and far shadows show the
-  squares. The width of its soft edge goes by what stands right over the place (`right_over`), never by the highest thing about: every
-  hollow behind a low ridge lay in half a light then, more so on each coarser chart, and filled with sun while the eye drew back. Beside a
-  shadow only what stands high enough for its edge to reach that far counts (`lift` in `round_tap`). One width for the whole neighbourhood
-  still leaves a step where something higher begins close behind the edge. Each thing spreading its own shade has none, but took 14 ms of a
-  4K picture instead of 6: try that again only with a way to skip most of the places.
-- **A brick goes into every chart whose ball it touches** (`takes` in `chart-cut.wgsl`), not only into those that hold all of it. Hidden ground
-  comes in large bricks, and one that stuck out over the rim was in no chart that was asked about it: a mountain's shadow had holes the
-  size of a brick, seen from some places only.
-- A chart that is a little old is read moved along with the sun (`drifted`). What is asked beforehand (`near_` in `shut_in`, `may_shade`)
-  must look where the reading will go, and how far it may go is an angle, whatever the squeeze.
+  box round all they show (`asked.wgsl`), and a pixel only those that said yes. That answer, `may_shade`, may say no only where `shut_in`
+  would say 0 for every place in the box: change the two together, or whole squares of shade go missing.
+- **The charts as they are, and as they were before the new ones came in, are each put together for themselves and then blended**
+  (`sun_free_of`). Blended chart by chart, two neighbours each held half of a shadow and half the sun came through: zooming out to orbit,
+  shadows flickered. How sure a chart is of what stands close to a place (`sure_of`) hangs on where it lies itself, never on where its
+  neighbour lies now, or it changes its mind in the frame in which that one is drawn anew.
+- A shadow is looked up smoothly (`cubic_shut` in `sun.wgsl`): two texels alone leave a kink at each texel's edge, and far shadows
+  show the squares. Near the hole in a sun chart the next smaller one holds every brick at twice the detail, while bricks that split
+  across the edge of the hole tear the surface the larger one has, and open ground shades itself. So there only what stands beyond
+  `HELD_BY_NEXT` shuts the light out, and what stands close fades in from `LEFT_TO_NEXT`. At its rim a chart holds only the bricks that
+  fit in it whole: a place there can miss its own ground while the bricks beside it stand over it, and shadows flashed in fast flight. So
+  from `RIM_FROM` to `RIM_TO` what stands close is handed on to the next chart, and beyond that this one answers only for what stands in
+  that one's hole (`not_its_own`). Keep one call to `shut_in`, so that the shading program stays small.
 - On a chart a splat on a steep side is narrower than a texel and slips between texel centres: a pinhole, and a speck of sun inside a
   shadow. On the sun's charts of less than a kilometre it reaches a texel inward (`chart-splat.wgsl`), and craggy bricks are thinned
   less (`chart-cut.wgsl`). Charts of whole mountains do neither: it would cost time and widen their ridges. What is left on any of them,
