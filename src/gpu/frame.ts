@@ -157,6 +157,8 @@ export class Renderer {
     round = false;
     /** About how far the nearest thing is, metres. Depth in the finished picture is kept relative to it. */
     deep = 1;
+    /** Whether that ground lies under the eye, 1, or is a wall beside it, 0: a scene says so. */
+    below = 1;
     /** Of the eye, metres a second. Ground that streams past is made less fine. */
     speed: Vec3 = [0, 0, 0];
 
@@ -364,7 +366,7 @@ export class Renderer {
         const away = Math.hypot(...view.eye);
         const high = Math.max(0.001, (away - RADIUS) / 1000);
         const [hazeNear, hazeFar] = hazeRange(high);
-        if (real && !buildOnly) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0);
+        if (real && !buildOnly) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0, this.below);
         r.set('high', high);
         r.set('haze', look.haze);
         r.set('haze_near', hazeNear);

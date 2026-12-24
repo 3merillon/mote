@@ -67,8 +67,9 @@ first. Read both before changing anything, and add to the log when a step ends.
   fast it goes along the ground, never sideways out of a slope. Pushed along the way out of the rock, C slid down every hillside and boulders threw the
   eye up. Space and C are `camera.lift`, straight up and down in both ways to fly, and no part of the wish that is bent. The points of the
   last few answers count together (`older`), for at speed a boulder has room between two points of one, near rock nobody goes faster than the first
-  answer about the way allows (`blind`), and an eye that slides along a wall asks about its own way and the keys' way in turns. Nothing pushes an eye out of
-  rock that went in: whoever changes this runs `npm run check -- "fast flight into"`.
+  answer about the way allows (`blind`), and an eye that slides along a wall asks about its own way and the keys' way in turns. Only `Walker.stand`
+  pushes an eye out of rock, at 30 m/s at most, for ground that grows finer round it: too slow for a fast flight that went in, so whoever changes this
+  runs `npm run check -- "fast flight into"`.
 - **Coming down is held back by the sinking alone** (`sinking` in approach.ts), never by the speed as a whole: so a dive bends into a glide, and 680 m/s
   at 40 m stays 680. Only steeply at the ground, more than 37 degrees and wholly from 64, it comes to rest where it was going. Ground that rises against
   a level flight is no sinking: held back as gently, every mountain lifted a flight further, and it flew 3 km over their tops. Only who comes down is
@@ -109,7 +110,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   `LONGEST_START`. Only then is the panel shown and `dataset.ready` set, which the checks wait for. A browser or card that
   cannot run mote throws `NoGpu`, and the page shows the about card with its words instead of the canvas; that card also stands
   without scripts. The hints on the loading screen name actions of the table of keys (`data-keys`), and `Loading.name` writes what is printed
-  on those keys. Behind it only what it hints at works already (`EARLY` in `panel.ts`), and no key moves the eye: `npm run check -- behind`.
+  on those keys. Behind it only what it hints at works already (`EARLY` in `panel.ts`), and no key for flying or walking moves
+  the eye (O still goes to orbit): `npm run check -- behind`.
 - **What stands in the panel is in `src/sections.ts`**, as plain lists of switches, buttons, sliders, choices and readouts: a control more is
   a line there, with its key, if it has one, in the table of `src/keys.ts`. Switches for looking at the engine itself do not belong there: they are
   `mote.show({...})`. What a person sets is kept by `src/store.ts` in one versioned piece of text; every reader takes anything it finds there and
@@ -224,7 +226,14 @@ first. Read both before changing anything, and add to the log when a step ends.
 - A shadow is looked up smoothly (`cubic_shut` in `sun.wgsl`): two texels alone leave a kink at each texel's edge, and far shadows show the
   squares. The width of its soft edge goes by what stands right over the place (`right_over`), never by the highest thing about: every
   hollow behind a low ridge lay in half a light then, more so on each coarser chart, and filled with sun while the eye drew back. Beside a
-  shadow only what stands high enough for its edge to reach that far counts (`lift` in `round_tap`).
+  shadow only what stands high enough for its edge to reach that far counts (`lift` in `round_tap`). One width for the whole neighbourhood
+  still leaves a step where something higher begins close behind the edge. Each thing spreading its own shade has none, but took 14 ms of a
+  4K picture instead of 6: try that again only with a way to skip most of the places.
+- **A brick goes into every chart whose ball it touches** (`takes` in `chart-cut.wgsl`), not only into those that hold all of it. Hidden ground
+  comes in large bricks, and one that stuck out over the rim was in no chart that was asked about it: a mountain's shadow had holes the
+  size of a brick, seen from some places only.
+- A chart that is a little old is read moved along with the sun (`drifted`). What is asked beforehand (`near_` in `shut_in`, `may_shade`)
+  must look where the reading will go, and how far it may go is an angle, whatever the squeeze.
 - On a chart a splat on a steep side is narrower than a texel and slips between texel centres: a pinhole, and a speck of sun inside a
   shadow. On the sun's charts of less than a kilometre it reaches a texel inward (`chart-splat.wgsl`), and craggy bricks are thinned
   less (`chart-cut.wgsl`). Charts of whole mountains do neither: it would cost time and widen their ridges. What is left on any of them,

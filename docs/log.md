@@ -33,15 +33,23 @@ the mean before, by 4.0 % now; 500 m further back 7.3 and 2.9 %. Shadows begin a
 100 km up. They widen by up to two and a half times that now, half of it at a kilometre (`mote.softer`); a stone's shadow stays as it was.
 A wide edge takes 24 samples, for with eight it showed eight times beside itself.
 
+**Bricks in no chart.** Ground behind a ridge is kept in large bricks. One that stuck out over a chart's rim was left out of it, though the
+chart is trusted up to there. Counted on rough mountains from 100 places in the shade: up to 3 of 100 places that lie in shade were lit,
+now none. Bricks that touch the ball go in.
+
 **What it costs.** The shading of a 4K picture in ms, every pixel drawn, still and in flight:
 
 | View | before | now |
 | --- | ---: | ---: |
-| 90 m over stones, towards the sun | 5.1, 5.0 | 6.2, 5.9 |
-| 3 km over mountains | 3.3, 4.5 | 5.2, 5.7 |
-| 73 km up | 2.1, 2.4 | 2.6, 2.9 |
+| 90 m over stones, towards the sun | 5.1, 5.0 | 6.3, 6.0 |
+| 3 km over mountains | 3.5, 5.5 | 6.4, 6.8 |
+| 73 km up | 2.2, 2.4 | 3.5, 3.8 |
 
 The owner's word: it may cost something, these are real faults.
+
+**Still open: the edges themselves.** Where something higher begins close behind a shadow's edge, the edge has a step of up to a fifth of the sun, for one
+width serves the whole neighbourhood of a place. Each thing about spreading its shade over its own width has none (0.02 to 0.10 on twelve outlines
+worked through, against 0.16 to 0.39). But it took 14 ms of shading where this takes 6, and 8 to 12 with the places left out that lie clear of any edge.
 
 **What did not help, so nobody tries it again.** A larger lift (3.5 cells instead of 2.5) quiets the last flicker beside pebbles and lets the
 sun in under three times as many stones. Wider discs on thinned charts were there against pinholes; without them there are none either
@@ -84,8 +92,8 @@ With forwards held as well, a flight at 700 m/s stayed 26 to 35 m up, went 3 km 
 94 m where nothing was in its way. Now it goes straight on and sinks: to a metre or two at 40 m/s, 4 to 7 m at 200 m/s and about
 20 m at 700 m/s. Mountains ahead at 2,000 m/s still turn it, by up to 390 m in 9 km.
 
-**Holes that this flight had.** The old one pushed the eye out of rock afterwards, the new one never does, so whatever it does not
-see coming it flies into. Each of these was seen in ground made up for the checks (`src/check/pretend.ts`), and then over the real
+**Holes that this flight had.** The old one pushed the eye out of rock afterwards, the new one hardly does (30 m/s at most), so whatever it
+does not see coming it flies into. Each of these was seen in ground made up for the checks (`src/check/pretend.ts`), and then over the real
 one:
 
 - The points along the way lie 4 to 15 m apart at 200 to 700 m/s, with room for a boulder between them. The three answers before the

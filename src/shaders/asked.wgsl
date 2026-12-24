@@ -57,7 +57,8 @@ fn ask_for_all(l: u32) {
     let j = (k + SUN_CHARTS - 1u) % SUN_CHARTS;
     let fades = ((F.suns_new >> j) & 1u) != 0u;
     let two = ((F.suns_two >> j) & 1u) != 0u;
-    if (level > max(F.charts_from, coarsest) && ((F.suns_held >> j) & 1u) != 0u && (two || !fades)) {
+    let goes = ((F.suns_gone >> j) & 1u) != 0u;     // the one there lies a whole round of levels below
+    if (level > max(F.charts_from, coarsest) && ((F.suns_held >> j) & 1u) != 0u && !goes && (two || !fades)) {
         let on = lies_on(sun_row(j), 0.5 * edge, middle, half_box);
         beyond = select(0.0, on.reach, on.far_ <= RIM_FROM);
         if (two && beyond > 0.0) {
@@ -73,10 +74,13 @@ fn ask_for_all(l: u32) {
 }
 // The charts to ask, in line (`in_line`).
 fn asked_of() -> u32 {
+    rest_free = false;
     let shade = in_line(atomicLoad(&shades));
     if (shade == 0u) { return 0u; }
     let touch = in_line(atomicLoad(&touches));
     let whole_ = touch & ~in_line(atomicLoad(&not_all));
-    // All that hold a part, up to the first that holds everything, and none above the last that shades.
-    return shade | (touch & (whole_ ^ (whole_ - 1u)) & (0xffffffffu >> countLeadingZeros(shade)));
+    // All that hold a part, up to the first that holds everything. If there is one, those above the last that shades need not be asked: they would
+    // say that their part is free, and `rest_free` says it for them.
+    rest_free = whole_ != 0u;
+    return shade | (touch & (whole_ ^ (whole_ - 1u)) & select(0xffffffffu, 0xffffffffu >> countLeadingZeros(shade), rest_free));
 }

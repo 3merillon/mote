@@ -201,7 +201,7 @@ fn in_the_open(rel: vec3f, n: vec3f, cell: f32, ask: u32, splat: u32, slide: f32
         let mu = dot(way, up_here);
         let air = in_air(F.high, mu);
         let nu = dot(way, F.sun);
-        let r = air_along(F.high, mu, dot(F.sun, up_here), nu, air.x, max(away, air.x), 12u, NO_GLOW, -1);
+        let r = air_along(F.high, mu, dot(F.sun, up_here), nu, air.x, max(away, air.x), 24u, NO_GLOW, -1);
         through_air = light * r.left + light_of(r, nu);
         if (by_itself >= 1.0) { return through_air; }
     }

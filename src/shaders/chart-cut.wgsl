@@ -17,6 +17,14 @@ fn holds(c: Chart, rel: vec3f, reach: f32, share: f32) -> bool {
     return c.half_ > 0.0 && length(rel + c.offset) + reach <= share * c.half_;
 }
 
+// And a chart of the sun takes every brick of which a part lies where the look-up takes it to know all there is (`HELD`), for the next chart then says
+// nothing of that. When it took only those that lie in it as a whole, a coarse brick near its rim was in neither, and the sun shone through the mountain.
+fn takes(c: Chart, rel: vec3f, reach: f32) -> bool {
+    let at = rel + c.offset;
+    // Of a squeezed one only a strip shows.
+    return c.half_ > 0.0 && length(at) - reach <= (HELD + 0.02) * c.half_ && abs(dot(at, c.up)) - reach / c.flat_ <= c.half_;
+}
+
 fn put(index: u32, page: Page, slide: f32, which: u32, chart: Chart) {
     // What faces away from the one who looks lies behind something that does not.
     if (slide >= 1.0 && dot(chart.towards, page.axis) < -page.spread) { return; }
@@ -74,13 +82,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let to = from_ + 2;
         if (open && kind == 1u) { break; }
         let last = select(guess + 2, max(guess + 2, to), kind == 0u);
-        for (var level = max(select(guess - 1, from_, open), i32(F.charts_from)); level <= select(last, to, open) && u32(level) < most; level++) {
-            let l = u32(level);
+        // By the charts that are due, not by the levels its distance from the eye would suggest: a squeezed chart lies on the ground, however high the eye.
+        for (var bits = due; bits != 0u; bits &= bits - 1u) {
+            let which = first + firstTrailingBit(bits);
+            let round_ = select(TOP_CHARTS, SUN_CHARTS, kind == 0u);
+            let l = F.charts_from + (which - first + round_ - F.charts_from % round_) % round_;
+            let level = i32(l);
+            if (l >= most || level > select(last, to, open) || (open && level < from_)) { continue; }
             if (!open && level > guess + 2 && level < fit) { continue; }
-            let which = chart_of(kind, l);
-            if (((due >> (which - first)) & 1u) == 0u) { continue; }
+            // Too far off for certain: known without its record. A chart lies round the eye, or on the ground below it.
+            if (length(rel) - page.reach > 1.25 * half_of(l) + F.deep) { continue; }
             let c = charts[which];
-            if (c.room == NOT_DUE || level_of(c) != l || !holds(c, rel, page.reach, 1.0)) { continue; }
+            if (c.room == NOT_DUE || level_of(c) != l) { continue; }
+            if (kind == 0u) { if (!takes(c, rel, page.reach)) { continue; } } else if (!holds(c, rel, page.reach, 1.0)) { continue; }
             let fills = filled_by(page.spacing, c.flat_);
             if (open && level != fills) { continue; }
             if (c.hole > 0.5) {

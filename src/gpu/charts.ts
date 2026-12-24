@@ -100,7 +100,8 @@ function driftOf(c: Chart, sun: Vec3): number {
     const ahead = Math.max(dot(sun, c.towards), 0.5);
     const x = dot(sun, c.right) / ahead;
     const y = dot(sun, c.up) / ahead / c.flat;
-    const t = Math.min(1, Math.max(0, (Math.sqrt(x * x + y * y) - FURTHEST) / 0.004));
+    // The angle itself: on a squeezed chart `y` counts more texels for it, and a dragged sun seemed too far off three times too soon.
+    const t = Math.min(1, Math.max(0, (Math.sqrt(x * x + (y * c.flat) ** 2) - FURTHEST) / 0.004));
     const gentle = (1 - t * t * (3 - 2 * t)) / DRIFT_UNIT;
     return (packed(x * gentle, 16) | packed(y * gentle, 16) << 16) >>> 0;
 }
@@ -232,7 +233,7 @@ export class Charts {
     /** What hills rise and fall in a chart of the sun, across the way to it, as a share of half the chart: the less, the finer the shadows of
      * an evening on level ground, and the more ground must do with the next coarser chart. From 1 on no chart is squeezed. */
     relief = 0.3;
-    /** Metres to the nearest ground. */
+    /** Metres down to the ground, as far as it is that which lies nearest. */
     private over = 0;
     /** Frames in which neither the eye moved nor any ground was made. */
     private settled = 0;
@@ -340,8 +341,9 @@ export class Charts {
     /** All charts are of another world now. */
     forget(): void { this.charts.fill(null); this.was.fill(null); this.bornFade.fill(false); this.groups = null; }
 
-    /** Chooses the charts of this frame. `deep`: how far the nearest ground is, metres. `made`: bricks the ground has made. */
-    plan(eye: Vec3, sun: Vec3, deep: number, made = 0): void {
+    /** Chooses the charts of this frame. `deep`: how far the nearest ground is, metres. `made`: bricks the ground has made. `below`: 1 if that ground
+     * lies under the eye, 0 if it is a wall beside it. */
+    plan(eye: Vec3, sun: Vec3, deep: number, made = 0, below = 1): void {
         this.turn++;
         // Ground that is still being made changes the charts as much as a moving eye: with the eye in one place and turning,
         // new stones beyond the kept ring may still be made. Turning alone without new bricks changes no chart.
@@ -384,21 +386,25 @@ export class Charts {
             const ret = was % SUN;
             const old = this.charts[ret];
             const room = this.freeSlot(0, SUN);
-            // As the one of its two drawings that shows more.
-            if (this.was[ret]?.level === was && this.shown(ret) < KEPT_BEFORE && this.hurry === 0) this.bornFade[ret] = false;
-            else if (old && old.level === was && this.hurry === 0 && room >= 0) {
-                const coming = 1 - this.shown(ret);
+            // While a new drawing of it comes in over its last, the one of the two that shows more goes, and from its whole share: both together had
+            // that, and what neither has the next chart takes over in one frame.
+            const two = this.was[ret]?.level === was;
+            if (two && this.shown(ret) < KEPT_BEFORE && this.hurry === 0) {
+                this.come[ret] = this.pace[ret] = 1 / FADE;
+                this.bornFade[ret] = false;
+            } else if (old && old.level === was && this.hurry === 0 && room >= 0) {
+                const coming = two ? 0 : 1 - this.shown(ret);
                 this.was[ret] = old;
                 this.slot[ret] = this.layer[ret]!;
                 this.layer[ret] = room;     // for the one that will take its place
-                this.come[ret] = coming + 1 / FADE;     // on from the share it had
+                this.come[ret] = coming + 1 / FADE;     // one that came in alone goes on from the share it had
                 this.pace[ret] = 1 / FADE;
                 this.bornFade[ret] = false;
             }
             this.charts[ret] = null;
         }
         this.sky = deep < 80000;
-        this.over = deep;
+        this.over = deep * below;
 
         // The grid is counted from a point close by. Counted from the middle of the world it would slide along with the
         // eye, and race through the ground whenever the sun moves: light trembled on every edge.

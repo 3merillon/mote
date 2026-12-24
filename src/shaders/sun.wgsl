@@ -1,5 +1,5 @@
 // WHY: how much of the sun a place sees, read from the charts. Whoever uses this file declares `charts`, `sun_rows`, `depths`
-// and `tiles`, `level_` (a linear sampler) and `nearer` (a comparing one, 'less').
+// and `tiles`, `level_` (a linear sampler), `nearer` (a comparing one, 'less').
 
 const TAU = 6.2831853;
 
@@ -34,6 +34,8 @@ fn sun_free_of(rel: vec3f, n: vec3f, cell: f32, taps: u32, ask: u32) -> f32 {
     var far = 0.0;                  // and by what the finer charts do not reach
     left_over = 1.0;
     reached = 0.0;
+    partly = 0.0;
+    var share = 0.0;                // how much shows of the chart that reaches as far as `partly`
     for (var bits = ask; bits != 0u; bits &= bits - 1u) {
         let place_ = firstTrailingBit(bits);
         let level = F.charts_from + place_ - GOING;
@@ -43,7 +45,8 @@ fn sun_free_of(rel: vec3f, n: vec3f, cell: f32, taps: u32, ask: u32) -> f32 {
         let gone = place_ < GOING;
         var shown = 1.0;
         if (((F.suns_new >> k) & 1u) != 0u) { shown = charts[select(k, ALL_CHARTS + k, gone)].shown; }
-        var told = vec3f(0.0);      // of the place it holds, of the sun what stands close shuts out, and what stands far off
+        // Of the place it holds; of the sun what stands close shuts out; what stands beyond all the finer ones know; and beyond those too that show in part.
+        var told = vec4f(0.0);
         var reach = 1e9;
         for (var turn = select(0u, 1u, gone); turn < select(1u, 2u, two); turn++) {
             let one = shut_in(k, turn == 1u, level, rel, n, cell, taps);
@@ -51,18 +54,27 @@ fn sun_free_of(rel: vec3f, n: vec3f, cell: f32, taps: u32, ask: u32) -> f32 {
             if (one.x > 0.0) { reach = min(reach, reach_here); }
         }
         close += left_over * told.y;
-        far = max(far, told.z);
+        // What only a chart that shows in part has told so far is told here for the rest of it. (That chart was once believed in full as soon as it
+        // showed at all: with two or three coming in together, as in fast flight by a boulder, half the sun came through its shadow for some frames.)
+        far = max(far + (1.0 - share) * (told.z - told.w), told.w);
         if (max(close, far) >= 0.999) { return 0.0; }
-        if (told.x > 0.0) { reached = max(reached, reach); }
+        if (told.x > 0.0) {
+            if (!gone && (two || shown >= 1.0)) { reached = max(reached, reach); } else if (reach > partly) { partly = reach; share = shown; }
+        }
         left_over *= 1.0 - min(told.x, 1.0);
-        if (left_over < 0.02) { left_over = 0.0; }        // the start of a handover: not worth a look at another chart
+        // The start of a handover is not worth a look at another chart. What was told stands for that rest as well, or the deepest shade let through as much
+        // of the sun as is left out here, up to a line where the next chart was asked again.
+        if (left_over < 0.02) { close /= 1.0 - left_over; left_over = 0.0; }
     }
-    // Of a place that no chart holds for sure those near whose rims it lies tell what they know.
-    return 1.0 - max(min(close / max(1.0 - left_over, 0.01), 1.0), far);
+    // Of a place that no chart holds for sure those near whose rims it lies tell what they know. But the rest may also lie on a chart that is known to
+    // leave it free, and was not asked.
+    return 1.0 - max(min(close / select(max(1.0 - left_over, 0.01), 1.0, rest_free), 1.0), min(far, 1.0));
 }
 var<private> left_over : f32;       // how much of the place no chart asked so far holds
 var<private> reached : f32;         // how far on the way to the sun those that hold some of it know all there is, metres
+var<private> partly : f32;          // and those of which only a part shows
 var<private> reach_here : f32;      // and the drawing asked last
+var<private> rest_free = false;     // set by `asked_of`: what the charts asked do not hold, others do, and nothing shades it there
 
 // How surely a chart holds all that stands close to a place `r` halves from its middle, 0 to 1.
 fn sure_of(r: f32) -> f32 { return 1.0 - smoothstep(RIM_FROM, RIM_TO, r); }
@@ -89,8 +101,10 @@ fn may_shade(c: SunRow, edge: f32, middle: vec3f, half_box: vec3f, beyond: f32) 
     let p = vec3f(dot(middle, right), dot(middle, up), dot(middle, towards)) + vec3f(c.right.w, c.up.w, c.high);
     // And a little for rounding: a place is good to about a millionth of a chart.
     let r = vec3f(dot(half_box, abs(right)), dot(half_box, abs(up)), dot(half_box, abs(towards))) + 2e-6;
-    let lo = p - r + vec3f(0.0, 0.0, beyond / edge);
-    let hi = p + r;
+    // And the way shadows have moved on it since it was drawn.
+    let moved = drifted(unpack2x16snorm(c.drift) * DRIFT_UNIT, 1.0);
+    let lo = p - r + vec3f(min(moved, vec2f(0.0)), beyond / edge);
+    let hi = p + r + vec3f(max(moved, vec2f(0.0)), 0.0);
     if (any(hi.xy < vec2f(0.0)) || any(lo.xy > vec2f(1.0)) || lo.z >= 1.0) { return false; }
     let tiles_ = i32(SUN_SIZE / TILE);
     let a = clamp(vec2i(floor(lo.xy * f32(tiles_))), vec2i(0), vec2i(tiles_ - 1));
@@ -221,21 +235,25 @@ fn caster(at: vec2f, layer: u32, z: f32, drift: vec2f, most: f32) -> f32 {
     return best;
 }
 
+// How far a shadow has moved on a chart since that was drawn, by how high over the place stands what throws it.
+fn drifted(drift: vec2f, over: f32) -> vec2f { return clamp(drift * over, vec2f(-12.0 / f32(SUN_SIZE)), vec2f(12.0 / f32(SUN_SIZE))); }
+
 // What one chart of a known level tells of a place, or the one before it (`was`): how surely it holds what stands close, how much of the
-// sun that shuts out, by as much as it is sure, and how much what stands beyond all the finer ones hold. Lengths are shares of its edge.
-fn shut_in(k: u32, was: bool, level: u32, rel: vec3f, n: vec3f, cell: f32, taps: u32) -> vec3f {
+// sun that shuts out, by as much as it is sure, and how much what stands beyond all the finer ones hold, without those that show in part and with
+// them. Lengths are shares of its edge.
+fn shut_in(k: u32, was: bool, level: u32, rel: vec3f, n: vec3f, cell: f32, taps: u32) -> vec4f {
     let c = sun_row(select(k, SUN_CHARTS + k, was));
     let edge = 2.0 * half_of(level);
     let towards = cross(c.right.xyz, c.up.xyz) * (edge * c.flat_);
     let base = vec3f(dot(rel, c.right.xyz), dot(rel, c.up.xyz), dot(rel, towards)) + vec3f(c.right.w, c.up.w, c.high);
-    if (any(base.xy < vec2f(0.0)) || any(base.xy > vec2f(1.0))) { return vec3f(0.0); }
+    if (any(base.xy < vec2f(0.0)) || any(base.xy > vec2f(1.0))) { return vec4f(0.0); }
     // Ground too coarse for a chart lies in none before the first whose texels are wide enough for it (chart-cut.wgsl).
     let q0 = 2.0 * base - 1.0;
     let r = from_middle_of(q0, c.flat_);
     let fits = level >= fit_for(cell);
     let sure = select(0.0, sure_of(r), fits);
     let close = left_over > 0.0 && (sure > 0.0 || !fits);
-    if (!close && r >= RIM_TO) { return vec3f(0.0); }
+    if (!close && r >= RIM_TO) { return vec4f(0.0); }
     let q_xy = vec2f(q0.x, c.flat_ * q0.y);
     reach_here = 0.5 * edge * max(0.0, sqrt(max(0.0, RIM_TO * RIM_TO - dot(q_xy, q_xy))) - q0.z);
     // A little off the ground, or it would shade itself: by a texel or so, in the charts that tell what stands close. One in whose middle
@@ -248,26 +266,36 @@ fn shut_in(k: u32, was: bool, level: u32, rel: vec3f, n: vec3f, cell: f32, taps:
     // By the width of a texel the way the ground falls off.
     let wide = length(vec3f(facing.x, c.flat_ * facing.y, 1e-3)) / length(vec3f(facing.xy, 1e-3));
     let z = max(base.z + own * max(wide * SUN_BIAS / f32(SUN_SIZE), OWN_CELLS * cell / edge) / max(facing.z, GRAZING), 0.00005);
-    if (z >= 1.0) { return vec3f(sure, 0.0, 0.0); }
+    if (z >= 1.0) { return vec4f(sure, 0.0, 0.0, 0.0); }
     // The highest and the lowest of the tile it lies in and of those beside it (`z - 0.5` in rgba16float).
     let tile_xy = floor(base.xy * f32(SUN_SIZE / TILE));
-    let near_ = textureLoad(tiles, vec2i(tile_xy), c.layer, 0);
+    var near_ = textureLoad(tiles, vec2i(tile_xy), c.layer, 0);
     let z_rel = z - 0.5;
-    if (near_.x <= z_rel) { return vec3f(sure, 0.0, 0.0); }
+    let high = textureSampleLevel(tiles, level_, base.xy, c.layer, 0.0).x;
+    // While the sun moves on, what throws its shadow here may stand further off than those tiles tell: it is looked for that way too. (Not so
+    // `high`, by which shadows are moved: taken from both places it changed as the drift grew, and shadows swayed while the day went by.)
+    let drift = unpack2x16snorm(c.drift) * DRIFT_UNIT;
+    if (c.drift != 0u) {
+        let there = clamp(base.xy + drifted(drift, 1.0 - z), vec2f(0.0), vec2f(0.9999));
+        let others = textureLoad(tiles, vec2i(there * f32(SUN_SIZE / TILE)), c.layer, 0);
+        near_ = vec4f(max(near_.x, others.x), min(near_.y, others.y), near_.zw);
+    }
+    if (near_.x <= z_rel) { return vec4f(sure, 0.0, 0.0, 0.0); }
     // What stands close to a place that finer charts hold is theirs to tell, at twice the detail: here only what stands beyond all they
     // hold may shut the light out.
     let beyond = reached / edge;
-    if (!close && near_.x <= z_rel + beyond) { return vec3f(sure, 0.0, 0.0); }
+    if (!close && near_.x <= z_rel + beyond) { return vec4f(sure, 0.0, 0.0, 0.0); }
     // Where a finer chart holds a part of the place already both must be told apart: what stands close, for the rest of it, and what
     // stands beyond that one, for all of it. Few places have anything so high about them that it takes the second look.
-    let at = OnChart(c.layer, unpack2x16snorm(c.drift) * DRIFT_UNIT, c.drift != 0u, level, base.xy, tile_xy, z,
-        textureSampleLevel(tiles, level_, base.xy, c.layer, 0.0).x + 0.5, -own * facing.xy * vec2f(1.0, c.flat_) / max(facing.z, GRAZING), c.flat_, near_, taps);
-    if (!close) { return vec3f(sure, 0.0, shut_over(at, z + beyond)); }
-    let shut = shut_over(at, z);
-    if (sure <= 0.0) { return vec3f(0.0, 0.0, shut); }          // none of it is this one's, but what it shuts out is shut out
+    let at = OnChart(c.layer, drift, c.drift != 0u, level, base.xy, tile_xy, z, high + 0.5, -own * facing.xy * vec2f(1.0, c.flat_) / max(facing.z, GRAZING), c.flat_, near_, taps);
+    var shut = 0.0;
     var further = 0.0;
-    if (left_over < 1.0 && shut > 0.0 && near_.x > z_rel + beyond) { further = shut_over(at, z + beyond); }
-    return vec3f(sure, sure * shut, further);
+    if (close) { shut = shut_over(at, z); }
+    if (sure <= 0.0 && close) { return vec4f(0.0, 0.0, shut, shut); }           // none of it is this one's, but what it shuts out is shut out
+    if (!close || (left_over < 1.0 && shut > 0.0 && near_.x > z_rel + beyond)) { further = shut; if (!close || beyond > 0.0) { further = shut_over(at, z + beyond); } }
+    var furthest = further;
+    if (partly > reached && further > 0.0) { furthest = shut_over(at, z + partly / edge); }
+    return vec4f(sure, sure * shut, further, furthest);
 }
 
 // A place on one chart. `high`: the highest thing about, `lean`: how much higher the ground is a chart's edge further, `near_`: of its tile.
@@ -285,12 +313,11 @@ fn shut_over(l: OnChart, z_cut: f32) -> f32 {
     let z_rel = z - 0.5;
     if (l.near_.x <= z_cut - 0.5) { return 0.0; }
     if (l.near_.y > z_cut - 0.5 + 0.001) { return 1.0; }
-    let cap = 12.0 / f32(SUN_SIZE);
     // The sun has moved since the chart was drawn, and shadows with it, the further the higher over the place stands what throws them.
     let drift = l.drift;
     var over = max(0.0, l.high - z);
     if (F.sun_quick > 0.0 && l.drifts) { over = mix(over, caster(l.at, l.layer, z, drift, over), F.sun_quick); }
-    let middle = l.at + clamp(drift * over, vec2f(-cap), vec2f(cap));
+    let middle = l.at + drifted(drift, over);
     let edge = 2.0 * half_of(l.level);
     let most_blur = blur_of(max(0.0, l.high - z) * edge);
     let solar_r = clamp(most_blur * max(0.0, l.high - z) * f32(SUN_SIZE), 0.0, MOST_REACH);
