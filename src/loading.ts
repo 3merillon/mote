@@ -16,7 +16,7 @@ const SAID: Readonly<Record<Step, string>> = {
 };
 /** Shader modules and programs a start on the ground asks for (`compiling`), counted once. It only paces the bar. */
 const options = new URLSearchParams(location.search);
-const PROGRAMS = options.get('scene') === 'marbles' ? 41 : 159 + (options.get('sdfCache') === '1' ? 7 : 0) + (options.get('world') === 'classic' ? 0 : 49) + (options.get('kelpSamples') === '4' ? 3 : 0);
+const PROGRAMS = options.get('scene') === 'marbles' ? 54 : 180 + (options.get('sdfCache') === '1' ? 7 : 0) + (options.get('world') === 'classic' ? 0 : 49) + (options.get('kelpSamples') === '4' ? 3 : 0);
 
 export class Loading {
     private readonly root = byId('loading');

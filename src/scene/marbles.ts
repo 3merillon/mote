@@ -84,8 +84,11 @@ export async function buildMarbles(gpu: Gpu, specs: readonly MarbleSpec[]): Prom
     // Marbles never slide from a parent, so nothing lies behind the colours. Shade still reads there once a pixel,
     // scaled by zero: past the end that reads some word of the buffer (WebGPU's bounds rule), and any word is safe.
     const look = own('look', splatCount * 4);
-    // The four chunks of each page lie side by side.
-    const owners = filled('owners', Uint32Array.from({ length: pageCount * 4 }, (_, chunk) => chunk >> 2));
+    // The four chunks of each page lie side by side. First the page of each, then the chunks of each page, with room for eight.
+    const owners = filled('owners', Uint32Array.from({ length: pageCount * 12 }, (_, i) => {
+        const at = i - pageCount * 4;
+        return at < 0 ? i >> 2 : (at >> 3) * 4 + (at & 3);
+    }));
 
     const program = await computeProgram(gpu, 'marbles');
     const encoder = device.createCommandEncoder({ label: 'make marbles' });

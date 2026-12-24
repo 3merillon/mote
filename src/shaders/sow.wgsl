@@ -18,6 +18,7 @@
 @group(0) @binding(17) var added: texture_3d<f32>;
 @group(0) @binding(18) var left_: texture_3d<f32>;
 @group(0) @binding(19) var ground: texture_2d<f32>;
+@group(0) @binding(20) var sun_rows : texture_2d<u32>;      // sun.wgsl
 
 @compute @workgroup_size(8,8)
 fn main(@builtin(global_invocation_id) id: vec3u) {

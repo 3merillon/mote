@@ -12,7 +12,7 @@
 import type { Vec3, View } from '../camera.ts';
 import type { Gpu } from './device.ts';
 import { Records, structLayout } from './layout.ts';
-import { bind, computeProgram, shaderModule, shaderText } from './programs.ts';
+import { bind, computeProgram, drawProgram, shaderText } from './programs.ts';
 
 export const UPSCALE_RESET = 1;
 export const UPSCALE_SHOW_AGE = 2;
@@ -101,8 +101,6 @@ export class Upscaler {
     private readonly sampler: GPUSampler;
     private program: GPUComputePipeline | null = null;
     private stationary: GPUComputePipeline | null = null;
-    private programTile: GPUComputePipeline | null = null;
-    private stationaryTile: GPUComputePipeline | null = null;
     private inputs: readonly GPUBuffer[] = [];
     private shower: GPURenderPipeline | null = null;
     private histories: GPUTexture[] = [];
@@ -128,18 +126,11 @@ export class Upscaler {
     async load(trial?: { program: GPUComputePipeline; inputs: readonly GPUBuffer[] }): Promise<void> {
         if (this.program) return;
         if (trial) this.inputs = trial.inputs;
-        const module = await shaderModule(this.gpu, 'sharpen');
-        [this.program, this.shower, this.truncates, this.stationary, this.programTile, this.stationaryTile] = await Promise.all([
+        [this.program, this.shower, this.truncates, this.stationary] = await Promise.all([
             trial?.program ?? computeProgram(this.gpu, 'upscale'),
-            this.gpu.device.createRenderPipelineAsync({
-                label: 'sharpen', layout: 'auto',
-                vertex: { module, entryPoint: 'corner' },
-                fragment: { module, entryPoint: 'show', targets: [{ format: this.format }] },
-            }),
+            drawProgram(this.gpu, 'sharpen', [], (module) => ({ fragment: { module, entryPoint: 'show', targets: [{ format: this.format }] } })),
             truncatesHistory(this.gpu),
             trial ? null : computeProgram(this.gpu, 'upscale', { constants: { DIRECT: 1 } }),
-            trial ? null : computeProgram(this.gpu, 'upscale', { constants: { OPT_TILE: 1 } }),
-            trial ? null : computeProgram(this.gpu, 'upscale', { constants: { DIRECT: 1, OPT_TILE: 1 } }),
         ]);
     }
 
@@ -201,9 +192,8 @@ export class Upscaler {
         this.gpu.device.queue.writeBuffer(this.uniform, 0, r.bytes);
 
         const i = this.flip;
-        const nativeTile = this.programTile !== null && this.shown[0] === width && this.shown[1] === height;
-        const pipeline = this.usingDirect ? (nativeTile ? this.stationaryTile! : this.stationary!) : (nativeTile ? this.programTile! : this.program);
-        const group = (this.usingDirect ? i + 2 : i) + (nativeTile ? 4 : 0);
+        const pipeline = this.usingDirect ? this.stationary! : this.program;
+        const group = this.usingDirect ? i + 2 : i;
         this.groups[group] ??= bind(this.gpu, pipeline, frame, this.uniform, picture.createView(), this.histories[i ^ 1]!.createView(), this.sampler,
             this.fars[i ^ 1]!, this.histories[i]!.createView(), this.fars[i]!, ...this.inputs);
         const compute = encoder.beginComputePass(pass);

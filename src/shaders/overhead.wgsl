@@ -10,19 +10,19 @@ fn ground_height(p: vec3f, distance_: f32) -> f32 {
     for (var level = first; level <= max_level; level++) {
         let slot = level % TOP_CHARTS;
         let c = charts[SUN_CHARTS + slot];
-        if (c.half_ == 0.0 || c.level != level) { continue; }
+        if (c.half_ == 0.0 || level_of(c) != level) { continue; }
         let q = on_chart(c, p);
         if (any(abs(q.xy - 0.5) > vec2f(0.48))) { continue; }
-        let hit = textureSampleLevel(tops, level_, q.xy, slot, 0.0).xy;
+        let hit = textureSampleLevel(tops, level_, q.xy, layer_of(c), 0.0).xy;
         if (hit.y < 0.65) { continue; }
         var rise = (hit.x / hit.y + 0.5 - q.z) * 2.0 * c.half_;
         // Follow the same transition as the light as new charts arrive.
         if (c.shown < 1.0) {
             let old = charts[ALL_CHARTS + SUN_CHARTS + slot];
-            if (old.half_ > 0.0 && old.level == level) {
+            if (old.half_ > 0.0 && level_of(old) == level) {
                 let prev = on_chart(old, p);
                 if (all(abs(prev.xy - 0.5) <= vec2f(0.48))) {
-                    let was = textureSampleLevel(tops, level_, prev.xy, old.room, 0.0).xy;
+                    let was = textureSampleLevel(tops, level_, prev.xy, layer_of(old), 0.0).xy;
                     if (was.y >= 0.65) {
                         rise = mix((was.x / was.y + 0.5 - prev.z) * 2.0 * old.half_, rise, c.shown);
                     }

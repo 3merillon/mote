@@ -83,7 +83,7 @@ export class Flora {
         this.shades = undefined;
         this.groups = [
             bind(gpu, this.sow, frame, ground.nodes, ground.field, meadow, herbs, lists, indirect, kinds, c[0], c[1], c[2], c[3], c[5], c[6],
-                air.looks[0], air.looks[2], null, air.looks[3], air.looks[4], view),
+                air.looks[0], air.looks[2], null, air.looks[3], air.looks[4], view, charts.rows),
             bind(gpu, this.paint, frame, herbs, lists, meadow, kinds, view),
             bind(gpu, this.dark, frame, herbs, lists, null, kinds, view),
         ];

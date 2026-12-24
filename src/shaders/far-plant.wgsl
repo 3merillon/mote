@@ -16,9 +16,10 @@
 @group(0) @binding(15) var whole: texture_2d_array<f32>;
 @group(0) @binding(16) var many: texture_2d<f32>;
 @group(0) @binding(17) var ground: texture_2d<f32>;
+@group(0) @binding(18) var sun_rows : texture_2d<u32>;      // sun.wgsl
 
 // The first tree of a block, counted from the eye's own place in the grid. Blocks lie fixed to the world.
-fn first_of(block: vec2u) -> vec2i {
+fn first_tree(block: vec2u) -> vec2i {
     let eye = vec2i(wood.cell);
     return ((eye >> vec2u(3u)) + vec2i(block) - i32(FIELD / 2u)) * i32(PATCH) - eye;
 }
@@ -26,7 +27,7 @@ fn plane_of(shift: vec2f) -> vec3f { return shift.x * wood.dx + shift.y * wood.d
 
 @compute @workgroup_size(8,8)
 fn find(@builtin(global_invocation_id) id: vec3u) {
-    let first = vec2f(first_of(id.xy)) - wood.rest;
+    let first = vec2f(first_tree(id.xy)) - wood.rest;
     let middle = plane_of(first + 0.5 * f32(PATCH));
     let range = length(middle);
     let half_ = 58.0;
@@ -57,7 +58,7 @@ fn find(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(8,8)
 fn main(@builtin(workgroup_id) which: vec3u, @builtin(local_invocation_id) id: vec3u) {
     let block = blocks[which.x];
-    let off = first_of(vec2u(block % FIELD, block / FIELD)) + vec2i(id.xy);
+    let off = first_tree(vec2u(block % FIELD, block / FIELD)) + vec2i(id.xy);
     let cell = vec2u(vec2i(wood.cell) + off);
     let identity = hash2(cell.x, cell.y ^ wood.seed);
     let a = unpack4x8unorm(identity);

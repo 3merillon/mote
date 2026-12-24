@@ -24,11 +24,11 @@ fn ground_at(p: vec3f) -> vec2f {
     let level = min(F.charts_from + TOP_CHARTS - 1u, 18u);
     let k = SUN_CHARTS + level % TOP_CHARTS;
     let c = charts[k];
-    if (c.half_ == 0.0 || c.level != level) { return vec2f(0.0); }
+    if (c.half_ == 0.0 || level_of(c) != level) { return vec2f(0.0); }
     // Beyond the chart its rim stands in.
     var at = on_chart(c, p * 1000.0).xy - 0.5;
     at *= min(1.0, 0.49 / max(max(abs(at.x), abs(at.y)), 1e-6));
-    let t = textureSampleLevel(tops, level_, at + 0.5, level % TOP_CHARTS, 0.0);
+    let t = textureSampleLevel(tops, level_, at + 0.5, layer_of(c), 0.0);
     if (t.y < 0.5) { return vec2f(0.0); }
     let q = vec3f(at, t.x / t.y) * 2.0 * c.half_;
     let there = c.right * q.x + c.up * q.y + c.towards * q.z - c.offset;

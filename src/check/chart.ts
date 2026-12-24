@@ -8,6 +8,8 @@ import { Records, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import type { Tools } from './light.ts';
 
+const DRAWING = 5;
+
 export async function chartHeights({ gpu, read, must }: Tools): Promise<string> {
     const { device } = gpu;
     const count = 131, chunks = count * 2, side = SUN_SIZE;
@@ -15,9 +17,11 @@ export async function chartHeights({ gpu, read, must }: Tools): Promise<string> 
     frame.set('pages', count);
     frame.set('chunks', chunks);
     frame.set('unit', 1);
+    frame.set('suns_due', 1 << 11);
     frame.set('radius', 0.75);      // each splat covers just its own texel
     const charts = new Records(structLayout(shaderText('chart'), 'Chart'), ON_HAND);
-    charts.set('level', 11, 11);
+    charts.set('lies', 11, 11);
+    charts.set('room', DRAWING, 11);        // at the start of the store, by the number of this drawing
     charts.set('half_', side / 2, 11);
     charts.set('texel', 1, 11);
     charts.set('right', [1, 0, 0], 11);
@@ -83,10 +87,11 @@ export async function chartHeights({ gpu, read, must }: Tools): Promise<string> 
         pass.end();
         device.queue.submit([encoder.finish()]);
         const got = new Uint32Array(await read(heights));
+        const full = Number(shaderText('chart').match(/const FULL_HEIGHT\s*= ([\d.]+)/)![1]);
         let wrong = 0;
         for (let i = 0; i < got.length; i++) {
             if (got[i] === 0 && !want.has(i)) continue;
-            if (Math.abs(got[i]! / 4294967040 * side - (want.get(i) ?? 0)) > 0.001) wrong++;
+            if (got[i]! >>> 24 !== DRAWING || Math.abs((got[i]! & 0xffffff) / full * side - (want.get(i) ?? 0)) > 0.001) wrong++;
         }
         must(wrong === 0, `${wrong} wrong chart heights`);
         return `${want.size} winning heights, half outside the shared square`;

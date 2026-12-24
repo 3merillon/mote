@@ -3,8 +3,8 @@
 # mote.gs
 
 mote.gs is a WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training,
-from orbit down to a pebble. It is written in TypeScript and hand-written WGSL, with no engine framework, no triangles for
-the ground and no sorting.
+from orbit down to a pebble. It is written in TypeScript and WGSL, with no engine framework, no triangles for the ground and
+no sorting.
 
 **Live demo: [mote.gs](https://mote.gs)** · [Video on X](https://x.com/3merillon/status/2134029486584901721) · [Source on GitHub](https://github.com/3merillon/mote) · By [@3merillon](https://x.com/3merillon)
 
@@ -34,13 +34,13 @@ made on the graphics card, from the field that defines the world, at the moment 
 
 - **Made, not trained.** A splat's place, the way it faces, its colour and its roughness are worked out once, when its brick
   is made, never per pixel per frame. What is too small to show is averaged into the colour rather than left out.
-- **One world, from orbit to a pebble.** A planet the size of the Earth (6,371 km radius) in 29 levels, from 60,000 km away
-  down to grit 1.4 mm across. Each brick of 16 x 16 x 16 cells is made from its parent's field plus new detail, so a
-  mountain range far away and a pebble at your feet cost the same. Boulders, stones and gravel all come from one rule.
+- **One world, from orbit to a pebble.** A planet the size of the Earth (6,371 km in radius) in 29 levels, from 60,000 km
+  away down to grit 1.4 mm in radius. Each brick of 16 x 16 x 16 cells is made from its parent's field plus new detail, so
+  a mountain range far away and a pebble at your feet cost the same. Boulders, stones and gravel all come from one rule.
 - **No pops, no cracks.** Every splat knows its parent's look and slides from it to its own. The eight children of a brick
   open together, and only once their parent has finished sliding, so fine and coarse ground meet on the same surface.
 - **The card decides.** Which bricks exist, which are made next, which are drawn and which are let go is all worked out in
-  compute shaders. The processor only starts about 60 passes a frame.
+  compute shaders. The processor only writes a few small blocks of uniforms and records 13 to 19 passes a frame.
 - **Nearest wins, no sort.** Each splat writes its nearness and its number in one 64-bit atomic. A hidden hull of solid
   cells hides what is behind it and catches the gaps; a filter blends neighbouring splats at their true positions.
 - **Light every frame.** Sun shadows, sky light and light thrown back by the ground come for each pixel from nested charts
@@ -60,8 +60,13 @@ made on the graphics card, from the field that defines the world, at the moment 
 - **Checked against the truth.** `npm run check` compiles every shader in real Chrome on the real card and compares the
   picture, pixel by pixel, with exact spheres and with rays marched through the same ground.
 
-On an RTX 3080 (10 GB) in Chrome 159 a frame standing at the original inland start took about 10 ms at 2560 x 1440. At 4K it took 19 to 24 ms with
-every pixel drawn, or 11 to 14 ms with 1440 lines drawn and the upscaler making up the rest (key I).
+On an RTX 3080 (10 GB) in Chrome 159 a frame of the original engine at 1920 x 1080 takes about 3 ms standing at the start, and 5 to 6 ms in
+flight, while it makes ground: a screen with 120 pictures a second gets each of them. At 2560 x 1440 it takes 5 ms, and 6
+to 8 ms in flight. At 4K it takes 9 to 13 ms with every pixel drawn, and 5 to 6 ms with 1440 lines drawn and the upscaler
+making up the rest (key I), the ground at rest. Two ideas behind that are Yowshi's
+([@HYowshi](https://github.com/HYowshi), [#5](https://github.com/3merillon/mote/pull/5)): the hull in merged cubes with
+each brick's field made in one workgroup, and fields that are let go and made again when they are needed, which saves 0.75
+GB. What was done and what it brought, piece by piece: [docs/performance-pass.md](docs/performance-pass.md).
 
 The plan behind it is in [docs/plan.md](docs/plan.md), and every measurement and decision, dated, in [docs/log.md](docs/log.md).
 The [beach](http://localhost:5200/) opens on foot in the bay. Ridges, boulders and
@@ -78,7 +83,7 @@ the bed still come from the same splats. Seeded worlds also grow trees from proc
 - **WebGPU limits:** 25 KB of workgroup memory (`maxComputeWorkgroupStorageSize`), above the default of 16 KB. No shader
   binds more than the default 8 storage buffers. To see what your browser offers, paste
   `(await navigator.gpu.requestAdapter()).limits` into its console.
-- **GPU memory:** about 5 GB at 1920 x 1080, of which the ground store takes 3.8; `?room=1` halves the store.
+- **GPU memory:** about 4.2 GB at 1920 x 1080, of which the ground store takes 3.1; `?room=1` halves the store.
 - **To build it:** Node 24.
 
 ## Run it
@@ -255,7 +260,7 @@ The sheet pauses when you are beyond 40 m from both its drop and the last drag.
 The switches have buttons on the panel too.
 
 By default mote draws every pixel of the window. Use `?height=1440` to draw fewer lines on a taller screen and upscale.
-`?room=2.5` gives the ground 2.5 times 1.9 GB (2 unless asked, at most about 2.6 on a card whose buffers stop at 2 GB).
+`?room=2.5` gives the ground 2.5 times 1.5 GB (2 unless asked, at most 4.2, and less on a card whose buffers stop below 2 GB).
 Use `?scene=marbles&splats=20` to make 20 million splats of marbles.
 
 ## Levers
@@ -272,7 +277,7 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.widest(96)` | Splats with a larger radius, in pixels, are drawn by the triangle hardware instead of a loop | 96 |
 | `mote.govern(false)` | Lets the governor rest, which otherwise paces the making of ground to the time a frame has left | true |
 | `mote.making(6)` | Milliseconds a frame spent making ground, at least, while ground on screen is too coarse. Less: smoother frames while moving, ground that comes later | 6 |
-| `mote.room(2)` | Size of the ground store, times 1.9 GB, at most what the card's buffers hold. The page starts again with it | 2 |
+| `mote.room(2)` | Size of the ground store, times 1.5 GB, at most what the card's buffers hold. The page starts again with it | 2 |
 | `mote.aspect(0.1)` | Static snow trial, also `?aspect=0.1`. Favour pole-facing slopes near the snow line, from 0 to 0.2. Restarts the page to rebuild both levels of colour. Stone placement stays the same | 0 |
 | `mote.height(1440)` | Lines drawn inside; the upscaler makes up the rest of the window's. 0 draws every pixel of the window | the window's |
 | `mote.upscale(true)` | Smoothing over time and the upscaler. Off: one frame, stretched | true |

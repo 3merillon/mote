@@ -24,6 +24,8 @@ export interface GroundTools {
     tones(s: Seen): number[];
     late(fine: Seen, coarse: Seen, detail: number): { pixels: number; text: string; marks: Uint8Array };
     keep(name: string, a: Seen, b: Seen, marks: Uint8Array): void;
+    /** Every field in the store made anew from what was written down: how many, how many differ or lack room for their stones. */
+    again(): Promise<{ bricks: number; words: number; wrong: number; lost: number; most: number; levels: number[]; steps: number }>;
     /** Of the last exact picture. */
     left(): { cut: number; empty: number; deepest: number; lost: number; stones: number; hanging: number; widest: number };
 }
@@ -88,6 +90,17 @@ export async function groundsHold(t: GroundTools): Promise<void> {
             }
             must(good, said.join(' / '));
             return said.join(' / ');
+        });
+        await t.check(`Special grounds, ${name}: fields made again are the same`, async () => {
+            await stand(site, east, 1.7, 0.6, -0.5);
+            await t.settle();
+            // The ground's own shapes keep off the stones it has swallowed. Not written down, those stones were run over by wind ridges.
+            const { bricks, words, wrong, lost, most, levels, steps } = await t.again();
+            const text = `${bricks} fields, ${wrong} of them different, in ${words} words, by ${steps} steps at most, by level ${levels.map((n, i) => n ? i + ": " + n : "").filter(Boolean).join(", ") || "none"}; at most ${most} stones on one brick, ${lost} found no room`;
+            // Not to the bit, as on the classic world: columns and clay sum up exponentials, and from one start to the next the driver
+            // puts such a sum in another order. That moved a weight in some fields by up to 4 steps of a half, below 0.01 of a cell.
+            must(bricks > 1000 && steps <= 8 && words <= bricks * 0.1 && lost === 0, text);
+            return text;
         });
         await t.check(`Special grounds, ${name}: colour and shape hold as cells grow`, async () => {
             const said: string[] = [];

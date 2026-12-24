@@ -16,10 +16,10 @@ fn deep_at(rel: vec3f, wanted: u32) -> vec2f {
     let level = max(wanted, F.charts_from);
     let k = SUN_CHARTS + level % TOP_CHARTS;
     let c = charts[k];
-    if (c.half_ == 0.0 || c.level != level) { return vec2f(0.0); }
+    if (c.half_ == 0.0 || level_of(c) != level) { return vec2f(0.0); }
     let p = on_chart(c, rel);
     if (any(p.xy < vec2f(0.004)) || any(p.xy > vec2f(0.996))) { return vec2f(0.0); }
-    let t = textureSampleLevel(tops, level_, p.xy, level % TOP_CHARTS, 0.0);
+    let t = textureSampleLevel(tops, level_, p.xy, layer_of(c), 0.0);
     if (t.y < 0.5) { return vec2f(0.0); }
     let q = vec3f(p.xy - 0.5, t.x / t.y) * 2.0 * c.half_;
     let there = c.right * q.x + c.up * q.y + c.towards * q.z - c.offset;

@@ -59,14 +59,17 @@ fn stone_tint(t: f32) -> vec3f {
 }
 
 // How much of the ground is bare of stones too small to show: for the brick's level, and for its parent's.
-fn bare_of(place: Place, spot: Spot, level: u32) -> vec2f {
-    var bare = vec2f(1.0);
+fn bare_of(place: Place, spot: Spot, land: Land, level: u32) -> vec2f {
+    let own = stone_grounds(place.rock.x, place.sand, place.snow);
+    let elder = stone_grounds(place.rock.y, place.sand, place.snow);
     let loose = vec2f(place.coat.shingle, place.coat.cover.x * select(0.0, select(1.0, 0.8, place.coat.kind == BLOCK), place.coat.kind == PLATE || place.coat.kind == BLOCK));
+    var bare = vec2f(1.0);
     for (var size = max(BIGGEST, level); size <= SMALLEST; size++) {
-        var share = vec2f(stone_share(size, place.rock.x, place.sand, place.snow, place.beach, loose), stone_share(size, place.rock.y, place.sand, place.snow, place.beach, loose));
+        let kinds = stone_kinds(size);
+        var share = vec2f(strewn(size, dot(kinds, own), place.beach, loose), strewn(size, dot(kinds, elder), place.beach, loose));
         // Their patches are wider than they are, and show a little longer.
         let keep = kept(64.0 * cell_size(size), cell_size(level));
-        if (keep.x > 0.0) { share *= mix(vec2f(1.0), vec2f(stone_patch(spot, size)), keep); }
+        if (keep.x > 0.0) { share *= mix(vec2f(1.0), vec2f(patch_of(select(0.0, land.patch_, size == level) + rest(spot, land, PATCH_BITS - size, 400u + size))), keep); }
         let covered = 1.0 - COVERS * min(share, vec2f(1.0));
         bare *= vec2f(select(1.0, covered.x, size > level), covered.y);
     }
@@ -109,37 +112,42 @@ fn under_at(place: Place, k_: u32, bare: f32, n: vec3f, drawn: u32) -> Under {
     return Under(colour, rough, mossy, grain, level, place.beach, river, place.fleck[k_], place.mineral);
 }
 
-// q in cells of the brick. Classes up to `drawn` are shapes of their own; `on` is the one this splat belongs to.
-fn skin(list: u32, under: Under, q: vec3f, n: vec3f, drawn: u32, on: i32) -> Skin {
+// And what stones it has. q in cells of the brick. `on` is the stone this splat belongs to; `some`, the bits of those that may
+// lie near: `touching`, stones.wgsl. The ground's colour is worked out before: all it depends on would lie idle here.
+fn skin(list: u32, some: vec2u, under: Under, q: vec3f, n: vec3f, drawn: u32, on: i32) -> Skin {
+    var r = Skin(under.colour, under.rough, false);
     // Which stone is this? One with a shape of its own is known. Those the ground has swallowed are asked
     // whether they lie close by and face the same way. A large one says so of all that stands on it, so the
     // smaller stone always goes over the larger: else a rock on a boulder would take on the boulder's colour.
-    var over = vec2i(-1);       // the smallest that says yes, and the next
-    var weight = vec2f(0.0);
+    var over = vec2i(on, -1);   // the smallest that says yes, and the next
+    var weight = vec2f(1.0, 0.0);
+    if (on < 0) { weight.x = 0.0; }
     var size = vec2u(0u);
-    let near_ = lists[list].near;
-    let far_ = lists[list].far;
-    if (on >= 0) { over.x = on; weight.x = 1.0; }
-    // Near stones before `swallow` are not yet swallowed at the brick's level, and none of them at the parent's.
-    let first_near = select(near_, lists[list].swallow, drawn >= lists[list].job.level);
-    for (var i = first_near; i < near_ + far_ && on < 0; i++) {
-        let k = select(ROOM_ - 1u - (i - near_), i, i < near_);
-        let s = lists[list].stones[k];
-        if (s.size + SWALLOWED > drawn) { continue; }
-        let off = q - s.at;
-        if (dot(off, off) > s.bound * s.bound * 1.5) { continue; }
-        let d = stone_at(s, q);
-        // Finer waves have moved its surface a little, inwards and outwards. Further out is the ground at its foot.
-        let off_by = d.w / s.bound;
-        let w = (1.0 - smoothstep(0.02, 0.05, off_by)) * (1.0 - smoothstep(0.05, 0.10, -off_by)) * smoothstep(0.35, 0.65, dot(n, d.xyz));
-        if (w <= 0.0) { continue; }
-        if (s.size > size.x || (s.size == size.x && w > weight.x)) {
-            over = vec2i(i32(k), over.x); weight = vec2f(w, weight.x); size = vec2u(s.size, size.x);
-        } else if (s.size > size.y || (s.size == size.y && w > weight.y)) {
-            over.y = i32(k); weight.y = w; size.y = s.size;
+    for (var part = 0u; part < 2u && on < 0; part++) {
+        let count = select(lists[list].near, lists[list].far, part == 1u);
+        var bits = some[part];
+        var next = 32u;         // past these there are seldom any
+        while (bits != 0u || next < count) {
+            var k = next;
+            if (bits != 0u) { k = firstTrailingBit(bits); bits &= bits - 1u; } else { next++; }
+            if (part == 1u) { k = ROOM_ - 1u - k; }
+            let class_ = lists[list].stones[k].size;
+            if (class_ + SWALLOWED > drawn) { continue; }
+            let off = q - lists[list].stones[k].at;
+            let bound = lists[list].stones[k].bound;
+            if (dot(off, off) > bound * bound * 1.5) { continue; }
+            let d = stone_at(lists[list].stones[k], q);
+            // Finer waves have moved its surface a little, inwards and outwards. Further out is the ground at its foot.
+            let off_by = d.w / bound;
+            let w = (1.0 - smoothstep(0.02, 0.05, off_by)) * (1.0 - smoothstep(0.05, 0.10, -off_by)) * smoothstep(0.35, 0.65, dot(n, d.xyz));
+            if (w <= 0.0) { continue; }
+            if (class_ > size.x || (class_ == size.x && w > weight.x)) {
+                over = vec2i(i32(k), over.x); weight = vec2f(w, weight.x); size = vec2u(class_, size.x);
+            } else if (class_ > size.y || (class_ == size.y && w > weight.y)) {
+                over.y = i32(k); weight.y = w; size.y = class_;
+            }
         }
     }
-    var r = Skin(under.colour, under.rough, false);
     // The larger first. One call in a loop: written out for each, this long recipe was in the emission six times.
     for (var i = 0u; i < 2u; i++) {
         let which = select(over.x, over.y, i == 0u);

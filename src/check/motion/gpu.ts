@@ -83,7 +83,11 @@ function packIntoPages(
     const pagesRec = new Records(pageLayout, pageCount);
     const placeWords = new Uint32Array(splatCount * 2);
     const lookWords = new Uint32Array(splatCount);
-    const owners = Uint32Array.from({ length: pageCount * 4 }, (_, chunk) => chunk >> 2);
+    // The page of each chunk, then the chunks of each page, with room for eight.
+    const owners = Uint32Array.from({ length: pageCount * 12 }, (_, i) => {
+        const at = i - pageCount * 4;
+        return at < 0 ? i >> 2 : (at >> 3) * 4 + (at & 3);
+    });
     const dynamicPages: DynamicPageRef[] = [];
 
     groups.forEach((grp, pIdx) => {

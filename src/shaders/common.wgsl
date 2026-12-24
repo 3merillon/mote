@@ -75,6 +75,22 @@ struct Frame {
     woods   : vec4f,    // density of the trees, autumn, how far out they are drawn in metres (0: no far forest), and how many bushes there are
     clouds  : vec4f,    // strength of their shadows (0: no clouds), the layer's floor and ceiling over the eye in km, light left beyond the map
     cloud_least : f32,  // the lowest floor the layer has anywhere near. All three heights are filled in on the card: cloud-floor.wgsl
+    // Of the charts, a bit for each: reading a record by its index costs as much as a sample of a picture.
+    tops_sure : u32,    // from above: it is there, and the eye within a fifth of its half from its middle
+    tops_new  : u32,    // from above: still coming in
+    suns_held : u32,    // the sun's: there is one, or one is still going out with none in its place
+    suns_new  : u32,    // still coming in, or going out
+    suns_two  : u32,    // the one before is still there, going out
+    suns_gone : u32,    // and that one alone counts
+    suns_apart : u32,   // it lies so far off the next smaller one that some places are near the rim of both (`are_apart`, sun.wgsl)
+    suns_hollow : u32,  // its middle was left out for a smaller chart
+    suns_were_hollow : u32,     // the same of the one before
+    suns_due  : u32,    // drawn anew in this frame
+    tops_due  : u32,
+    sun_quick : f32,    // how much the sun is being dragged, 0 to 1. 0 while it stands or only the day goes by
+    tops_right : vec3f, // the axes the charts from above are drawn along: the same for all of them until the eye has flown
+    tops_up   : vec3f,  // five kilometres. One drawn before that leans a little against them (`on_top`, dome.wgsl)
+    tops_towards : vec3f,
 }
 
 const CLOUD_MAP = vec2f(768.0, 768.0);     // texels of the map of cloud shadows
@@ -166,6 +182,12 @@ struct WorkRead {
 // batches to draw, from F.pages. The splat pass and the hull are dispatched and drawn from `Work` itself.
 struct Drawing { work : Work, list : array<vec2u> }
 struct DrawingRead { work : WorkRead, list : array<vec2u> }
+
+// The pages in the picture, before those behind the hull are left out (behind.wgsl): each a page in 22 bits, above it the
+// number of its splats to draw, less one; and how far from the page's middle the middles of its splats lie at most, metres.
+// The pass that goes through them is dispatched from the head.
+struct InPicture { x : u32, y : u32, z : u32, count : u32, list : array<vec2u> }
+fn pack_in_picture(page: u32, count: u32, reach: f32) -> vec2u { return vec2u(page | ((count - 1u) << 22u), bitcast<u32>(reach)); }
 
 // A batch is a page, and a chunk with the number of its splats to draw (less one) above it.
 fn pack_batch(page: u32, chunk: u32, live: u32) -> vec2u { return vec2u(page, chunk | ((live - 1u) << 24u)); }

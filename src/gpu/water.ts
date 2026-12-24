@@ -208,7 +208,7 @@ export class Water {
             const open = [this.open.look, this.open.around, this.open.uniform];
             const bindWater = (pipe: GPUComputePipeline) => this.surf.views.map(view => bind(this.gpu, pipe, frame, ground.nodes, ground.field, this.uniform, this.spectrum, source.createView(), output.createView(),
                 records!, depths!, tiles!, smooth!, nearer!, ...air.looks, this.swellBuffer, view, canopy, this.surf.ripples, sandMap(this.gpu).pools.createView(), thickness,
-                this.surf.ocean.view, null, null, null, this.surf.ocean.airView, null, null, null, ...open));
+                this.surf.ocean.view, null, null, null, this.surf.ocean.airView, null, null, null, ...open, charts.rowBuffer));
             this.groups = bindWater(this.waterFast);
             if (this.waterRef) this.refGroups = bindWater(this.waterRef);
             if (this.waterSurfaceRef) this.surfaceRefGroups = bindWater(this.waterSurfaceRef);
@@ -235,7 +235,7 @@ export class Water {
                     null, null, hitView, null, null, null, null, null, ...open));
                 const bindSun = (p: GPUComputePipeline) => bind(this.gpu, p, frame, null, null, null, null, null, null,
                     records!, depths!, tiles!, smooth!, nearer!, air.looks[0]!, null, null, null, null, null, null, null, null, null, null, null,
-                    sunView, null, hitView);
+                    sunView, null, hitView, ...Array(7).fill(null), charts.rowBuffer);
                 const bindCaustic = (p: GPUComputePipeline) => this.surf.views.map(view => bind(this.gpu, p, frame, null, null, this.uniform, this.spectrum, source.createView(), null,
                     null, null, null, smooth!, null, air.looks[0]!, null, null, null, null, this.swellBuffer, view, null, this.surf.ripples, sandMap(this.gpu).pools.createView(), null,
                     null, null, null, hitView, null, sunView, causticView));

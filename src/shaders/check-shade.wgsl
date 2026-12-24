@@ -14,6 +14,7 @@
 @group(0) @binding(11) var offsets : texture_2d<u32>;                   // and which way the ground faces
 @group(0) @binding(12) var<storage, read_write> points : array<Point>;
 @group(0) @binding(13) var<storage, read_write> answers : array<vec4f>;  // sun by chart, sun by ray, sky by chart, sky by rays
+@group(0) @binding(15) var sun_rows : texture_2d<u32>;                  // SunRow of each chart of the sun, then of those before them
 struct Point { at : vec3i, there : u32, rest : vec3f, cell : f32, n : vec3f, px : u32 }
 
 const TALLEST = 0.0;
@@ -21,17 +22,13 @@ const PATIENCE = 3000u;
 fn exact(leaf: Leaf, p: vec3f) -> vec4f { return coarse(leaf, p); }
 const APART = 8u;       // pixels between points
 
-// A patch of the chart around (16,16) in texels. With the eye over the intersection of
-// four texels each compass step lands halfway between two texels. Ask again above the roof.
+// A patch of a chart around (16,16) in texels, one metre each: record 0 says no more than its level. With the eye over the
+// intersection of four texels each compass step lands halfway between two texels. Ask again above the roof.
 @compute @workgroup_size(1)
 fn bounce() {
-    var c: Chart;
-    c.right = vec3f(1.0, 0.0, 0.0);
-    c.up = vec3f(0.0, 1.0, 0.0);
-    c.towards = vec3f(0.0, 0.0, 1.0);
-    c.half_ = 0.5 * f32(TOP_SIZE);
-    let centre = vec2f(16.0 - c.half_);
-    answers[0] = vec4f(glow_ring(c, 0u, vec3f(centre, 0.0), false), glow_ring(c, 0u, vec3f(centre, c.half_), false));
+    let half_ = 0.5 * f32(TOP_SIZE);
+    let centre = vec2f(16.0 - half_);
+    answers[0] = vec4f(glow_ring(0u, vec3f(centre, 0.0)), glow_ring(0u, vec3f(centre, half_)));
 }
 
 // The ground a pixel shows.
@@ -72,6 +69,21 @@ fn ask(@builtin(global_invocation_id) id: vec3u) {
     answers[id.x] = vec4f(free, answers[id.x].y, sky.share, answers[id.x].w);
 }
 
+// Texels of the sun's charts far under all eight round them, on each layer, and from 64 on how much of a layer holds anything. Each
+// is a spot of light in a shadow (`depth` in chart-sun.wgsl closes them).
+@group(0) @binding(13) var<storage, read_write> counts : array<atomic<u32>>;
+@compute @workgroup_size(8, 8)
+fn pinholes(@builtin(global_invocation_id) id: vec3u) {
+    let p = vec2i(id.xy);
+    if (any(p < vec2i(1)) || any(p > vec2i(i32(SUN_SIZE) - 2)) || id.z >= textureNumLayers(depths)) { return; }
+    let here = textureLoad(depths, p, id.z, 0);
+    if (here > 0.0) { atomicAdd(&counts[64u + id.z], 1u); }
+    for (var k = 0; k < 9; k++) {
+        if (k != 4 && textureLoad(depths, p + vec2i(k % 3, k / 3) - 1, id.z, 0) <= here + 4.0 / f32(SUN_SIZE) + 0.00005) { return; }
+    }
+    atomicAdd(&counts[id.z], 1u);
+}
+
 // How buried the sky light took each place to be, how far the highest top of the four texels round it stands over
 // it (in texels of the smallest chart from above that holds it), how far the surface faces up, and its share of sky.
 // Buried with nothing standing over it, or on a vertical wall, the roof was a larger chart's top come down or dilated.
@@ -82,17 +94,18 @@ fn buried(@builtin(global_invocation_id) id: vec3u) {
     if (p.there == 0u) { answers[id.x] = vec4f(-1.0); return; }
     let rel = from_eye(F, p.at) + p.rest;
     let sky = sky_on(rel, p.n, vec3f(1.0, 0.0, 0.0), vec3f(1.0), vec3f(0.0), vec3f(0.0));
+    let at = from_above(rel);
     let size = log2(max(max(length(rel) * 1.3, F.deep * 1.5) / FIRST_HALF, 1.0));
     var l = max(u32(floor(size)) + 1u, F.charts_from);
     let end = min(F.charts_from + TOP_CHARTS, 27u);
-    while (l < end && out_of_top(l, rel)) { l++; }
+    while (l < end && out_of_top(l, at)) { l++; }
     var over = -99.0;
     if (l < end) {
-        let c = chart_from_above(l, 0u);
-        let q = on_chart(c, rel);
+        let row = top_row(top_of(l));
+        let q = on_top(row, at);
         let base = vec2i(floor(q.xy * f32(TOP_SIZE) - 0.5));
         for (var i = 0; i < 4; i++) {
-            let t = textureLoad(tops, clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(i32(TOP_SIZE) - 1)), layer_from_above(l, 0u), 0);
+            let t = textureLoad(tops, clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(i32(TOP_SIZE) - 1)), layer_in(row), 0);
             if (t.y > 0.5) { over = max(over, (t.x / t.y + 0.5 - q.z) * f32(TOP_SIZE)); }
         }
     }

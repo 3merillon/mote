@@ -300,6 +300,8 @@ export class Trees {
                     c[6],
                     air.looks[0],
                     air.looks[2],
+                    null,
+                    charts.rows,
                 ),
                 bind(gpu, caster!, frame, trees, order, uniform, ...this.resources, null, null, null, null, null, this.springs),
                 bind(gpu, shade!, frame, null, null, uniform, null, null, null, null, soil, shadow, compare),

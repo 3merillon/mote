@@ -105,7 +105,7 @@ export class Mist {
         const [through, , whole, added, left] = air.looks as [GPUTextureView, GPUTextureView, GPUTextureView, GPUTextureView, GPUTextureView];
         if (!this.mapping) {
             const [records, depths, tiles, tops, , level, nearer] = charts.looks;
-            this.mapping = bind(gpu, this.mapper, frame, this.uniform, records!, depths!, tiles!, tops!, level!, nearer!, null, null, this.kept, this.lies.createView());
+            this.mapping = bind(gpu, this.mapper, frame, this.uniform, records!, depths!, tiles!, tops!, level!, nearer!, null, null, this.kept, this.lies.createView(), charts.rows);
         }
         if (!this.out || this.out.width !== image.width || this.out.height !== image.height) {
             this.out?.destroy();

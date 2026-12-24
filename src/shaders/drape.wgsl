@@ -74,7 +74,7 @@ fn pick(@builtin(local_invocation_index) lane: u32) {
 fn pebble(q: vec3f) -> f32 {
     for (var level=F.charts_from; level<=4u; level++) {
         let c = charts[SUN_CHARTS+level];
-        if (c.level!=level || c.half_==0.0) { continue; }
+        if (level_of(c)!=level || c.half_==0.0) { continue; }
         let uv = on_chart(c,q);
         if (any(abs(uv.xy-0.5)>vec2f(0.45))) { continue; }
         let span = 2.0*c.half_;
@@ -85,7 +85,7 @@ fn pebble(q: vec3f) -> f32 {
         for (var j=-2; j<=2; j++) {
             for (var i=-2; i<=2; i++) {
                 let xy = vec2i(base_xy + vec2f(f32(i),f32(j))*step_xy);
-                let h = textureLoad(tops,xy,level,0);
+                let h = textureLoad(tops,xy,layer_of(c),0);
                 let rise = (h.x + base_z)*span;
                 if (h.y>0.5 && rise < 0.15) {
                     top = max(top,rise - (0.21*0.011)*sqrt(f32(i*i+j*j)));

@@ -66,7 +66,8 @@ export async function floraHolds(url: string): Promise<string> {
                     let warm=27-36*up[1]**2-0.0065*Math.max(0,high);
                     if(Math.max(regionAt(up,'tundra'),regionAt(up,'snow'))>0.99) warm=Math.min(warm,-5);
                     if(warm<p.kind.warm[0]-1.6||warm>p.kind.warm[1]+1.6) faults.push(site+': '+p.kind.name+' at '+warm.toFixed(1)+' degrees');
-                    if(high<0.05) faults.push(site+': '+p.kind.name+' in the water, '+high.toFixed(2)+' m');
+                    // The card keeps them 0.08 m above the water under the eye, and a river falls a few centimetres on its way.
+                    if(high<0.03) faults.push(site+': '+p.kind.name+' in the water, '+high.toFixed(2)+' m');
                 }
                 if(a.size<least) faults.push(site+': only '+a.size+' plants');
 

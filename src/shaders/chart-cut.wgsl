@@ -6,7 +6,7 @@
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
 @group(0) @binding(2) var<storage, read> nodes : array<Node>;
 @group(0) @binding(4) var<uniform> charts : array<Chart, ON_HAND>;
-@group(0) @binding(5) var<storage, read_write> batches : array<vec2u>;      // page and chart, number of splats
+@group(0) @binding(5) var<storage, read_write> batches : array<vec2u>;      // page (26 bits) and chart, number of splats
 @group(0) @binding(6) var<storage, read_write> work : ChartWork;
 struct ChartWork { x : u32, y : u32, z : u32, batches : atomic<u32> }
 
@@ -31,7 +31,7 @@ fn put(index: u32, page: Page, slide: f32, which: u32, chart: Chart) {
     let texels = page.spacing / chart.texel;
     let dense = select(1.0, mix(1.0, 1.45, smoothstep(0.45, 0.75, page.spread)), near_sun);
     let count = clamp(u32(ceil(min(dense * texels * texels, 1.0) * f32(page.count))), 1u, page.count);
-    chosen[used] = vec2u(index | (which << 20u), count);
+    chosen[used] = vec2u(index | (which << 26u), count);
     used++;
 }
 
@@ -49,17 +49,21 @@ fn choose(index: u32) {
     let guess = i32(ceil(log2(max(length(rel) + page.reach, 1e-6) / FIRST_HALF)));
     // A brick goes into the smallest chart that holds it, and into the next one too while it is near that one's edge.
     for (var kind = 0u; kind < 2u; kind++) {
+        // Two or three of all charts are drawn in a frame: for most bricks none of theirs. A bit says so for less than a record.
+        let due = select(F.tops_due, F.suns_due, kind == 0u);
+        let first = select(SUN_CHARTS, 0u, kind == 0u);
         let size = select(TOP_SIZE, SUN_SIZE, kind == 0u);
         let fit = i32(ceil(log2(max(F.radius * page.spacing * f32(size) / (96.0 * FIRST_HALF), 1.0))));
         let most = F.charts_from + select(TOP_CHARTS, SUN_CHARTS, kind == 0u);
         for (var level = max(guess - 1, i32(F.charts_from)); level <= guess + 2 && u32(level) < most; level++) {
             let l = u32(level);
             let which = chart_of(kind, l);
+            if (((due >> (which - first)) & 1u) == 0u) { continue; }
             let c = charts[which];
-            if (c.room == NOT_DUE || c.level != l || !holds(c, rel, page.reach, 1.0)) { continue; }
+            if (c.room == NOT_DUE || level_of(c) != l || !holds(c, rel, page.reach, 1.0)) { continue; }
             if (c.hole > 0.5) {
                 let f = charts[chart_of(kind, l - 1u)];
-                if (f.level == l - 1u && holds(f, rel, page.reach, OVERLAP) && holds(c, rel, page.reach, 0.5 * OVERLAP)) { continue; }
+                if (level_of(f) == l - 1u && holds(f, rel, page.reach, OVERLAP) && holds(c, rel, page.reach, 0.5 * OVERLAP)) { continue; }
             }
             put(index, page, nodes[index].slide, which, c);
         }
@@ -67,8 +71,9 @@ fn choose(index: u32) {
         // whose texels are wide enough for its splats to meet, or its shadow would be a sieve.
         if (fit > max(guess + 2, i32(F.charts_from) - 1) && u32(fit) < most) {
             let which = chart_of(kind, u32(fit));
+            if (((due >> (which - first)) & 1u) == 0u) { continue; }
             let c = charts[which];
-            if (c.room != NOT_DUE && c.level == u32(fit) && holds(c, rel, page.reach, 1.0)) {
+            if (c.room != NOT_DUE && level_of(c) == u32(fit) && holds(c, rel, page.reach, 1.0)) {
                 put(index, page, nodes[index].slide, which, c);
             }
         }

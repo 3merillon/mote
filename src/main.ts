@@ -5,7 +5,7 @@
  *
  * Address options: ?scene=marbles (step 1), ?splats=20 (millions, marbles only), ?height=1440 (lines drawn
  * inside; the upscaler makes up the window's own, or with smoothing off a stretch; without it every pixel of the window is
- * drawn), ?room=2 (times 1.9 GB the ground may use: 2 unless asked, at most about 2.6 where a buffer stops at 2 GB).
+ * drawn), ?room=2 (times 1.5 GB the ground may use: 2 unless asked, 4.2 at most).
  */
 import { WorldSound } from './audio/world.ts';
 import { Camera, type Vec3 } from './camera.ts';
@@ -113,10 +113,14 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const strength = Number(options.get('rocks') ?? 1);
     const outcrops = Number.isFinite(strength) ? Math.max(0,Math.min(1,strength)) : 1;
     sandMap(gpu,sand>0);
-    const [scene, grass, trees, clouds, mist, stars]: [Ground, Meadow, Trees | undefined, Clouds | undefined, Mist | undefined, Stars | undefined] = await Promise.all([
+    // The programs of the frame are asked for first: the shading takes longest to compile. Then comes the ground's store. The
+    // charts themselves come last, in `setScene`: the check that the card has room for the store must not see them.
+    const frame = renderer.prepare(false);
+    const [scene, grass, trees, clouds, mist, stars]: [Ground, Meadow, Trees | undefined, Clouds | undefined, Mist | undefined, Stars | undefined, void, void] = await Promise.all([
         buildGround(gpu, roomOf(share), { aspect, beach: sand, outcrops }), Meadow.load(gpu, sand),
         classic ? undefined : Trees.load(gpu, sand), classic ? undefined : Clouds.load(gpu),
         classic ? undefined : Mist.load(gpu), classic ? undefined : Stars.load(gpu),
+        renderer.prepare(true), frame,
     ]);
     renderer.meadow = grass;
     if (trees) {
@@ -255,7 +259,9 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const governor = new Governor(MOST_FAMILIES);
     let governed = true;
     renderer.timer.onWhole = (ms) => {
-        if (governed) governor.hear(ms, MOST_FAMILIES, scene.stats.waiting > 0, renderer.drawn.late / Math.max(1, renderer.drawn.pages), renderer.timer.mean.get('build'));
+        // Each pass is timed only while the readouts are shown. What was measured last says nothing of the ground made since.
+        const making = renderer.watch ? renderer.timer.mean.get('build') : undefined;
+        if (governed) governor.hear(ms, MOST_FAMILIES, scene.stats.waiting > 0, renderer.drawn.late / Math.max(1, renderer.drawn.pages), making);
         renderer.share = governed ? governor.families / MOST_FAMILIES : 1;
         whole = Math.max(whole, ms);
     };
@@ -641,6 +647,9 @@ async function start(loading: Loading): Promise<void> {
     const began = last;
     let started = false;
     let settled = 0;
+    let done: Promise<unknown> = Promise.resolve();     // the card's work up to the last frame, until `started`
+    let lost = false;           // a card that is gone is always done at once: the page would run round and never show why
+    void gpu.device.lost.then(() => { lost = true; });
     const reveal = async (): Promise<void> => {
         await loading.finish();
         if (renderer.water || renderer.cloth) panel.toggle();
@@ -652,7 +661,8 @@ async function start(loading: Loading): Promise<void> {
         const seconds = steady.next(gap);
         last = now;
         camera.step(seconds);
-        stage.step(seconds, gap);
+        // Behind the start-up screen frames follow the card's pace: the governor must not take that for the screen's.
+        stage.step(seconds, started ? gap : 0);
         renderer.watch = panel.visible;
         renderer.frame(camera.view(), context.getCurrentTexture().createView());
 
@@ -704,9 +714,18 @@ async function start(loading: Loading): Promise<void> {
             frames = 0;
             counted = now;
         }
-        requestAnimationFrame(loop);
+        // Behind the start-up screen nobody sees how the frames follow each other: the card gets the next as soon as it has
+        // done the one before the last, and so never waits. At the pace of the display the first ground took half as long again.
+        if (started || lost) {
+            requestAnimationFrame(loop);
+        } else {
+            const before = done;
+            done = gpu.device.queue.onSubmittedWorkDone();
+            void before.then(() => { loop(performance.now()); });
+        }
     };
-    requestAnimationFrame(loop);
+    // At once, seen or not: a page opened in the background has its ground when somebody turns to it.
+    loop(last);
 }
 
 declare global {

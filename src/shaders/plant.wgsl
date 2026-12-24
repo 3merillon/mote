@@ -13,6 +13,7 @@
 @group(0) @binding(14) var through: texture_2d<f32>;
 @group(0) @binding(15) var whole: texture_2d_array<f32>;
 @group(0) @binding(16) var many: texture_2d<f32>;
+@group(0) @binding(17) var sun_rows : texture_2d<u32>;      // sun.wgsl
 
 fn enqueue_crown(lod: u32, key: u32) {
     let wood_count = wood.woodCounts[lod];

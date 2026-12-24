@@ -7,6 +7,7 @@
 @group(0) @binding(4) var surface: texture_2d<f32>;
 @group(0) @binding(5) var<storage,read> hits: array<vec2u>;
 @group(0) @binding(6) var<storage,read> colours: array<u32>;
+@group(0) @binding(7) var<storage,read> stock: array<Stock>;
 
 const UNDER = 25u;      // 5 x 5 rays down, a quarter of a metre apart
 const ALONG = 39u;      // points along the way, closer together near the eye
@@ -53,7 +54,7 @@ fn to_ground(from_: vec3f, ray: vec3f, last: f32) -> f32 {
     if (t>=end) { return -1.0; }
     let start = from_+ray*t;
     let above = descend(tree_root(start),start,DEEPEST,true,from_+ray*min(end,t+6.0));
-    var leaf = Leaf(NONE,0u,1.0,vec3i(0),vec3f(0.0),0.0,NONE);
+    var leaf = Leaf(NONE,0u,0u,1.0,vec3i(0),vec3f(0.0),0.0,NONE);
     var old = t;
     for (var step = 0u; step<PATIENCE && t<end; step++) {
         let p = from_+ray*t;
@@ -117,7 +118,7 @@ fn find_owner(i:u32) {
             let span=cell_size(size)*8.0;
             let lower=home+vec3i(floor((p-from_eye(F,home<<bits))/span-0.5));
             let c=lower+vec3i(vec3u(i&1u,(i>>1u)&1u,(i>>2u)&1u));
-            var s=candidate(size,c,c*APART,1.0);
+            var s=candidate(size,c);
             if (s.size!=0u) {
                 let h=cell_size(size);
                 let base=from_eye(F,c<<bits);

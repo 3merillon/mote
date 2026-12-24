@@ -101,83 +101,63 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
         return;
     }
 
-    var lo = max(vec2i(ceil(at - r - 0.5)), vec2i(0));
-    var hi = min(vec2i(floor(at + r - 0.5)), size - 1);
-    if (lo.x > hi.x || lo.y > hi.y) { return; }
-
-    // Wider: a disc lying on the surface, bent if that is. Work in view coordinates so the pixel loop
-    // avoids rebuilding world rays, and tighten flat discs to their exact projected ellipse bounds.
+    // Wider: a disc lying on the surface, bent if that is. Each pixel's ray meets it, which gives the true
+    // outline and the true depth at that pixel. There is no second, rounder shape for small splats:
+    // one stood further out at the edge of a marble, and the marble shrank where the two met.
+    // One that faces away is not seen, unless it is bent and lies just over the edge: then its near side is.
     if (!has_normal) { normal = unpack_normal(disc.facing); }
     if (sand_changed) { normal = sand_normal(normal, sand); }
     let bend = unpack_bend(disc.facing, slide) / page.spacing;
-    let n_c = vec3f(dot(normal, F.right), dot(normal, F.up), dot(normal, F.ahead));
-    let rel_c = vec3f(rel_x, rel_y, z);
-    let nr = dot(n_c, rel_c);
-    let R2 = footprint * footprint;
-    let inv_f = 1.0 / F.focal;
+    let far2 = dot(rel, rel);
+    let d = dot(normal, rel);
+    if (d >= min(bend * footprint, 1.0) * sqrt(far2)) { return; }
 
-    if (bend <= 0.0) {
-        if (nr >= 0.0) { return; }
-        let A = z * z - R2 * (1.0 - n_c.z * n_c.z);
-        if (A > 1e-6) {
-            let invA = F.focal / A;
-            let bx = rel_x * z + R2 * n_c.x * n_c.z;
-            let xz_n = rel_x * n_c.x + z * n_c.z;
-            let dx_ = footprint * sqrt(xz_n * xz_n + max(0.0, rel_x * rel_x + z * z - R2) * (n_c.y * n_c.y));
-            let by = rel_y * z + R2 * n_c.y * n_c.z;
-            let yz_n = rel_y * n_c.y + z * n_c.z;
-            let dy_ = footprint * sqrt(yz_n * yz_n + max(0.0, rel_y * rel_y + z * z - R2) * (n_c.x * n_c.x));
-            lo.x = max(lo.x, i32(ceil(axis.x + (bx - dx_) * invA - 0.501)));
-            hi.x = min(hi.x, i32(floor(axis.x + (bx + dx_) * invA - 0.499)));
-            lo.y = max(lo.y, i32(ceil(axis.y - (by + dy_) * invA - 0.501)));
-            hi.y = min(hi.y, i32(floor(axis.y - (by - dy_) * invA - 0.499)));
+    // The pixels it can reach. A disc lies in a plane: ground seen at a shallow angle covers a thin ellipse, a third of the
+    // square round it. A bent one sinks below its plane, by up to half its bend times the square of its reach.
+    let side = vec2f(rel_x, rel_y);
+    let n = vec2f(dot(normal, F.right), dot(normal, F.up));
+    let n_ahead = dot(normal, F.ahead);
+    let tilt = side / z;
+    let faces = n - tilt * n_ahead;
+    let sunk = 0.5 * bend * footprint;
+    let nearest = z - footprint * (sqrt(max(0.0, 1.0 - n_ahead * n_ahead)) + sunk * abs(n_ahead));
+    let across = sqrt(max(vec2f(0.0), 1.0 + tilt * tilt - faces * faces)) + sunk * abs(faces);
+    let reach = min(vec2f(r), across * footprint * F.focal / nearest * 1.001 + 0.002);
+    let lo = max(vec2i(ceil(at - reach - 0.5)), vec2i(0));
+    let hi = min(vec2i(floor(at + reach - 0.5)), size - 1);
+
+    // What `meet_splat` (common.wgsl) works out for a ray, written as sums from the splat's own middle on the screen, where all of
+    // it is known: a third of the work for each pixel. And it is nearer the truth, for the small differences between two places of
+    // one splat are no longer taken from two large numbers: seen at a shallow angle, some took pixels three times as far out as
+    // they reach. `way`: from the middle to the pixel, as a slope. `g`: how much nearer the surface is there, in 1 / metres.
+    let nearness = 1.0 / z;
+    let step = 1.0 / F.focal;
+    let k = bend * far2 - 2.0 * d;
+    let turn = bend * side - n;
+    let rise = 2.0 * nearness * (bend * d * side - (bend * far2 - d) * n);
+    let base = d * nearness;
+    let wide_ = max(hi - lo + 1, vec2i(0));
+    var p = lo;
+    // One loop, not two: the threads of a batch then wait for the one with most pixels, not for the most rows and in each row
+    // for the most pixels.
+    for (var left = wide_.x * wide_.y; left > 0; left--) {
+        let pixel = p;
+        p.x++;
+        if (p.x > hi.x) { p = vec2i(lo.x, p.y + 1); }
+        let way = vec2f(f32(pixel.x) + 0.5 - at.x, at.y - f32(pixel.y) - 0.5) * step;
+        var g = dot(way, n) / d;
+        if (bend > 0.0) {
+            let turned = dot(way, turn);
+            let under = base * base + dot(way, rise) + turned * turned - bend * k * dot(way, way);
+            if (under < 0.0) { continue; }
+            g = (turned + sqrt(under) + base) / k;
         }
-        for (var y = lo.y; y <= hi.y; y++) {
-            let ty = (axis.y - f32(y) - 0.5) * inv_f;
-            let slope_y = n_c.z + ty * n_c.y;
-            let row_y = u32(y) * row;
-            for (var x = lo.x; x <= hi.x; x++) {
-                let tx = (f32(x) + 0.5 - axis.x) * inv_f;
-                let slope = slope_y + tx * n_c.x;
-                if (slope <= -1e-5) {
-                    let t = nr / slope;
-                    let ox = tx * t - rel_x;
-                    let oy = ty * t - rel_y;
-                    let oz = t - z;
-                    if (ox * ox + oy * oy + oz * oz <= R2) {
-                        atomicStoreMax(&seen[row_y + u32(x)], vec2u(id, bitcast<u32>(1.0 / t)));
-                    }
-                }
-            }
-        }
-    } else {
-        if (nr >= min(bend * footprint, 1.0) * length(rel_c)) { return; }
-        let radius = 1.0 / bend;
-        let rad2 = radius * radius;
-        let mid = rel_c - n_c * radius;
-        for (var y = lo.y; y <= hi.y; y++) {
-            let ty = (axis.y - f32(y) - 0.5) * inv_f;
-            let row_y = u32(y) * row;
-            for (var x = lo.x; x <= hi.x; x++) {
-                let tx = (f32(x) + 0.5 - axis.x) * inv_f;
-                let rr = tx * tx + ty * ty + 1.0;
-                let along = (tx * mid.x + ty * mid.y + mid.z) / rr;
-                let px = mid.x - tx * along;
-                let py = mid.y - ty * along;
-                let pz = mid.z - along;
-                let inside = rad2 - (px * px + py * py + pz * pz);
-                if (inside >= 0.0) {
-                    let t = along - sqrt(inside / rr);
-                    if (t > 0.0) {
-                        let ox = tx * t - rel_x;
-                        let oy = ty * t - rel_y;
-                        let oz = t - z;
-                        if (ox * ox + oy * oy + oz * oz <= R2) {
-                            atomicStoreMax(&seen[row_y + u32(x)], vec2u(id, bitcast<u32>(1.0 / t)));
-                        }
-                    }
-                }
-            }
+        let there = nearness + g;
+        let off = vec3f(way - side * g, z * g);
+        // No splat may take a pixel whose middle it misses, not even the one its own middle is in: that put
+        // teeth on every outline, and they jumped whenever detail changed.
+        if (dot(off, off) <= footprint * footprint * there * there) {
+            atomicStoreMax(&seen[u32(pixel.y) * row + u32(pixel.x)], vec2u(id, bitcast<u32>(there)));
         }
     }
 }

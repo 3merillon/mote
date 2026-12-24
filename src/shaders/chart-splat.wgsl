@@ -26,8 +26,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     let batch = group.y * 256u + group.x;
     if (batch >= min(work.batches, arrayLength(&batches))) { return; }
     let entry = batches[batch];
-    let index = entry.x & 0xfffffu;
-    let which = entry.x >> 20u;
+    let index = entry.x & 0x3ffffffu;
+    let which = entry.x >> 26u;
     let chart = charts[which];
     let size = select(TOP_SIZE, SUN_SIZE, which < SUN_CHARTS);
     let page = pages[index];
@@ -42,7 +42,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
         let h = atomicLoad(&patch_height[j]);
         if (h == 0u) { continue; }
         let pixel = vec2u(corner + vec2i(i32(j % PATCH), i32(j / PATCH)));
-        atomicMax(&heights[chart.room + pixel.y * size + pixel.x], h);
+        atomicMax(&heights[first_of(chart.room) + pixel.y * size + pixel.x], h);
     }
 }
 
@@ -79,8 +79,6 @@ fn draw(id: u32, page: Page, slide: f32, chart: Chart, is_sun: bool, size: u32, 
     let wider = F.radius * stretch_sand(sand) * extra / chart.texel;
     let r0 = min(wider * max(page.spacing, chart.texel), WIDEST);
     let r = min(max(r0, wider * max(page.spacing, chart.texel * mix(1.0, 1.25, thinned))), WIDEST);
-    let lo = max(vec2i(ceil(at - r - 0.5)), vec2i(0));
-    let hi = min(vec2i(floor(at + r - 0.5)), vec2i(i32(size) - 1));
     // Along the plane of the disc: how much higher for a step to the right, and up. On a steep stone or thinned cliff
     // bed a disc projects narrower than a texel and slips between texel centres, leaving pinholes that leak sun specks
     // inside a shadow. Reaching inward by a texel closes them, on charts of less than a kilometre: ridges would grow wider.
@@ -89,21 +87,31 @@ fn draw(id: u32, page: Page, slide: f32, chart: Chart, is_sun: bool, size: u32, 
     let lim = r0 * sqrt(max(0.0, 1.0 - f_pos * f_pos));
     let min_minor = mix(0.92, 1.18, thinned) * near_sun;
     let inward = select(1.0, f_pos / max(f_pos, min(min_minor / max(r, 1.0), 1.0)), is_sun);
-    for (var y = lo.y; y <= hi.y; y++) {
-        for (var x = lo.x; x <= hi.x; x++) {
-            let off = vec2f(vec2i(x, y)) + 0.5 - at;
-            let o2 = dot(off, off);
-            let rise = dot(off, lean);
-            let reach = select(rise, rise * inward, rise > 0.0);
-            if (o2 + reach * reach > r * r) { continue; }
-            let dz = clamp(rise, -lim, min(lim, sqrt(max(0.0, r0 * r0 - min(o2, r0 * r0)))));
-            let h = pack_height(p.z + dz / f32(size));
-            let q = vec2u(vec2i(x, y) - corner);
-            if (all(q < vec2u(PATCH))) {
-                atomicMax(&patch_height[q.y * PATCH + q.x], h);
-            } else {
-                atomicMax(&heights[chart.room + u32(y) * size + u32(x)], h);
-            }
+    // The texels it can reach: a disc that leans covers a thin ellipse, not the square round it.
+    let l = lean * inward;
+    let reach = r * sqrt(max(vec2f(0.0), 1.0 - l * l / (1.0 + dot(l, l)))) * 1.001 + 0.002;
+    let lo = max(vec2i(ceil(at - reach - 0.5)), vec2i(0));
+    let hi = min(vec2i(floor(at + reach - 0.5)), vec2i(i32(size) - 1));
+    let wide = max(hi - lo + 1, vec2i(0));
+    let start = first_of(chart.room);
+    var next = lo;
+    // One loop, not two: a batch of threads then waits for the one with most texels, not for the most rows and the widest row.
+    for (var left = wide.x * wide.y; left > 0; left--) {
+        let texel = next;
+        next.x++;
+        if (next.x > hi.x) { next = vec2i(lo.x, next.y + 1); }
+        let off = vec2f(texel) + 0.5 - at;
+        let o2 = dot(off, off);
+        let rise = dot(off, lean);
+        let slope = select(rise, rise * inward, rise > 0.0);
+        if (o2 + slope * slope > r * r) { continue; }
+        let dz = clamp(rise, -lim, min(lim, sqrt(max(0.0, r0 * r0 - min(o2, r0 * r0)))));
+        let h = pack_height(p.z + dz / f32(size), chart.room);
+        let q = vec2u(texel - corner);
+        if (all(q < vec2u(PATCH))) {
+            atomicMax(&patch_height[q.y * PATCH + q.x], h);
+        } else {
+            atomicMax(&heights[start + u32(texel.y) * size + u32(texel.x)], h);
         }
     }
 }

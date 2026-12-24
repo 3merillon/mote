@@ -191,7 +191,7 @@ fn behind_air(d: Drawn, view: vec3f, uv: vec2f, mu: f32) -> vec4f {
     if (F.high > 40.0) {
         let air = in_air(F.high, mu);
         let r = air_along(F.high, mu, dot(F.sun, normalize(-F.middle)), dot(view, F.sun), air.x, max(d.far, air.x), 8u, NO_GLOW, -1);
-        light = r.light;
+        light = light_of(r, dot(view, F.sun));
         left = r.left;
     } else {
         let s = sqrt(clamp((d.far - F.haze_near) / (F.haze_far - F.haze_near), 0.0, 1.0)) * 32.0;

@@ -27,6 +27,12 @@ struct Train { direction : vec3f, k : f32, slope : f32, phase : f32 }
 @group(0) @binding(28) var water_sun_in : texture_2d<f32>;
 @group(0) @binding(29) var water_caustic_out : texture_storage_2d<r32float, write>;
 @group(0) @binding(30) var water_caustic_in : texture_2d<f32>;
+// What the sun's charts are looked up with, from a buffer: with the picture the others read this pass would have one picture too many.
+@group(0) @binding(34) var<uniform> sun_rows : array<vec4u, 6u * SUN_CHARTS>;
+fn sun_row(k: u32) -> SunRow {
+    let last = sun_rows[3u * k + 2u];
+    return SunRow(bitcast<vec4f>(sun_rows[3u * k]), bitcast<vec4f>(sun_rows[3u * k + 1u]), last.x, last.y, bitcast<f32>(last.z), last.w);
+}
 
 // The wet front is a moving boundary. A dry cell inside the grid
 // occludes the analytic sea even when it lies below the tide.
@@ -332,11 +338,12 @@ fn mirrored_way(mirror: vec3f, up: vec3f, cosine: f32, tilt: Faces) -> vec3f {
 
 // Haze between the surface and the eye. Subtract the corresponding haze from a shallow bed before
 // absorption so the air appears only once. The same mapping as in_the_open in shade.wgsl.
-fn mist(uv: vec2f, away: f32) -> Glow {
+struct Fog { light : vec3f, left : vec3f }      // what the air adds, and what it leaves of the light behind
+fn mist(uv: vec2f, away: f32) -> Fog {
     let s = sqrt(clamp((away * 0.001 - F.haze_near) / (F.haze_far - F.haze_near), 0.0, 1.0)) * 32.0;
     let w = vec3f(uv, (max(s, 1.0) - 0.5) / 32.0);
     let first = min(s, 1.0);
-    return Glow(textureSampleLevel(added, level_, w, 0.0).rgb * first,
+    return Fog(textureSampleLevel(added, level_, w, 0.0).rgb * first,
                 mix(vec3f(1.0), textureSampleLevel(left_, level_, w, 0.0).rgb, first));
 }
 
@@ -533,12 +540,13 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
     let deep = sea.tint * (light + 0.55 * through_crest * sun);
 
     let screen_uv = at / size;
-    var fog = NO_GLOW;
+    var fog = Fog(vec3f(0.0), vec3f(1.0));
     if (F.high > 40.0) {
         let view_up = dot(view, vertical);
         let air = in_air(F.high, view_up);
-        fog = air_along(F.high, view_up, dot(F.sun, vertical), dot(view, F.sun), air.x,
+        let r = air_along(F.high, view_up, dot(F.sun, vertical), dot(view, F.sun), air.x,
                         max(distance * 0.001, air.x), 12u, NO_GLOW, -1);
+        fog = Fog(light_of(r, dot(view, F.sun)), r.left);
     } else {
         fog = mist(screen_uv, distance);
     }

@@ -28,8 +28,6 @@
 @group(0) @binding(7) var<storage, read_write> far : array<f32>;
 
 override DIRECT: bool = false;
-override OPT_TILE: bool = false;
-var<workgroup> wg_tap : array<vec4f, 100>;
 const PI = 3.14159265;
 const SKY = -1.0;
 const ENDLESS = 1e30;
@@ -107,46 +105,41 @@ fn keep_history(pixel: vec2u, value: vec4f) {
     textureStore(result, pixel, kept);
 }
 
+// The pixels of this frame that a group of 8 x 8 shown ones looks at, fetched once: each looks at nine. The picture drawn is never
+// larger than the one shown, so eight of them and one on each side are enough, and one more for rounding. Light squeezed, as
+// YCoCg, and nearness: below zero where the water pass wrote it.
+const EDGE = 11;
+var<workgroup> near_by : array<vec4f, 121>;
+// Where the sample of a shown pixel would lie among the pixel numbers of this frame: pixel i's own lies at i + 0.5 - shift.
+fn among(id: vec2u) -> vec2f { return (vec2f(id) + 0.5) / vec2f(U.shown_width, U.shown_height) * vec2f(F.width, F.height) - 0.5 + F.shift; }
+
 @compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+fn main(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
+    let last = vec2i(vec2f(F.width, F.height)) - 1;
+    let first = vec2i(round(among(group.xy * 8u))) - 1;
+    for (var k = i32(l); k < EDGE * EDGE; k += 64) {
+        let c = textureLoad(picture, clamp(first + vec2i(k % EDGE, k / EDGE), vec2i(0), last), 0);
+        near_by[k] = vec4f(ycocg(squeeze(scrub(c.rgb) * F.exposure)), c.w);
+    }
+    workgroupBarrier();
     let shown = vec2f(U.shown_width, U.shown_height);
     let size = vec2f(F.width, F.height);
-    let last = vec2i(size) - 1;
-    if (OPT_TILE) {
-        let lidx = lid.y * 8u + lid.x;
-        let origin = vec2i(wg.xy * 8u) - vec2i(1);
-        for (var step_ = 0u; step_ < 2u; step_++) {
-            let t = lidx + step_ * 64u;
-            if (t >= 100u) { break; }
-            let gp = clamp(origin + vec2i(i32(t % 10u), i32(t / 10u)), vec2i(0), last);
-            let raw = textureLoad(picture, gp, 0);
-            wg_tap[t] = vec4f(squeeze(scrub(raw.rgb) * F.exposure), raw.w);
-        }
-        workgroupBarrier();
-    }
     if (f32(id.x) >= shown.x || f32(id.y) >= shown.y) { return; }
     let slot = u32(id.y) * u32(shown.x) + u32(id.x);
     let uv = (vec2f(id.xy) + 0.5) / shown;
     let at = uv * size;                     // in the picture drawn, as if it had not been shifted
-    let src = at - 0.5 + F.shift;           // in its pixel numbers: pixel i's sample lies at i + 0.5 - shift
+    let src = among(id.xy);
     let base = vec2i(round(src));
+    let row = (base.y - first.y) * EDGE + base.x - first.x;         // of the middle one of the nine
 
     // This frame's 3x3, and the nearest surface in it: a thin stone before the hills carries its own motion.
-    var taps : array<vec4f, 9>;
     var nearest = 0.0;
     var farthest = ENDLESS;
     for (var k = 0; k < 9; k++) {
-        var sample_ : vec4f;
-        if (OPT_TILE) {
-            sample_ = wg_tap[(lid.y + u32(k / 3)) * 10u + (lid.x + u32(k % 3))];
-        } else {
-            sample_ = textureLoad(picture, clamp(base + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), last), 0);
-        }
-        // Only the water pass writes a signed distance. Keep the sign on the central tap for the blend.
-        let c = vec4f(sample_.rgb, abs(sample_.w));
-        taps[k] = sample_;
-        nearest = max(nearest, c.w);
-        if (c.w > 0.0) { farthest = min(farthest, c.w); }
+        // Only the water pass writes a signed distance. The sign on the middle one is asked again for the blend.
+        let w = abs(near_by[row + (k / 3 - 1) * EDGE + k % 3 - 1].w);
+        nearest = max(nearest, w);
+        if (w > 0.0) { farthest = min(farthest, w); }
     }
     let ground = nearest > 0.0;
     let ray = F.ahead + (F.right * (at.x - 0.5 * size.x) + F.up * (0.5 * size.y - at.y)) / F.focal;
@@ -227,24 +220,23 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) wg: vec
     }
     for (var k = 0; k < 9; k++) {
         let w = wx[k % 3] * wy[k / 3];
-        let c = select(squeeze(scrub(taps[k].rgb) * F.exposure), taps[k].rgb, OPT_TILE);
-        sum += c * w;
+        let y = near_by[row + (k / 3 - 1) * EDGE + k % 3 - 1].xyz;
+        sum += y * w;
         weights += w;
-        let y = ycocg(c);
         m1 += y;
         m2 += y * y;
         low = min(low, y);
         high = max(high, y);
     }
     // The window's lobes go below zero: what it gives is held inside the 3x3, or edges would ring.
-    let now = rgb(clamp(ycocg(sum / max(weights, 1e-4)), low, high));
+    let now = rgb(clamp(sum / max(weights, 1e-4), low, high));
     // Surer where one of this frame's samples fell on the pixel than where it lies between them.
     let confidence = clamp(1.0 - length(src - vec2f(base)), 0.25, 1.0);
 
     // Kept for the next frame's test: the distance of this pixel's own surface, never the nearest round it. The 3x3 moves
     // with each frame's shift, so the nearest round it was a stone in one frame and the ground behind in the next, and
     // the ground just beyond every outline was taken for ground just uncovered: its history was let go at rest.
-    let own = abs(taps[4].w);
+    let own = abs(near_by[row].w);
     far[slot] = select(SKY, length(ray) * F.deep / max(own, 1e-30), own > 0.0);
     if (fresh) {
         keep_history(id.xy, vec4f(now, 1.0 / U.most));
@@ -271,7 +263,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) wg: vec
     let counted = min(count + 1.0, U.most);
     var alpha = clamp(confidence / counted, 1.0 / U.most, 1.0);
     alpha = max(alpha, uncovered);
-    if (taps[4].w < 0.0) { alpha = max(alpha, 0.42); }
+    if (near_by[row].w < 0.0) { alpha = max(alpha, 0.42); }
     // History that had to be pulled far into the box is let go a little faster, so a missed trail fades quickly.
     alpha = max(alpha, smoothstep(0.03, 0.25, strayed) * 0.45);
     keep_history(id.xy, vec4f(scrub(mix(rgb(clipped), now, alpha)), counted / U.most));

@@ -15,10 +15,11 @@
 @group(0) @binding(7) var nearer : sampler_comparison;
 @group(0) @binding(10) var<storage, read_write> lain : array<vec4f>;
 @group(0) @binding(11) var lies_ : texture_storage_2d<rgba16float, write>;
+@group(0) @binding(12) var sun_rows : texture_2d<u32>;      // sun.wgsl
 
 const CHART = 16u;          // its texels are 64 m wide, and it reaches 32 km
 const NEAR = 330.0;         // metres to the two rings of places asked
-const WIDE = 880.0;
+const WIDE_RING = 880.0;
 const DEEP_BANK = 58.0;       // metres
 
 // Height of the ground or the water over the sea, metres. y: 1 if it is known. z: 1 for the open sea.
@@ -26,10 +27,10 @@ fn ground_at(rel: vec3f) -> vec3f {
     let level = max(CHART, F.charts_from);
     let k = SUN_CHARTS + level % TOP_CHARTS;
     let c = charts[k];
-    if (c.half_ == 0.0 || c.level != level) { return vec3f(0.0); }
+    if (c.half_ == 0.0 || level_of(c) != level) { return vec3f(0.0); }
     let p = on_chart(c, rel);
     if (any(p.xy < vec2f(0.004)) || any(p.xy > vec2f(0.996))) { return vec3f(0.0); }
-    let t = textureSampleLevel(tops, level_, p.xy, level % TOP_CHARTS, 0.0);
+    let t = textureSampleLevel(tops, level_, p.xy, layer_of(c), 0.0);
     if (t.y < 0.5) { return vec3f(0.0); }
     let q = vec3f(p.xy - 0.5, t.x / t.y) * 2.0 * c.half_;
     let there = c.right * q.x + c.up * q.y + c.towards * q.z - c.offset;
@@ -52,7 +53,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var known = own.y;
     for (var i = 0u; i < 16u; i++) {
         let turn = (f32(i) + select(0.0, 0.5, i >= 8u)) * TAU / 8.0;
-        let g = ground_at(rel + (mist.x * cos(turn) + mist.z * sin(turn)) * select(NEAR, WIDE, i >= 8u));
+        let g = ground_at(rel + (mist.x * cos(turn) + mist.z * sin(turn)) * select(NEAR, WIDE_RING, i >= 8u));
         known *= g.y;
         // Not the very lowest, or a single ditch would let the bank down: the least of all, softly.
         low += exp(-(g.x - mist.base) / 14.0);

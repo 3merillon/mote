@@ -147,7 +147,7 @@ export class FarTrees {
         this.groups = [
             bind(gpu, finder, frame, null, null, wood, this.blocks, this.asked, null, null, c[0]!, null, null, c[3]!, c[5]!, null, null, null, null, soil),
             bind(gpu, planter, frame, ground.nodes, ground.field, wood, this.blocks, null, this.trees, this.drawn,
-                c[0]!, c[1]!, c[2]!, c[3]!, c[5]!, c[6]!, air.looks[0]!, air.looks[2]!, null, soil),
+                c[0]!, c[1]!, c[2]!, c[3]!, c[5]!, c[6]!, air.looks[0]!, air.looks[2]!, null, soil, charts.rows),
             bind(gpu, drawer, frame, this.trees, this.frames, wood, this.prints, this.smooth, null, air.looks[3]!, air.looks[4]!, shadows, compare),
         ];
     }

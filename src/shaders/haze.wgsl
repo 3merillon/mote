@@ -1,6 +1,8 @@
 //! uses air sky light
-// WHY: the air between the eye and the ground, kept as a small solid picture: 160 x 90 rays, 32 steps deep. Each
-// step holds the light the air has added up to there, and what it has left of the light behind.
+// WHY: the air as seen from the eye, worked out anew in every frame. Between the eye and the ground it is kept as a small solid
+// picture: 160 x 90 rays, 32 steps deep. Each step holds the light the air has added up to there, and what it has left of the
+// light behind. And the open sky is kept as a table of directions, 128 x 256: a pixel of sky took 20 steps through the air of
+// its own before, and neighbours all found the same.
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var through : texture_2d<f32>;
@@ -8,6 +10,7 @@
 @group(0) @binding(3) var level_ : sampler;
 @group(0) @binding(4) var added : texture_storage_3d<rgba16float, write>;
 @group(0) @binding(5) var left : texture_storage_3d<rgba16float, write>;
+@group(0) @binding(6) var skies : texture_storage_2d_array<rgba16float, write>;     // see `sky_place`
 
 // The sun's rays between the clouds. The air is lit where the map of shadows lets the sun through and dark where it does not, so this adds
 // the light under a gap and takes it from under a cloud. Under clouds the air is damp and full of drops too small to see: they
@@ -32,7 +35,7 @@ fn rays(ray: vec3f, mu: f32, sun_mu: f32, nu: f32, gas: f32, dust: f32, from_: f
     }
     return sum;
 }
-fn air_slice(high: f32, mu: f32, sun_mu: f32, nu: f32, gas: f32, dust: f32, from_: f32, to: f32, before: Glow) -> Glow {
+fn air_slice(high: f32, mu: f32, sun_mu: f32, nu: f32, from_: f32, to: f32, before: Glow) -> Glow {
     var r = before;
     var last = from_;
     for (var i = 0u; i < 3u; i++) {
@@ -42,9 +45,12 @@ fn air_slice(high: f32, mu: f32, sun_mu: f32, nu: f32, gas: f32, dust: f32, from
         let h = height_after(high, mu, t);
         let m = medium(h);
         let sun_here = ((SEA + high) * sun_mu + t * nu) / (SEA + h);
-        let lit_ = sun_through(h, sun_here) * (m.gas * gas + m.dust * dust) + many_at(h, sun_here) * (m.gas + m.dust);
         let left = exp(-m.lost * (next - last));
-        r.light += r.left * SUN_POWER * lit_ * (1.0 - left) / max(m.lost, vec3f(1e-7));
+        let part = r.left * (1.0 - left) / max(m.lost, vec3f(1e-7));
+        let sun = part * sun_through(h, sun_here);
+        r.gas += sun * m.gas;
+        r.dust += sun * m.dust;
+        r.many += part * many_at(h, sun_here) * (m.gas + m.dust);
         r.left *= left;
         last = next;
     }
@@ -78,10 +84,27 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         if (cloudy && b > a && a < RAYS_END && !(mu >= 0.0 && height_after(F.high, mu, a) > F.clouds.z)) {
             beams += rays(ray, mu, sun_mu, nu, gas, dust, a, min(b, RAYS_END), r.left);
         }
-        if (b > a) { r = air_slice(F.high, mu, sun_mu, nu, gas, dust, a, b, r); }
+        if (b > a) { r = air_slice(F.high, mu, sun_mu, nu, a, b, r); }
         // By night the air glows as dimly as the sky behind it, or far hills and clouds would stand there brown.
-        textureStore(added, vec3u(id.xy, k), vec4f(max(r.light + beams.rgb, vec3f(0.0)) + NIGHT * (1.0 - r.left), beams.a));
+        textureStore(added, vec3u(id.xy, k), vec4f(max(light_of(r, nu) + beams.rgb, vec3f(0.0)) + NIGHT * (1.0 - r.left), beams.a));
         textureStore(left, vec3u(id.xy, k), vec4f(r.left, 1.0));
         last = next;
     }
+}
+
+@compute @workgroup_size(8, 8)
+fn sky_from_here(@builtin(global_invocation_id) id: vec3u) {
+    let ends = sky_ends(F.high);
+    let row = f32(id.y) - SKY_EDGE;
+    let part = select(row / SKY_EDGE, row / (SKY.y - 1.0 - SKY_EDGE), row > 0.0);
+    let above = ends.edge + part * abs(part) * select(ends.down, ends.up, row > 0.0);
+    let mu = sin(above);
+    let sun_mu = dot(F.sun, normalize(-F.middle));
+    let nu = mu * sun_mu + cos(above) * sqrt(max(1.0 - sun_mu * sun_mu, 0.0)) * cos(f32(id.x) / (SKY.x - 1.0) * PI);
+    let air = in_air(F.high, mu);
+    var r = NO_GLOW;
+    if (air.y > air.x) { r = air_along(F.high, mu, sun_mu, nu, air.x, air.y, 20u, r, select(0, 1, air.x == 0.0)); }
+    textureStore(skies, id.xy, 0, vec4f(r.gas, r.left.r));
+    textureStore(skies, id.xy, 1, vec4f(r.dust, r.left.g));
+    textureStore(skies, id.xy, 2, vec4f(r.many, r.left.b));
 }

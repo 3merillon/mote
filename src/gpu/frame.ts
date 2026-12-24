@@ -7,10 +7,10 @@ import { LEFT, BACK, SCALE } from '../world/sand.ts';
 import type { Vec3, View } from '../camera.ts';
 import type { Scene } from '../scene/scene.ts';
 import { Air, exposureFor, hazeRange } from './air.ts';
-import { Charts } from './charts.ts';
+import { Charts, chartPrograms, type ChartPrograms } from './charts.ts';
 import type { Gpu } from './device.ts';
 import { Records, structLayout } from './layout.ts';
-import { COMMON, bind, computeProgram, shaderModule, shaderText } from './programs.ts';
+import { COMMON, bind, computeProgram, drawProgram, shaderText } from './programs.ts';
 import { PassTimer } from './timing.ts';
 import type { Water } from './water.ts';
 import type { Trees } from './trees.ts';
@@ -108,13 +108,18 @@ const GROUND_WORDS = 64 * 4;
 const HEIGHTS = GROUND_WORDS + 39 * 8; // a tapered trunk segment per forward probe
 const STEPS_BYTES = 2048;
 const WIDE_BYTES = 16;
-const BACK_BYTES = WORK_BYTES + METER_BYTES + HEIGHTS * 4 + STEPS_BYTES + WIDE_BYTES;
+const COUNT_BYTES = 48;             // a scene's own, at most
+// Where each of these lies in what is read back.
+const AT_METER = WORK_BYTES, AT_HEIGHTS = AT_METER + METER_BYTES, AT_STEPS = AT_HEIGHTS + HEIGHTS * 4, AT_WIDE = AT_STEPS + STEPS_BYTES, AT_COUNTS = AT_WIDE + WIDE_BYTES;
+const BACK_BYTES = AT_COUNTS + COUNT_BYTES;
 const READBACKS = 6;
+const MOST_BLOCKS = 1 << 20;
 const MOST_WIDE = 1 << 16;
 
 interface Back { readonly buffer: GPUBuffer; busy: boolean }
 interface Groups {
-    cut: GPUBindGroup; finish: GPUBindGroup; hull: GPUBindGroup; splat: GPUBindGroup; wide: GPUBindGroup; shade: GPUBindGroup[]; filter: GPUBindGroup;
+    empty: GPUBindGroup; cut: GPUBindGroup; finish: GPUBindGroup; hull: GPUBindGroup; shrink: GPUBindGroup; pick: GPUBindGroup; picked: GPUBindGroup;
+    splat: GPUBindGroup; wide: GPUBindGroup; shade: GPUBindGroup[]; filter: GPUBindGroup;
     /** The scene's own cut, if it has one. */
     show: { program: GPUComputePipeline; group: GPUBindGroup } | null;
     pieces?: GPUBindGroup;
@@ -150,7 +155,7 @@ export class Renderer {
     private misted = false;
     /** What the eye is used to, times the lever: as the last frame was drawn. */
     exposure = 1;
-    /** What the card chose to draw, and what it found, a few frames ago. Kept up to date while `watch` is on. */
+    /** What the card chose to draw, and what it found, a few frames ago. */
     drawn: Drawn = { splats: 0, pages: 0, blocks: 0, wide: 0, late: 0, worst: 0 };
     meter: Meter = { gaps: 0, open: 0 };
     popped: Pops = { patch: 0, p999: 0, largest: 0 };
@@ -199,17 +204,18 @@ export class Renderer {
     private before: GPUTexture | null = null;
     private popGroup: GPUBindGroup | null = null;
     private readonly began = performance.now();
-    private blocks: GPUBuffer | null = null;
-    private readonly hullDraws: GPUBuffer;
+    private readonly blocks: GPUBuffer;
     private readonly wide: GPUBuffer;
     private readonly noneWide: GPUBuffer;
     private readonly backs: Back[];
     private readonly sampler: GPUSampler;
+    private readonly nearest: GPUSampler;
     private programs: Programs | null = null;
     private scene: Scene | null = null;
     /** The Work of the frame, then the pages drawn, then the batches of chunks: `Drawing`, common.wgsl. One store, so that
      * no pass binds more than eight; the dispatches and draws it sizes read their numbers from its head. */
     private drawing: GPUBuffer | null = null;
+    private inPicture: GPUBuffer | null = null;
     private sight: GPUBuffer | null = null;
     /** Ticks while the eye moves; each brick on screen notes it (shade.wgsl), and one unseen for 40 ticks may be hidden.
      * It starts well past 40: started at 1, beside notes of 0, no brick had been out of sight long enough, the skyline
@@ -218,6 +224,9 @@ export class Renderer {
     /** Where each pixel's splat truly is, and which way it faces. */
     offsets: GPUTexture | null = null;
     private hullDepth: GPUTexture | null = null;
+    /** The least of the hull over squares of 8, 16, 32 and 64 pixels: behind.wgsl. */
+    private hullLeast: GPUTexture | null = null;
+    private hullView: GPUTextureView | null = null;
     private groups: Groups | null = null;
     private shown: GPUBindGroup | null = null;
     private turn = 0;
@@ -229,6 +238,9 @@ export class Renderer {
     private readonly noClouds: GPUTextureView;
     /** Made when a scene first stands in real light. Until then, empty ones. */
     charts: Charts;
+    /** Under way or done: the programs of the frame, and those of the charts. */
+    private frameReady: Promise<void> | null = null;
+    private chartsReady: Promise<ChartPrograms> | null = null;
     private charted = false;
 
     constructor(gpu: Gpu, format: GPUTextureFormat) {
@@ -243,48 +255,54 @@ export class Renderer {
         this.meterBuffer = own('meter', METER_BYTES, STORAGE | COPY_DST | COPY_SRC);
         this.heights = own('heights', HEIGHTS * 4, STORAGE | COPY_SRC | COPY_DST);
         this.steps = own('steps', STEPS_BYTES, STORAGE | COPY_DST | COPY_SRC);
-        this.hullDraws = own('hull draws', 64, STORAGE | INDIRECT | COPY_DST);
+        this.blocks = own('blocks', MOST_BLOCKS * 4, STORAGE | COPY_SRC);
         this.wide = own('wide', WIDE_BYTES + MOST_WIDE * 4, STORAGE | INDIRECT | COPY_DST | COPY_SRC);
         this.noneWide = own('none wide', WIDE_BYTES, COPY_SRC | COPY_DST);
         device.queue.writeBuffer(this.noneWide, 0, new Uint32Array([6, 0, 0, 0]));
         this.backs = Array.from({ length: READBACKS }, () => ({ buffer: own('back', BACK_BYTES, MAP_READ | COPY_DST), busy: false }));
         this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+        this.nearest = device.createSampler();
         this.air = new Air(gpu);
         this.noClouds = gpu.device.createTexture({ label: 'no clouds', size: [1, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
-        this.charts = new Charts(gpu, false);
+        this.charts = new Charts(gpu, null);
         this.upscaler = new Upscaler(gpu, format);
+    }
+
+    /**
+     * Has every program made, and with `ground` those of the charts too. `setScene` waits for it; a start asks for it beside
+     * `buildGround`, so that no program waits for another. One after the other they were five waits in a row.
+     */
+    async prepare(ground: boolean): Promise<void> {
+        this.frameReady ??= Promise.all([loadPrograms(this.gpu, this.format), this.air.load(this.uniform), this.upscaler.load()])
+            .then(([programs]) => { this.programs = programs; });
+        if (ground) this.chartsReady ??= chartPrograms(this.gpu);
+        await Promise.all([this.frameReady, this.chartsReady]);
     }
 
     async setScene(scene: Scene): Promise<void> {
         const { device } = this.gpu;
-        if (!this.programs) {
-            this.programs = await loadPrograms(this.gpu, this.format);
-            await this.air.load(this.uniform);
-            await this.upscaler.load();
-        }
-        this.upscaler.forget();
+        await this.prepare(!!scene.ground);
         if (scene.ground && !this.charted) {
             this.charted = true;
+            // No sooner: where the card has no room for the ground's store the page says so, and charts that found none either would
+            // have written the browser's own words over it.
             this.charts.destroy();
-            this.charts = new Charts(this.gpu, true);
-            await this.charts.load();
+            this.charts = new Charts(this.gpu, await this.chartsReady!);
         }
+        this.upscaler.forget();
         this.charts.forget();
         if (scene.ground) this.charts.attach(scene, this.uniform);
         this.scene = scene;
         this.drawing?.destroy();
-        this.blocks?.destroy();
+        this.inPicture?.destroy();
         this.sight?.destroy();
         this.sight = device.createBuffer({ label: 'sight', size: scene.pageCount * 4, usage: GPUBufferUsage.STORAGE });
         this.clock = SIGHT_START;
         const { STORAGE, INDIRECT, COPY_DST, COPY_SRC } = GPUBufferUsage;
-        // Each open brick owns a different family of eight children. The 64 roots can also draw
-        // a hull without children. Even a full brick lists at most 4 x 4 x 4 cubes.
-        const hulls = scene.ground ? scene.pageCount / 8 + 64 : 0;
-        this.blocks = device.createBuffer({ label: 'blocks', size: Math.max(1, hulls * 64) * 4, usage: STORAGE });
         this.drawing = device.createBuffer({
             label: 'drawing', size: WORK_BYTES + (scene.pageCount + scene.chunkCount) * 8, usage: STORAGE | INDIRECT | COPY_DST | COPY_SRC,
         });
+        this.inPicture = device.createBuffer({ label: 'pages in the picture', size: 16 + scene.pageCount * 8, usage: STORAGE | INDIRECT });
         this.groups = null;
         this.shown = null;
     }
@@ -297,10 +315,10 @@ export class Renderer {
         const { device } = this.gpu;
         this.width = width;
         this.height = height;
-        for (const old of [this.seen, this.picture, this.filtered, this.offsets, this.hullDepth, this.before]) old?.destroy();
+        for (const old of [this.seen, this.picture, this.filtered, this.offsets, this.hullDepth, this.hullLeast, this.before]) old?.destroy();
         this.seen = device.createBuffer({
-            label: 'seen', size: width * height * 8,
-            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+            label: 'seen', size: Math.ceil(width * height / 2) * 16,        // empty.wgsl clears two pixels at a time
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
         });
         const { STORAGE_BINDING, TEXTURE_BINDING, COPY_SRC, RENDER_ATTACHMENT } = GPUTextureUsage;
         const own = (label: string, format: GPUTextureFormat, usage: number): GPUTexture => device.createTexture({ label, size: [width, height], format, usage });
@@ -309,6 +327,11 @@ export class Renderer {
         this.smoothed = this.filtered;
         this.offsets = own('offsets', 'rg32uint', STORAGE_BINDING | TEXTURE_BINDING);
         this.hullDepth = own('hull', 'depth32float', RENDER_ATTACHMENT | TEXTURE_BINDING);
+        this.hullView = this.hullDepth.createView();
+        this.hullLeast = device.createTexture({
+            label: 'least of the hull', size: [Math.ceil(width / 64) * 8, Math.ceil(height / 64) * 8], mipLevelCount: 4, format: 'r32float',
+            usage: STORAGE_BINDING | TEXTURE_BINDING,
+        });
         this.before = null;
         this.popGroup = null;
         this.groups = null;
@@ -317,26 +340,29 @@ export class Renderer {
     }
 
     private bindScene(p: Programs, scene: Scene): Groups {
-        const { gpu, uniform, drawing, sight, blocks, wide, seen, picture, filtered, offsets, hullDepth, meterBuffer: meter, heights } = this;
-        if (!drawing || !blocks || !sight || !seen || !picture || !filtered || !offsets || !hullDepth) throw new Error('set a size before drawing');
-        const solid = hullDepth.createView();
+        const { gpu, uniform, drawing, inPicture, sight, blocks, wide, seen, picture, filtered, offsets, hullView: solid, hullLeast: least, meterBuffer: meter, heights } = this;
+        if (!drawing || !inPicture || !least || !sight || !seen || !picture || !filtered || !offsets || !solid) throw new Error('set a size before drawing');
         const groups: Groups = {
-            show: scene.attach?.({ uniform, drawing, blocks, hullDraws: this.hullDraws, sight }) ?? null,
-            cut: bind(gpu, p.cut, uniform, scene.pages, drawing),
-            finish: bind(gpu, p.finish, null, null, drawing, this.hullDraws, blocks),
+            show: scene.attach?.({ uniform, drawing, blocks, inPicture, sight }) ?? null,
+            empty: bind(gpu, p.empty, seen),
+            cut: bind(gpu, p.cut, uniform, scene.pages, drawing, inPicture),
+            finish: bind(gpu, p.finish, null, null, drawing, inPicture),
             hull: bind(gpu, p.hull, uniform, scene.pages, blocks),
+            shrink: bind(gpu, p.shrink, null, solid, ...[0, 1, 2, 3].map((k) => least.createView({ baseMipLevel: k, mipLevelCount: 1 })), null, null, null, null, null, this.nearest),
+            pick: bind(gpu, p.pick, uniform, null, null, null, null, null, least.createView(), scene.pages, inPicture, scene.table, drawing),
+            picked: bind(gpu, p.picked, null, null, null, null, null, null, null, null, null, null, drawing),
             splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide, ...sandBindings(gpu,8)),
             wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid, ...sandBindings(gpu,9)),
             // One for each of the two pictures the clouds are drawn into by turns.
             shade: (this.cloudLooks = this.clouds?.looks ?? [this.noClouds]).map((clouds) => bind(gpu, p.shade, uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
-                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, ...sandBindings(gpu,24),this.pieces, clouds)),
+                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, ...sandBindings(gpu,24),this.pieces, clouds, this.charts.rows, this.air.sky)),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), filtered.createView()),
         };
         if (scene.ground) {
-            const { nodes, field } = scene.ground;
+            const { nodes, field, stock } = scene.ground;
             groups.split = bind(gpu,p.split,uniform,nodes,field,this.pieces,...sandBindings(gpu,4));
             groups.pieces = bind(gpu,p.pieces,uniform,this.pieces,seen);
-            groups.feet = bind(gpu, p.feet, uniform, nodes, field, heights, filtered.createView(), seen, scene.look, ...sandBindings(gpu,7),this.pieces);
+            groups.feet = bind(gpu, p.feet, uniform, nodes, field, heights, filtered.createView(), seen, scene.look, stock, ...sandBindings(gpu,8),this.pieces);
             groups.walk = bind(gpu, p.walk, uniform, nodes, field, heights, null, null, null, ...sandBindings(gpu,7),this.pieces);
         }
         this.groups = groups;
@@ -402,7 +428,7 @@ export class Renderer {
         const away = Math.hypot(...view.eye);
         const high = Math.max(0.001, (away - RADIUS) / 1000);
         const [hazeNear, hazeFar] = hazeRange(high);
-        if (real) this.charts.plan(view.eye, sun, this.deep, (this.scene as { stats?: { made: number } } | null)?.stats?.made ?? 0);
+        if (real) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0);
         r.set('high', high);
         r.set('haze', look.haze);
         r.set('haze_near', hazeNear);
@@ -416,6 +442,8 @@ export class Renderer {
         r.set('beams', cloudy ? this.clouds!.beams : 0);
         r.set('charts_from', this.charts.from);
         r.set('sky_charts', this.charts.sky && look.skyline ? 1 : 0);
+        const { known } = this.charts;
+        for (const name in known) r.set(name, known[name as keyof typeof known]);
         r.set('radius', look.radius);
         r.set('spacing', look.spacing / finer);
         r.set('widest', look.widest);
@@ -490,10 +518,11 @@ export class Renderer {
             };
             encoder.clearBuffer(this.meterBuffer);
             encoder.clearBuffer(this.drawing!, 0, WORK_BYTES);
-            encoder.clearBuffer(this.hullDraws);
-            encoder.clearBuffer(this.seen!);
             encoder.copyBufferToBuffer(this.noneWide, 0, this.wide, 0, WIDE_BYTES);
             const cut = encoder.beginComputePass(says('cut'));
+            cut.setPipeline(p.empty);
+            cut.setBindGroup(0, groups.empty);
+            cut.dispatchWorkgroups(256, Math.ceil(width * height / (2 * 64 * 256)));
             cut.setPipeline(groups.show?.program ?? p.cut);
             cut.setBindGroup(0, groups.show?.group ?? groups.cut);
             cut.dispatchWorkgroups(Math.ceil(scene.pageCount / 64));
@@ -504,14 +533,23 @@ export class Renderer {
 
             const hull = encoder.beginRenderPass({
                 label: 'hull', ...(timed ? timer.pass('hull') : {}), colorAttachments: [],
-                depthStencilAttachment: { view: this.hullDepth!.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+                depthStencilAttachment: { view: this.hullView!, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
             });
             hull.setPipeline(p.hull);
             hull.setBindGroup(0, groups.hull);
-            for (let b = 0; b < 4; b++) hull.drawIndirect(this.hullDraws, b * 16);
+            hull.drawIndirect(this.drawing!, 24);
             hull.end();
 
             const splat = encoder.beginComputePass(says('splat'));
+            splat.setPipeline(p.shrink);
+            splat.setBindGroup(0, groups.shrink);
+            splat.dispatchWorkgroups(Math.ceil(width / 64), Math.ceil(height / 64));
+            splat.setPipeline(p.pick);
+            splat.setBindGroup(0, groups.pick);
+            splat.dispatchWorkgroupsIndirect(this.inPicture!, 0);
+            splat.setPipeline(p.picked);
+            splat.setBindGroup(0, groups.picked);
+            splat.dispatchWorkgroups(1);
             splat.setPipeline(p.splat);
             splat.setBindGroup(0, groups.splat);
             splat.dispatchWorkgroupsIndirect(this.drawing!, 0);
@@ -519,7 +557,7 @@ export class Renderer {
 
             const wide = encoder.beginRenderPass({
                 label: 'wide', ...(timed ? timer.pass('wide') : {}), colorAttachments: [],
-                depthStencilAttachment: { view: this.hullDepth!.createView(), depthReadOnly: true },
+                depthStencilAttachment: { view: this.hullView!, depthReadOnly: true },
             });
             wide.setPipeline(p.wide);
             wide.setBindGroup(0, groups.wide);
@@ -535,7 +573,7 @@ export class Renderer {
         // While a boulder is being retired the charts need exactly the
         // same set of open families as the visible ground.
         const prepared = this.charts.rebuilding && !this.look.pops;
-        if (prepared) scene.prepare?.(encoder, named, this.watch);
+        if (prepared) scene.prepare?.(encoder, named);
         if (scene.ground && !this.look.plain) {
             this.charts.draw(encoder, scene.pageCount, named);
             const { clouds: heights, cloud_least: least } = this.record.layout.fields;
@@ -554,7 +592,7 @@ export class Renderer {
             draw(false);
             encoder.copyTextureToTexture({ texture: this.filtered! }, { texture: this.before }, [width, height]);
         }
-        if (!prepared) scene.prepare?.(encoder, named, this.watch);
+        if (!prepared) scene.prepare?.(encoder, named);
         draw(true);
         if (pops) {
             encoder.clearBuffer(this.steps);
@@ -652,7 +690,8 @@ export class Renderer {
             this.shown = null;
         }
         if (upscale) this.upscaler.gather(encoder, named('upscale'), this.uniform, image, view, 0.5 * height / Math.tan(view.fov * 0.5), this.exposure);
-        const back = this.watch || this.feet ? this.backs.find((b) => !b.busy) : undefined;
+        const { counts } = scene;
+        const back = this.watch || this.feet || counts ? this.backs.find((b) => !b.busy) : undefined;
         const feet = back && this.feet && groups.feet ? this.feet : null;
         // Only the shovel needs the whole pass: see feet.wgsl.
         if (feet) this.digging ? run('feet', p.feet, groups.feet!, 1) : run('feet', p.walk, groups.walk!, 64);
@@ -674,15 +713,15 @@ export class Renderer {
         timer.end(encoder);
         if (back) {
             encoder.copyBufferToBuffer(this.drawing!, 0, back.buffer, 0, WORK_BYTES);
-            encoder.copyBufferToBuffer(this.meterBuffer, 0, back.buffer, WORK_BYTES, METER_BYTES);
-            encoder.copyBufferToBuffer(this.heights, 0, back.buffer, WORK_BYTES + METER_BYTES, HEIGHTS * 4);
-            if (pops) encoder.copyBufferToBuffer(this.steps, 0, back.buffer, WORK_BYTES + METER_BYTES + HEIGHTS * 4, STEPS_BYTES);
-            encoder.copyBufferToBuffer(this.wide, 0, back.buffer, BACK_BYTES - WIDE_BYTES, WIDE_BYTES);
+            encoder.copyBufferToBuffer(this.meterBuffer, 0, back.buffer, AT_METER, METER_BYTES);
+            if (feet) encoder.copyBufferToBuffer(this.heights, 0, back.buffer, AT_HEIGHTS, HEIGHTS * 4);
+            if (pops) encoder.copyBufferToBuffer(this.steps, 0, back.buffer, AT_STEPS, STEPS_BYTES);
+            encoder.copyBufferToBuffer(this.wide, 0, back.buffer, AT_WIDE, WIDE_BYTES);
+            if (counts) encoder.copyBufferToBuffer(counts.buffer, 0, back.buffer, AT_COUNTS, Math.min(counts.bytes, COUNT_BYTES));
         }
         device.queue.submit([encoder.finish()]);
         timer.collect();
-        scene.submitted?.();
-        if (back) this.readBack(back, feet, pops);
+        if (back) this.readBack(back, scene, feet, pops);
     }
 
     waitDone(): Promise<void> {
@@ -708,22 +747,21 @@ export class Renderer {
         return true;
     }
 
-    private readBack(back: Back, feet: Feet | null, pops: boolean): void {
+    private readBack(back: Back, scene: Scene, feet: Feet | null, pops: boolean): void {
         back.busy = true;
         back.buffer.mapAsync(GPUMapMode.READ).then(() => {
-            const copy = back.buffer.getMappedRange().slice(0);
-            back.buffer.unmap();
-            back.busy = false;
-            const w = new Uint32Array(copy);
-            this.drawn = { splats: w[4]!, pages: w[5]!, blocks: w[7]!, wide: w[(BACK_BYTES - WIDE_BYTES) / 4 + 1]!, late: w[10]!, worst: w[11]! / 100 };
-            this.meter = { gaps: w[WORK_BYTES / 4]!, open: w[WORK_BYTES / 4 + 1]! };
+            const all = back.buffer.getMappedRange();
+            const w = new Uint32Array(all);
+            this.drawn = { splats: w[4]!, pages: w[5]!, blocks: w[7]!, wide: w[AT_WIDE / 4 + 1]!, late: w[10]!, worst: w[11]! / 100 };
+            this.meter = { gaps: w[AT_METER / 4]!, open: w[AT_METER / 4 + 1]! };
+            scene.hear?.(all, AT_COUNTS);
             if (feet) {
-                const all = new Float32Array(copy, WORK_BYTES + METER_BYTES, HEIGHTS);
-                this.onFeet?.(feet, Float32Array.from({ length: RAYS }, (_, i) => all[i * 4]!),
-                    all.slice(RAYS * 4, GROUND_WORDS), all.subarray(0, RAYS * 4), all.subarray(GROUND_WORDS));
+                const found = new Float32Array(all, AT_HEIGHTS, HEIGHTS), heights = new Float32Array(RAYS);
+                for (let i = 0; i < RAYS; i++) heights[i] = found[i * 4]!;
+                this.onFeet?.(feet, heights, found.slice(RAYS * 4, GROUND_WORDS), found.slice(0, RAYS * 4), found.slice(GROUND_WORDS));
             }
             if (pops) {
-                const first = (WORK_BYTES + METER_BYTES) / 4 + HEIGHTS;
+                const first = AT_STEPS / 4;
                 // The value that all but one in a thousand stay below, and the largest.
                 const read = (at: number): [number, number] => {
                     const steps = w.subarray(at, at + 256);
@@ -741,14 +779,20 @@ export class Renderer {
                 this.popped = { patch, p999, largest };
                 this.onPops?.(this.popped);
             }
+            back.buffer.unmap();
+            back.busy = false;
         }, () => { back.busy = false; });
     }
 }
 
 interface Programs {
+    readonly empty: GPUComputePipeline;
     readonly cut: GPUComputePipeline;
     readonly finish: GPUComputePipeline;
     readonly hull: GPURenderPipeline;
+    readonly shrink: GPUComputePipeline;
+    readonly pick: GPUComputePipeline;
+    readonly picked: GPUComputePipeline;
     readonly splat: GPUComputePipeline;
     readonly wide: GPURenderPipeline;
     readonly split: GPUComputePipeline;
@@ -763,44 +807,29 @@ interface Programs {
 
 async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Programs> {
     if (structLayout(COMMON, 'Work').size !== WORK_BYTES) throw new Error('the Work record changed size');
-    const hull = async (): Promise<GPURenderPipeline> => gpu.device.createRenderPipelineAsync({
-        label: 'hull', layout: 'auto',
-        primitive: { topology: 'triangle-strip' },
-        vertex: { module: await shaderModule(gpu, 'hull'), entryPoint: 'corner' },
-        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
-    });
-    const wide = async (): Promise<GPURenderPipeline> => {
-        const module = await shaderModule(gpu, 'wide', ['atomic_vec2u_min_max']);
-        return gpu.device.createRenderPipelineAsync({
-            label: 'wide', layout: 'auto',
-            vertex: { module, entryPoint: 'corner' },
+    // The shading first: it takes longest to compile by far, and the others find room beside it.
+    const [shade, empty, cut, finish, hull, shrink, pick, picked, splat, wide, split, pieces, filter, pops, feet, walk, present] = await Promise.all([
+        computeProgram(gpu, 'shade'),
+        computeProgram(gpu, 'empty'),
+        computeProgram(gpu, 'cut'),
+        computeProgram(gpu, 'cut', { entry: 'finish' }),
+        drawProgram(gpu, 'hull', [], () => ({ depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' } })),
+        computeProgram(gpu, 'behind', { entry: 'shrink' }),
+        computeProgram(gpu, 'behind', { entry: 'pick' }),
+        computeProgram(gpu, 'behind', { entry: 'finish' }),
+        computeProgram(gpu, 'splat', { enable: ['atomic_vec2u_min_max'] }),
+        drawProgram(gpu, 'wide', ['atomic_vec2u_min_max'], (module) => ({
             fragment: { module, entryPoint: 'show', targets: [] },
             // No test: a disc leans, and its corner's depth says nothing. The shader asks the hull itself.
             depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
-        });
-    };
-    const present = async (): Promise<GPURenderPipeline> => {
-        const module = await shaderModule(gpu, 'present');
-        return gpu.device.createRenderPipelineAsync({
-            label: 'present', layout: 'auto',
-            vertex: { module, entryPoint: 'corner' },
-            fragment: { module, entryPoint: 'show', targets: [{ format }] },
-        });
-    };
-    const [cut, finish, hulls, splat, wides, split, pieces, shade, filter, pops, feet, walk, shown] = await Promise.all([
-        computeProgram(gpu, 'cut'),
-        computeProgram(gpu, 'cut', { entry: 'finish' }),
-        hull(),
-        computeProgram(gpu, 'splat', { enable: ['atomic_vec2u_min_max'] }),
-        wide(),
+        })),
         computeProgram(gpu, 'breakage'),
-        computeProgram(gpu, 'shard-splat', { enable:['atomic_vec2u_min_max'] }),
-        computeProgram(gpu, 'shade'),
+        computeProgram(gpu, 'shard-splat', { enable: ['atomic_vec2u_min_max'] }),
         computeProgram(gpu, 'filter'),
         computeProgram(gpu, 'pops'),
         computeProgram(gpu, 'feet'),
         computeProgram(gpu, 'feet', { entry: 'walk' }),
-        present(),
+        drawProgram(gpu, 'present', [], (module) => ({ fragment: { module, entryPoint: 'show', targets: [{ format }] } })),
     ]);
-    return { cut, finish, hull: hulls, splat, wide: wides, split, pieces, shade, filter, pops, feet, walk, present: shown };
+    return { empty, cut, finish, hull, shrink, pick, picked, splat, wide, split, pieces, shade, filter, pops, feet, walk, present };
 }

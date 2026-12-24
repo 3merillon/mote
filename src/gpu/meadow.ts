@@ -192,6 +192,7 @@ export class Meadow {
                     air.looks[3],
                     air.looks[4],
                     groundView,
+                    charts.rows,
                 ),
                 bind(gpu, blades, frame, tufts, visible, uniform, groundView),
                 bind(gpu, this.shade, frame, tufts, visible, uniform, groundView),

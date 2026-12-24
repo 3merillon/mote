@@ -10,12 +10,12 @@ export function reproject(source: string): string {
         source = source.replace(before, after);
     }
     replace('var nearest = 0.0;', 'var nearest = 0.0; var on_patch = false;');
-    replace('nearest = max(nearest, c.w);', `
-        if (c.w > nearest) {
+    replace('nearest = max(nearest, w);', `
+        if (w > nearest) {
             let p = clamp(base + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), last);
             let hit = winners[u32(p.y) * u32(F.width) + u32(p.x)];
             on_patch = hit.y != 0u && hit.x >= u32(motion.z);
-            nearest = c.w;
+            nearest = w;
         }`);
     replace('rel + U.moved, ground', 'rel + U.moved - select(vec3f(0), vec3f(motion.xy, 0), on_patch), ground');
     replace('let fresh = ', 'let fresh = (on_patch && motion.w > 0.0) || ');
