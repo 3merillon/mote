@@ -10,6 +10,11 @@ import { Records, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { makeAgain, openTwins, refineElsewhere, wholeNodes } from './again.ts';
 import { hullHoldsTight } from './hull.ts';
+import { cockpitChecks } from './cockpit.ts';
+import { approachChecks } from './approach.ts';
+import { diveChecks } from './dives.ts';
+import { handChecks } from './hands.ts';
+import { landingChecks } from './landings.ts';
 import { chartChecks } from './charts.ts';
 import { lightChecks } from './light.ts';
 import { upscaleChecks } from './upscale.ts';
@@ -1086,7 +1091,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         camera.pitch = pitch;
         camera.turn(side);
     };
-    const views: [string, Vec3, number, number, number][] = [       // name, place, metres up, side, pitch
+    const views: [string, Vec3, number, number, number, number?][] = [       // name, place, metres up, side, pitch, and a roll in free flight
         ['standing on sand', [0.1, 0.5, -0.85], 1.7, 0.4, -0.05],
         ['looking at your feet', [0.2, 0.6, -0.8], 1.7, 1.0, -1.1],
         ['ground at a shallow angle', [0.2, 0.6, -0.8], 0.5, 2.5, -0.04],
@@ -1094,10 +1099,13 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         ['from 60 m up', [0.25, 0.4, -0.9], 60, 1.2, -0.5],
         ['from orbit', [0.1, 0.5, -0.85], 9e6, 0, -1.57],
         ['mountains from 2 km up', [0.2, 0.6, -0.8], 2000, 0.5, -0.2],
+        ['flying freely with a wing down', [-0.2, 0.35, -0.9], 9, 4.0, -0.2, 1.1],
     ];
-    for (const [name, place, above, side, pitch] of views) {
+    for (const [name, place, above, side, pitch, roll] of views) {
         await check(`Ground against the exact picture, ${name}`, async () => {
+            camera.flight = roll ? 'free' : 'level';
             await stand(place, above, side, pitch);
+            camera.roll(roll ?? 0);
             await settle(gpu, renderer, ground, camera);
             const m = await compare(gpu, renderer, ground, camera);
             must(m.solid > 50_000, `only ${m.solid} ground pixels, the check proves nothing`);
@@ -1113,6 +1121,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
             return text;
         });
     }
+    camera.flight = 'level';
     await check('The hull leaves out only faces that nobody can see', async () => {
         const said: string[] = [];
         for (const [name, place, above, side, pitch] of [views[0]!, views[3]!, views[4]!]) {
@@ -1245,7 +1254,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         let all = 0, hanging = 0;
         try {
             const roll = dice(11);
-            const places: [string, Vec3, number, number, number][] = views.filter(([, , above]) => above < 100);
+            const places: [string, Vec3, number, number, number, number?][] = views.filter(([, , above]) => above < 100);
             for (let n = 0; n < 16; n++) {
                 const p: Vec3 = [0.9 * (roll() - 0.5), 0.3 + 0.5 * roll(), -0.5 - 0.5 * roll()];
                 places.push([`rocky place ${n}`, p, 1.7 + 30 * roll() ** 2, roll() * 6.3, -0.1 - 0.5 * roll()]);
@@ -1444,7 +1453,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
     // The whole way the page does it: keys, camera, walker. The answers about the ground come five frames late,
     // as they do on a busy card, and a few pictures are compared with the exact ones.
     const flights: [string, string[], number, number, number, number][] = [     // name, keys, metres up, wheel, pitch, frames
-        ['falling from orbit at full speed', ['KeyW', 'ShiftLeft'], 2e6, 2000, -1.5, 390],
+        ['falling from orbit at full speed', ['KeyW', 'ShiftLeft'], 2e6, 2000, -1.5, 540],        // 2,000 km in seven seconds, and two for the last kilometre
         ['100 m up at 1 km/s and then a hard stop', ['KeyW'], 100, 1000, 0, 300],
         ['low over the ground at full speed', ['KeyW', 'ShiftLeft'], 12, 2000, -0.3, 240],
         ['low over the ground at 60 m/s', ['KeyW'], 3, 60, -0.3, 240],
@@ -1882,6 +1891,7 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
         gpu, renderer, ground, camera, check, must, stand, under, leaning: LEANING, read: (buffer: GPUBuffer, bytes?: number) => read(gpu, buffer, bytes),
         settle: () => settle(gpu, renderer, ground, camera), idle: () => idle(gpu),
     };
+    await approachChecks({ ...tools, truthAt: (places) => truthAt(gpu, renderer, ground, places) });
     await lightChecks(tools);
     await chartChecks(tools);
     await upscaleChecks(tools);
@@ -1934,6 +1944,11 @@ async function main(): Promise<void> {
     await check('A brick is its parent refined, to the bit', () => refinesExactly(gpu));
     await check('Nearest wins in two 32-bit words as it does in 64 bits', () => nearestInTwoWords(gpu));
     await check('A slow built-in card is pointed out, and no other', async () => slowCardIsNamed());
+
+    await handChecks(check);
+    await diveChecks(check);
+    await landingChecks(check);
+    await cockpitChecks(check);
 
     await check('Places hold on a world as large as the Earth', () => placesHold(gpu));
     await check('The governor keeps frames short on every card', governorHolds);

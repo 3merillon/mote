@@ -101,33 +101,50 @@ splats of marbles. `npm run build` puts a static site in `dist/`, ready for any 
 | Key | Does |
 | --- | --- |
 | Click, then mouse | Look around. Esc lets the mouse go. Dragging works too |
-| W A S D or arrows | Move. When flying, Space goes up and C down |
-| C while walking | Kneel, to look at a pebble |
-| F | Walk or fly. You start flying, 1.7 m above the ground |
-| Shift | Five times faster |
-| Wheel | Sets the speed. Up to a few hundred metres that is how fast you fly; higher up you go faster by yourself. Near the ground 600 m/s is the most, and a fall is braked |
-| L held, mouse | Drags the sun through the day. The slider on the panel does the same |
-| T | Lets the day run: 24 hours in 24 minutes |
-| O | Go to orbit. R brings you back to the ground |
+| W A S D or arrows | Move. When flying, Space goes straight up and C straight down to the ground, wherever you look |
+| Shift | Faster: five times, and in free flight two and a half times far out, where you go faster by yourself |
+| Wheel | Sets the speed; walking and flying each keep their own. Up to a few hundred metres that is how fast you fly; higher up you go faster by yourself, and slow down again before you arrive. Near the ground 700 m/s is the most. Fly at the ground at a slant and you glide along it at the speed you set; fly at it steeply and you come to rest at the place you looked at |
+| F | Walk or fly. You start flying, 1.7 m above the ground. On foot C kneels, to look at a pebble |
+| B | Fly with a level horizon, as you do at the start, or freely. Freely, nothing is up: the mouse turns the camera about its own axes, without end, and W A S D move it along them |
+| Q E | Roll, in free flight |
+| G | Takes the horizon level, softly |
+| O | Go to orbit. R brings you back to the ground. Nobody flies further than 600,000 km out: from there the planet is still a small disc |
 | R | Back to the start |
-| X | Shadows, on or off |
-| N | Slide detail in, or switch it at once |
-| K | Pop meter: how much the picture jumps when detail changes, in patches of 4 x 4 pixels and in single ones. Draws everything twice |
-| M | Magenta sky, so that a hole in the ground cannot hide |
-| G | Close gaps, on or off |
-| J | Blend neighbouring splats, on or off |
-| B | Draw every splat, needed or not |
-| Z | Coloured bounce, on or off: light thrown back by the ground takes on the ground's colour |
+| T | Lets the day run: 24 hours in 24 minutes |
+| L held, mouse | Drags the sun through the day. The slider on the panel does the same |
 | Y | Light in twelve bands, on or off: a paler sky and softer colours, closer to what is measured |
-| P | Colour by page |
+| Z | Coloured bounce, on or off: light thrown back by the ground takes on the ground's colour |
+| X | Shadows, on or off |
 | U | Smoothing over time, on or off: anti-aliasing, and the upscaler when fewer lines are drawn than shown. Off, a plain stretch |
 | I | Draw two thirds of the window's lines (1440 of a 4K screen's 2160) and let the upscaler make up the rest, or every pixel again |
-| H | Hides the panel, or shows it again; so does the round button with the mark. Nothing is timed while it is hidden |
 | V | Frame rate in the bottom right corner, on or off |
+| H | Shuts the panel to a circle, or opens it again; so does a click on its title bar |
+| K | The list of all keys, and the place to change them |
 
-The switches have buttons on the panel too.
+Every key can be another one: open the list with K, click a key and press the one it shall be. If that did something else, the two change
+places, and the list says so. A key is its place on the keyboard, shown as your layout calls it, so W A S D lie under the same fingers
+everywhere. Y and Z are the exception: on a German keyboard, where they have changed places, the key with a Y on it is the one for the
+twelve bands. A browser that does not say what is printed on the keys learns it as you press them.
 
-By default mote draws every pixel of the window. Use `?height=1440` to draw fewer lines on a taller screen and upscale.
+The panel has a section each for flight, for place and time, for the light, for quality and performance, for keys and mouse, and for the
+numbers. The passes on the card are timed only while the numbers are shown. What you set there is kept in your browser: which sections are
+open, the keys, the light, the quality, the way to fly. The place and the time begin anew with each visit.
+
+**Quality and performance.** High is what mote is made for, and what it starts with: every pixel of the window is drawn.
+
+| | Lines drawn | Detail of the ground |
+| --- | --- | --- |
+| Low | 50 % | 60 % |
+| Medium | 67 % | 80 % |
+| High | 100 % | 100 % |
+| Ultra | 100 % | 125 % |
+
+Auto is High with as many lines as the card manages at 60 pictures a second. Only the lines follow the load: ground that grew coarser with
+it would be seen changing. Room on the card is what the ground may hold; another one needs a new start. A start that did not come to its
+end is followed by one with the usual settings, and if it happens twice in a row they stay, so nothing you choose can lock you out.
+
+What the address says goes before what was kept. `?height=1440` draws fewer lines on a taller screen and upscales. `?at=cliff` begins the
+walk somewhere else: any name in [src/world/places.ts](src/world/places.ts), or three numbers, a direction from the middle of the world.
 `?room=2.5` gives the ground 2.5 times 1.5 GB (2 unless asked, at most 4.2, and less on a card whose buffers stop below 2 GB).
 Use `?scene=marbles&splats=20` to make 20 million splats of marbles.
 
@@ -146,7 +163,10 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.govern(false)` | Lets the governor rest, which otherwise paces the making of ground to the time a frame has left | true |
 | `mote.making(6)` | Milliseconds a frame spent making ground, at least, while ground on screen is too coarse. Less: smoother frames while moving, ground that comes later | 6 |
 | `mote.room(2)` | Size of the ground store, times 1.5 GB, at most what the card's buffers hold. The page starts again with it | 2 |
-| `mote.height(1440)` | Lines drawn inside; the upscaler makes up the rest of the window's. 0 draws every pixel of the window | the window's |
+| `mote.quality('low')` | One of the sets `automatic`, `low`, `medium`, `high`, `ultra`, or single values: `mote.quality({ inside: 0.5, ground: 0.8, shadows: 'none', smooth: true })`, the first two a share of the usual. What the panel shows, and kept like it | high |
+| `mote.height(1440)` | Lines drawn inside; the upscaler makes up the rest of the window's. 0: as the quality says | the window's |
+| `mote.watch(true)` | Times each pass although no numbers are shown, for whoever reads `mote.renderer.timer` | false |
+| `mote.show({ pops: true })` | Switches for looking at the engine itself, below | |
 | `mote.upscale(true)` | Smoothing over time and the upscaler. Off: one frame, stretched | true |
 | `mote.sharpen(0.5)` | How far the shown picture is sharpened, 0 to 1. 0 is off | 0.5 |
 | `mote.history(16)` | Frames the history holds at most. More: smoother at rest, slower to let go | 16 |
@@ -156,11 +176,27 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.sun(-0.52, 0.66, -0.54)` | Direction of the sun, for a sun the clock does not put anywhere | |
 | `mote.haze(1)` | Dust in the air, times what is usual. 0 is the clearest air there is | 1 |
 | `mote.bounce(1)` | Light thrown back by the ground, times what is true | 1 |
-| `mote.colouredBounce(true)` | That light takes on the colour of the ground around it (key Z) | true |
-| `mote.bands(true)` | Air worked out in twelve bands of light, and the AgX curve (key Y) | false |
+| `mote.colouredBounce(true)` | That light takes on the colour of the ground around it (key Z). Kept, as with the key | true |
+| `mote.bands(true)` | Air worked out in twelve bands of light, and the AgX curve (key Y). Kept, as with the key | false |
+| `mote.go('cliff')` | Begins the walk in another place, and R comes back to it: `start`, `valley`, `cliff`, `lowland`, `snowfield`, or a direction from the middle of the world as three numbers | `start` |
 | `mote.exposure(1)` | Brightness, on top of what the eye gets used to | 1 |
 | `mote.skyline(false)` | Lets every place see the whole sky, to see what the skyline does | true |
 | `mote.splats(20)` | Marbles only: builds the scene again with this many million splats | 10.5 |
+
+`mote.show({...})` turns these on or off, several at once, and tells how they stand:
+
+| Switch | Does | Starts at |
+| --- | --- | --- |
+| `everything` | Draws every page and every splat, needed or not | false |
+| `pages` | Colours by page | false |
+| `magenta` | A magenta sky, so that a hole in the ground cannot hide | false |
+| `slide` | Detail slides in. Off: it switches at once | true |
+| `pops` | Pop meter, among the numbers: how much the picture jumps when detail changes, in patches of 4 x 4 pixels and in single ones. Draws everything twice | false |
+| `gaps` | Closes gaps | true |
+| `blended` | Blends neighbouring splats | true |
+
+`mote.camera` is the camera: `flight` is `'free'` or `'level'`, `mouse` how far the gaze turns, `inverted` for a mouse that works like a stick.
+`mote.walker.gentle` says how softly a dive ends: the seconds that a fast one has to brake in, beyond the 0.3 of a slow one. It starts at 0.5.
 
 ## Check it
 
@@ -168,8 +204,9 @@ In the browser's console. Without an argument each one tells you its value.
   spheres and with rays marched through the same ground, pixel by pixel. It also turns round, falls, flies low at
   full speed, runs out of room, and starts the page itself, which must say nothing in the console. `npm run check -- flight`
   runs only the checks with that word in their name. A check that fails on a picture saves it in `scratch/`: the splats,
-  the exact picture, and where they differ. The full run takes about 8 minutes. One check, fast flight into rock, takes five
+  the exact picture, and where they differ. The full run takes about 10 minutes. One check, fast flight into rock, takes five
   minutes on its own and runs only when named: `npm run check -- "fast flight"`.
+- `node scripts/hands.ts` runs the checks of flying, of the keys and of what is kept, in a minute and without a graphics card.
 - `npm run bench` times the passes. It refuses when the card is busy with something else.
 - `node scripts/shot.ts scratch/out.png "?scene=marbles" "window.mote.camera.look([0,2,-9],[0,2,0])"` takes a picture.
 

@@ -1,0 +1,175 @@
+/**
+ * WHY: getting to the ground, and being left alone there. Three things went wrong at once: the key for down moved along the camera's own axis and slid down slopes, a high speed of the wheel
+ * kept the eye twelve metres up however hard one flew at the ground, and stones and cliffs threw it up. Here is ground of that kind (pretend.ts), and heights are worked out from its shape.
+ */
+import type { Vec3 } from '../camera.ts';
+import { RADIUS } from '../world/ground.ts';
+import type { Check } from './hands.ts';
+import { pilot, type Pretend } from './pretend.ts';
+
+const must = (ok: boolean, otherwise: string): void => { if (!ok) throw new Error(otherwise); };
+
+/** Metres from the line through the middle of the world and the place it began, along the ground. */
+const asideOf = (eye: Vec3, first: Vec3): number => {
+    const far = Math.hypot(...eye), a = eye.map((v) => v / far), l = Math.hypot(...first);
+    return Math.hypot(...a.map((v, k) => v - first[k]! / l)) * RADIUS;
+};
+const WHEELS = [40, 200, 680, 2000].flatMap((wheel) => [[wheel, false], [wheel, true]] as const);
+const named = (wheel: number, shift: boolean, beat: number): string => `wheel ${wheel}${shift ? ' with Shift' : ''}, ${beat} pictures a second`;
+
+const ROUGH: readonly [string, number, (world: Pretend) => void][] = [
+    ['boulders up to 6 m high, and bricks that load finer', 0, (w) => { w.boulders = 5; w.late = 0.03; }],
+    ['rough mountains', 2500, (w) => { w.rugged = 0.3; w.rough = 25; }],
+    ['the brink of a cliff', 0, (w) => { w.cliff = { ahead: 0.3, high: -60 }; w.boulders = 3; w.late = 0.02; }],
+    ['the foot of a cliff', 0, (w) => { w.cliff = { ahead: 0.6, high: 60 }; w.late = 0.02; }],
+];
+
+export async function landingChecks(check: Check): Promise<void> {
+    await check('The key for down goes straight down until the ground and rests there, the key for up straight up', async () => {
+        const all = { aside: 0, up: 0, slowest: 0, quickest: Infinity, rest: [Infinity, 0], after: 0 };
+        let flights = 0;
+        for (const [ground, hills, make] of ROUGH) for (const [wheel, shift] of WHEELS) for (const way of ['free', 'level'] as const) {
+            const beat = Math.floor(flights / 3) % 2 === 0 ? 60 : 30;
+            const { camera, world } = pilot(1000, hills, 7 + flights * 3.7, make);
+            camera.flight = way;
+            // Whatever way the camera looks, and however it is rolled.
+            camera.pitch = Math.sin(flights) * 1.3;
+            camera.roll(flights * 0.7);
+            for (let i = 0; i < 12; i++) world.frame(1 / beat);
+            camera.speed = wheel;
+            camera.held.add('KeyC');
+            if (shift) camera.held.add('ShiftLeft');
+            const first = [...camera.eye] as Vec3, name = `${ground}, ${named(wheel, shift, beat)}, ${way}`;
+            let far = Math.hypot(...first), down = NaN, up = 0, aside = 0, least = Infinity;
+            for (let i = 0; i < 10 * beat; i++) {
+                world.frame(1 / beat);
+                const now = Math.hypot(...camera.eye);
+                up = Math.max(up, now - far);
+                far = now;
+                aside = Math.max(aside, asideOf(camera.eye, first));
+                least = Math.min(least, world.far);
+                if (Number.isNaN(down) && world.high < 1.5) down = (i + 1) / beat;
+            }
+            const rest = world.high, speed = Math.hypot(...camera.motion), report = `${name}: ${aside.toFixed(4)} m aside, up by ${up.toFixed(4)} m in a frame at most, down after ${down.toFixed(1)} s, `
+                + `then ${rest.toFixed(2)} m up, moving at ${speed.toFixed(4)} m/s, never nearer to rock than ${least.toFixed(2)} m`;
+            must(aside < 0.001 && up < 0.002 && down < 9 && rest < 1.5 && speed < 0.01 && least > 0.2, report);
+            // And up again, from where it stands.
+            camera.held.delete('KeyC');
+            camera.held.add('Space');
+            for (let i = 0; i < 4 * beat; i++) { world.frame(1 / beat); aside = Math.max(aside, asideOf(camera.eye, first)); }
+            must(aside < 0.001 && world.high > 100, `${report}; then up: ${aside.toFixed(4)} m aside, ${world.high.toFixed(0)} m up after 4 s`);
+            all.aside = Math.max(all.aside, aside);
+            all.up = Math.max(all.up, up);
+            all.slowest = Math.max(all.slowest, down);
+            all.quickest = Math.min(all.quickest, down);
+            all.rest = [Math.min(all.rest[0]!, rest), Math.max(all.rest[1]!, rest)];
+            flights++;
+        }
+        return `${flights} times from 1 km over boulders, mountains, and the brink and the foot of a cliff, at 40 m/s to 2000 with Shift, 60 and 30 pictures a second, freely with any roll and level: at most ${all.aside.toFixed(5)} m aside, `
+            + `never up by more than ${all.up.toFixed(5)} m, down in ${all.quickest.toFixed(1)} to ${all.slowest.toFixed(1)} s, then at rest ${all.rest[0]!.toFixed(2)} to ${all.rest[1]!.toFixed(2)} m up`;
+    });
+
+    await check('Flying at rough ground at any speed comes down to it, and nothing throws the eye up', async () => {
+        const said: string[] = [];
+        let flights = 0;
+        for (const [name, pitch, from, most] of [['steeply', -1.2, 300, 0.5], ['at 46 degrees', -0.8, 300, 0.8], ['at 20 degrees', -0.35, 300, 0.8], ['level, from the ground', 0, 1.5, 1.2]] as const) {
+            const all = { up: 0, least: Infinity, high: 0, slowest: Infinity };
+            for (const [ground, hills, make] of [ROUGH[0]!, ['a cliff of 60 m ahead', 0, (w) => { w.cliff = { ahead: 300, high: 60 }; w.boulders = 3; w.late = 0.02; }] as (typeof ROUGH)[number]]) for (const [wheel, shift] of WHEELS) {
+                const beat = ++flights % 3 === 0 ? 30 : 60, { camera, world } = pilot(from, hills, 7, make);
+                camera.pitch = pitch;
+                for (let i = 0; i < 12; i++) world.frame(1 / beat);
+                camera.speed = wheel;
+                camera.held.add('KeyW');
+                if (shift) camera.held.add('ShiftLeft');
+                let far = Math.hypot(...camera.eye), up = 0, least = Infinity, slow = Infinity;
+                const seconds = Math.min(30, from / Math.max(0.2, -Math.sin(pitch)) / Math.min(700, wheel * (shift ? 5 : 1)) + 6);
+                for (let i = 0; i < seconds * beat; i++) {
+                    world.frame(1 / beat);
+                    const now = Math.hypot(...camera.eye);
+                    up = Math.max(up, (now - far) * beat / 60);
+                    far = now;
+                    least = Math.min(least, world.far);
+                    if (i > (seconds - 2) * beat) slow = Math.min(slow, Math.hypot(...camera.motion));
+                }
+                const share = slow / Math.min(700, wheel * (shift ? 5 : 1)), report = `${ground}, ${name}, ${named(wheel, shift, beat)}: up by ${up.toFixed(2)} m in a sixtieth of a second at most, ${world.high.toFixed(1)} m up in the end, `
+                    + `with ${(share * 100).toFixed(0)} % of the speed, never nearer to rock than ${least.toFixed(2)} m`;
+                must(up < most && least > 0 && world.high < (pitch < -1 ? 1.5 : 16), report);
+                if (hills === 0 && !ground.includes('cliff') && pitch > -0.5) must(share > 0.85, `${report}; it lost its speed`);
+                all.up = Math.max(all.up, up);
+                all.least = Math.min(all.least, least);
+                all.high = Math.max(all.high, world.high);
+                if (!ground.includes('cliff')) all.slowest = Math.min(all.slowest, share);
+            }
+            said.push(`${name} up by ${all.up.toFixed(2)} m in a sixtieth of a second at most, in the end at most ${all.high.toFixed(1)} m up, over boulders with ${(all.slowest * 100).toFixed(0)} % of its speed, never nearer to rock than ${all.least.toFixed(2)} m`);
+        }
+        // Off from the ground at once: nothing is known of the way until the first answer comes, and then a stone may be close.
+        for (const [name, hills, make] of [ROUGH[0]!, ['rough mountains', 2500, (w) => { w.rugged = 0.3; }] as (typeof ROUGH)[number]]) {
+            let least = Infinity, up = 0, inside = 0;
+            for (let place = 0; place < 30; place++) {
+                const { camera, world } = pilot(1.5, hills, 7 + place * 61.3, make);
+                camera.pitch = -0.05;
+                for (let i = 0; i < 12; i++) world.frame();
+                camera.speed = 680;
+                camera.held.add('KeyW');
+                let far = Math.hypot(...camera.eye);
+                for (let i = 0; i < 60; i++) {
+                    world.frame();
+                    const now = Math.hypot(...camera.eye);
+                    up = Math.max(up, now - far);
+                    far = now;
+                    least = Math.min(least, world.far);
+                    if (world.far < 0) inside++;
+                }
+            }
+            const report = `off from the ground at 680 m/s in 30 places, ${name}: up by ${up.toFixed(2)} m in a frame at most, ${inside} of 1800 frames inside a stone, by ${Math.max(0, -least).toFixed(2)} m at most`;
+            must(least > -0.8 && up < 1.3 && inside < 15, report);
+            said.push(report);
+        }
+        return said.join('; ');
+    });
+
+    await check('Forwards and down held together goes on forwards and sinks, and a dive at the foot of a cliff does not end inside it', async () => {
+        const all = { aside: 0, least: Infinity, high: 0, share: Infinity, up: 0 };
+        for (const [wheel, shift] of [[40, false], [40, true], [100, true], [2000, false]] as const) for (let place = 0; place < 4; place++) {
+            const { camera, world } = pilot(200, 0, 7 + place * 5.3, (w) => { w.boulders = 5; w.late = 0.03; });
+            for (let i = 0; i < 12; i++) world.frame();
+            const first = [...camera.eye] as Vec3, a = camera.view().ahead, side = [first[1] * a[2] - first[2] * a[1], first[2] * a[0] - first[0] * a[2], first[0] * a[1] - first[1] * a[0]], wide = Math.hypot(...side);
+            camera.speed = wheel;
+            for (const key of ['KeyW', 'KeyC', ...(shift ? ['ShiftLeft'] : [])]) camera.held.add(key);
+            const heights: number[] = [];
+            let far = Math.hypot(...first), run = 0;
+            for (let i = 0; i < 12 * 60; i++) {
+                world.frame();
+                const now = Math.hypot(...camera.eye);
+                run = now > far ? run + now - far : 0;
+                far = now;
+                all.up = Math.max(all.up, run);
+                all.aside = Math.max(all.aside, Math.abs(camera.eye.reduce((sum, v, k) => sum + v * side[k]!, 0)) / wide);
+                all.least = Math.min(all.least, world.far);
+                if (i < 7 * 60) continue;
+                heights.push(world.high);
+                all.share = Math.min(all.share, Math.hypot(...camera.motion) / Math.min(700, wheel * (shift ? 5 : 1)));
+            }
+            all.high = Math.max(all.high, heights.sort((p, q) => p - q)[heights.length >> 1]!);
+        }
+        const report = `16 flights from 200 m over boulders up to 6 m high, 40 to 700 m/s: ${all.aside.toFixed(4)} m aside in 0.4 to 7 km, after 7 s mostly at most ${all.high.toFixed(1)} m up, with ${(all.share * 100).toFixed(0)} % of the speed, `
+            + `at most ${all.up.toFixed(1)} m up in one go, never nearer to rock than ${all.least.toFixed(2)} m`;
+        must(all.aside < 0.5 && all.high < 8.5 && all.share > 0.95 && all.up < 7 && all.least > 0, report);
+        // Sinking as fast as it goes forwards, it knew the wall only by points far below its height, and by the time it was down there only by points above.
+        let deepest = Infinity, dives = 0;
+        for (const [pitch, from, wheel] of [[-0.8, 300, 40], [-0.6, 200, 40], [-0.6, 200, 100]] as const) for (let place = 0; place < 10; place++) {
+            const { camera, world } = pilot(from, 0, 7 + place, (w) => { w.cliff = { ahead: 220 + place * 14, high: 60 }; w.boulders = 3; w.late = 0.02; });
+            camera.pitch = pitch;
+            for (let i = 0; i < 12; i++) world.frame();
+            camera.speed = wheel;
+            camera.held.add('KeyW');
+            camera.held.add('ShiftLeft');
+            let least = Infinity;
+            for (let i = 0; i < 7 * 60; i++) { world.frame(); least = Math.min(least, world.far); }
+            must(least > 0, `${report}; a dive at ${(pitch * -57.3).toFixed(0)} degrees with ${wheel * 5} m/s, a cliff ${220 + place * 14} m ahead: never nearer to rock than ${least.toFixed(1)} m`);
+            deepest = Math.min(deepest, least);
+            dives++;
+        }
+        return `${report}; ${dives} dives at and about the foot of a cliff of 60 m: never nearer than ${deepest.toFixed(2)} m`;
+    });
+}

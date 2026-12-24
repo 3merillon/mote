@@ -11,6 +11,7 @@ try {
     const page = await openPage(`${server.url}${query}`, { width: 1920, height: 1080 });
     try {
         await ready(page);
+        await page.evaluate('document.getElementById("numbers").open = true');       // they are printed below
         if (script) await page.evaluate(`(async () => { ${script} })()`);
         await new Promise((done) => { setTimeout(done, Number(process.env.WAIT ?? 1500)); });
         await page.screenshot(file);

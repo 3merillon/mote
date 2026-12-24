@@ -26,6 +26,8 @@ export class Governor {
     seenMs = 6;
     /** Ms to make one family on this card, learned from the making pass while it is timed. */
     perFamily = PER_FAMILY;
+    /** Ms the last frame took without what went into making ground: that fills whatever time is left, so it says nothing about the load. */
+    rest = 0;
     /** Milliseconds between two pictures of the screen, as far as known. */
     private beat = 1000 / 60;
     private readonly gaps: number[] = [];
@@ -64,6 +66,7 @@ export class Governor {
         // With nothing waiting nothing was made: the whole frame is the rest of it. Kept up to date all the same, or
         // the first frame of new ground after a quiet spell would make all it may at once.
         const rest = waiting ? Math.max(0, ms - this.families * this.perFamily) : ms;
+        this.rest = rest;
         // Too slow for every beat even without making anything? Then every other beat, and ground in that.
         const quick = SOFT * this.beat;
         const doubts = this.halved ? rest < 0.7 * quick : this.beat < 12 && rest > quick;

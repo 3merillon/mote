@@ -13,13 +13,15 @@ export class Day {
     running = false;
     /** 0 to 24. */
     hours: number;
-    private readonly home: number;
+    private home: number;
 
     /** `place`: as a direction from the middle of the world, whose axis is y. */
     constructor(place: Vec3, hours: number) {
         this.home = Math.atan2(place[2], place[0]);
         this.hours = hours;
     }
+    /** The clock of another place: there it is as late as it was here. */
+    move(place: Vec3): void { this.home = Math.atan2(place[2], place[0]); }
 
     get sun(): Vec3 {
         const turn = this.home + (this.hours - 12) / 12 * Math.PI;

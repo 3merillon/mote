@@ -3,6 +3,62 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-24: straight down with C, a panel in sections, and keys that can be changed
+
+The panel, the keys, the settings and the flight come over from the branch with the woods, without anything of the woods.
+
+**What was wrong with C.** Three things. It moved along the camera's own axis, so an eye that looked down a little slid away
+sideways, and rock pushed it out along its slope. A height was kept from the ground by the speed the wheel was set to, not by the
+speed of the flight. And near ground the whole motion was braked, not its way down, so a flight that still had some way on hung
+there. Now ground and ceilings change only how fast the eye rises or sinks, and walls only how fast it goes along the ground
+(`src/world/approach.ts`). C and Space go along the plumb line.
+
+Three seconds forwards over the plains, then C held, 60 pictures a second with answers five frames late:
+
+| Forwards let go | from | aside | up again | at rest | after |
+| --- | ---: | ---: | ---: | --- | ---: |
+| before, wheel 40 | 200 m | 1.2 m | 0.3 m | 0.45 m up | 5.7 s |
+| | 2 km | 0 | 0 | 44 m up and still sinking | 25 s |
+| before, wheel 40 and Shift | 200 m | 16 m | 2.4 m | hangs at 3.8 m | never lower |
+| | 2 km | 67 m | 13 m | hangs at 3.6 m | never lower |
+| before, wheel 2000 | 200 m | 94 m | 3.3 m | hangs at 11.8 m | never lower |
+| | 2 km | 434 m | 12 m | hangs at 12.6 m | never lower |
+| now, wheel 40 | 200 m, 2 km, 20 km | 0 | 0 | 0.40 m up | 4.3, 7.8, 16.1 s |
+| now, wheel 40 and Shift | the same | 0 | 0 | 0.40 m up | 2.0, 3.5, 6.5 s |
+| now, wheel 2000 | the same | 0 | 0 | 0.40 m up | 1.4, 2.4, 4.7 s |
+
+With forwards held as well, a flight at 700 m/s stayed 26 to 35 m up, went 3 km to the side in 30, and was thrown up by as much as
+94 m where nothing was in its way. Now it goes straight on and sinks: to a metre at 40 m/s, 3 to 5 m at 200 m/s and about 20 m at
+700 m/s.
+
+**Found on the way.** With C held at 200 m/s the eye went through the tips of stones, by up to 0.4 m for a frame, and off from the
+ground at 680 m/s by up to 3.5 m. Four reasons, each seen in the ground made up for the checks (`src/check/pretend.ts`):
+
+One: the points along the way lie 4 to 15 m apart at such speeds, with room for a boulder between them. The three answers before
+the last are kept now, and their points lie in between. Two: a boulder leans out over its foot, and one that was hit below its
+middle counted as a ceiling, so the eye was held down in front of it. Three: before the first answer about the way there is, a
+tenth of a second, a flight had gone 20 m. It waits for it now, near the ground. Four: a dive that sinks as fast as it goes on
+knew the cliff before it by points well below its height, and when it was down there by points well above, and a wall counted only
+a few metres up and down. 41 of 288 dives at the foot of a cliff of 60 m ended inside it; none does now. A flight also keeps up to
+4 m more from the ground by its speed along it, from 10 m/s on.
+
+What is left: off from the ground at 680 m/s over boulders, 11 of 1,800 frames still touch a stone, by half a metre at most.
+
+**The card answers one thing more.** `feet.wgsl` said how far the nearest rock is and the way out of it. It also says now how high
+the ground lies at each point along the way: so a stone is flown over, and only a wall stops a flight.
+
+**Keys go by their place, their letters by the keyboard.** The table of keys knows places (`event.code`), and what is shown is
+what is printed there. Chrome says so by itself. Firefox and Safari do not, so there every letter that is typed is learned and
+kept. Where only Y and Z change places, as on a German keyboard, the two change over, so the key with a Y on it is always the one
+for the twelve bands of light.
+
+**Pictures and settings.** The sets of settings (Low to Ultra) change what is drawn; High is what was drawn before, every pixel of
+the screen, and is what a first visitor gets. Fewer lines are drawn only by choice: the resolution in the panel, or Automatic,
+which goes by the card's own time. With another number of lines the upscaler now keeps what the frames before have gathered.
+
+**Behind the loading screen** only O, Y, Z and the list of keys answer. Whatever else is pressed there is forgotten when the
+ground is shown, so nobody starts in mid-air.
+
 ## 2026-12-24: light from the ground, twelve bands of light, and quicker plain ground
 
 HYowshi's six commits ([#12](https://github.com/3merillon/mote/pull/12)), held against main before they went in, and one on top

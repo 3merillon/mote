@@ -59,10 +59,31 @@ first. Read both before changing anything, and add to the log when a step ends.
 - Where a turning head will look is `lookingSoon` (walker.ts), a quarter of a second ahead; ground there counts as in view.
   A check that turns the eye must ask the same, or it tests a game that does not exist.
 - `src/world/walker.ts` is the only thing that keeps the eye out of the ground. Each frame it asks (`feet.wgsl`) for 25 heights under
-  the eye, and at 39 points along the way for the distance to the nearest rock and the way out. The answers are a few frames old.
-  Motion is bent before it is made; being pushed out afterwards is the last resort. **The ground is not always below:** there are
-  arches, and nothing here or in the skyline may assume it. Speed must not follow the ground or the nearest rock: near the ground
-  the wheel alone sets it, and along slopes motion is turned, not slowed (`npm run check -- smooth`).
+  the eye, and at 39 points along the way the keys want to go for the distance to the nearest rock, the way out and how high the ground lies
+  there. The answers are a few frames old. Motion is bent before it is made; being pushed out afterwards is the last resort. **The ground is
+  not always below:** there are arches, and nothing here or in the skyline may assume it. Speed must not follow the ground or the nearest
+  rock: near the ground the wheel alone sets it, and along slopes motion is turned, not slowed (`npm run check -- smooth`).
+- **What bends a flight never moves it by itself** (`src/world/approach.ts`): ground and ceilings change only how fast it rises or sinks, walls only how
+  fast it goes along the ground, never sideways out of a slope. Pushed along the way out of the rock, C slid down every hillside and boulders threw the
+  eye up. Space and C are `camera.lift`, straight up and down in both ways to fly, and no part of the wish that is bent. The points of the
+  last few answers count together (`older`), for at speed a boulder has room between two points of one, and near the ground nobody goes faster than the
+  first answer about the way allows (`blind`).
+- **Coming down is held back by the sinking alone** (`sinking` in approach.ts), never by the speed as a whole: so a dive bends into a glide, and 680 m/s
+  at 40 m stays 680. Only steeply at the ground, more than 37 degrees and wholly from 64, it comes to rest where it was going. Ground that rises against
+  a level flight is no sinking: held back as gently, every mountain lifted a flight further, and it flew 3 km over their tops. Only who comes down is
+  slowed by the ground that is really there (`low`); by the mean of the land it arrived among mountains at 2000 m/s. `src/check/dives.ts` has dives,
+  mountainsides and arrivals from orbit, `landings.ts` boulders, cliffs and the key for down, without a card; `approach.ts` the same over real ground.
+- **The camera** (`src/camera.ts`) flies in two ways. Level, as the page opens: `heading` and `pitch`, up is away from the ground, as on foot. Free
+  (`flight`, key B): one turn about its own axes, kept as a quaternion (`turn.ts`), with no up and no end to it. The planet lies straight down from orbit,
+  where a level gaze can only spin: that was why the way there and back was so awkward. A new `Camera` flies level, and setting `heading` or `pitch` or
+  calling `look` always gives a level horizon, so checks and tools need not know of the other. From one way to the other the gaze never jumps (`lean`).
+  In space a free flight's speed goes by the height (`freePace` in walker.ts) and slowing down must follow at once: eased over 0.4 s it fell past its place.
+- `camera.held` holds places on the keyboard (`KeyW`), and `camera.keys` says what each stands for (`src/keys.ts`, the one table of all keys). Never
+  compare an `event.code` with a letter anywhere else: ask `keys.of(code)` or `camera.does(name)`, or the key cannot be changed. What is printed on a key
+  comes from `called(code)`: from the browser, or learned from the presses where it does not say (`learn`). Y and Z go by their letter (`swapped`),
+  for people are told to press them.
+- What the hands do is checked without a card, in a minute: `node scripts/hands.ts` (`src/check/hands.ts` flying, `dives.ts` and `landings.ts` coming
+  down, `cockpit.ts` keys, store and settings).
 - `src/shaders/field.wgsl` is what the ground is: shape, detail and colour. `stones.wgsl` is the rule for stones, `skin.wgsl` the
   colour of a splat with everything too small to show averaged in.
 - Making a brick: `gather.wgsl` lists the stones that touch it, for all eight children of a brick at once. `refine.wgsl` makes its
@@ -81,16 +102,23 @@ first. Read both before changing anything, and add to the log when a step ends.
   is far too slow and froze the browser. Do not bring it back there.
 - `src/gpu/layout.ts` reads record layouts out of the WGSL text. Never count a byte offset by hand.
 - `src/scene/` and `src/world/` make things out of splats. `src/check/` proves the passes, `src/bench/` prices them.
-- **The page** (`index.html`, `src/loading.ts`, `src/panel.ts`). A loading screen covers the start in three steps: the card, the
-  shaders (counted as they are made, `compiling` in `programs.ts`, out of `PROGRAMS`, 98 at a ground start: change it when a
+- **The page** (`index.html`, `src/main.ts`, `src/loading.ts`, `src/panel.ts`). A loading screen covers the start in three steps: the card, the
+  shaders (counted as they are made, `compiling` in `programs.ts`, out of `PROGRAMS` at a ground start: change it when a
   start makes more), and the first ground, done once no more than 0.2 % of the pages in view are late (`Stage.settled`) or after
   `LONGEST_START`. Only then is the panel shown and `dataset.ready` set, which the checks wait for. A browser or card that
   cannot run mote throws `NoGpu`, and the page shows the about card with its words instead of the canvas; that card also stands
-  without scripts. The panel's title bar is its button: a click (or H) shuts it down to a circle holding only the mark,
+  without scripts. The hints on the loading screen name actions of the table of keys (`data-keys`), and `Loading.name` writes what is printed
+  on those keys. Behind it only what it hints at works already (`EARLY` in `panel.ts`), and no key moves the eye: `npm run check -- behind`.
+- **What stands in the panel is in `src/sections.ts`**, as plain lists of switches, buttons, sliders, choices and readouts: a control more is
+  a line there, with its key, if it has one, in the table of `src/keys.ts`. Switches for looking at the engine itself do not belong there: they are
+  `mote.show({...})`. What a person sets is kept by `src/store.ts` in one versioned piece of text; every reader takes anything it finds there and
+  never throws. Settings for quality are shares of the usual (`src/quality.ts`), so 1 is always what the engine is made for.
+  The panel's title bar is its button: a click (or H) shuts it down to a circle holding only the mark,
   and the circle opens it again. Every part keeps the open width (`#panel > *`), so shutting only covers it; the mark sits
   20 px from the corner either way and never moves, which the page check holds to the pixel. The title bar links to the
-  source on GitHub and the author on X (`#links`, inert while shut). The meters run only while the panel is open
-  (`renderer.watch = panel.visible`). The frame rate is plain text in the bottom right corner, with its own switch (V).
+  source on GitHub and the author on X (`#links`, inert while shut). The meters run only while the numbers are shown (`panel.measuring`), somebody
+  listens to `timer.onFrame`, or `mote.watch(true)` asks for it: a tool that reads `timer.mean` has to. The frame rate is plain text in the bottom
+  right corner, with its own switch (V).
 - **Visitors fly.** `home()` sets the eye down by walking and takes off once the screen has settled and the ground has held
   the eye still for a second, or after `STAND` seconds (`landing` in `main.ts`), so the start view stays 1.7 m above the
   ground, as on the social card. Taken off at the first touch, it hung 9.5 m up once the coarse ground below grew fine; with
@@ -149,9 +177,9 @@ first. Read both before changing anything, and add to the log when a step ends.
   lie from one check to the next: a check that hangs on single texels lays them itself, several ways (`asChartsTurn` in `light.ts`).
 - Clamp a cosine before taking a power of it. Rounding makes it a hair more than 1, and the card turns the rest into a white dot.
 - Every constant that shapes the look has a lever on `window.mote`, in `src/main.ts`, and a line in the README.
-- With the panel hidden only the whole frame is timed, for the governor, and no meters run. Only the rays that look for the ground and the
+- With the numbers hidden, as they are at the start, only the whole frame is timed, for the governor, and no meters run. Only the rays that look for the ground and the
   ground's own counts are read back, in one buffer. Keep it so. The counts (`counts` in `ground.ts`) are not for show: the governor and
-  the charts go by them, and once stood still with the panel hidden, so that shadows of new stones came late.
+  the charts go by them, and once stood still with the numbers hidden, so that shadows of new stones came late.
 - The browser console stays silent. `npm run check` fails on any warning, and the page check fails on any console line at all
   (Vite's own debug lines aside).
 - A chart's texels lie on a grid fixed to the world, counted from a point near the eye (`ANCHORED`), never from the world's middle. Which

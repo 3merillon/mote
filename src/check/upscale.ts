@@ -360,5 +360,33 @@ export async function upscaleChecks(t: Tools): Promise<void> {
             return report;
         } finally { restore(); }
     });
+
+    await check('Another number of lines drawn keeps what the frames before have gathered', async () => {
+        // The picture just before the change against the first one after it; and against the same frame with nothing kept, which is what a change must not look like.
+        try {
+            camera.heading = [0, 0, 1];
+            await stand(PLACE, 1.7, 0.7, -0.35);
+            const said: string[] = [];
+            for (const [from, to] of [[450, 300], [300, 450], [450, 347]] as const) {
+                const wide = (lines: number): number => Math.round(lines * 16 / 9);
+                size(wide(to), to, 800, 450);
+                await settle();
+                size(wide(from), from, 800, 450);
+                await settle();
+                await show(48);
+                const before = (await readScreen()).values;
+                size(wide(to), to, 800, 450);
+                await show(1);
+                const kept = apart((await readScreen()).values, before);
+                upscaler.forget();
+                await show(1);
+                const anew = apart((await readScreen()).values, before);
+                const report = `${from} to ${to} lines: off by ${kept.mean.toFixed(2)} of 255, beginning anew by ${anew.mean.toFixed(2)}`;
+                must(kept.mean < 0.4 * anew.mean, report);
+                said.push(report);
+            }
+            return said.join('; ');
+        } finally { restore(); }
+    });
     (screen as GPUTexture | null)?.destroy();       // set inside `size`, which the compiler does not follow
 }
