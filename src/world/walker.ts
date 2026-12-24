@@ -176,7 +176,7 @@ export class Walker {
         const eases = camera.free && pace < camera.pace ? 0.05 : 0.4;
         camera.pace = this.known || camera.pace > pace * 50 ? camera.pace * (pace / camera.pace) ** (1 - Math.exp(-seconds / eases)) : pace;
         camera.out = outAt(this.high);
-        camera.suits = suits(this.high);
+        camera.suits = suits(this.high, Number.isFinite(this.clearance) ? Math.max(0, this.clearance) : this.high);
         camera.most = camera.walking ? Infinity : this.top();
     }
 

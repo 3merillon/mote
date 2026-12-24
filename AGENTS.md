@@ -69,6 +69,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   last few answers count together (`older`), for at speed a boulder has room between two points of one, near rock nobody goes faster than the first
   answer about the way allows (`blind`), and an eye that slides along a wall asks about its own way and the keys' way in turns. Nothing pushes an eye out of
   rock that went in: whoever changes this runs `npm run check -- "fast flight into"`.
+- **Space and C act at once** (`LIFTS`, `PROMPT` in camera.ts: nine tenths of the speed within 0.07 s), and what C asks for counts from the ground: it falls as that falls (`falls` in
+  approach.ts), goes by the height over what is really below (`suits`), and brakes late (`HARD`). Eased twice and measured from the sea it felt like mush, and behind a mountain it never came down.
 - **Coming down is held back by the sinking alone** (`sinking` in approach.ts), never by the speed as a whole: so a dive bends into a glide, and 680 m/s
   at 40 m stays 680. Only steeply at the ground, more than 37 degrees and wholly from 64, it comes to rest where it was going. Ground that rises against
   a level flight is no sinking: held back as gently, every mountain lifted a flight further, and it flew 3 km over their tops. Only who comes down is

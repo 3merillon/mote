@@ -30,8 +30,9 @@ export class Pretend {
      * foot by so many degrees.
      */
     cliff: { ahead: number; high: number; round?: boolean; lean?: number } | null = null;
-    /** Behind where a pilot begins the land falls away ahead, by so many metres for each metre. */
+    /** Ahead of where a pilot begins, from `crest` metres on, the land falls away, by so many metres for each metre, down to a plain 3 km below. */
     falls = 0;
+    crest = 0;
     /** Pictures until an answer is there; 0 as on a busy card, about a twelfth of a second. */
     lag = 0;
     /** Metres, the radius of the largest of the boulders that lie everywhere; 0 for none. */
@@ -58,7 +59,7 @@ export class Pretend {
     /** Height of the ground in this direction, from the middle of the world. */
     land(p: Vec3): number {
         const u = unit(p);
-        return RADIUS + 0.5 * this.hills * (1 + Math.sin(u[0] * 2900) * Math.cos(u[2] * 2300)) + (this.cliff && this.beyond(u) > 0 ? this.cliff.high : 0) + this.waves(u) - this.falls * Math.max(0, dot(u, AHEAD) * RADIUS);
+        return RADIUS + 0.5 * this.hills * (1 + Math.sin(u[0] * 2900) * Math.cos(u[2] * 2300)) + (this.cliff && this.beyond(u) > 0 ? this.cliff.high : 0) + this.waves(u) - Math.min(3000, this.falls * Math.max(0, dot(u, AHEAD) * RADIUS - this.crest));
     }
     /** Metres from the edge of the cliff to a place behind it, below zero before it. */
     private beyond(u: Vec3): number {

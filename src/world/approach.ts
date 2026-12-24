@@ -51,6 +51,7 @@ export interface Round {
 /** A flier's eye stays this far from all ground, and one that was sent down rests a little higher. */
 export const LEAST = 0.25;
 const REST = 0.4;
+const HARD = [0.14, 0.2] as const;      // with C held it brakes later: these seconds in place of BRAKE, and so large a part of `gentle`
 const BRAKE = 0.3;      // seconds: a slow approach is never faster than would reach the rock in this time
 const FAST = 400;
 const SOON = 0.3;       // seconds ahead from which on a fast flight keeps all of its height over the ground ("kept"). Later, and it brushes the crest it has just come up to
@@ -71,17 +72,20 @@ const size = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
  * How fast an eye may come towards rock that is still `left` metres away. Slow, the way that is left takes BRAKE seconds. Fast, that would be a blow, from 3000 m/s
  * to nothing in a second: so the time grows with the speed s, by `gentle` * s / (s + FAST), and what is written here is the s that fits.
  */
-export function sinking(left: number, gentle: number): number {
+export function sinking(left: number, gentle: number, brake = BRAKE): number {
     if (left <= 0) return 0;
-    const b = BRAKE * FAST - left, a = BRAKE + gentle;
+    const b = brake * FAST - left, a = brake + gentle;
     return (Math.sqrt(b * b + 4 * a * FAST * left) - b) / (2 * a);
 }
 
 /** How high a flight stays that goes so fast along the ground: at speed the stones ahead are found late, and finer ground may still be on its way. */
 export const kept = (level: number): number => LEAST + Math.min(4, Math.max(0, level - 10) * 0.014);
 
-/** How fast Space and C go: as fast as the wheel says, and high up as fast as suits the height, or it would take minutes from a mountain's height down. */
-export const suits = (high: number): number => 0.6 * high * high / (high + 20);
+/**
+ * How fast Space and C go: as fast as the wheel says, and high up as fast as suits the height, or it would take minutes from a mountain's height down. Down goes by the ground that is
+ * really below (`clear`): by the height over the land at large, a mean over seconds, whoever came over a crest sank as slowly as before it, with the whole mountainside under him.
+ */
+export const suits = (high: number, clear = high): [up: number, down: number] => [0.6 * high * high / (high + 20), 1.1 * clear * clear / (clear + 20)];
 
 /** How high the ground lies at a point, seen from the eye; NaN in a wall. Deep in a hillside its slope has to say it. */
 function land(p: Probe, high: number, tilt: number): number {
@@ -121,8 +125,11 @@ function falls(points: readonly { left: number; t: number }[], clear: number): n
 }
 
 /** What the points ahead say for a flight along `course`, `level` metres a second: it has to rise at least so fast, and may rise no faster. */
-function between(round: Round, course: Vec3, level: number, older: ReturnType<typeof known>): { least: number; most: number } {
-    const { eye, up, probes, near, gentle } = round, keep = kept(round.level) - LEAST, slope = near ? dot(near.out, up) : 0;
+function between(round: Round, course: Vec3, level: number, older: ReturnType<typeof known>): { least: number; most: number; falling: number } {
+    const { eye, up, probes, near, gentle } = round, soft = round.down ? smooth(700, 1100, round.level) : 1, keep = kept(round.level) - LEAST + (round.down ? 8 * soft : 0), slope = near ? dot(near.out, up) : 0;
+    // Late towards the ground below, and softly over what stands ahead. At the highest speeds that is known too late, and the eye stays some metres higher.
+    const brake = HARD[0] + (BRAKE - HARD[0]) * soft, more = gentle * (HARD[1] + (1 - HARD[1]) * soft);
+    const down = (left: number): number => sinking(left, more, brake);
     // The ground right below only ever takes a part of the way down away.
     let clear = round.clearance - Math.max(REST, LEAST + keep), most = round.most;
     if (near && near.far < 30 && slope > 0.05) clear = Math.min(clear, (near.far - LEAST) / slope);
@@ -148,8 +155,9 @@ function between(round: Round, course: Vec3, level: number, older: ReturnType<ty
         over(s, ground);
     }
     for (const { s, ground } of older) if (s < end) over(s, ground);
-    if (Number.isFinite(clear)) least = Math.max(least, -sinking(clear, gentle) - (round.down ? falls(points, clear) : 0));
-    return { least, most };
+    const falling = round.down ? falls(points, clear) : 0;
+    if (Number.isFinite(clear)) least = Math.max(least, -down(clear) - falling);
+    return { least, most, falling };
 }
 
 /**
@@ -277,14 +285,15 @@ export function approach(round: Round, drive: Vec3, lift: number): Vec3 {
     let flat = past(round, asked), level = size(flat);
     const course = level > 1e-6 ? along(flat, 1 / level, flat, 0) : flat, open = round.walls.length > 0 ? seen(round, course) : Infinity;
     if (level > open) { flat = along(course, open, course, 0); level = open; }
-    const held = (w: number, { least, most }: { least: number; most: number }): number => Math.min(most, Math.max(least, w));
+    // What C asks for counts from the ground: where that falls away as fast as the eye sinks, it would never be reached.
+    const held = (w: number, { least, most, falling }: ReturnType<typeof between>): number => Math.min(most, Math.max(least, w - falling));
     const older = known(round, course);
     if (level < 1e-3) return along(up, held(rise + lift, between(round, course, 0, older)), up, 0);
     const { glide, share } = hit(round, course, level, rise);
     // The fastest it may go along the ground: all of its speed where it glides, and no more than the way down where it does not.
     const whole = wide > 1e-6 ? level / wide : 1, budget = Math.hypot(level, rise * whole);
     const can = (l: number): boolean => {
-        const b = between(round, course, l, older), r = held(rise, b);
+        const b = between(round, course, l, older), r = Math.min(b.most, Math.max(b.least, rise));
         return b.least <= b.most && l * l + r * r <= budget * budget * 1.0001 && b.least <= CLIMB * l + 3;
     };
     let low = 0, high = level * share + (budget - level * share) * glide;

@@ -26,7 +26,12 @@ const MOUSE = 0.0021;           // radians for each pixel of mouse travel
 const FASTER = 5, FASTER_OUT = 2.5;     // with Shift: near the ground, and the least of it, where a free flight's speed has grown by itself
 const ROLL = 1.6;               // radians a second
 /** Speeding up and slowing down, a second: near the ground, where a stop must be a stop, and out in space, where it glides. */
-const START = [8, 2.6], STOP = [9, 1.7] as const;
+const START = [8, 2.6], STOP = [14, 1.7] as const;
+/**
+ * The same for the keys straight up and down, and how soon the motion follows them, a second, slow and at thousands of metres a second: those act at once. Eased twice, over a third
+ * of a second, they felt like mush. At the highest speeds the points ahead lie far apart, and an eye that followed each of them so closely went into the ground between two.
+ */
+const LIFTS = [40, 2.6] as const, DROPS = [40, 1.7] as const, PROMPT = [60, 24] as const;
 const BRAKE = 12;               // and whatever is too fast for where it is now, which must never glide into the ground
 
 export class Camera {
@@ -40,8 +45,8 @@ export class Camera {
     pace = 1;
     /** Metres a second, the most there is at this height, whatever the wheel says: a scene says so. The keys ease towards that, or a wheel set fast would start with a blow. */
     most = Infinity;
-    /** Metres a second that suit the height, straight up and down: a scene says so. Those keys go so fast at least, whatever the wheel says. */
-    suits = 0;
+    /** Metres a second that suit the height, straight up and straight down: a scene says so. Those keys go so fast at least, whatever the wheel says. */
+    suits: [up: number, down: number] = [0, 0];
     /** How far out in space the eye is, 0 near the ground to 1: a scene says so. Out there a free flight glides and nothing follows the ground. */
     out = 0;
     /** The world is round and its middle is the origin. */
@@ -238,17 +243,21 @@ export class Camera {
         const most = Math.min(this.most, this.speed * this.pace * fast);
         const pace = length > 0 ? most / length : 0;
         const by = (pair: readonly number[]): number => pair[0]! + (pair[1]! - pair[0]!) * this.out;
-        let rate = this.walking ? 12 : free ? by(length > 0 ? START : STOP) : length > 0 ? 5.5 : 9;
+        let rate = this.walking ? 12 : by(length > 0 ? START : STOP);
         if (free && Math.hypot(...this.drive) > most) rate = Math.max(rate, BRAKE);
         const ease = 1 - Math.exp(-seconds * rate);
         for (let k = 0; k < 3; k++) this.drive[k]! += (want[k]! * pace - this.drive[k]!) * ease;
         // On foot these keys do other things.
-        const lifts = this.walking ? 0 : Math.max(-1, Math.min(1, rise)) * Math.max(most, this.suits * Math.min(2, fast));
-        this.lift += (lifts - this.lift) * (1 - Math.exp(-seconds * Math.max(this.walking ? 12 : by(lifts ? START : STOP), Math.abs(this.lift) > Math.abs(lifts) ? BRAKE * (1 - this.out) : 0)));
+        const lifts = this.walking ? 0 : Math.max(-1, Math.min(1, rise)) * Math.max(most, this.suits[rise < 0 ? 1 : 0] * Math.min(2, fast));
+        this.lift += (lifts - this.lift) * (1 - Math.exp(-seconds * Math.max(this.walking ? 12 : by(lifts ? LIFTS : DROPS), Math.abs(this.lift) > Math.abs(lifts) ? BRAKE * (1 - this.out) : 0)));
         // What bends the motion follows from measurements, and they tremble. So the motion goes after it softly.
         const bent = this.guide?.(this, [...this.drive]) ?? along(this.drive, 1, this.up, this.lift);
         const follow = this.guide ? 1 - Math.exp(-seconds * 16) : 1;
-        for (let k = 0; k < 3; k++) this.motion[k]! += (bent[k]! - this.motion[k]!) * follow;
+        const off: Vec3 = [bent[0] - this.motion[0], bent[1] - this.motion[1], bent[2] - this.motion[2]];
+        // Up and down at once while those keys are held, and for the moment after.
+        const prompt = PROMPT[1] + (PROMPT[0] - PROMPT[1]) / (1 + (Math.hypot(...this.motion) / 400) ** 2);
+        const more = dot(off, this.up) * (Math.abs(this.lift) > 0.05 && follow < 1 ? 1 - Math.exp(-seconds * prompt) - follow : 0);
+        for (let k = 0; k < 3; k++) this.motion[k]! += off[k]! * follow + this.up[k]! * more;
         this.halt?.(this);
         const under = this.round && free && this.out < 1 ? unit(this.eye) : null;
         for (let k = 0; k < 3; k++) this.eye[k]! += this.motion[k]! * seconds;
