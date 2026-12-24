@@ -613,7 +613,11 @@ export class Renderer {
             if (feet) {
                 const found = new Float32Array(all, AT_HEIGHTS, HEIGHTS), heights = new Float32Array(RAYS);
                 for (let i = 0; i < RAYS; i++) heights[i] = found[i * 4]!;
-                this.onFeet?.(feet, heights, found.slice(RAYS * 4));
+                // Behind the probes, how high the land is at each.
+                const probes = new Float32Array((HEIGHTS / 4 - RAYS) * 5), count = HEIGHTS / 4 - RAYS;
+                probes.set(found.subarray(RAYS * 4));
+                for (let k = 0; k < count; k++) probes[count * 4 + k] = found[(k % RAYS) * 4 + 1 + Math.floor(k / RAYS)]!;
+                this.onFeet?.(feet, heights, probes);
             }
             if (pops) {
                 const first = AT_STEPS / 4;
