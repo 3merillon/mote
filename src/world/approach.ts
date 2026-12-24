@@ -40,6 +40,8 @@ export interface Round {
     readonly most: number;
     /** Metres a second, how the eye moves now. */
     readonly motion: Vec3;
+    /** The key for down is held. */
+    readonly down: boolean;
     /** Seconds more that a fast fall has to brake in than a slow one. */
     readonly gentle: number;
     /** Seconds since what is known now was asked, when the next picture shows: a few pictures, and longer on a slow card. */
@@ -55,6 +57,7 @@ const SOON = 0.3;       // seconds ahead from which on a fast flight keeps all o
 const WALL = 0.35;      // what leans more than this, its way out as good as level, is a wall
 const ASKED = 0.3;      // seconds for which a wall is kept in mind
 const STONE = 5;        // metres: what is no longer than this along the way is a stone, and no slope
+const FALL = 2000;      // metres a second, the most by which a way down is quicker for the ground that falls away
 const CLIMB = 1.4;      // the steepest a flight is taken up a slope by itself, up for each metre along
 /** Turned aside by less than the first of these angles, a flight keeps its speed; by more than the second, it comes to rest where it was going. */
 const TURNS = [0.65, 1.12] as const;
@@ -105,20 +108,33 @@ function known({ eye, up, older }: Round, course: Vec3): { s: number; ground: nu
     return found;
 }
 
+/**
+ * How fast the ground falls away along the way, metres a second, for points so many metres below the eye (`left`) in `t` seconds: as fast as it does by every one of them. With C held
+ * the eye goes down that much faster. Without it a flight at 200 m/s down a mountainside hung 43 m over it, and at 500 m/s 130 m, for it sank only as fast as over level ground, and
+ * the key seemed dead. A flight that only looks down keeps to the old way: it is not to dip into every hollow.
+ */
+function falls(points: readonly { left: number; t: number }[], clear: number): number {
+    if (!(clear > 0) || !points.some(({ t }) => t < 0.2)) return 0;
+    let least = Infinity;
+    for (const { left, t } of points) least = Math.min(least, (left - clear) / t);
+    return Math.max(0, Math.min(least, FALL));
+}
+
 /** What the points ahead say for a flight along `course`, `level` metres a second: it has to rise at least so fast, and may rise no faster. */
 function between(round: Round, course: Vec3, level: number, older: ReturnType<typeof known>): { least: number; most: number } {
     const { eye, up, probes, near, gentle } = round, keep = kept(round.level) - LEAST, slope = near ? dot(near.out, up) : 0;
     // The ground right below only ever takes a part of the way down away.
     let clear = round.clearance - Math.max(REST, LEAST + keep), most = round.most;
     if (near && near.far < 30 && slope > 0.05) clear = Math.min(clear, (near.far - LEAST) / slope);
-    let least = Number.isFinite(clear) ? -sinking(clear, gentle) : -Infinity;
-    const beneath = under(probes);
+    let least = -Infinity;
+    const beneath = under(probes), points: { left: number; t: number }[] = [];
     const over = (s: number, ground: number): void => {
         const t = s / Math.max(level, 1e-3);
         if (!(s > 0 && t > 0.02 && t < 1.2)) return;
         // The higher it must be the later: so a flight that begins on the ground is not lifted off it with a jerk.
         const left = -ground - LEAST - keep * Math.min(1, t / SOON);
-        least = Math.max(least, left > 0 ? -sinking(left, gentle) : -left / Math.max(t, 0.08));
+        points.push({ left, t });
+        if (left <= Math.max(0, clear) || !Number.isFinite(clear)) least = Math.max(least, left > 0 ? -sinking(left, gentle) : -left / Math.max(t, 0.08));
     };
     let end = Infinity;
     for (const p of probes) {
@@ -132,6 +148,7 @@ function between(round: Round, course: Vec3, level: number, older: ReturnType<ty
         over(s, ground);
     }
     for (const { s, ground } of older) if (s < end) over(s, ground);
+    if (Number.isFinite(clear)) least = Math.max(least, -sinking(clear, gentle) - (round.down ? falls(points, clear) : 0));
     return { least, most };
 }
 
@@ -281,16 +298,21 @@ export function halt(round: Round, motion: Vec3): void {
     let rise = dot(motion, up);
     let flat = past(round, along(motion, 1, up, -rise), soon);
     const level = size(flat), course = level > 1e-6 ? along(flat, 1 / level, flat, 0) : flat;
-    let least = -Math.max(0, clearance - LEAST) / (soon * 0.5), most = round.most, end = Infinity;
-    const beneath = under(probes);
+    let least = -Infinity, most = round.most, end = Infinity;
+    const beneath = under(probes), points: { left: number; t: number }[] = [];
     for (const p of probes) {
         const tilt = dot(p.out, up), off = along(p.at, 1, eye, -1), high = dot(off, up), t = dot(off, course) / Math.max(level, 1e-3);
         const ground = land(p, high, tilt);
         if (t > soon || (Number.isNaN(ground) && p.far < 0)) { if (t <= soon) end = t * level; break; }
         if (tilt < -0.05 && (beneath || t * level < 1) && !gives(round, p.out, tilt)) most = Math.min(most, Math.max(0, p.far / -tilt + high - LEAST) / (soon * 0.5));
-        if (t > 0.02 && level > 0.1 && !Number.isNaN(ground)) least = Math.max(least, (LEAST + ground) / Math.max(t, 0.05));
+        if (t > 0.02 && level > 0.1 && !Number.isNaN(ground)) { least = Math.max(least, (LEAST + ground) / Math.max(t, 0.05)); points.push({ left: -LEAST - ground, t }); }
     }
-    for (const { s, ground } of known(round, course)) if (s > 0.02 * level && s < Math.min(end, soon * level)) least = Math.max(least, (LEAST + ground) / Math.max(s / level, 0.05));
+    for (const { s, ground } of known(round, course)) if (s > 0.02 * level && s < Math.min(end, soon * level)) {
+        least = Math.max(least, (LEAST + ground) / Math.max(s / level, 0.05));
+        points.push({ left: -LEAST - ground, t: s / level });
+    }
+    const clear = clearance - LEAST;
+    least = Math.max(least, -Math.max(0, clear) / (soon * 0.5) - (round.down ? falls(points, clear) : 0));
     const climb = CLIMB * level + 3;
     if (least > climb) { flat = along(flat, climb / least, flat, 0); least = climb; }
     rise = Math.min(most, Math.max(least, rise));

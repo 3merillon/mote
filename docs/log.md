@@ -35,6 +35,9 @@ With forwards held as well, a flight at 700 m/s stayed 26 to 35 m up, went 3 km 
 94 m where nothing was in its way. Now it goes straight on and sinks: to a metre or two at 40 m/s, 4 to 7 m at 200 m/s and about
 20 m at 700 m/s. Mountains ahead at 2,000 m/s still turn it, by up to 390 m in 9 km.
 
+Over ground that falls away C seemed dead with W and Shift held: the eye sank only as fast as over level ground, so down a slope of half a metre a metre it hung 43 m up at 200 m/s and 130 m at 500.
+With C held it now goes down faster by as much as the ground falls at every point ahead: 2.9 and 6.6 m. Over steep mountains made up for the checks, half the time under 6.7 m at 200 m/s, where it was 42.
+
 **Holes that this flight had.** The old one pushed the eye out of rock afterwards, the new one never does, so whatever it does not
 see coming it flies into. Each of these was seen in ground made up for the checks (`src/check/pretend.ts`), and then over the real
 one:

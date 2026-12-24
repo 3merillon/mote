@@ -293,4 +293,26 @@ export async function landingChecks(check: Check): Promise<void> {
         }
         return `${report}; ${dives} dives at and about the foot of a cliff of 60 m: never nearer than ${deepest.toFixed(2)} m`;
     });
+
+    // Sinking only as fast as over level ground, a flight down a mountainside hung over it, and the key for down seemed dead: 43 m up at 200 m/s, 130 m at 500.
+    await check('Forwards, faster and then down goes down to ground that falls away, too, one key after the other', async () => {
+        const said: string[] = [];
+        for (const falls of [0, 0.25, 0.5]) for (const [wheel, most] of [[40, 5], [100, 10]] as const) for (const way of ['level', 'free'] as const) {
+            const { camera, world } = pilot(150, 0, 7, (w) => { w.falls = falls; w.boulders = 1; w.late = 0.02; });
+            camera.flight = way;
+            camera.speed = wheel;
+            for (const key of ['KeyW', 'ShiftLeft']) { camera.held.add(key); for (let i = 0; i < 20; i++) world.frame(); }
+            const before = world.high;
+            camera.held.add('KeyC');
+            for (let i = 0; i < 60; i++) world.frame();
+            const soon = world.high, heights: number[] = [];
+            let least = Infinity;
+            for (let i = 0; i < 8 * 60; i++) { world.frame(); least = Math.min(least, world.far); if (i > 3 * 60) heights.push(world.high); }
+            const high = heights.sort((a, b) => a - b)[Math.floor(heights.length * 0.9)]!, speed = Math.hypot(...camera.motion);
+            const report = `${way}, ${wheel * 5} m/s, ground that falls by ${falls} m a metre: from ${before.toFixed(0)} m to ${soon.toFixed(0)} m in a second, then at most ${high.toFixed(1)} m up`;
+            must(soon < 0.6 * before && high < most && least > 0 && speed > 0.95 * wheel * 5, `${report}, never nearer to rock than ${least.toFixed(2)} m, at ${speed.toFixed(0)} m/s`);
+            if (way === 'level') said.push(report);
+        }
+        return said.join('; ');
+    });
 }

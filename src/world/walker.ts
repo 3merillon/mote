@@ -314,7 +314,7 @@ export class Walker {
         const t = travel(camera);
         return {
             eye: camera.eye, up: t.up, clearance: this.clearance, near: this.rock(camera.eye), probes: this.answered ? this.probes : [], older: this.answered ? this.older : [], walls: this.walls, sights: this.sights,
-            level: this.fast, motion: camera.motion, most: (FURTHEST - t.r) / 0.3, gentle: this.gentle, late: Math.min(1, this.late + this.beat),
+            level: this.fast, motion: camera.motion, down: camera.lift < -0.05, most: (FURTHEST - t.r) / 0.3, gentle: this.gentle, late: Math.min(1, this.late + this.beat),
         };
     }
 
