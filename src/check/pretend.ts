@@ -9,6 +9,7 @@ import { Walker } from '../world/walker.ts';
 
 const UNDER = 25, ALONG = 39, SECONDS = 0.8;        // as in feet.wgsl
 const OVER = 8;             // as in feet.wgsl
+const BACKS = 6;            // questions under way at most, as in frame.ts
 const FIELD = 12;           // metres from one boulder to the next
 
 const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -24,15 +25,21 @@ export class Pretend {
     readonly walker = new Walker();
     /** Metres by which a point more than 60 m from the ground takes it to be lower than it is. On the card such a point has only the land at large, without its smaller hills. */
     rough = 0;
-    /** The land goes up by `high` metres, straight, so many metres ahead of where a pilot begins; `round`: on all sides of there, as the wall of a pit. */
-    cliff: { ahead: number; high: number; round?: boolean } | null = null;
+    /**
+     * The land goes up by `high` metres, straight, so many metres ahead of where a pilot begins; `round`: on all sides of there, as the wall of a pit; `lean`: its face comes out over the
+     * foot by so many degrees.
+     */
+    cliff: { ahead: number; high: number; round?: boolean; lean?: number } | null = null;
+    /** Pictures until an answer is there; 0 as on a busy card, about a twelfth of a second. */
+    lag = 0;
     /** Metres, the radius of the largest of the boulders that lie everywhere; 0 for none. */
     boulders = 0;
     /** Rough at every size, as real mountains are: waves from a kilometre down to 8 m, each so many times as high as it is long. */
     rugged = 0;
     /** The ground as drawn is off by so large a share of its distance from the eye, up and down in turn, and jumps each time the distance has halved: bricks that load finer. */
     late = 0;
-    private readonly post: { feet: Feet; eye: Vec3; off: number }[] = [];
+    private readonly post: { feet: Feet; eye: Vec3; off: number; due: number }[] = [];
+    private frames = 0;
     private readonly renderer = { feet: null } as unknown as Renderer;
     private readonly camera: Camera;
     private readonly hills: number;
@@ -82,17 +89,31 @@ export class Pretend {
         let top = this.land(p);
         const far = Math.hypot(...p), flat = top;
         // A boulder lies in the ground by a third of its size.
+        const face = this.face(p);
+        if (face && face.x < 0 && face.high > face.at) top += this.cliff!.high;
         for (const { x, y, r } of this.near(p)) {
             const off = x * x + y * y;
             if (off < r * r && far > flat + r / 3) top = Math.max(top, flat + r / 3 + Math.sqrt(r * r - off));
         }
         return far - top;
     }
+    /** A place before a face that leans out: metres from its foot, below zero before it, over the ground there, and how high the face hangs over that spot. */
+    private face(p: Vec3): { x: number; high: number; at: number; out: number } | null {
+        if (!this.cliff?.lean) return null;
+        const u = unit(p), x = this.beyond(u), out = Math.tan(this.cliff.lean * Math.PI / 180), at = x < 0 ? -x / out : 0;
+        return { x, high: Math.hypot(...p) - RADIUS - this.waves(u), at: at < this.cliff.high ? at : Infinity, out };
+    }
     /** Metres to the nearest of all that: exact for a cliff and for boulders, near enough for hills. */
     private over(p: Vec3): number {
         const high = Math.hypot(...p) - this.land(p);
         let far = high;
-        if (this.cliff) {
+        const face = this.face(p);
+        if (face) {
+            // Three lines in a plane: the ground before it, the face, and the top. The nearest of them, below zero inside.
+            const { x, high: h, at, out } = face, { high: tall } = this.cliff!, along = Math.min(tall, Math.max(0, (h - x * out) / (1 + out * out)));
+            const least = Math.min(Math.hypot(Math.max(0, x), h), Math.hypot(x + along * out, h - along), Math.hypot(Math.min(0, x + tall * out), h - tall));
+            far = h < 0 || (h < tall && h > at) || (x >= 0 && h < tall) ? -least : least;
+        } else if (this.cliff) {
             // Before the wall, and behind it: there the wall may be nearer than what is under the eye.
             const x = this.beyond(unit(p)), tall = this.cliff.high;
             if (x < 0) far = high < tall ? (high > 0 ? Math.min(high, -x) : high) : Math.min(high, Math.hypot(x, high - tall));
@@ -115,9 +136,10 @@ export class Pretend {
         const { camera, walker, post } = this;
         camera.step(seconds);
         walker.step(camera, this.renderer, seconds);
-        post.push({ feet: this.renderer.feet!, eye: [...camera.eye], off: this.off });
-        // As late as on a busy card: about a twelfth of a second.
-        if (post.length > Math.max(3, Math.round(1 / 12 / seconds))) this.answer(post.shift()!);
+        this.frames++;
+        // On a card that is far behind, some pictures ask nothing.
+        if (post.length < BACKS) post.push({ feet: this.renderer.feet!, eye: [...camera.eye], off: this.off, due: this.frames + (this.lag || Math.max(3, Math.round(1 / 12 / seconds))) });
+        while (post.length > 0 && post[0]!.due <= this.frames) this.answer(post.shift()!);
     }
 
     private answer({ feet, eye, off }: { feet: Feet; eye: Vec3; off: number }): void {

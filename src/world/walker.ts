@@ -8,7 +8,7 @@
  */
 import type { Camera, Vec3 } from '../camera.ts';
 import type { Feet, Renderer } from '../gpu/frame.ts';
-import { approach, halt, LEAST, remember, suits, type Probe, type Round, type Wall } from './approach.ts';
+import { approach, halt, LEAST, learn, see, still, suits, type Probe, type Round, type Sight, type Wall } from './approach.ts';
 import { RADIUS } from './ground.ts';
 
 const EYE = 1.7;
@@ -101,6 +101,14 @@ export class Walker {
     private readonly older = points(ALONG * BEFORE);
     private turn = 0;
     private asks = 0;
+    /** Seconds it has been flying, and when each question was asked that may still be answered. */
+    private clock = 0;
+    private asked = new Map<Feet, { when: number; wished: boolean }>();
+    /** The last question was about the way the keys want. */
+    private wished = false;
+    /** Seconds from a question to its answer, lately, and of one picture. */
+    private late = 0.08;
+    private beat = 1 / 60;
     private answered = false;
     /** Metres above the land at large, and how high that lies. */
     private high = 0;
@@ -113,6 +121,8 @@ export class Walker {
     private fast = 0;
     /** Walls on the way of a flight. */
     private walls: Wall[] = [];
+    /** How far the last answers saw. */
+    private sights: Sight[] = [];
     /** The part along the ground of what the keys want. */
     private wish: Vec3 = [0, 0, 0];
     private known = false;
@@ -124,12 +134,18 @@ export class Walker {
     step(camera: Camera, renderer: Renderer, seconds: number): void {
         this.stand(camera, seconds);
         const t = travel(camera);
-        this.fast = camera.lift < 0 ? t.level : Math.max(t.level, this.fast * Math.exp(-seconds / 2));
+        this.fast = camera.lift < -0.05 ? t.level : Math.max(t.level, this.fast * Math.exp(-seconds / 2));
         renderer.feet = this.ask(camera, t);
-        this.walls = camera.walking ? [] : remember(this.round(camera), seconds);
+        this.clock += seconds;
+        this.beat = seconds;
+        // Whoever never answers is not waited for.
+        if (this.asked.size > 60) this.asked.delete(this.asked.keys().next().value!);
+        this.asked.set(renderer.feet, { when: this.clock, wished: this.wished });
+        this.walls = camera.walking ? [] : still(this.walls, seconds);
         this.hurry(camera, t, seconds);
         const high = Number.isFinite(this.nearest) ? this.nearest : t.r - TOP;
         renderer.deep = Math.max(0.1, Number.isFinite(this.nearest) ? this.nearest : 100);
+        renderer.below = Number.isFinite(this.clearance) ? Math.min(1, Math.max(0, (renderer.deep / Math.max(0.1, this.clearance) - 0.5) / 0.4)) : 1;
         renderer.speed = [...camera.motion];
         const { swing } = camera;
         const busy = Math.hypot(...camera.motion) > 0.02 * Math.min(1, Math.max(0.1, high)) || Math.hypot(...swing) > 0.01;
@@ -177,6 +193,12 @@ export class Walker {
 
     /** The card's answer to what `ask` asked: heights of the ground from where the rays started, and the probes. */
     hear(from: Feet, heights: Float32Array, probes: Float32Array): void {
+        // Whoever was put somewhere else since then has no use for it: an answer from orbit says something of half the world, and set the eye down in a mountain.
+        const question = this.asked.get(from);
+        if (!question) return;
+        // They come in the order they were asked in, and some pictures ask nothing.
+        for (const f of this.asked.keys()) { if (f === from) break; this.asked.delete(f); }
+        this.late = Math.max(this.clock - question.when, this.late * 0.95);
         this.from = from;
         this.heights = heights;
         const { way } = from;
@@ -197,10 +219,17 @@ export class Walker {
             p.top = top > 1e8 ? NaN : top;
         });
         this.answered = true;
+        const place = along(way.up, way.r, way.up, 0);
+        this.walls = learn(this.probes, place, this.walls, question.wished);
+        this.sights = [see(this.probes, place, way.course), ...this.sights.slice(0, 2)];
     }
 
     forget(): void {
         this.known = false;
+        this.asked.clear();
+        this.walls = [];
+        this.sights = [];
+        this.fast = 0;
         this.heights = null;
         this.answered = false;
         for (const p of this.older) p.top = NaN;
@@ -213,8 +242,10 @@ export class Walker {
         // The points lie along the ground where the keys want to go, not where the eye goes: one that has braked before a wall has to go on seeing it, or it drives at it again.
         // But an eye that slides along a wall goes elsewhere, and in the bend of a rock face it went straight in, looking at the wall beside it. Then every other answer is about its own way.
         const { wish } = this, asked = Math.hypot(...wish), course = asked > 0 ? along(wish, 1 / asked, wish, 0) : t.course;
-        const aside = t.level > 3 && dot(course, t.course) < 0.97 && this.asks++ % 2 === 0;
+        const goes = Math.hypot(t.level, t.rise), same = asked * t.level * dot(course, t.course) + t.rise * t.rise;
+        const aside = goes > 3 && same < 0.97 * goes * Math.hypot(asked, t.rise) && this.asks++ % 2 === 0;
         const way = !camera.walking && !aside && asked > 0.5 * t.level && asked > 0 ? { ...t, level: asked, course } : t;
+        this.wished = way !== t;
         // The rays down start a little ahead, so that a walker is still over them when the answer comes.
         return {
             at: along(camera.eye, 1, t.course, t.level < 25 ? t.level * 0.04 : 0), down: along(t.up, -1, t.up, 0),
@@ -283,8 +314,8 @@ export class Walker {
     private round(camera: Camera): Round {
         const t = travel(camera);
         return {
-            eye: camera.eye, up: t.up, clearance: this.clearance, near: this.rock(camera.eye), probes: this.answered ? this.probes : [], older: this.answered ? this.older : [], walls: this.walls,
-            level: this.fast, motion: camera.motion, most: (FURTHEST - t.r) / 0.3, gentle: this.gentle,
+            eye: camera.eye, up: t.up, clearance: this.clearance, near: this.rock(camera.eye), probes: this.answered ? this.probes : [], older: this.answered ? this.older : [], walls: this.walls, sights: this.sights,
+            level: this.fast, motion: camera.motion, most: (FURTHEST - t.r) / 0.3, gentle: this.gentle, late: Math.min(1, this.late + this.beat),
         };
     }
 

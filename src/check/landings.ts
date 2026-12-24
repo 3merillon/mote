@@ -2,8 +2,9 @@
  * WHY: getting to the ground, and being left alone there. Three things went wrong at once: the key for down moved along the camera's own axis and slid down slopes, a high speed of the wheel
  * kept the eye twelve metres up however hard one flew at the ground, and stones and cliffs threw it up. Here is ground of that kind (pretend.ts), and heights are worked out from its shape.
  */
-import type { Vec3 } from '../camera.ts';
+import { Camera, type Vec3 } from '../camera.ts';
 import { RADIUS } from '../world/ground.ts';
+import { gaze, PLACES } from '../world/places.ts';
 import type { Check } from './hands.ts';
 import { pilot, type Pretend } from './pretend.ts';
 
@@ -144,6 +145,105 @@ export async function landingChecks(check: Check): Promise<void> {
             const report = `${speed} m/s in a pit of ${2 * wide} m: ${(far / 10).toFixed(0)} m on, never nearer to the wall than ${least.toFixed(2)} m`;
             // The keys go on pressing it into the wall while that turns away under them: what stays of the way is the part along it.
             must(least > 0.15 && far / 10 > wide * 0.5, report);
+            said.push(report);
+        }
+        return said.join('; ');
+    });
+
+    await check('A wall is a wall however late the answers are: rising along it, sliding along it, and with the gaze up', async () => {
+        // Pictures a second, and how many pictures late: quick cards and slow ones.
+        const late = [[20, 2], [20, 4], [30, 2], [30, 5], [60, 2], [60, 5], [60, 8], [120, 8]] as const, said: string[] = [];
+        const fly = (beat: number, lag: number, wheel: number, shift: boolean, wall: { ahead: number; high: number; lean?: number }, from: number, gaze: readonly [number, number], parts: readonly (readonly [number, string])[]): { least: number; share: number; high: number } => {
+            const { camera, world } = pilot(from, 0, 0, (w) => { w.cliff = wall; w.lag = lag; });
+            camera.flight = 'level';
+            camera.turn(gaze[0], 0);
+            camera.pitch = gaze[1];
+            for (let i = 0; i < 12; i++) world.frame(1 / beat);
+            camera.speed = wheel;
+            let least = Infinity;
+            for (const [seconds, keys] of parts) {
+                camera.held.clear();
+                for (const key of [...keys.split(' '), ...(shift ? ['ShiftLeft'] : [])]) camera.held.add(key);
+                for (let i = 0; i < seconds * beat; i++) { world.frame(1 / beat); least = Math.min(least, world.far); }
+            }
+            return { least, share: Math.hypot(...camera.motion) / Math.min(700, wheel * (shift ? 5 : 1)), high: Math.hypot(...camera.eye) - RADIUS };
+        };
+        const all = { rising: Infinity, up: Infinity, gaze: Infinity, sliding: Infinity, share: Infinity, leaning: Infinity };
+        for (const [beat, lag] of late) {
+            const when = `${beat} pictures a second, ${lag} late`;
+            for (const [wheel, shift] of [[40, false], [40, true], [680, false], [2000, true]] as const) {
+                const r = fly(beat, lag, wheel, shift, { ahead: 30, high: 2000 }, 1.5, [0, 0], [[2, 'KeyW'], [3, 'KeyW Space']]);
+                must(r.least >= 0 && r.high > 100, `forwards against a wall and then up, wheel ${wheel}${shift ? ' with Shift' : ''}, ${when}: never nearer to it than ${r.least.toFixed(2)} m, ${r.high.toFixed(0)} m up`);
+                all.rising = Math.min(all.rising, r.least);
+                all.up = Math.min(all.up, r.high);
+            }
+            for (const [wheel, pitch] of [[200, 0.6], [680, 0.2], [2000, 1]] as const) {
+                const r = fly(beat, lag, wheel, false, { ahead: 300, high: 2000 }, 30, [0, pitch], [[5, 'KeyW']]);
+                must(r.least >= 0, `at a wall with the gaze ${(pitch * 57.3).toFixed(0)} degrees up, wheel ${wheel}, ${when}: never nearer to it than ${r.least.toFixed(2)} m`);
+                all.gaze = Math.min(all.gaze, r.least);
+            }
+            for (const wheel of [40, 200, 680, 2000]) for (const [turn, keys] of [[0, 'KeyW KeyD'], [0.4, 'KeyW'], [-1.1, 'KeyW']] as const) {
+                const r = fly(beat, lag, wheel, false, { ahead: 100, high: 200 }, 30, [turn, 0], [[wheel === 40 ? 8 : 4, keys]]), part = keys === 'KeyW' ? Math.sin(Math.abs(turn)) : Math.SQRT1_2;
+                must(r.least > 0.2, `along a straight cliff, wheel ${wheel}, ${keys}, turned by ${turn}, ${when}: never nearer to it than ${r.least.toFixed(2)} m`);
+                all.sliding = Math.min(all.sliding, r.least);
+                if (part > 0.7) all.share = Math.min(all.share, r.share / part);
+            }
+            // A face that leans out by a little is climbed, and holds nobody.
+            if (beat === 60) for (const lean of [4, 10]) {
+                const r = fly(beat, lag, 40, false, { ahead: 40, high: 600, lean }, 1.5, [0, 0], [[3, 'KeyW'], [4, 'KeyW Space']]);
+                must(r.least >= 0 && r.high > 100, `up a face that leans out by ${lean} degrees, ${when}: ${r.high.toFixed(1)} m up after 4 s, never nearer to it than ${r.least.toFixed(2)} m`);
+                all.leaning = Math.min(all.leaning, r.high);
+            }
+        }
+        must(all.share > 0.65, `along a straight cliff only ${(all.share * 100).toFixed(0)} % of the speed along it was left`);
+        said.push(`20 to 120 pictures a second, 2 to 8 late, wheel 40 to 2000 with Shift: rising along a wall never nearer than ${all.rising.toFixed(2)} m, at least ${all.up.toFixed(0)} m up after 3 s; with the gaze up ${all.gaze.toFixed(2)} m; `
+            + `along a cliff ${all.sliding.toFixed(2)} m, with at least ${(all.share * 100).toFixed(0)} % of the speed along it; up faces that lean out by 4 and 10 degrees at least ${all.leaning.toFixed(0)} m in 4 s`);
+        return said.join('; ');
+    });
+
+    await check('Put somewhere else, the eye does not go by answers from where it was, and it looks at the land there', async () => {
+        let lowest = Infinity;
+        for (const lag of [2, 5, 8]) {
+            const { camera, world } = pilot(1e7, 3000);
+            world.lag = lag;
+            for (let i = 0; i < 30; i++) world.frame();
+            const place = camera.eye.map((v, k) => v / Math.hypot(...camera.eye) + [0.01, -0.004, 0.006][k]!) as Vec3, far = Math.hypot(...place), eye = place.map((v) => v / far * (RADIUS + 15000)) as Vec3;
+            camera.look(eye, eye.map((v, k) => v + gaze({ at: place })[k]!) as Vec3);
+            camera.walking = true;
+            camera.speed = 3;
+            world.walker.forget();
+            for (let i = 0; i < 60; i++) { world.frame(); lowest = Math.min(lowest, world.high); }
+            must(lowest > 1 && world.high < 2, `from orbit to a place on hills of 3 km, answers ${lag} pictures late: ${lowest.toFixed(1)} m over the ground at the lowest, ${world.high.toFixed(2)} m after a second`);
+        }
+        let steepest = 0;
+        const pitch = (at: Vec3): number => {
+            const camera = new Camera(), eye = at.map((v) => v / Math.hypot(...at) * RADIUS) as Vec3;
+            camera.round = true;
+            camera.look(eye, eye.map((v, k) => v + gaze({ at })[k]!) as Vec3);
+            return camera.pitch * 180 / Math.PI;
+        };
+        const usual = pitch(PLACES.start.at as unknown as Vec3);
+        for (const at of [[0.8, 0.2, 0.5], [-0.8, -0.2, -0.5], [1, 0, 0], [0, 0, -1], [0, 1, 0], [0, -3, 0], [30, 8, 20], [-0.3, 0.4, 0.1]] as Vec3[]) steepest = Math.max(steepest, Math.abs(pitch(at) - usual));
+        must(steepest < 0.01 && usual < 0 && usual > -12, `the gaze at places given as numbers is up to ${steepest.toFixed(1)} degrees off the ${usual.toFixed(1)} of the start`);
+        return `from orbit onto hills of 3 km with answers 2, 5 and 8 pictures late never lower than ${lowest.toFixed(2)} m; at eight places given as numbers, the poles too, it looks ${(-usual).toFixed(1)} degrees down as at the start`;
+    });
+
+    await check('After the key for down was used, letting go at the end of a dive is a stop as ever', async () => {
+        const said: string[] = [];
+        for (const [degrees, wheel, shift] of [[-20, 680, false], [-45, 2000, true]] as const) {
+            const { camera, world } = pilot(200);
+            const go = (seconds: number, ...keys: string[]): void => { camera.held.clear(); for (const key of keys) camera.held.add(key); for (let i = 0; i < seconds * 60; i++) world.frame(); };
+            camera.flight = 'level';
+            go(0.2);
+            go(0.1, 'KeyC');
+            go(10);
+            camera.pitch = degrees * Math.PI / 180;
+            camera.speed = wheel;
+            go(5, 'KeyW', ...(shift ? ['ShiftLeft'] : []));
+            const before = world.high;
+            go(2);
+            const report = `at ${-degrees} degrees, wheel ${wheel}${shift ? ' with Shift' : ''}, it glides at ${before.toFixed(2)} m and is at ${world.high.toFixed(2)} m two seconds after the keys were let go`;
+            must(before - world.high < 0.2, report);
             said.push(report);
         }
         return said.join('; ');
