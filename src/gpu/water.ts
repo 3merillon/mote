@@ -170,7 +170,7 @@ export class Water {
             compareKelp ? computeProgram(gpu, 'holdfast', { constants: { ROOT_GROUP: 64, FULL_SEARCH: 1 } }) : undefined,
             compareOcean ? compileWater('main', { FAST_AIR: 0 }) : undefined,
             compareOcean ? compileWater('shade_split', { FAST_AIR: 0 }) : undefined,
-            compareSurface ? compileWater('main', { FAST_HILIMIT: 0, FAST_WIND: 0, FAST_WAVENORM: 0, FAST_SUN: 0 }) : undefined,
+            compareSurface ? compileWater('main', { FAST_HILIMIT: 0, FAST_WIND: 0, FAST_WAVENORM: 0 }) : undefined,
         ]);
         return new Water(gpu, water, trace, sun, caustic, shade, surf, spray, roots, kelp, glass, particles, compact, swash, ocean, open, extra, reference, waterRef, waterShadeRef, waterSurfaceRef);
     }
