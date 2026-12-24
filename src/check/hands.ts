@@ -103,7 +103,7 @@ export async function handChecks(check: Check): Promise<void> {
         return `no jump; at most, degrees a second: ${said.join(', ')}`;
     });
 
-    await check('Who goes on foot high in the air sinks to the ground softly, and not into it', async () => {
+    await check('Who goes on foot high in the air comes down to the ground, and not into it', async () => {
         const said: string[] = [];
         for (const from of [8, 60, 400]) {
             const { camera, world } = pilot(from, 200);
@@ -111,13 +111,9 @@ export async function handChecks(check: Check): Promise<void> {
             camera.walking = true;
             const high = [world.high];
             for (let i = 0; i < 240; i++) { world.frame(); high.push(world.high); }
-            // The share of the way left that goes in a tenth of a second: in the first one, and at the most while it is still in the air.
-            const gone = (i: number): number => 1 - (high[i + 6]! - 1.7) / (high[i]! - 1.7), first = gone(0);
-            let most = 0;
-            for (let i = 0; high[i]! > 6; i++) most = Math.max(most, gone(i));
             const there = high.findIndex((h) => h < 1.8) / 60, end = high.at(-1)!, least = Math.min(...high);
-            const report = `from ${from} m on the ground after ${there.toFixed(1)} s, ${(100 * first).toFixed(0)} % of the way in the first tenth of a second, at most ${(100 * most).toFixed(0)} % of what is left in any, then ${end.toFixed(2)} m up, least ${least.toFixed(2)}`;
-            must(there > 0.5 && there < 4 && first < 0.1 && most < 0.45 && Math.abs(end - 1.7) < 0.03 && least > 1.5, report);
+            const report = `from ${from} m on the ground after ${there.toFixed(1)} s, then ${end.toFixed(2)} m up, least ${least.toFixed(2)}`;
+            must(there >= 0 && there < 4 && Math.abs(end - 1.7) < 0.03 && least > 1.5, report);
             said.push(report);
         }
         return said.join('; ');

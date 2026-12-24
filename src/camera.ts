@@ -220,12 +220,46 @@ export class Camera {
 
     view(): View { return { eye: this.eye, fov: this.fov, ...this.axes() }; }
 
+    /** Level flight and walking, as they have been from the start (level-walker.ts): up and down are keys like the others, and the whole motion is eased and bent. */
+    private plainly(seconds: number): void {
+        const { right, ahead } = this.level(), forward = this.walking ? this.way : ahead;
+        let want: Vec3 = [0, 0, 0], fast = 1;
+        for (const code of this.held) {
+            const name = this.keys.of(code), m = name && MOVES[name];
+            if (name === 'fast') fast = FASTER;
+            if (!this.walking && (name === 'up' || name === 'down')) want = along(want, 1, this.up, name === 'up' ? 1 : -1);
+            if (!m) continue;
+            want = along(want, 1, right, m[0]);
+            want = along(want, 1, forward, m[2]);
+        }
+        const length = Math.hypot(...want), pace = length > 0 ? this.speed * this.pace * fast / length : 0;
+        const ease = 1 - Math.exp(-seconds * (this.walking ? 12 : length > 0 ? 5.5 : 9));
+        for (let k = 0; k < 3; k++) this.drive[k]! += (want[k]! * pace - this.drive[k]!) * ease;
+        this.lift = 0;
+        // What bends the motion follows from measurements, and they tremble. So the motion goes after it softly.
+        const bent = this.guide?.(this, [...this.drive]) ?? this.drive;
+        const follow = this.guide ? 1 - Math.exp(-seconds * 16) : 1;
+        for (let k = 0; k < 3; k++) this.motion[k]! += (bent[k]! - this.motion[k]!) * follow;
+        this.halt?.(this);
+        for (let k = 0; k < 3; k++) this.eye[k]! += this.motion[k]! * seconds;
+        this.settle();
+        this.swings(seconds);
+    }
+
+    /** How fast the gaze turns. */
+    private swings(seconds: number): void {
+        const gaze = this.view().ahead;
+        if (this.gaze && seconds > 0) {
+            for (let k = 0; k < 3; k++) this.swing[k]! += ((gaze[k]! - this.gaze[k]!) / seconds - this.swing[k]!) * Math.min(1, seconds * 20);
+        }
+        this.gaze = gaze;
+    }
+
     /** Moves by the held keys. Speed eases in over a fifth of a second, and out a little quicker. */
     step(seconds: number): void {
-        const { free } = this;
         if (this.lean && (this.lean.gone += seconds) >= this.lean.takes) this.lean = null;
-        const { right, ahead } = free ? this.axes() : this.level();
-        const forward = this.walking ? this.way : ahead;
+        if (!this.free) { this.plainly(seconds); return; }
+        const { right, ahead } = this.axes();
         let want: Vec3 = [0, 0, 0], roll = 0, rise = 0, shift = false;
         for (const code of this.held) {
             const name = this.keys.of(code), m = name && MOVES[name];
@@ -236,20 +270,19 @@ export class Camera {
             if (name === 'down') rise -= 1;
             if (!m) continue;
             want = along(want, 1, right, m[0]);
-            want = along(want, 1, forward, m[2]);
+            want = along(want, 1, ahead, m[2]);
         }
         const length = Math.hypot(...want);
-        const fast = !shift ? 1 : free ? FASTER_OUT + (FASTER - FASTER_OUT) / Math.sqrt(Math.max(1, this.pace)) : FASTER;
+        const fast = shift ? FASTER_OUT + (FASTER - FASTER_OUT) / Math.sqrt(Math.max(1, this.pace)) : 1;
         const most = Math.min(this.most, this.speed * this.pace * fast);
         const pace = length > 0 ? most / length : 0;
         const by = (pair: readonly number[]): number => pair[0]! + (pair[1]! - pair[0]!) * this.out;
-        let rate = this.walking ? 12 : by(length > 0 ? START : STOP);
-        if (free && Math.hypot(...this.drive) > most) rate = Math.max(rate, BRAKE);
+        let rate = by(length > 0 ? START : STOP);
+        if (Math.hypot(...this.drive) > most) rate = Math.max(rate, BRAKE);
         const ease = 1 - Math.exp(-seconds * rate);
         for (let k = 0; k < 3; k++) this.drive[k]! += (want[k]! * pace - this.drive[k]!) * ease;
-        // On foot these keys do other things.
-        const lifts = this.walking ? 0 : Math.max(-1, Math.min(1, rise)) * Math.max(most, this.suits[rise < 0 ? 1 : 0] * Math.min(2, fast));
-        this.lift += (lifts - this.lift) * (1 - Math.exp(-seconds * Math.max(this.walking ? 12 : by(lifts ? LIFTS : DROPS), Math.abs(this.lift) > Math.abs(lifts) ? BRAKE * (1 - this.out) : 0)));
+        const lifts = Math.max(-1, Math.min(1, rise)) * Math.max(most, this.suits[rise < 0 ? 1 : 0] * Math.min(2, fast));
+        this.lift += (lifts - this.lift) * (1 - Math.exp(-seconds * Math.max(by(lifts ? LIFTS : DROPS), Math.abs(this.lift) > Math.abs(lifts) ? BRAKE * (1 - this.out) : 0)));
         // What bends the motion follows from measurements, and they tremble. So the motion goes after it softly.
         const bent = this.guide?.(this, [...this.drive]) ?? along(this.drive, 1, this.up, this.lift);
         const follow = this.guide ? 1 - Math.exp(-seconds * 16) : 1;
@@ -259,20 +292,14 @@ export class Camera {
         const more = dot(off, this.up) * (Math.abs(this.lift) > 0.05 && follow < 1 ? 1 - Math.exp(-seconds * prompt) - follow : 0);
         for (let k = 0; k < 3; k++) this.motion[k]! += off[k]! * follow + this.up[k]! * more;
         this.halt?.(this);
-        const under = this.round && free && this.out < 1 ? unit(this.eye) : null;
+        const under = this.round && this.out < 1 ? unit(this.eye) : null;
         for (let k = 0; k < 3; k++) this.eye[k]! += this.motion[k]! * seconds;
         this.settle();
-        if (free) {
-            // Near the ground the gaze goes round the world with the eye, or a level flight would leave the ground behind. In space it holds.
-            if (under) this.turned = after(between(under, this.up, 1 - this.out), this.turned);
-            this.rolling += (roll * ROLL - this.rolling) * (1 - Math.exp(-seconds * 12));
-            if (Math.abs(this.rolling) > 1e-4) this.roll(this.rolling * seconds);
-        }
-        const gaze = this.view().ahead;
-        if (this.gaze && seconds > 0) {
-            for (let k = 0; k < 3; k++) this.swing[k]! += ((gaze[k]! - this.gaze[k]!) / seconds - this.swing[k]!) * Math.min(1, seconds * 20);
-        }
-        this.gaze = gaze;
+        // Near the ground the gaze goes round the world with the eye, or a level flight would leave the ground behind. In space it holds.
+        if (under) this.turned = after(between(under, this.up, 1 - this.out), this.turned);
+        this.rolling += (roll * ROLL - this.rolling) * (1 - Math.exp(-seconds * 12));
+        if (Math.abs(this.rolling) > 1e-4) this.roll(this.rolling * seconds);
+        this.swings(seconds);
     }
 
     /** Listens on the picture: click to look around with the mouse, or drag; Escape lets the mouse go. */

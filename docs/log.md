@@ -5,7 +5,11 @@ unless a line says otherwise.
 
 ## 2026-12-24: straight down with C, a panel in sections, and keys that can be changed
 
-The panel, the keys, the settings and the flight come over from the branch with the woods, without anything of the woods.
+The panel, the keys, the settings and the free flight (B) come over from the branch with the woods, without anything of the woods.
+
+**Level flight is as it was.** The new way down to the ground was made for both ways to fly. Flown by hand it did not feel right in level flight, which therefore has its old walker
+back (`src/world/level-walker.ts`), as walking has. All that follows about C and the ground is about the free flight. Checked by flying the version before and this one side by side over
+made-up ground: 40 flights with random keys, the same but for rounding.
 
 **What was wrong with C.** Three things. It moved along the camera's own axis, so an eye that looked down a little slid away
 sideways, and rock pushed it out along its slope. A height was kept from the ground by the speed the wheel was set to, not by the

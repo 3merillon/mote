@@ -10,6 +10,8 @@ import type { Camera, Vec3 } from '../camera.ts';
 import type { Feet, Renderer } from '../gpu/frame.ts';
 import { approach, halt, LEAST, learn, see, still, suits, type Probe, type Round, type Sight, type Wall } from './approach.ts';
 import { RADIUS } from './ground.ts';
+import { LevelWalker } from './level-walker.ts';
+import { lookingSoon } from './looking.ts';
 
 const EYE = 1.7;
 const KNEELING = 0.35;  // with C held, to look at a pebble
@@ -32,14 +34,6 @@ const along = (a: Vec3, s: number, b: Vec3, t: number): Vec3 => [a[0] * s + b[0]
 
 const points = (many: number): Probe[] => Array.from({ length: many }, () => ({ at: [0, 0, 0], out: [0, 0, 0], far: 0, top: NaN }));
 
-/**
- * Where a turning head will look a quarter of a second from now, so that ground about to come into view is made
- * first. `swing` is how fast the gaze moves, per second. The check that turns right round asks the same.
- */
-export function lookingSoon(ahead: Vec3, swing: Vec3): Vec3 {
-    const turned = [0, 1, 2].map((k) => ahead[k]! + Math.max(-4, Math.min(4, swing[k]!)) * 0.25) as Vec3;
-    return along(turned, 1 / (Math.hypot(...turned) || 1), turned, 0);
-}
 const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
 /** The eye's height from the middle of the world, and its motion, split into rising and level. */
@@ -129,9 +123,31 @@ export class Walker {
     /** Seconds since the feet have the say. */
     private afoot = 0;
     private rested = 0;
+    /** Level flight and walking are its business; what is known of the ground both of them know, so that a change in flight finds nobody blind. */
+    private readonly plain = new LevelWalker();
 
     /** All of it, once a frame, after the camera has moved. Tells the renderer where the eye goes next. */
     step(camera: Camera, renderer: Renderer, seconds: number): void {
+        const { plain } = this;
+        if (!camera.free) {
+            plain.step(camera, renderer, seconds);
+            this.clearance = plain.clearance;
+            this.nearest = plain.nearest;
+            this.land = plain.land;
+            this.known = plain.known;
+            this.fast = 0;
+            this.walls = [];
+            this.clock += seconds;
+            this.asked.set(renderer.feet!, { when: this.clock, wished: false });
+            if (this.asked.size > 60) this.asked.delete(this.asked.keys().next().value!);
+            const far = Math.hypot(...camera.eye);
+            if (far > FURTHEST) camera.eye = along(camera.eye, FURTHEST / far, camera.eye, 0);
+            return;
+        }
+        plain.clearance = this.clearance;
+        plain.nearest = this.nearest;
+        plain.land = this.land;
+        plain.known = this.known;
         this.stand(camera, seconds);
         const t = travel(camera);
         this.fast = camera.lift < -0.05 ? t.level : Math.max(t.level, this.fast * Math.exp(-seconds / 2));
@@ -195,6 +211,7 @@ export class Walker {
         // Whoever was put somewhere else since then has no use for it: an answer from orbit says something of half the world, and set the eye down in a mountain.
         const question = this.asked.get(from);
         if (!question) return;
+        this.plain.hear(from, heights, probes);
         // They come in the order they were asked in, and some pictures ask nothing.
         for (const f of this.asked.keys()) { if (f === from) break; this.asked.delete(f); }
         this.late = Math.max(this.clock - question.when, this.late * 0.95);
@@ -224,6 +241,7 @@ export class Walker {
     }
 
     forget(): void {
+        this.plain.forget();
         this.known = false;
         this.asked.clear();
         this.walls = [];
@@ -323,6 +341,7 @@ export class Walker {
 
     /** Bends a wanted motion, so that a flight comes near the ground without a blow or a bounce, and a walk goes round walls. */
     guide(camera: Camera, wish: Vec3): Vec3 {
+        if (!camera.free) return this.plain.guide(camera, wish);
         const v = [...wish] as Vec3, speed = Math.hypot(...v);
         // Level flight goes by the land at large, or it would slow down for every ridge.
         // Who comes down goes by the ground that is really there: by the mean it came over the first mountain at 2000 m/s, and was thrown up its side.
@@ -340,6 +359,7 @@ export class Walker {
 
     /** The last word, for rock that would be hit within a fifth of a second. No softness here. */
     halt(camera: Camera): void {
+        if (!camera.free) { this.plain.halt(camera); return; }
         const speed = Math.hypot(...camera.motion);
         if (speed < 1e-4) return;
         if (camera.walking) this.past(camera, camera.motion, speed, 0.2, 3);

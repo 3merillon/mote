@@ -101,9 +101,9 @@ splats of marbles. `npm run build` puts a static site in `dist/`, ready for any 
 | Key | Does |
 | --- | --- |
 | Click, then mouse | Look around. Esc lets the mouse go. Dragging works too |
-| W A S D or arrows | Move. When flying, Space goes straight up and C straight down to the ground, wherever you look |
+| W A S D or arrows | Move. When flying, Space goes up and C down. In free flight C goes straight down to the ground, wherever you look |
 | Shift | Faster: five times, and in free flight two and a half times far out, where you go faster by yourself |
-| Wheel | Sets the speed; walking and flying each keep their own. Up to a few hundred metres that is how fast you fly; higher up you go faster by yourself, and slow down again before you arrive. Near the ground 700 m/s is the most. Fly at the ground at a slant and you glide along it at the speed you set; fly at it steeply and you come to rest at the place you looked at |
+| Wheel | Sets the speed; walking and flying each keep their own. Up to a few hundred metres that is how fast you fly; higher up you go faster by yourself, and slow down again before you arrive. In free flight 700 m/s is the most near the ground: fly at it at a slant and you glide along it at the speed you set, fly at it steeply and you come to rest at the place you looked at |
 | F | Walk or fly. You start flying, 1.7 m above the ground. On foot C kneels, to look at a pebble |
 | B | Fly with a level horizon, as you do at the start, or freely. Freely, nothing is up: the mouse turns the camera about its own axes, without end, and W A S D move it along them |
 | Q E | Roll, in free flight |

@@ -21,7 +21,8 @@ import { upscaleChecks } from './upscale.ts';
 import { wavesOf } from './waves.ts';
 import { PAGE_SPLATS, buildMarbles, marbleField, type MarbleSpec, type Marbles } from '../scene/marbles.ts';
 import { FIELD_BYTES, MADE_BYTES, RADIUS, buildGround, type Ground } from '../world/ground.ts';
-import { Walker, lookingSoon } from '../world/walker.ts';
+import { lookingSoon } from '../world/looking.ts';
+import { Walker } from '../world/walker.ts';
 
 interface Outcome { name: string; pass: boolean; detail: string }
 const outcomes: Outcome[] = [];

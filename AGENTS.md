@@ -63,9 +63,11 @@ first. Read both before changing anything, and add to the log when a step ends.
   there. The answers are a few frames old. Motion is bent before it is made; being pushed out afterwards is the last resort. **The ground is
   not always below:** there are arches, and nothing here or in the skyline may assume it. Speed must not follow the ground or the nearest
   rock: near the ground the wheel alone sets it, and along slopes motion is turned, not slowed (`npm run check -- smooth`).
-- **What bends a flight never moves it by itself** (`src/world/approach.ts`): ground and ceilings change only how fast it rises or sinks, walls only how
+- **Level flight and walking have a walker of their own** (`src/world/level-walker.ts`, and `plainly` in camera.ts): the one they have had from the start. `walker.ts` hands over to it
+  whenever the flight is not a free one, and passes it every answer. The rules below are the free flight's. They were tried for level flight too, and did not feel right there yet.
+- **What bends a free flight never moves it by itself** (`src/world/approach.ts`): ground and ceilings change only how fast it rises or sinks, walls only how
   fast it goes along the ground, never sideways out of a slope. Pushed along the way out of the rock, C slid down every hillside and boulders threw the
-  eye up. Space and C are `camera.lift`, straight up and down in both ways to fly, and no part of the wish that is bent. The points of the
+  eye up. Space and C are `camera.lift`, straight up and down however the camera is turned, and no part of the wish that is bent. The points of the
   last few answers count together (`older`), for at speed a boulder has room between two points of one, near rock nobody goes faster than the first
   answer about the way allows (`blind`), and an eye that slides along a wall asks about its own way and the keys' way in turns. Nothing pushes an eye out of
   rock that went in: whoever changes this runs `npm run check -- "fast flight into"`.
@@ -73,7 +75,7 @@ first. Read both before changing anything, and add to the log when a step ends.
   approach.ts), goes by the height over what is really below (`suits`), and brakes late (`HARD`). Eased twice and measured from the sea it felt like mush, and behind a mountain it never came down.
 - **Coming down is held back by the sinking alone** (`sinking` in approach.ts), never by the speed as a whole: so a dive bends into a glide, and 680 m/s
   at 40 m stays 680. Only steeply at the ground, more than 37 degrees and wholly from 64, it comes to rest where it was going. Ground that rises against
-  a level flight is no sinking: held back as gently, every mountain lifted a flight further, and it flew 3 km over their tops. Only who comes down is
+  a flight that keeps its height is no sinking: held back as gently, every mountain lifted a flight further, and it flew 3 km over their tops. Only who comes down is
   slowed by the ground that is really there (`low`); by the mean of the land it arrived among mountains at 2000 m/s. `src/check/dives.ts` has dives,
   mountainsides and arrivals from orbit, `landings.ts` boulders, cliffs and the key for down, without a card; `approach.ts` the same over real ground.
 - **The camera** (`src/camera.ts`) flies in two ways. Level, as the page opens: `heading` and `pitch`, up is away from the ground, as on foot. Free

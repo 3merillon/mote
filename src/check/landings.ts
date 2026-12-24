@@ -29,10 +29,9 @@ export async function landingChecks(check: Check): Promise<void> {
     await check('The key for down goes straight down until the ground and rests there, the key for up straight up', async () => {
         const all = { aside: 0, up: 0, slowest: 0, quickest: Infinity, rest: [Infinity, 0], after: 0 };
         let flights = 0;
-        for (const [ground, hills, make] of ROUGH) for (const [wheel, shift] of WHEELS) for (const way of ['free', 'level'] as const) {
-            const beat = Math.floor(flights / 3) % 2 === 0 ? 60 : 30;
+        for (const [ground, hills, make] of ROUGH) for (const [wheel, shift] of WHEELS) {
+            const beat = flights % 3 === 0 ? 30 : 60;
             const { camera, world } = pilot(1000, hills, 7 + flights * 3.7, make);
-            camera.flight = way;
             // Whatever way the camera looks, and however it is rolled.
             camera.pitch = Math.sin(flights) * 1.3;
             camera.roll(flights * 0.7);
@@ -40,7 +39,7 @@ export async function landingChecks(check: Check): Promise<void> {
             camera.speed = wheel;
             camera.held.add('KeyC');
             if (shift) camera.held.add('ShiftLeft');
-            const first = [...camera.eye] as Vec3, name = `${ground}, ${named(wheel, shift, beat)}, ${way}`;
+            const first = [...camera.eye] as Vec3, name = `${ground}, ${named(wheel, shift, beat)}`;
             let far = Math.hypot(...first), down = NaN, up = 0, aside = 0, least = Infinity;
             for (let i = 0; i < 10 * beat; i++) {
                 world.frame(1 / beat);
@@ -66,7 +65,7 @@ export async function landingChecks(check: Check): Promise<void> {
             all.rest = [Math.min(all.rest[0]!, rest), Math.max(all.rest[1]!, rest)];
             flights++;
         }
-        return `${flights} times from 1 km over boulders, mountains, and the brink and the foot of a cliff, at 40 m/s to 2000 with Shift, 60 and 30 pictures a second, freely with any roll and level: at most ${all.aside.toFixed(5)} m aside, `
+        return `${flights} times from 1 km over boulders, mountains, and the brink and the foot of a cliff, at 40 m/s to 2000 with Shift, 60 and 30 pictures a second, with any roll: at most ${all.aside.toFixed(5)} m aside, `
             + `never up by more than ${all.up.toFixed(5)} m, down in ${all.quickest.toFixed(1)} to ${all.slowest.toFixed(1)} s, then at rest ${all.rest[0]!.toFixed(2)} to ${all.rest[1]!.toFixed(2)} m up`;
     });
 
@@ -155,7 +154,6 @@ export async function landingChecks(check: Check): Promise<void> {
         const late = [[20, 2], [20, 4], [30, 2], [30, 5], [60, 2], [60, 5], [60, 8], [120, 8]] as const, said: string[] = [];
         const fly = (beat: number, lag: number, wheel: number, shift: boolean, wall: { ahead: number; high: number; lean?: number }, from: number, gaze: readonly [number, number], parts: readonly (readonly [number, string])[]): { least: number; share: number; high: number } => {
             const { camera, world } = pilot(from, 0, 0, (w) => { w.cliff = wall; w.lag = lag; });
-            camera.flight = 'level';
             camera.turn(gaze[0], 0);
             camera.pitch = gaze[1];
             for (let i = 0; i < 12; i++) world.frame(1 / beat);
@@ -233,7 +231,6 @@ export async function landingChecks(check: Check): Promise<void> {
         for (const [degrees, wheel, shift] of [[-20, 680, false], [-45, 2000, true]] as const) {
             const { camera, world } = pilot(200);
             const go = (seconds: number, ...keys: string[]): void => { camera.held.clear(); for (const key of keys) camera.held.add(key); for (let i = 0; i < seconds * 60; i++) world.frame(); };
-            camera.flight = 'level';
             go(0.2);
             go(0.1, 'KeyC');
             go(10);
@@ -298,9 +295,8 @@ export async function landingChecks(check: Check): Promise<void> {
     // 500, and behind a mountain of 45 degrees it never came down. And it took a third of a second to act at all.
     await check('Forwards, faster and then down acts at once and goes down behind a mountain, too, however steeply that falls', async () => {
         const said: string[] = [];
-        for (const falls of [0, 0.5, 1]) for (const [wheel, most] of [[40, 6], [100, 15]] as const) for (const way of ['level', 'free'] as const) {
+        for (const falls of [0, 0.5, 1]) for (const [wheel, most] of [[40, 6], [100, 15]] as const) {
             const { camera, world } = pilot(150, 0, 7, (w) => { w.falls = falls; w.boulders = 1; w.late = 0.02; });
-            camera.flight = way;
             camera.speed = wheel;
             for (const key of ['KeyW', 'ShiftLeft']) { camera.held.add(key); for (let i = 0; i < 20; i++) world.frame(); }
             const before = world.high, rises = (): number => camera.motion.reduce((sum, v, k) => sum + v * camera.up[k]!, 0), sinks: number[] = [];
@@ -311,9 +307,9 @@ export async function landingChecks(check: Check): Promise<void> {
             let least = Infinity;
             for (let i = 0; i < 8 * 60; i++) { world.frame(); least = Math.min(least, world.far); if (i > 60 && i < 180) heights.push(world.high); }
             const high = heights.sort((a, b) => a - b)[Math.floor(heights.length * 0.9)]!, speed = Math.hypot(...camera.motion);
-            const report = `${way}, ${wheel * 5} m/s, ground that falls by ${falls} m a metre: from ${before.toFixed(0)} m to ${soon.toFixed(0)} m in a second, four fifths of the speed down after ${acts.toFixed(2)} s, then at most ${high.toFixed(1)} m up`;
+            const report = `${wheel * 5} m/s, ground that falls by ${falls} m a metre: from ${before.toFixed(0)} m to ${soon.toFixed(0)} m in a second, four fifths of the speed down after ${acts.toFixed(2)} s, then at most ${high.toFixed(1)} m up`;
             must(acts < 0.1 && soon < 0.3 * before && high < most && least > 0 && speed > 0.95 * wheel * 5, `${report}, never nearer to rock than ${least.toFixed(2)} m, at ${speed.toFixed(0)} m/s`);
-            if (way === 'level') said.push(report);
+            said.push(report);
         }
         return said.join('; ');
     });
