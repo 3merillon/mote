@@ -34,6 +34,8 @@ export interface Look {
     haze: number;
     /** Light thrown back by the ground, times what is true. */
     bounce: number;
+    /** How much wider than the sun alone makes it the edge of a shadow is, far from what throws it: 0 as it is, 1.5 two and a half times. */
+    softer: number;
     /** Coloured ground bounce from surrounding terrain albedo and two-surface multi-bounce sky ambient. */
     colouredBounce: boolean;
     /** The air for twelve bands of light, and the AgX curve. Off: for red, green and blue alone, and a curve for each. */
@@ -67,7 +69,7 @@ export const DEFAULT_LOOK: Readonly<Look> = {
     radius: 1.1, spacing: 1, widest: 96, blend: 0.35, sun: [-0.52, 0.66, -0.54],
     everything: false, showPages: false, magenta: false, closing: true, filter: true,
     slide: true, detail: 1.5, build: 384, pops: false, upscale: true, shownDetail: 1,
-    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, bands: false, exposure: 1,
+    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, softer: 1.5, colouredBounce: true, bands: false, exposure: 1,
 };
 
 /** Where rays look for the ground: down from `at`, and down along the way. */
@@ -368,6 +370,7 @@ export class Renderer {
         r.set('haze_near', hazeNear);
         r.set('haze_far', hazeFar);
         r.set('bounce', look.bounce);
+        r.set('softer', look.softer);
         this.exposure = look.exposure * (real ? exposureFor(view.eye.reduce((sum, v, k) => sum + v / away * sun[k]!, 0), high) : 1);
         r.set('exposure', this.exposure);
         r.set('charts_from', this.charts.from);

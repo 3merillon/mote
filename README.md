@@ -175,6 +175,8 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.time(15.5)` | Time of day where the walk begins, in hours | 15.5 |
 | `mote.sun(-0.52, 0.66, -0.54)` | Direction of the sun, for a sun the clock does not put anywhere | |
 | `mote.haze(1)` | Dust in the air, times what is usual. 0 is the clearest air there is | 1 |
+| `mote.relief(0.3)` | How much room a low sun's shadow charts leave for hills, as a share of the chart. Less: finer shadows on level ground, coarser ones on slopes. From 1 on they are as before, as fine one way as the other | 0.3 |
+| `mote.softer(1.5)` | How soft the edges of shadows are far from what throws them, beyond what the sun's own width makes: mountains' shadows two and a half times as soft, a stone's as it is. 0: as the sun makes them | 1.5 |
 | `mote.bounce(1)` | Light thrown back by the ground, times what is true | 1 |
 | `mote.colouredBounce(true)` | That light takes on the colour of the ground around it (key Z). Kept, as with the key | true |
 | `mote.bands(true)` | Air worked out in twelve bands of light, and the AgX curve (key Y). Kept, as with the key | false |

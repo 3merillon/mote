@@ -45,19 +45,21 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     let p = on_chart(chart, rel);
     let at = p.xy * f32(size);
     let thinned = near_sun * smoothstep(1.0, 0.45, page.spacing / chart.texel);
-    let r0 = min(F.radius * max(page.spacing, chart.texel) / chart.texel, WIDEST);
-    let r = min(max(r0, F.radius * max(page.spacing, chart.texel * mix(1.0, 1.25, thinned)) / chart.texel), WIDEST);
+    // Squeezed texels are thinned less where the ground faces the sun (chart-cut.wgsl), and there smaller discs meet.
+    let least = chart.texel * sqrt(chart.flat_ / max(f_pos, chart.flat_));
+    let r = min(F.radius * max(page.spacing, least) / chart.texel, WIDEST);
     // Along the plane of the disc: how much higher for a step to the right, and up. On a steep stone or thinned cliff
     // bed a disc projects narrower than a texel and slips between texel centres, leaving pinholes that leak sun specks
     // inside a shadow. Reaching inward by a texel closes them, on charts of less than a kilometre: ridges would grow wider.
-    let n_xy = vec2f(dot(normal, chart.right), dot(normal, chart.up));
+    let n_xy = vec2f(dot(normal, chart.right), chart.flat_ * dot(normal, chart.up));
+    let across = length(vec3f(n_xy.x, chart.flat_ * n_xy.y, 1e-3)) / length(vec3f(n_xy, 1e-3));      // a texel, the way the disc leans
     let lean = -n_xy / f_pos;
-    let lim = r0 * sqrt(max(0.0, 1.0 - f_pos * f_pos));
-    let min_minor = mix(0.92, 1.18, thinned) * near_sun;
+    let lim = r * sqrt(max(0.0, 1.0 - f_pos * f_pos));
+    let min_minor = across * mix(0.92, 1.18, thinned) * near_sun;
     let inward = select(1.0, f_pos / max(f_pos, min(min_minor / max(r, 1.0), 1.0)), is_sun);
     // The texels it can reach: a disc that leans covers a thin ellipse, not the square round it.
     let l = lean * inward;
-    let reach = r * sqrt(max(vec2f(0.0), 1.0 - l * l / (1.0 + dot(l, l)))) * 1.001 + 0.002;
+    let reach = r * vec2f(1.0, 1.0 / chart.flat_) * sqrt(max(vec2f(0.0), 1.0 - l * l / (1.0 + dot(l, l)))) * 1.001 + 0.002;
     let lo = max(vec2i(ceil(at - reach - 0.5)), vec2i(0));
     let hi = min(vec2i(floor(at + reach - 0.5)), vec2i(i32(size) - 1));
     let wide = max(hi - lo + 1, vec2i(0));
@@ -76,12 +78,12 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
         let texel = next;
         next.x++;
         if (next.x > hi.x) { next = vec2i(lo.x, next.y + 1); }
-        let off = vec2f(texel) + 0.5 - at;
+        let off = (vec2f(texel) + 0.5 - at) * vec2f(1.0, chart.flat_);        // in the wider texels
         let o2 = dot(off, off);
         let rise = dot(off, lean);
         let slope = select(rise, rise * inward, rise > 0.0);
         if (o2 + slope * slope > r * r) { continue; }
-        let dz = clamp(rise, -lim, min(lim, sqrt(max(0.0, r0 * r0 - min(o2, r0 * r0)))));
+        let dz = clamp(rise, -lim, min(lim, sqrt(max(0.0, r * r - o2))));
         let packed_h = pack_height(p.z + dz / f32(size), chart.room);
         let idx = start + u32(texel.y) * size + u32(texel.x);
         if (is_sun) {

@@ -287,7 +287,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
         let nearness = bitcast<f32>(hit.y);
         lit_at = select(rel, ray_of(at) / nearness, spacing * F.focal * nearness > 2.5);
         cell = spacing * (2.0 - slide);
-        if ((F.flags & (PLAIN_LIGHT | NO_SHADOWS)) == 0u && dot(n, F.sun) > 0.0) { into_the_box(lit_at); }
+        if ((F.flags & (PLAIN_LIGHT | NO_SHADOWS)) == 0u && dot(n, F.sun) > 0.0) { into_the_box(lit_at, cell); }
     }
     workgroupBarrier();
     ask_for_all(l);
@@ -301,7 +301,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
     } else if ((F.flags & PLAIN_LIGHT) != 0u) {
         light = plainly(hit.x, n, slide, at, lit_at);
     } else {
-        light = in_the_open(lit_at, n, cell, atomicLoad(&asked_of), hit.x, slide, at);
+        light = in_the_open(lit_at, n, cell, asked_of(), hit.x, slide, at);
     }
     textureStore(picture, id.xy, vec4f(light, min(bitcast<f32>(hit.y) * F.deep, 60000.0)));
 }

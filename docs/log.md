@@ -3,6 +3,55 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-24: shadows that keep their shape on the way out, and haze without bands
+
+The owner flew backwards from a mountain in the afternoon, the sun 2.6 degrees high: the shadows of whole mountains went out bit by bit,
+flickered at full speed, showed the squares of their charts, and lay a step away from their stones. Five causes, each found by asking the
+charts one by one at the places that changed.
+
+**Held too far off the ground.** Every place is lifted off its own ground by a texel or so towards the sun, and the more the lower the sun: here
+20 to 40 texels, on a chart of 16 m a texel a kilometre. A ridge 700 m off threw no shadow into the hollow behind it. The lift has a
+limit now (`GRAZING`). Places in the sun that see none of it from close by: 1.1 of 100 round the mountain below before, 1 of 10,000 now.
+
+**Half a light in every hollow.** The width of a soft edge went by the highest thing about, not by what throws the shadow. Now by that.
+
+**Charts with a hole.** Each left its middle to the next finer one. In the frame in which one of the two was drawn anew, or with the eye drawn
+back so fast that they lay apart, neither knew a mountain. Every chart holds all the ground in its ball now, the middle in coarser
+cells, and they are asked from the finest on, each for the share that is left. And they were asked in the wrong order for one frame whenever
+there was a gap between two that went out.
+
+| The way out to orbit, of a million places | before | now |
+| --- | ---: | ---: |
+| jump by more than a quarter of the sun in a frame | 43 | 2 |
+| by more than half | 3 | 0 |
+
+**Texels four to six times as long as they are wide.** A low sun sees the ground from the side, a strip across the middle of a square chart.
+The chart is squeezed until the strip fills it. Against the same places asked from close by, the light was off by 8.5 % of the sun on
+the mean before, by 4.0 % now; 500 m further back 7.3 and 2.9 %. Shadows begin at their stones, and their edges have no teeth.
+
+**The further from what throws it, the softer.** By the sun's own width alone the shadows of mountains lay on the plain as if cut out, seen from
+100 km up. They widen by up to two and a half times that now, half of it at a kilometre (`mote.softer`); a stone's shadow stays as it was.
+A wide edge takes 24 samples, for with eight it showed eight times beside itself.
+
+**What it costs.** The shading of a 4K picture in ms, every pixel drawn, still and in flight:
+
+| View | before | now |
+| --- | ---: | ---: |
+| 90 m over stones, towards the sun | 5.1, 5.0 | 6.2, 5.9 |
+| 3 km over mountains | 3.3, 4.5 | 5.2, 5.7 |
+| 73 km up | 2.1, 2.4 | 2.6, 2.9 |
+
+The owner's word: it may cost something, these are real faults.
+
+**What did not help, so nobody tries it again.** A larger lift (3.5 cells instead of 2.5) quiets the last flicker beside pebbles and lets the
+sun in under three times as many stones. Wider discs on thinned charts were there against pinholes; without them there are none either
+(0 on 36 charts), and shadows are steadier.
+
+**Bands in the haze.** The haze is kept as a solid picture, 160 x 90 rays and 32 steps deep, and read along a straight line between two steps.
+Some kilometres up nearly all of the air lies inside a single step before the ground, and the steps showed as bands across the shade of
+mountains, 3 of 255 in red at half past three from 23 km and 9 in the evening. It has 64 steps now, and from 5 to 7 km up on each
+pixel works out its own air.
+
 ## 2026-12-24: straight down with C, a panel in sections, and keys that can be changed
 
 The panel, the keys, the settings and the flight come over from the branch with the woods, without anything of the woods.

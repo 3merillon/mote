@@ -42,6 +42,7 @@ struct Frame {
     exposure : f32,     // the eye gets used to the dark
     sky_charts : u32,   // 0: so far away that the skyline does not matter
     bounce  : f32,      // light thrown back by the ground, times what is true
+    softer  : f32,      // how much wider than the sun alone makes it the edge of a shadow is far from what throws it (`blur_of`, sun.wgsl)
     shift   : vec2f,    // the picture is moved by under a pixel each frame, for the upscaler: pixels
     chunks  : u32,      // the scene's chunks of 64 splats: where the second part of a shared store begins
     // Of the charts, a bit for each: reading a record by its index costs as much as a sample of a picture.
@@ -51,9 +52,6 @@ struct Frame {
     suns_new  : u32,    // still coming in, or going out
     suns_two  : u32,    // the one before is still there, going out
     suns_gone : u32,    // and that one alone counts
-    suns_apart : u32,   // it lies so far off the next smaller one that some places are near the rim of both (`are_apart`, sun.wgsl)
-    suns_hollow : u32,  // its middle was left out for a smaller chart
-    suns_were_hollow : u32,     // the same of the one before
     suns_due  : u32,    // drawn anew in this frame
     tops_due  : u32,
     sun_quick : f32,    // how much the sun is being dragged, 0 to 1. 0 while it stands or only the day goes by

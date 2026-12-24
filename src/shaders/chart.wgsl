@@ -1,9 +1,9 @@
 // WHY: which places the sun and the sky reach. The world is drawn a second time as it looks from very far away:
 // once as the sun sees it, once from straight above. Such a picture keeps only heights towards the one who looks,
 // and is called a chart. Charts are nested around the eye, each twice as wide as the one before, and a brick goes
-// into one of them only: the smallest that holds it. Its splats are then about as large as the chart's texels.
-// So a place is in the sun if it is clear in every chart it lies in: what shades it may be a pebble at hand or a
-// mountain 200 km away.
+// into the smallest that holds it. Its splats are then about as large as the chart's texels. The middle of a chart of the
+// sun is filled with coarser cells of the same ground, so each holds all there is in its ball: what shades a place may be a
+// pebble at hand, which the finest chart there tells, or a mountain 200 km away, which only a large one knows.
 //
 // The sun is half a degree wide. Seen over the distance at which a chart's bricks lie that is always the same few
 // texels. Shadows come out sharp near what casts them and soft far from it, at one cost.
@@ -31,7 +31,7 @@ const SUN_WIDTH  = 0.00465;         // the sun's radius, seen from a distance of
 struct Chart {
     right  : vec3f,
     half_  : f32,                   // half its edge, metres. 0: there is none yet
-    up     : vec3f,
+    up     : vec3f,                 // over `flat_`: a chart of the sun is squeezed that way
     texel  : f32,                   // metres
     towards : vec3f,                // the one who looks
     room   : u32,                   // where it is being drawn, in words, and in the lowest 8 bits the number of this drawing
@@ -40,7 +40,11 @@ struct Chart {
     lies   : u32,                   // its level in the lowest 8 bits, and above them the layer its pictures lie in. Beside
                                     // `offset`, which all who look anything up read anyway
     shown  : f32,                   // how far this one has come in, 0 to 1. The rest is the one before, at ALL_CHARTS + its index
-    hole   : f32,                   // 1 when its middle was left out for a smaller chart, 0 when it holds the whole middle
+    hole   : f32,                   // 1 when a smaller chart has its middle (coarser cells fill it on the sun's), 0 when it holds all of its middle itself
+    // How wide a texel is upwards, as a share of how wide it is to the right. The sun of an evening sees the ground from the side, a
+    // thin strip across the middle of its chart, and a texel of the chart lay over six times as much ground one way as the other. So
+    // the chart is squeezed until the strip fills it. 1 for one from above.
+    flat_  : f32,
     // A chart from above is looked up with these alone (dome.wgsl): where the eye is on it, metres from its middle along its own
     // axes, and in one word its level (NO_TOP: there is none), its layer, and how it leans against the axes all of them share.
     eye_on : vec3f,
@@ -60,18 +64,16 @@ struct SunRow {
     right  : vec4f,
     up     : vec4f,
     drift  : u32,                   // how far shadows have moved on it since it was drawn, for each step of height: twice 16 bits
-    holds  : u32,                   // the ball in which the next smaller chart holds all there is: its middle and how large, 8 bits each.
-                                    // 0: it takes in all of HELD_BY_NEXT
+    flat_  : f32,                   // as in `Chart`
     high   : f32,                   // what to add to the height
     layer  : u32,
 }
 fn half_of(level: u32) -> f32 { return bitcast<f32>((level + 126u) << 23u); }       // half a chart's edge: FIRST_HALF times 2 to the level
-const DRIFT_UNIT = 0.03125;
-const HELD_BY_NEXT = 0.38;          // of a chart's half: the next smaller chart holds every brick this far from the middle
+const DRIFT_UNIT = 0.125;
 const HELD       = 0.92;            // of a chart's half: so near its middle it holds every brick that is not the next smaller one's
 const NO_ROOF = -0.5;       // on a chart from above, a height below all others
 
-// On a chart: to the right and up, 0 to 1 over its edge, and height, 0 to 1 over the same length.
+// On a chart: to the right and up, 0 to 1 over its edge, and height, 0 to 1 over as many metres as the edge to the right.
 fn on_chart(c: Chart, rel: vec3f) -> vec3f {
     let p = rel + c.offset;
     return vec3f(dot(p, c.right), dot(p, c.up), dot(p, c.towards)) / (2.0 * c.half_) + 0.5;

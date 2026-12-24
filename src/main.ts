@@ -372,6 +372,9 @@ async function start(loading: Loading): Promise<void> {
             for (const [name, on] of Object.entries(wanted)) { const at = SHOWN[name as keyof typeof SHOWN]; if (at && typeof on === 'boolean') look[at] = on; }
             return Object.fromEntries(Object.entries(SHOWN).map(([name, at]) => [name, look[at]]));
         },
+        /** How far the charts of a low sun are squeezed onto the ground: `relief` in src/gpu/charts.ts. */
+        relief: (value?: number) => { if (value !== undefined && value >= 0) renderer.charts.relief = value; return renderer.charts.relief; },
+        softer: (value?: number) => { if (value !== undefined && value >= 0) look.softer = value; return look.softer; },
         haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
         skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },
         upscale: (on?: boolean) => { look.upscale = on ?? look.upscale; return look.upscale; },

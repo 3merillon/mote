@@ -31,7 +31,7 @@ export class Followed {
     private readonly t: Tools;
     private readonly points: GPUBuffer;
     private readonly answers: GPUBuffer;
-    private readonly programs: Record<'remember' | 'ask' | 'march_there' | 'march_all' | 'buried' | 'lit_at' | 'specks', GPUComputePipeline>;
+    private readonly programs: Record<'remember' | 'ask' | 'ask_close' | 'march_there' | 'march_all' | 'buried' | 'lit_at' | 'specks', GPUComputePipeline>;
 
     private constructor(t: Tools, programs: Followed['programs']) {
         this.t = t;
@@ -44,10 +44,10 @@ export class Followed {
 
     static async here(t: Tools): Promise<Followed> {
         const make = (entry: string): Promise<GPUComputePipeline> => computeProgram(t.gpu, 'check-shade', { entry });
-        const [remember, ask, march_there, march_all, buried, lit_at, specks] = await Promise.all([
-            make('remember'), make('ask'), make('march_there'), make('march_all'), make('buried'), make('lit_at'), make('specks'),
+        const [remember, ask, ask_close, march_there, march_all, buried, lit_at, specks] = await Promise.all([
+            make('remember'), make('ask'), make('ask_close'), make('march_there'), make('march_all'), make('buried'), make('lit_at'), make('specks'),
         ]);
-        const f = new Followed(t, { remember, ask, march_there, march_all, buried, lit_at, specks });
+        const f = new Followed(t, { remember, ask, ask_close, march_there, march_all, buried, lit_at, specks });
         f.remember();
         return f;
     }
@@ -81,6 +81,27 @@ export class Followed {
             nodes.destroy();
         }
         return new Float32Array(await read(this.answers));
+    }
+
+    /** `ask`, and in the second number how much of the sun is free a cell and a bit over the place, asked from where the eye is now. */
+    async askClose(): Promise<Float32Array> {
+        const { renderer } = this.t;
+        const now = await this.ask();
+        const [charts, depths, tiles, , , level, nearer] = renderer.charts.looks;
+        this.run('ask_close', [renderer.uniform, null, null, charts!, depths!, tiles!, null, null, level!, nearer!, null, null, this.points, this.answers, null, renderer.charts.rows], Math.ceil(this.points.size / 48 / 64));
+        const close = new Float32Array(await this.t.read(this.answers));
+        for (let i = 0; i < now.length; i += 4) now[i + 1] = close[i + 1]!;
+        return now;
+    }
+
+    /** Where the points lie, metres from the middle of the world, and how large the ground's cells are there; null where there is no ground. */
+    async places(): Promise<(readonly [Vec3, number] | null)[]> {
+        const raw = await this.t.read(this.points);
+        const whole = new Int32Array(raw), f32 = new Float32Array(raw), unit = this.t.ground.unit;
+        return Array.from({ length: raw.byteLength / 48 }, (_, k) => {
+            const b = k * 12;
+            return whole[b + 3] ? [[0, 1, 2].map((j) => whole[b + j]! * unit + f32[b + 4 + j]!) as Vec3, f32[b + 7]!] as const : null;
+        });
     }
 
     /** Share of sky by charts and by rays, for one point in eight. */
@@ -223,6 +244,47 @@ export async function lightChecks(t: Tools): Promise<void> {
             return report;
         });
     }
+
+    // At 15:30 with the sun 2.6 degrees high, backwards from 5.7 km up to 6.9: the shadow of a whole mountain went out bit by bit, and thin
+    // threads of sunlight stood in the shade. Every chart held a place off its own ground by its own texels, 20 to 40 of them on the way to
+    // such a sun, and that doubled where the next chart took over. What is far off is asked again from close by, where all is finer.
+    await check('Mountains keep their shadows while the eye draws back', async () => {
+        renderer.resize(2560, 1440);
+        const near: Vec3 = [1331496.273, 4501397.25, 4315919.302], far: Vec3 = [1332504.816, 4504660.559, 4313901.847];
+        const ahead: Vec3 = [-0.254255, -0.822687, 0.508466];
+        look.sun = new Day(PLACE, 15.5).sun;
+        const said: string[] = [];
+        // The mountain in the middle of the picture, and the slopes at its lower right, by the pixel.
+        for (const [name, share, at_] of [['a mountain', 0.2, [0.572, 0.648]], ['the slopes beside it', 1, [0.74, 0.94]]] as const) {
+            const eye = near.map((v, k) => v + (far[k]! - v) * share) as Vec3;
+            camera.look(eye, eye.map((v, k) => v + 100 * ahead[k]!) as Vec3);
+            renderer.deep = 4000;
+            await settle();
+            await afresh();
+            const f = await Followed.here(t);
+            const places = await f.places();
+            const middle = places[Math.floor(at_[1] * renderer.height / APART) * Math.floor(renderer.width / APART) + Math.floor(at_[0] * renderer.width / APART)]?.[0];
+            must(!!middle, `${name}: the eye sees no ground there`);
+            const now = await f.ask();
+            camera.look(middle!.map((v, k) => v + 0.25 * (eye[k]! - v)) as Vec3, middle!);
+            renderer.deep = 1000;
+            await settle();
+            await afresh();
+            const close = await f.askClose();
+            f.destroy();
+            let count = 0, shade = 0, lit = 0;
+            places.forEach((p, k) => {
+                if (!p || now[k * 4]! < 0 || Math.hypot(p[0][0] - middle![0], p[0][1] - middle![1], p[0][2] - middle![2]) > 2500) return;
+                count++;
+                if (close[k * 4 + 1]! > 0.05) return;
+                shade++;
+                if (now[k * 4]! > 0.5) lit++;
+            });
+            said.push(`${name}: ${count} places, ${percent(shade / count)} surely in the shade, ${percent(lit / count, 2)} of all lit though they are`);
+            must(count > 2000 && shade > 0.4 * count && lit < 0.003 * count, said.join('; '));
+        }
+        return said.join('; ');
+    });
 
     for (const [name, look_at] of [
         ['standing among stones', () => stand(PLACE, 1.7, 0.5, -0.3)], ['a valley from 300 m up', () => stand([0.2, 0.6, -0.8], 300, 2.5, -0.4)],
