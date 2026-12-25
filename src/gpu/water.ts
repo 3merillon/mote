@@ -30,6 +30,23 @@ const trains = [
     [0.12, 0.31, -0.93, 0.18, 0.036], [0.072, -0.73, -0.64, 0.24, 0.032],
 ] as const;
 
+const ease = (from: number, to: number, x: number): number => {
+    const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
+    return t * t * (3 - 2 * t);
+};
+
+interface SourceGroups {
+    groups: GPUBindGroup[];
+    refGroups: GPUBindGroup[];
+    surfaceRefGroups: GPUBindGroup[];
+    traceGroups: GPUBindGroup[];
+    sunGroupProd?: GPUBindGroup;
+    causticGroups: GPUBindGroup[];
+    shadeGroups: GPUBindGroup[];
+    shadeRefGroups: GPUBindGroup[];
+    lensGroups: GPUBindGroup[];
+}
+
 export class Water {
     enabled = true;
     running = true;
@@ -66,7 +83,13 @@ export class Water {
     private lastTime = -1;
     private trail: Vec3 = [0, 0, 0];
     private agitation = 0;
+    private moveSpeed = 0;
+    private lastRealAt = 0;
+    private lastRealEye?: Vec3;
     submerged = false;
+    underwater = false;
+    nearWater = false;
+    wetMaskView!: GPUTextureView;
     spray = 1;
     breakers = 1;
     port = 0.36;
@@ -98,6 +121,9 @@ export class Water {
     private shadeRefGroups: GPUBindGroup[] = [];
     private sunTex?: GPUTexture;
     private causticTex?: GPUTexture;
+    private readonly noHit: GPUTexture;
+    private readonly noHitView: GPUTextureView;
+    private readonly hitViews = new WeakMap<GPUTexture, GPUTextureView>();
     private aboveSplit = false;
     private traceGroup?: GPUBindGroup;
     private sunGroup?: GPUBindGroup;
@@ -127,6 +153,17 @@ export class Water {
     private groups: GPUBindGroup[] = [];
     private refGroups: GPUBindGroup[] = [];
     private surfaceRefGroups: GPUBindGroup[] = [];
+    private warmedFast = false;
+    private sourceCache = new WeakMap<GPUTexture, SourceGroups>();
+    private surfSource?: GPUTexture;
+    private canopyView?: GPUTextureView;
+    private thicknessView?: GPUTextureView;
+    private frameBuf?: GPUBuffer;
+    private outputTex?: GPUTexture;
+    private scratchTex?: GPUTexture;
+    private ripplesView?: GPUTextureView;
+    private sizeW = 0;
+    private sizeH = 0;
     private source?: GPUTexture;
     private charts?: Charts;
     private ground?: Scene['ground'];
@@ -154,6 +191,12 @@ export class Water {
         this.uniform = make('sea', this.settings.layout.size);
         this.swellBuffer = make('swell', this.long.bytes.byteLength);
         this.spectrum = make('waves', this.wavesAt.bytes.byteLength);
+        this.noHit = gpu.device.createTexture({
+            label: 'water hit stub', size: [1, 1], format: 'rg32uint',
+            usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+        });
+        this.noHitView = this.noHit.createView();
+        this.wetMaskView = this.noHitView;
     }
 
     static async load(gpu: Gpu, compareKelp = false, compareOcean = false, compareSurface = false, boundaries = false): Promise<Water> {
@@ -201,19 +244,21 @@ export class Water {
     }
 
     prepare(eye: Vec3, frame: GPUBuffer, source: GPUTexture, output: GPUTexture, charts: Charts, air: Air, ground: NonNullable<Scene['ground']>, run: Dispatch, pieces:GPUBuffer, cloth = true, scratch?: GPUTexture): GPUBindGroup {
-        if (this.source !== source || this.charts !== charts || this.ground !== ground) {
-            const [records, depths, tiles, , , smooth, nearer] = charts.looks;
-            const canopy = this.surf.attach(frame, ground, this.uniform, this.swellBuffer, source, output, pieces);
-            const thickness=this.swash.liquid.attach(frame,source);
-            const open = [this.open.look, this.open.around, this.open.uniform];
-            const bindWater = (pipe: GPUComputePipeline) => this.surf.views.map(view => bind(this.gpu, pipe, frame, ground.nodes, ground.field, this.uniform, this.spectrum, source.createView(), output.createView(),
-                records!, depths!, tiles!, smooth!, nearer!, ...air.looks, this.swellBuffer, view, canopy, this.surf.ripples, sandMap(this.gpu).pools.createView(), thickness,
-                this.surf.ocean.view, null, null, null, this.surf.ocean.airView, null, null, null, ...open, charts.rowBuffer));
-            this.groups = bindWater(this.waterFast);
-            if (this.waterRef) this.refGroups = bindWater(this.waterRef);
-            if (this.waterSurfaceRef) this.surfaceRefGroups = bindWater(this.waterSurfaceRef);
+        const r = this.settings;
+        const river = this.medium;
+        const level = river.weight ? river.level : this.level;
+        const height = Math.hypot(...eye) - RADIUS - level;
+        const reset = !this.canopyView || !this.thicknessView
+            || this.frameBuf !== frame || this.outputTex !== output
+            || this.charts !== charts || this.ground !== ground
+            || this.scratchTex !== scratch || this.ripplesView !== this.surf.ripples
+            || this.sizeW !== source.width || this.sizeH !== source.height;
+        if (reset || (height < 200 && this.surfSource !== source)) {
+            this.sourceCache = new WeakMap();
+            this.canopyView = this.surf.attach(frame, ground, this.uniform, this.swellBuffer, source, output, pieces);
+            this.thicknessView = this.swash.liquid.attach(frame, source);
+            this.surfSource = source;
             if (scratch) {
-                const hitView = scratch.createView();
                 if (!this.sunTex || this.sunTex.width !== source.width || this.sunTex.height !== source.height) {
                     this.sunTex?.destroy();
                     this.sunTex = this.gpu.device.createTexture({
@@ -228,6 +273,36 @@ export class Water {
                         usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
                     });
                 }
+            }
+            this.frameBuf = frame;
+            this.outputTex = output;
+            this.charts = charts;
+            this.ground = ground;
+            this.scratchTex = scratch;
+            this.ripplesView = this.surf.ripples;
+            this.sizeW = source.width;
+            this.sizeH = source.height;
+        }
+        let cached = this.sourceCache.get(source);
+        if (!cached) {
+            const [records, depths, tiles, , , smooth, nearer] = charts.looks;
+            const canopy = this.canopyView!;
+            const thickness = this.thicknessView!;
+            const open = [this.open.look, this.open.around, this.open.uniform];
+            const waterHitView = (scratch ?? this.noHit).createView();
+            const bindWater = (pipe: GPUComputePipeline) => this.surf.views.map(view => bind(this.gpu, pipe, frame, ground.nodes, ground.field, this.uniform, this.spectrum, source.createView(), output.createView(),
+                records!, depths!, tiles!, smooth!, nearer!, ...air.looks, this.swellBuffer, view, canopy, this.surf.ripples, sandMap(this.gpu).pools.createView(), thickness,
+                this.surf.ocean.view, null, waterHitView, null, this.surf.ocean.airView, null, null, null, ...open, charts.rowBuffer));
+            const groups = bindWater(this.waterFast);
+            const refGroups = this.waterRef ? bindWater(this.waterRef) : [];
+            const surfaceRefGroups = this.waterSurfaceRef ? bindWater(this.waterSurfaceRef) : [];
+            let traceGroups: GPUBindGroup[] = [];
+            let sunGroupProd: GPUBindGroup | undefined;
+            let causticGroups: GPUBindGroup[] = [];
+            let shadeGroups: GPUBindGroup[] = [];
+            let shadeRefGroups: GPUBindGroup[] = [];
+            if (scratch && this.sunTex && this.causticTex) {
+                const hitView = scratch.createView();
                 const sunView = this.sunTex.createView();
                 const causticView = this.causticTex.createView();
                 const bindTrace = (p: GPUComputePipeline) => this.surf.views.map(view => bind(this.gpu, p, frame, null, null, this.uniform, null, source.createView(), output.createView(),
@@ -242,21 +317,27 @@ export class Water {
                 const bindShadeSplit = (p: GPUComputePipeline) => this.surf.views.map(view => bind(this.gpu, p, frame, null, null, this.uniform, this.spectrum, source.createView(), output.createView(),
                     null, null, null, smooth!, null, air.looks[0]!, null, ...air.looks.slice(2), this.swellBuffer, view, canopy, this.surf.ripples, sandMap(this.gpu).pools.createView(), thickness,
                     this.surf.ocean.view, null, null, hitView, this.surf.ocean.airView, sunView, null, causticView, ...open));
-                this.traceGroups = bindTrace(this.waterTrace);
-                this.sunGroupProd = bindSun(this.waterSun);
-                this.causticGroups = bindCaustic(this.waterCaustic);
-                this.shadeGroups = bindShadeSplit(this.waterShade);
-                if (this.waterShadeRef) this.shadeRefGroups = bindShadeSplit(this.waterShadeRef);
+                traceGroups = bindTrace(this.waterTrace);
+                sunGroupProd = bindSun(this.waterSun);
+                causticGroups = bindCaustic(this.waterCaustic);
+                shadeGroups = bindShadeSplit(this.waterShade);
+                if (this.waterShadeRef) shadeRefGroups = bindShadeSplit(this.waterShadeRef);
             }
-            this.lensGroups = this.surf.views.map(view => bind(this.gpu, this.glass, frame, output.createView(),
+            const lensGroups = this.surf.views.map(view => bind(this.gpu, this.glass, frame, output.createView(),
                 source.createView(), this.uniform, smooth!, ...Array(12).fill(null), this.swellBuffer, view, null, this.surf.ripples));
-            this.source = source;
-            this.charts = charts;
-            this.ground = ground;
+            cached = { groups, refGroups, surfaceRefGroups, traceGroups, sunGroupProd, causticGroups, shadeGroups, shadeRefGroups, lensGroups };
+            this.sourceCache.set(source, cached);
         }
-        const r = this.settings;
-        const river = this.medium;
-        const level = river.weight ? river.level : this.level;
+        this.source = source;
+        this.groups = cached.groups;
+        this.refGroups = cached.refGroups;
+        this.surfaceRefGroups = cached.surfaceRefGroups;
+        this.traceGroups = cached.traceGroups;
+        this.sunGroupProd = cached.sunGroupProd;
+        this.causticGroups = cached.causticGroups;
+        this.shadeGroups = cached.shadeGroups;
+        this.shadeRefGroups = cached.shadeRefGroups;
+        this.lensGroups = cached.lensGroups;
         r.set('radius', RADIUS + level);
         r.set('grade', river.gradient);
         r.set('fall', river.grade);
@@ -264,8 +345,18 @@ export class Water {
         r.set('north', river.north);
         r.set('reach', [river.x, river.y]);
         r.set('stream', river.stream ? (eye[1]<0 ? 2 : 1) : 0);
-        const height = Math.hypot(...eye) - RADIUS - level;
-        const volume = this.rise > 0 || river.stream ? this.interaction * Math.max(0, Math.min(1, (65 - height) / 25)) : 0;
+        const now = performance.now();
+        const realDt = (now - this.lastRealAt) / 1000;
+        const dist = this.lastRealEye ? Math.hypot(...eye.map((v, k) => v - this.lastRealEye![k]!)) : 0;
+        if (this.lastRealEye && realDt > 0.001 && realDt < 0.25 && dist < 500) {
+            this.moveSpeed += (dist / realDt - this.moveSpeed) * Math.min(1, realDt * 8);
+        } else if (dist >= 500 || realDt >= 0.25) {
+            this.moveSpeed = 0;
+        }
+        this.lastRealAt = now;
+        this.lastRealEye = [...eye];
+        const volume = (this.rise > 0 || river.stream ? this.interaction * Math.max(0, Math.min(1, (65 - height) / 25)) : 0)
+            * (1 - ease(25, 60, this.moveSpeed));
         const weight = volume * Math.max(0, Math.min(1, (65 + height) / 25));
         const slot = this.surf.step(r, eye, height, this.level, this.seconds, weight, volume, run);
         const patch = cloth ? this.surf.patch : undefined;
@@ -279,7 +370,7 @@ export class Water {
         }
         // Near the water's own level the waterline is drawn from the shore's waves alone: ease these out on the way down.
         const calm = this.rise * (1 + weight * 0.26 / PEAK) + this.port;
-        const settled = Math.max(0, Math.min(1, (height - calm - 0.05) / 0.8));
+        const settled = Math.max(0, Math.min(1, (height - calm - 0.03) / 1.5));
         this.open.step({
             eye, height, radius: RADIUS + level, seconds: this.seconds, shelter: this.medium.fetch, room: river.stream ? 0 : settled * settled * (3 - 2 * settled),
             swell: this.swell, waves: this.waves, gusts: Math.sqrt(this.wind), charts, frame,
@@ -336,6 +427,15 @@ export class Water {
         r.set('agitation', this.agitation);
         this.submerged = height < -peak - 0.12 && height > -40 &&
             (this.flecks + this.silt + this.bubbles) * this.lagoon > 0;
+        this.underwater = height < -peak - port - 0.025;
+        this.nearWater = !!scratch && height <= peak + port + 0.025 && !this.underwater;
+        if (this.nearWater) {
+            let v = this.hitViews.get(scratch!);
+            if (!v) { v = scratch!.createView(); this.hitViews.set(scratch!, v); }
+            this.wetMaskView = v;
+        } else {
+            this.wetMaskView = this.noHitView;
+        }
         if (this.growing || this.submerged) this.surf.root(run);
         offshoreWaves.forEach(({ vector, amplitude, omega }, i) => {
             const phase = eye[0] * vector[0] + eye[1] * vector[1] + eye[2] * vector[2] - omega * this.seconds;
@@ -363,7 +463,7 @@ export class Water {
         this.gpu.device.queue.writeBuffer(this.swellBuffer, 0, this.long.bytes);
         this.gpu.device.queue.writeBuffer(this.uniform, 0, r.bytes);
         this.gpu.device.queue.writeBuffer(this.spectrum, 0, this.wavesAt.bytes);
-        this.aboveSplit = height > peak + port + 0.025 && height < 12000 && (Math.hypot(...eye) - RADIUS) <= 40000;
+        this.aboveSplit = height > peak + port + 0.025 && height < 12000 && (Math.hypot(...eye) - RADIUS) <= 30000;
         this.traceGroup = this.traceGroups[slot];
         this.sunGroup = this.sunGroupProd;
         this.causticGroup = this.causticGroups[slot];
@@ -377,6 +477,14 @@ export class Water {
     render(encoder: GPUCommandEncoder, named: (label: string) => GPUComputePassDescriptor, group: GPUBindGroup, width: number, height: number, splitTiming: boolean): void {
         const gx = Math.ceil(width / 8), gy = Math.ceil(height / 8);
         if (this.useSplit && this.traceGroup && this.sunGroup && this.causticGroup && this.shadeGroup) {
+            if (!this.warmedFast) {
+                this.warmedFast = true;
+                const warm = encoder.beginComputePass({ label: 'water warm' });
+                warm.setPipeline(this.program);
+                warm.setBindGroup(0, group);
+                warm.dispatchWorkgroups(1, 1);
+                warm.end();
+            }
             if (splitTiming) {
                 const one = (label: string, pipe: GPUComputePipeline, bg: GPUBindGroup) => {
                     const pass = encoder.beginComputePass(named(label));
@@ -407,6 +515,7 @@ export class Water {
             }
             return;
         }
+        this.warmedFast = true;
         const pass = encoder.beginComputePass(named(splitTiming ? 'water render' : 'water'));
         pass.setPipeline(this.program);
         pass.setBindGroup(0, group);

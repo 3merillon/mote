@@ -99,15 +99,20 @@ export class Upscaler {
     private readonly record = new Records(structLayout(shaderText('upscale-record'), 'Upscale'));
     private readonly uniform: GPUBuffer;
     private readonly sampler: GPUSampler;
+    private readonly noCloudPic: GPUTexture;
+    private readonly noCloudFar: GPUTexture;
+    private readonly noCloudPicView: GPUTextureView;
+    private readonly noCloudFarView: GPUTextureView;
     private program: GPUComputePipeline | null = null;
     private stationary: GPUComputePipeline | null = null;
     private inputs: readonly GPUBuffer[] = [];
     private shower: GPURenderPipeline | null = null;
     private histories: GPUTexture[] = [];
+    private historyViews: GPUTextureView[] = [];
     private fars: GPUBuffer[] = [];
-    private groups: (GPUBindGroup | null)[] = [null, null];
+    private groups = new WeakMap<GPUTexture, Map<GPUTextureView, (GPUBindGroup | null)[]>>();
+    private readonly pictureViews = new WeakMap<GPUTexture, GPUTextureView>();
     private shows: (GPUBindGroup | null)[] = [null, null];
-    private picture: GPUTexture | null = null;
     private frameUniform: GPUBuffer | null = null;
     private flip = 0;
     private frames = 0;
@@ -120,6 +125,10 @@ export class Upscaler {
         this.format = format;
         this.uniform = gpu.device.createBuffer({ label: 'upscale', size: this.record.layout.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
         this.sampler = gpu.device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+        this.noCloudPic = gpu.device.createTexture({ label: 'no cloud picture', size: [1, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
+        this.noCloudFar = gpu.device.createTexture({ label: 'no cloud distance', size: [1, 1], format: 'rg32float', usage: GPUTextureUsage.TEXTURE_BINDING });
+        this.noCloudPicView = this.noCloudPic.createView();
+        this.noCloudFarView = this.noCloudFar.createView();
     }
 
     /** The motion check supplies its own gather pipeline and two extra inputs before setScene. */
@@ -149,11 +158,12 @@ export class Upscaler {
             this.histories = [0, 1].map((i) => device.createTexture({
                 label: `history ${i}`, size: [shownWidth, shownHeight], format: 'rgba16float', usage: STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC,
             }));
+            this.historyViews = this.histories.map((t) => t.createView());
             this.fars = [0, 1].map((i) => device.createBuffer({ label: `history depth ${i}`, size: shownWidth * shownHeight * 4, usage: GPUBufferUsage.STORAGE }));
             this.shows = [null, null];
             this.forget();
         }
-        this.groups = [null, null];
+        this.groups = new WeakMap();
     }
 
     /** The next frame starts a new history: a new world, or a jump. */
@@ -163,12 +173,11 @@ export class Upscaler {
     shift(): [number, number] { return shiftOf(this.frames, shiftPhases(this.shown[0], this.drawn[0])); }
 
     /** Gathers the frame just drawn (`picture`, at the size drawn) into the history. */
-    gather(encoder: GPUCommandEncoder, pass: GPUComputePassDescriptor, frame: GPUBuffer, picture: GPUTexture, view: View, focal: number, exposure: number): void {
+    gather(encoder: GPUCommandEncoder, pass: GPUComputePassDescriptor, frame: GPUBuffer, picture: GPUTexture, view: View, focal: number, exposure: number, clouds?: { pic: GPUTextureView; far: GPUTextureView }): void {
         if (!this.program || this.histories.length === 0) return;
-        if (picture !== this.picture || frame !== this.frameUniform) {
-            this.picture = picture;
+        if (frame !== this.frameUniform) {
             this.frameUniform = frame;
-            this.groups = [null, null];
+            this.groups = new WeakMap();
         }
         const [width, height] = this.drawn;
         const r = this.record;
@@ -194,14 +203,32 @@ export class Upscaler {
             (this.truncates && this.rounding ? UPSCALE_ROUND : 0));
         this.gpu.device.queue.writeBuffer(this.uniform, 0, r.bytes);
 
+        const cloudPic = clouds?.pic ?? this.noCloudPicView;
+        const cloudFar = clouds?.far ?? this.noCloudFarView;
+        let byCloud = this.groups.get(picture);
+        if (!byCloud) {
+            byCloud = new Map();
+            this.groups.set(picture, byCloud);
+        }
+        let slots = byCloud.get(cloudPic);
+        if (!slots) {
+            slots = [null, null, null, null];
+            byCloud.set(cloudPic, slots);
+        }
+        let picView = this.pictureViews.get(picture);
+        if (!picView) {
+            picView = picture.createView();
+            this.pictureViews.set(picture, picView);
+        }
         const i = this.flip;
         const pipeline = this.usingDirect ? this.stationary! : this.program;
         const group = this.usingDirect ? i + 2 : i;
-        this.groups[group] ??= bind(this.gpu, pipeline, frame, this.uniform, picture.createView(), this.histories[i ^ 1]!.createView(), this.sampler,
-            this.fars[i ^ 1]!, this.histories[i]!.createView(), this.fars[i]!, ...this.inputs);
+        slots[group] ??= bind(this.gpu, pipeline, frame, this.uniform, picView, this.historyViews[i ^ 1]!, this.sampler,
+            this.fars[i ^ 1]!, this.historyViews[i]!, this.fars[i]!,
+            ...(this.inputs.length ? this.inputs : [null, null]), cloudPic, cloudFar);
         const compute = encoder.beginComputePass(pass);
         compute.setPipeline(pipeline);
-        compute.setBindGroup(0, this.groups[group]!);
+        compute.setBindGroup(0, slots[group]!);
         compute.dispatchWorkgroups(Math.ceil(this.shown[0] / 8), Math.ceil(this.shown[1] / 8));
         compute.end();
         this.flip ^= 1;
@@ -213,7 +240,7 @@ export class Upscaler {
     show(encoder: GPUCommandEncoder, pass: Omit<GPURenderPassDescriptor, 'colorAttachments'>, frame: GPUBuffer, target: GPUTextureView): void {
         if (!this.shower || this.histories.length === 0) return;
         const i = this.flip ^ 1;
-        this.shows[i] ??= bind(this.gpu, this.shower, frame, this.uniform, this.histories[i]!.createView());
+        this.shows[i] ??= bind(this.gpu, this.shower, frame, this.uniform, this.historyViews[i]!);
         const render = encoder.beginRenderPass({ ...pass, colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store' }] });
         render.setPipeline(this.shower);
         render.setBindGroup(0, this.shows[i]!);
@@ -222,6 +249,6 @@ export class Upscaler {
     }
 
     destroy(): void {
-        for (const old of [...this.histories, ...this.fars, this.uniform]) old.destroy();
+        for (const old of [...this.histories, ...this.fars, this.uniform, this.noCloudPic, this.noCloudFar]) old.destroy();
     }
 }

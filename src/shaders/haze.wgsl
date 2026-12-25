@@ -100,13 +100,17 @@ fn sky_from_here(@builtin(global_invocation_id) id: vec3u) {
     let ends = sky_ends(F.high);
     let row = f32(id.y) - SKY_EDGE;
     let part = select(row / SKY_EDGE, row / (SKY.y - 1.0 - SKY_EDGE), row > 0.0);
+    let nadir = ends.down + part * abs(part) * select(-ends.down, ends.up, row > 0.0);
     let above = ends.edge + part * abs(part) * select(ends.down, ends.up, row > 0.0);
-    let mu = sin(above);
+    let deep_space = F.high > SEA;
+    let mu = select(sin(above), -cos(nadir), deep_space);
+    let side = select(cos(above), sin(nadir), deep_space);
+    let perp = select(-1.0, (SEA + F.high) * side, deep_space);
     let sun_mu = dot(F.sun, normalize(-F.middle));
-    let nu = mu * sun_mu + cos(above) * sqrt(max(1.0 - sun_mu * sun_mu, 0.0)) * cos(f32(id.x) / (SKY.x - 1.0) * PI);
-    let air = in_air(F.high, mu);
+    let nu = mu * sun_mu + side * sqrt(max(1.0 - sun_mu * sun_mu, 0.0)) * cos(f32(id.x) / (SKY.x - 1.0) * PI);
+    let air = in_air_perp(F.high, mu, perp);
     var r = NO_GLOW;
-    if (air.y > air.x) { r = air_along(F.high, mu, sun_mu, nu, air.x, air.y, 20u, r, select(0, 1, air.x == 0.0)); }
+    if (air.y > air.x) { r = air_along_at(F.high, mu, perp, sun_mu, nu, air.x, air.y, 20u, r, select(0, 1, air.x == 0.0)); }
     textureStore(skies, id.xy, 0, vec4f(r.gas, r.left.r));
     textureStore(skies, id.xy, 1, vec4f(r.dust, r.left.g));
     textureStore(skies, id.xy, 2, vec4f(r.many, r.left.b));

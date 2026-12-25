@@ -161,9 +161,6 @@ export class Renderer {
     /** The clouds' two pictures as they were last asked for: a view made anew in each frame would need new bindings. */
     private cloudLooks: GPUTextureView[] = [];
     private wet = false;
-    private draped = false;
-    private showingLens = false;
-    private misted = false;
     /** What the eye is used to, times the lever: as the last frame was drawn. */
     exposure = 1;
     /** What the card chose to draw, and what it found, a few frames ago. */
@@ -203,7 +200,6 @@ export class Renderer {
     picture: GPUTexture | null = null;
     smoothed: GPUTexture | null = null;
     private filtered: GPUTexture | null = null;
-    private presented: GPUTexture | null = null;
 
     private readonly gpu: Gpu;
     private readonly format: GPUTextureFormat;
@@ -242,7 +238,7 @@ export class Renderer {
     private hullLeast: GPUTexture | null = null;
     private hullView: GPUTextureView | null = null;
     private groups: Groups | null = null;
-    private shown: GPUBindGroup | null = null;
+    private shown = new WeakMap<GPUTexture, GPUBindGroup>();
     private turn = 0;
     /** Total shade compute dispatches submitted on the active shade pipeline, for opt-in warm-up. */
     shadeDispatches = 0;
@@ -320,7 +316,7 @@ export class Renderer {
         this.inPicture = device.createBuffer({ label: 'pages in the picture', size: 16 + scene.pageCount * 8, usage: STORAGE | INDIRECT });
         this.buildGroups = null;
         this.groups = null;
-        this.shown = null;
+        this.shown = new WeakMap();
     }
 
     /** The size drawn, and the size shown when that is larger: the upscaler makes up the difference. */
@@ -351,8 +347,7 @@ export class Renderer {
         this.before = null;
         this.popGroup = null;
         this.groups = null;
-        this.shown = null;
-        this.presented = null;
+        this.shown = new WeakMap();
     }
 
     private bindScene(p: Programs, scene: Scene): Groups {
@@ -423,8 +418,9 @@ export class Renderer {
             r.set('face'+i, [...scar.normal,0]);
         });
         r.set('deposit', [LEFT,BACK,SCALE,Number(this.digging)]);
-        if (map.changed) {
-            this.charts.disturb(map.strike,this.rubble.at(-1)?.turn===this.turn);
+        const newRubble = this.rubble.at(-1)?.turn === this.turn;
+        if (map.changed || newRubble) {
+            this.charts.disturb(map.strike || newRubble, newRubble);
             map.changed = map.strike = false;
         }
         r.set('unit', unit);
@@ -639,7 +635,7 @@ export class Renderer {
             wide.end();
             if (groups.pieces && this.fragmentCount) one('splat',p.pieces,groups.pieces,16,this.fragmentCount);
             if (p.ties && groups.ties) one('ties', p.ties, groups.ties, MOST_TIES / 64);
-            if (timed && cloudy) cloudy.draw(encoder, named, this.uniform, this.seen!, this.air);
+            if (timed && cloudy) cloudy.draw(encoder, named, this.uniform, this.seen!, this.air, this.hullView!);
             one('shade', p.shade, groups.shade[this.clouds?.shown ?? 0]!, ...tiles);
             this.shadeDispatches++;
             one('filter', p.filter, groups.filter, ...tiles);
@@ -688,22 +684,17 @@ export class Renderer {
                 this.air, this.picture!, this.filtered!, this.hullDepth!);
             if (this.trees) {
                 base = this.trees.draw(encoder, named, view.eye, this.uniform, scene.ground, this.charts,
-                    this.air, this.filtered!, this.hullDepth!, this.heights, this.look.sun, this.meadow?.flora);
+                    this.air, this.filtered!, this.hullDepth!, this.heights, this.look.sun, this.meadow?.flora, this.picture!);
             }
         }
         this.smoothed = base;
         const sea = scene.ground && !this.look.plain && this.water?.enabled ? this.water : null;
         if (this.wet !== !!sea) {
             this.upscaler.forget();
-            this.shown = null;
             this.wet = !!sea;
         }
         let showingLens = false;
         const sheet = scene.ground && this.cloth?.nearby(view.eye) ? this.cloth : undefined;
-        if (this.draped !== !!sheet) {
-            this.shown = null;
-            this.draped = !!sheet;
-        }
         sheet?.follow(encoder, view.eye, view.ahead);
         let image = sheet?.prepare(base) ?? base;
         // Advance the shore first. Draw cloth into the opaque picture so
@@ -754,19 +745,12 @@ export class Renderer {
             if (showingLens) sea.throughLens(run);
             else image = this.picture!;
         }
-        if (scene.ground && !this.look.plain && this.mist && !sea?.submerged) {
-            const clear = image;
-            image = this.mist.draw(encoder, named, view, this.look.sun, this.uniform, this.charts, this.air, image);
-            if (this.misted !== (image !== clear)) { this.misted = !this.misted; this.shown = null; }
+        if (scene.ground && !this.look.plain && this.mist && !sea?.underwater) {
+            image = this.mist.draw(encoder, named, view, this.look.sun, this.uniform, this.charts, this.air, image,
+                sea?.nearWater ? sea.wetMaskView : undefined);
         }
-        if (cloudy?.before(view)) cloudy.over(encoder, named, this.uniform, image);
-        // With smoothing off the presentation bind group follows the target too.
-        if (this.showingLens !== showingLens || this.presented !== image) {
-            this.showingLens = showingLens;
-            this.presented = image;
-            this.shown = null;
-        }
-        if (upscale) this.upscaler.gather(encoder, named('upscale'), this.uniform, image, view, 0.5 * height / Math.tan(view.fov * 0.5), this.exposure);
+        if (cloudy) cloudy.over(encoder, named, this.uniform, image, this.seen!);
+        if (upscale) this.upscaler.gather(encoder, named('upscale'), this.uniform, image, view, 0.5 * height / Math.tan(view.fov * 0.5), this.exposure, cloudy?.depthViews);
         const { counts } = scene;
         const back = this.watch || this.feet || counts ? this.backs.find((b) => !b.busy) : undefined;
         const feet = back && this.feet && groups.feet ? this.feet : null;
@@ -776,13 +760,17 @@ export class Renderer {
         if (target && upscale) {
             this.upscaler.show(encoder, { label: 'present', ...timer.pass('present') }, this.uniform, target);
         } else if (target) {
-            this.shown ??= bind(this.gpu, p.present, image.createView(), this.sampler, this.uniform);
+            let shown = this.shown.get(image);
+            if (!shown) {
+                shown = bind(this.gpu, p.present, image.createView(), this.sampler, this.uniform);
+                this.shown.set(image, shown);
+            }
             const present = encoder.beginRenderPass({
                 label: 'present', ...timer.pass('present'),
                 colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store' }],
             });
             present.setPipeline(p.present);
-            present.setBindGroup(0, this.shown);
+            present.setBindGroup(0, shown);
             present.draw(3);
             present.end();
         }

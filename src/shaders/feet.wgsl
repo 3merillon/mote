@@ -100,49 +100,67 @@ fn rock_at(p: vec3f) -> vec4f {
 }
 
 const FOR_SPLITS=false;
-var<workgroup> matches: array<Stone,48>;
-var<workgroup> cells: array<vec3i,48>;
-var<workgroup> scores: array<f32,48>;
+const STONE_SLOTS=67u;
+var<workgroup> matches: array<Stone,STONE_SLOTS>;
+var<workgroup> cells: array<vec3i,STONE_SLOTS>;
+var<workgroup> stone_bases: array<vec4f,STONE_SLOTS>;
+var<workgroup> scores: array<f32,STONE_SLOTS>;
 var<workgroup> winner: u32;
 
-// Eight nearest owner cells in each of the six rigid classes. Ask the
-// uncut surface. The nearest face with the right slope owns the hit.
+// Nearest owner cells in each of the six rigid classes (8 cells for 17..21,
+// and a 3x3x3 cube of 27 cells for class 22 so the whole 1.4 m rim is covered).
 fn find_owner(i:u32) {
-    if (i<48u) {
-        scores[i]=1e6;
-        let pixel=vec2u(vec2f(F.width,F.height))/2u;
-        let hit=hits[pixel.x+pixel.y*u32(F.width)];
-        let number=hit.x&NUMBER;
-        let depth=bitcast<f32>(hit.y);
-        if (number<FRAGMENT && depth>0.2 && (colours[number]&STONE_BIT)!=0u) {
-            let p=F.ahead/depth;
-            let size=17u+i/8u;
+    let pixel=vec2u(vec2f(F.width,F.height))/2u;
+    let hit=hits[pixel.x+pixel.y*u32(F.width)];
+    let number=hit.x&NUMBER;
+    let depth=bitcast<f32>(hit.y);
+    let valid=number<FRAGMENT && depth>0.2;
+    for (var idx=i; idx<STONE_SLOTS; idx+=64u) {
+        scores[idx]=1e6;
+        stone_bases[idx]=vec4f(0.0);
+        if (valid) {
+            let raw_p=F.ahead/depth;
+            let material=colours[number];
+            let p=raw_p-F.tread_up*loose_at(raw_p,material).x;
+            var size=22u;
+            var cell_off=vec3i(0);
+            if (idx<40u) {
+                size=17u+idx/8u;
+                let o=idx&7u;
+                cell_off=vec3i(vec3u(o&1u,(o>>1u)&1u,(o>>2u)&1u));
+            } else {
+                let o=idx-40u;
+                cell_off=vec3i(i32(o%3u)-1,i32((o/3u)%3u)-1,i32(o/9u)-1);
+            }
             let bits=vec3u(ROOT_BITS-1u-size);
             let home=F.eye_at>>bits;
-            let span=cell_size(size)*8.0;
-            let lower=home+vec3i(floor((p-from_eye(F,home<<bits))/span-0.5));
-            let c=lower+vec3i(vec3u(i&1u,(i>>1u)&1u,(i>>2u)&1u));
-            var s=candidate(size,c);
+            let h=cell_size(size);
+            let span=h*8.0;
+            let rel_cell=(p-from_eye(F,home<<bits))/span;
+            let lower=home+select(vec3i(floor(rel_cell-0.5)),vec3i(floor(rel_cell)),idx>=40u);
+            let c=lower+cell_off;
+            let s=candidate(size,c);
             if (s.size!=0u) {
-                let h=cell_size(size);
                 let base=from_eye(F,c<<bits);
-                let d=stone_at(s,(p-base)/h);
-                let normal=normalize(coarse(leaf_at(p),p).xyz);
-                let error=abs(d.w)*h+0.08*(1.0-clamp(dot(d.xyz,normal),-1.0,1.0));
-                if (error<0.032+0.07*s.bound*h) {
-                    scores[i]=error;
-                    cells[i]=c;
-                    s.at=bank_point(F,base+s.at*h);
-                    matches[i]=s;
+                cells[idx]=c;
+                matches[idx]=s;
+                stone_bases[idx]=vec4f(base,h);
+                if ((material&STONE_BIT)!=0u) {
+                    let d=stone_at(s,(raw_p-base)/h);
+                    let normal=normalize(coarse(leaf_at(raw_p),raw_p).xyz);
+                    let error=abs(d.w)*h+0.08*(1.0-clamp(dot(d.xyz,normal),-1.0,1.0));
+                    if (error<0.032+0.07*s.bound*h) {
+                        scores[idx]=error;
+                    }
                 }
             }
         }
     }
     workgroupBarrier();
     if (i==0u) {
-        winner=48u;
+        winner=STONE_SLOTS;
         var best=1e6;
-        for (var j=0u;j<48u;j++) {
+        for (var j=0u;j<STONE_SLOTS;j++) {
             if (scores[j]<best) { winner=j; best=scores[j]; }
         }
     }
@@ -185,7 +203,7 @@ fn probe(i: u32) -> vec4f {
         var extra = vec3f(0);
         if (i==12u && height<0.0 && height > -3.0) {
             let foot = bank_point(F,at-down*height);
-            if (sand_cover(foot)>0.5) { extra = foot; }
+            if (abs(foot.y)<12.0 && sand_cover(foot)>0.5) { extra = foot; }
         }
         // What lies under the walker, away from the bay.
         if (i==24u && height<0.0 && height > -3.0) { extra.z = soil_at(Spot(F.eye_at,F.eye_rest+F.feet-down*height)); }
@@ -229,21 +247,23 @@ fn main(@builtin(local_invocation_index) i: u32) {
             let p = F.ahead/depth;
             let base = p-F.tread_up*loose_at(p,material).x;
             let local = tread_point(F,base);
-            let bay = sand_cover(bank_point(F,base))>0.5;
+            let bay_q = bank_point(F,base);
+            let bay = abs(bay_q.y)<12.0 && sand_cover(bay_q)>0.5;
             let stone = (material & STONE_BIT)!=0u;
             var soil = 1.0;
             if (!bay) { soil = select(soil_at(Spot(F.eye_at,F.eye_rest+base)),0.0,stone); }
             if (soil>0.0) {
+                let in_tread = abs(local.y)<F.tread_reach && all(local.xz>=F.deposit.xy) && all(local.xz<=F.deposit.xy+32.0);
                 if (stone) {
                     if (i==0u) { extra = local; }
                     if (i==1u) { extra.z = -1.0; }
                     if (i==3u) { extra = unpack_colour(material); }
-                    if (winner<48u) {
+                    if (winner<STONE_SLOTS) {
                         let s=matches[winner];
                         let h=cell_size(s.size);
                         let inv=h/dot(s.x,cross(s.y,s.z));
                         if (i==4u) { extra=vec3f(cells[winner]); }
-                        if (i==5u) { extra=s.at; }
+                        if (i==5u) { extra=bank_point(F,stone_bases[winner].xyz+s.at*h); }
                         if (i==6u) { extra=inv*cross(s.y,s.z); }
                         if (i==7u) { extra=inv*cross(s.z,s.x); }
                         if (i==8u) { extra=vec3f(f32(s.size),length(inv*cross(s.x,s.y)),scores[winner]); }
@@ -251,23 +271,81 @@ fn main(@builtin(local_invocation_index) i: u32) {
                     if (i==2u) { extra = normalize(coarse(leaf_at(base),base).xyz-F.ahead*0.001); }
                 } else if (i<=1u) {
                     let n = normalize(coarse(leaf_at(base),base).xyz);
-                    let steep = dot(n,F.tread_up);
-                    if (steep>0.84 && (!bay || unpack_colour(material).r>1.32*unpack_colour(material).b)) {
-                        extra = select(local,vec3f(-dot(n,F.tread_x)/steep,-dot(n,F.tread_z)/steep,soil),i==1u);
+                    let up_dir = select(-F.down,F.tread_up,in_tread);
+                    let steep = dot(n,up_dir);
+                    if (steep>0.68 && (!bay || unpack_colour(material).r>1.32*unpack_colour(material).b)) {
+                        let sx = select(0.0,-dot(n,F.tread_x)/steep,in_tread);
+                        let sz = select(0.0,-dot(n,F.tread_z)/steep,in_tread);
+                        extra = select(local,vec3f(sx,sz,soil),i==1u);
                     }
-                } else {
+                } else if (in_tread) {
                     // Survey the unedited rim on a fixed 20 cm grid. The
                     // other 22 ground rays have 66 unused components. It leaves the
                     // last one free, where `probe` says what lies underfoot.
                     let first = floor(local.xz*5.0)-3.0;
                     let slot = select(i-2u,i-3u,i>12u);
+                    let lip_max = select(0.0,0.22,F.breaks>0u);
                     for (var k=0u; k<3u; k++) {
                         let j = 3u*slot+k;
                         if (j>=64u) { break; }
                         let shift = (first+vec2f(f32(j%8u),f32(j/8u)))*0.2-local.xz;
-                        let start = base+shift.x*F.tread_x+shift.y*F.tread_z+0.75*F.tread_up;
-                        let bed = to_ground(start,-F.tread_up,1.5);
-                        extra[k] = local.y+0.75-select(1.5,bed,bed>=0.0);
+                        let start = base+shift.x*F.tread_x+shift.y*F.tread_z+2.0*F.tread_up;
+                        let bed = to_ground(start,-F.tread_up,2.75);
+                        var best_d = 1e6;
+                        var screen_stone = false;
+                        if (bed>=0.0) {
+                            let hit_p = start-F.tread_up*bed;
+                            for (var m=0u; m<STONE_SLOTS; m++) {
+                                let sb = stone_bases[m];
+                                if (sb.w<=0.0) { continue; }
+                                let ms = matches[m];
+                                let q_cell = (hit_p-sb.xyz)/sb.w;
+                                let reach = stone_within(ms.bound,(0.78+lip_max)/sb.w);
+                                let off = q_cell-ms.at;
+                                if (dot(off,off)<=reach*reach) {
+                                    let st = stone_at(ms,q_cell);
+                                    var d_m = st.w*sb.w;
+                                    if (F.breaks>0u && abs(d_m)<0.28) {
+                                        let q_surf = hit_p-st.xyz*d_m;
+                                        let cut = spall(q_surf);
+                                        if (cut.depth>0.0) {
+                                            let c_n = normalize(cut.slope);
+                                            d_m = max(d_m,dot(hit_p-q_surf+cut.depth*cut.axis,c_n));
+                                        }
+                                    }
+                                    best_d = min(best_d,d_m);
+                                }
+                            }
+                            if (best_d>=0.75) {
+                                let bed_n = normalize(coarse(leaf_at(hit_p),hit_p).xyz);
+                                if (dot(bed_n,F.tread_up)<0.52) {
+                                    screen_stone = true;
+                                } else {
+                                    let shown_p = hit_p+F.tread_up*sand_at(hit_p).x;
+                                    let z_hp = dot(shown_p,F.ahead);
+                                    if (z_hp>F.near) {
+                                        let px_f = axis_of(F)+vec2f(dot(shown_p,F.right),-dot(shown_p,F.up))*(F.focal/z_hp);
+                                        if (all(px_f>=vec2f(0.0)) && all(px_f<vec2f(F.width,F.height))) {
+                                            let px = vec2u(px_f);
+                                            let h_px = hits[px.y*u32(F.width)+px.x];
+                                            let num_px = h_px.x&NUMBER;
+                                            if (num_px<FRAGMENT && (colours[num_px]&STONE_BIT)!=0u) {
+                                                let seen_z = 1.0/max(bitcast<f32>(h_px.y),1e-6);
+                                                if (abs(seen_z-z_hp)<0.06) { screen_stone = true; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let h_val = local.y+2.0-select(2.75,bed,bed>=0.0);
+                        var packed = h_val;
+                        if (best_d<0.75) {
+                            packed += 2000.0+clamp(round((0.76-best_d)*100.0),1.0,95.0)*100.0;
+                        } else if (screen_stone) {
+                            packed += 1000.0;
+                        }
+                        extra[k] = packed;
                     }
                 }
             }

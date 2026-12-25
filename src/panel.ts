@@ -17,8 +17,8 @@ export const byId = <T extends HTMLElement>(id: string): T => {
     return element as T;
 };
 
-/** `hint`: a sentence for whoever rests on it with the mouse, and for screen readers. `when`: only then is it there. */
-interface Named { readonly label: string; readonly hint?: string; readonly when?: () => boolean }
+/** `hint`: a sentence for whoever rests on it with the mouse, and for screen readers. `when`: only then is it there. `capText`: a fixed key shown beside it when its key is not in the table. */
+interface Named { readonly label: string; readonly hint?: string; readonly when?: () => boolean; readonly capText?: string }
 /** Turns something on and off. */
 export interface Switch extends Named { readonly kind: 'switch'; readonly key?: ActionName; readonly state: () => boolean; readonly act: () => void }
 /** Does something once. */
@@ -183,7 +183,7 @@ export class Panel {
         this.refresh();
     }
 
-    private keep(): void { this.kept.set('page', { shut: !this.open, rate: this.rateShown }); }
+    private keep(): void { this.kept.set('page', { ...group(this.kept.get('page')), shut: !this.open, rate: this.rateShown }); }
 
     private section({ id, title, open = false, note, items }: Section): HTMLDetailsElement {
         const was = group(this.kept.get('open'))[id];
@@ -229,6 +229,7 @@ export class Panel {
         if (item.kind === 'switch' || item.kind === 'button') {
             const button = make('button', { type: 'button', title: hint, className: item.kind }, make('span', {}, label));
             if (item.key) { button.append(this.cap(item.key)); this.does.set(item.key, item.act); }
+            else if (item.capText) button.append(make('kbd', {}, item.capText));
             button.addEventListener('click', (event) => { letGo(event); this.run(item.act); });
             if (item.kind === 'switch') {
                 button.role = 'switch';

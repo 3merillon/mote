@@ -11,20 +11,35 @@
 @group(0) @binding(5) var<storage, read_write> depths_kept : array<f32>;
 @group(0) @binding(6) var laid : texture_storage_2d_array<rgba16float, write>;
 
-// Metres of water at a place. y: 1 if a chart knows it.
-fn deep_at(rel: vec3f, wanted: u32) -> vec2f {
-    let level = max(wanted, F.charts_from);
-    let k = SUN_CHARTS + level % TOP_CHARTS;
-    let c = charts[k];
-    if (c.half_ == 0.0 || level_of(c) != level) { return vec2f(0.0); }
+fn sample_chart(c: Chart, rel: vec3f) -> vec2f {
+    if (c.half_ <= 0.0) { return vec2f(0.0); }
     let p = on_chart(c, rel);
-    if (any(p.xy < vec2f(0.004)) || any(p.xy > vec2f(0.996))) { return vec2f(0.0); }
+    if (any(p.xy < vec2f(0.008)) || any(p.xy > vec2f(0.992))) { return vec2f(0.0); }
     let t = textureSampleLevel(tops, level_, p.xy, layer_of(c), 0.0);
     if (t.y < 0.5) { return vec2f(0.0); }
     let q = vec3f(p.xy - 0.5, t.x / t.y) * 2.0 * c.half_;
     let there = c.right * q.x + c.up * q.y + c.towards * q.z - c.offset;
     let y = dot(there, normalize(-F.middle));
     return vec2f(-(open.height + y + 0.5 * (dot(there, there) - y * y) / open.radius), 1.0);
+}
+
+// Metres of water at a place. y: 1 if a chart knows it.
+fn deep_at(rel: vec3f, wanted: u32) -> vec2f {
+    let end = min(F.charts_from + TOP_CHARTS, 28u);
+    for (var lv = max(select(7u, 11u, wanted >= 15u), F.charts_from); lv < end; lv++) {
+        let k = SUN_CHARTS + lv % TOP_CHARTS;
+        let c = charts[k];
+        if (c.half_ == 0.0 || level_of(c) != lv) { continue; }
+        var now_d = sample_chart(c, rel);
+        if (now_d.y > 0.0) {
+            if (c.shown < 1.0) {
+                let old_d = sample_chart(charts[ALL_CHARTS + k], rel);
+                if (old_d.y > 0.0) { now_d.x = mix(old_d.x, now_d.x, c.shown); }
+            }
+            return now_d;
+        }
+    }
+    return vec2f(0.0);
 }
 
 @compute @workgroup_size(8, 8)
@@ -46,8 +61,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // Nobody knows: take it for deep. That is so over all oceans, whose floors the charts do not always hold.
     var now = 500.0;
     if (sum.y > 0.0) { now = clamp(sum.x / sum.y, -50.0, 500.0); }
-    let was = depths_kept[k];
-    let next = select(mix(was, now, 0.3), now, open.fresh != 0u);
-    depths_kept[k] = next;
-    textureStore(laid, at, 2u * OPEN_SQUARES + id.z, vec4f(next, 0.0, 0.0, 0.0));
+    depths_kept[k] = now;
+    textureStore(laid, at, 2u * OPEN_SQUARES + id.z, vec4f(now, 0.0, 0.0, 0.0));
 }

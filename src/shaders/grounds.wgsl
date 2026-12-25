@@ -168,7 +168,7 @@ fn cracks_height(c: Cracks, soft: vec2f) -> vec2f {
 }
 // How much bare rock a place has. Not in the valleys of the lakes, which are filled, nor under sand or lava.
 fn bedrock_at(patch_: f32, up: vec3f, rock: f32) -> f32 {
-    if (!WITH_BLOCKS || rock < 0.60 || patch_ < -0.10) { return 0.0; }
+    if (!WITH_BLOCKS || MAPPED || rock < 0.60 || patch_ < -0.10) { return 0.0; }
     let other = max(max(basin(up), region(up, SITE_BASALT)), max(region(up, SITE_DUNES), region(up, SITE_LAGOON)));
     return (1.0 - other) * smoothstep(0.60, 0.88, rock) * smoothstep(-0.10, 0.09, patch_);
 }
@@ -322,7 +322,7 @@ fn relief_told(corner: vec3i, level: u32) -> f32 {
 
 // What a foot meets, as a place in the list of soils.ts, or 0 for ground that does not give way.
 fn soil_at(s: Spot) -> f32 {
-    if (!EARTHLIKE) { return 0.0; }
+    if (!EARTHLIKE) { return select(0.0, 6.0, rockiness(s, relief_at(s)) < 0.78); }
     let up = normalize(metres(s));
     let high = altitude(s);
     if (snow_on(up, high) > 0.95) { return 4.0; }
@@ -335,7 +335,11 @@ fn soil_at(s: Spot) -> f32 {
         return select(0.0, 3.0, sediment(up, high) > 0.5);
     }
     if (basin(up) > 0.5 && clay_at(patch_, up, high - lake_level(up)) > 0.4) { return 5.0; }
-    return select(0.0, 6.0, rockiness(s, relief_at(s)) < 0.45 && arid_at(s) < 0.5);
+    if (sediment(up, high) > 0.45) { return 1.0; }
+    let rock = rockiness(s, relief_at(s));
+    if (basin(up) == 0.0 && abs(high) < 3.5 && rock < select(0.72, 0.84, MAPPED)) { return 1.0; }
+    if (arid_at(s) >= 0.5 && rock < 0.82) { return 2.0; }
+    return select(0.0, 6.0, rock < select(0.78, 0.88, MAPPED));
 }
 
 // The same for the eye. Where there are two numbers, the first is for a splat's own cells, the second for its parent's.

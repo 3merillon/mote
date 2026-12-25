@@ -154,7 +154,7 @@ fn in_the_open(rel: vec3f, reach: f32, top: f32) -> f32 {
 // How far a brick has come from its parent's looks to its own. The slide is a matter of distance: it starts where the family
 // opens and ends well before one of its members opens in turn. A family that came late slides in over time instead.
 fn slide_of(n: Node) -> f32 {
-    if (n.parent == NONE || (F.flags & NO_SLIDING) != 0u) { return 1.0; }
+    if (n.parent == NONE || (F.flags & NO_SLIDING) != 0u || (EARTHLIKE && n.level <= 3u)) { return 1.0; }
     let parent = too_large(n.at >> vec3u(1u), n.level - 1u, vec3f(0.0), control.strain) * slope_allows(pages[n.parent], vec3f(0.0));
     let far = clamp((parent - 1.0) / SLIDE_OVER, 0.0, 1.0);
     let grown = clamp((F.time - n.born) * max(parent, 1.0) / LATE_SLIDE, 0.0, 1.0);
@@ -171,10 +171,13 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     let slide = slide_of(n);
     if (slide != n.slide) { nodes[e].slide = slide; }
 
+    // Continents and the Earth map enter the field at level 2 (`shores_row`, `earth_ground`); closing below level 3
+    // left `leaf_at` reading level 1 noise or the bare root sphere from deep space.
+    let globe_base = EARTHLIKE && n.level <= 2u;
     // From three places: here, there, and half way, so that passing by close is not missed.
     let half_way = 0.5 * F.soon;
-    let large = vec3f(too_large(n.at, n.level, vec3f(0.0), control.strain), too_large(n.at, n.level, F.soon, control.strain),
-        too_large(n.at, n.level, half_way, control.strain));
+    let large = max(vec3f(too_large(n.at, n.level, vec3f(0.0), control.strain), too_large(n.at, n.level, F.soon, control.strain),
+        too_large(n.at, n.level, half_way, control.strain)), select(vec3f(0.0), vec3f(2.5), globe_base));
     // Most bricks have no children and look fine enough from everywhere. They want nothing, and their page is not read: all
     // that follows only makes a need smaller.
     if (n.kids == NONE && max(large.x, max(large.y, large.z)) * AHEAD <= 1.0) {
@@ -183,7 +186,7 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     }
 
     let page = pages[e];
-    let now = large.x * slope_allows(page, vec3f(0.0));
+    var now = large.x * slope_allows(page, vec3f(0.0));
     let soon = max(large.y * slope_allows(page, F.soon), large.z * slope_allows(page, half_way));
     let h = cell_size(n.level);
     let centre = from_eye(F, corner_of(n.at, n.level)) + 8.0 * h;
@@ -213,7 +216,7 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
         for (var o = 0u; o < 8u; o++) { last = max(last, atomicLoad(&sight[n.kids * 8u + o])); }
         atomicStore(&sight[e], last);
     }
-    let before = need;
+    var before = need;
     if (need > 0.12 && away_ball > 2.2 * bubble && F.clock - atomicLoad(&sight[e]) > 40u) {
         if (page.count > 0u) {
             let patch_ = from_eye(F, page.origin) + page.centre;
@@ -222,6 +225,11 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
             let b = bearing(centre);
             need *= in_the_open(centre, reach, b.slope + 0.62 * reach / b.away);       // half the height of the brick, and a little
         }
+    }
+    if (globe_base) {
+        now = max(now, 2.5);
+        need = max(need, 2.5);
+        before = need;
     }
     let can_split = n.level < DEEPEST && (n.state >> 8u) != 0u;
 

@@ -133,11 +133,50 @@ fn river_bed(s: Spot, lake: vec3f, value: f32, h: f32) -> f32 {
     return value+t*clamp(target_-value,-0.95,0.95);
 }
 
-// Blend in basins and banks at the same level as mountain uplift.
-fn landmarks(s: Spot, ground: f32, h: f32) -> f32 {
+// Regional landmark blend weight and band-limited elevation for seeded worlds (`!MAPPED`) across levels 2..6,
+// keeping coarse octaves damped inside regional plateaus and matching sphere-curvature bias at every level so
+// coastlines never jump or cut square brick steps when level 6 opens.
+fn landmark_weight(up: vec3f) -> f32 {
+    if (!EARTHLIKE || MAPPED) { return 0.0; }
+    let plain = max(region(up,SITE_SAVANNA),region(up,SITE_DUNES));
+    let rim = basin(up);
+    let beach = max(region(up,BANK_UP),max(region(up,SITE_LAGOON),region(up,SITE_BASALT)));
+    let cold = max(region(up,SITE_TUNDRA),region(up,SITE_SNOW));
+    return max(max(plain,rim),max(beach,cold));
+}
+
+fn landmark_height(s: Spot, up: vec3f, level: u32) -> f32 {
+    let r = select(select(relief_2(s), relief_4(s), level >= 3u), relief_at(s), level >= 5u);
+    let warp = noise_in(s, 24u, 539u) * smoothstep(2.0, 4.0, f32(level));
+    let rim = basin(up);
+    let beach = max(region(up,BANK_UP),max(region(up,SITE_LAGOON),region(up,SITE_BASALT)));
+    let cold = max(region(up,SITE_TUNDRA),region(up,SITE_SNOW));
+    var height = 440.0 + 180.0 * warp;
+    if (cold > 0.0) { height = 190.0 + 155.0 * warp + 0.072 * lift(r); }
+    if (rim > 0.0) {
+        let centre = select(SITE_LAKE,SITE_FEN,up.y<0.0);
+        let d = (up-centre)*RADIUS;
+        let east = normalize(cross(vec3f(0,1,0),centre));
+        let radius = length(vec2f(dot(d,east),1.54*dot(d,cross(centre,east))));
+        let bowl = select(smoothstep(0.0, 52000.0, radius), smoothstep(8500.0, 39000.0, radius + 4200.0 * warp), level >= 4u);
+        height = select(HIGHLAND.x,LOWLAND.x,up.y<0.0) - 160.0 + 660.0 * bowl + 55.0 * warp;
+    }
+    if (beach > 0.0) {
+        let centre = select(select(SITE_LAGOON,SITE_BASALT,up.y>0.0),BANK_UP,region(up,BANK_UP)>0.0);
+        let east = normalize(cross(vec3f(0,1,0),centre));
+        let inland = dot(up-centre,east)*RADIUS;
+        let span = max(35000.0, 1.3 * cell_size(level));
+        height = 800.0 * tanh(inland / span) + 108.0 * warp + lift(r);
+    }
+    return height;
+}
+
+// Blend in basins and banks across levels 2..6 (and mapped lake floors at level 6).
+fn landmarks(s: Spot, ground: f32, level: u32, h: f32) -> f32 {
     if (!EARTHLIKE) { return ground; }
     let up = normalize(metres(s));
     if (MAPPED) {
+        if (level != LIFTED) { return ground; }
         // The map does not hold the floor of a lake. Everything else is as it says.
         let centre = select(SITE_LAKE,SITE_FEN,up.y<0.0);
         let d = (up-centre)*RADIUS;
@@ -150,29 +189,21 @@ fn landmarks(s: Spot, ground: f32, h: f32) -> f32 {
         let height = select(HIGHLAND.x,LOWLAND.x,up.y<0.0)-deep.x+(deep.x+deep.y)*(smoothstep(8500.0,39000.0,radius+4200.0*warp)+0.08*warp);
         return mix(ground,(altitude(s)-height)/h,weight);
     }
-    let plain = max(region(up,SITE_SAVANNA),region(up,SITE_DUNES));
-    let rim = basin(up);
-    let beach = max(region(up,BANK_UP),max(region(up,SITE_LAGOON),region(up,SITE_BASALT)));
-    let cold = max(region(up,SITE_TUNDRA),region(up,SITE_SNOW));
-    let weight = max(max(plain,rim),max(beach,cold));
-    if (weight<=0.0) { return ground; }
-    let warp = noise_in(s,24u,539u);
-    var height = 440.0 + 180.0*warp;
-    if (cold>0.0) { height=190.0+155.0*warp+0.072*lift(relief_at(s)); }
-    if (rim>0.0) {
-        let centre = select(SITE_LAKE,SITE_FEN,up.y<0.0);
-        let d = (up-centre)*RADIUS;
-        let east = normalize(cross(vec3f(0,1,0),centre));
-        let radius = length(vec2f(dot(d,east),1.54*dot(d,cross(centre,east))));
-        height = select(HIGHLAND.x,LOWLAND.x,up.y<0.0)-160.0+660.0*smoothstep(8500.0,39000.0,radius+4200.0*warp)+55.0*warp;
+    let w = landmark_weight(up);
+    if (level == 2u) {
+        let base_2 = ground - (continents(s) + lift(relief_2(s))) / h;
+        if (w <= 0.0) { return base_2; }
+        let target_2 = (altitude(s) - h * h / (3.0 * RADIUS) - landmark_height(s, up, 2u)) / h;
+        return mix(base_2, target_2, w);
     }
-    if (beach>0.0) {
-        let centre = select(select(SITE_LAGOON,SITE_BASALT,up.y>0.0),BANK_UP,region(up,BANK_UP)>0.0);
-        let east = normalize(cross(vec3f(0,1,0),centre));
-        let inland = dot(up-centre,east)*RADIUS;
-        height = 800.0*tanh(inland/35000.0)+108.0*warp+lift(relief_at(s));
-    }
-    return mix(ground,(altitude(s)-height)/h,weight);
+    var v = ground;
+    if (level == 4u) { v -= (1.0 - w) * (lift(relief_4(s)) - lift(relief_2(s))) / h; }
+    if (w <= 0.0) { return v; }
+    let now_h = landmark_height(s, up, level);
+    if (level == LIFTED && w >= 0.9999) { return (altitude(s) - now_h) / h; }
+    let prev_h = landmark_height(s, up, level - 1u);
+    let bias_fix = select(0.0, h * h / (3.0 * RADIUS), level == LIFTED);
+    return v - w * (now_h - prev_h - bias_fix) / h;
 }
 
 // Heat and available moisture change continuously across latitude, rain

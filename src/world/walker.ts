@@ -255,6 +255,12 @@ export class Walker {
         this.low = Infinity;
     }
 
+    /** Set a walker straight onto the ground as it is refined behind the start-up screen, without easing. */
+    snap(): void {
+        this.known = false;
+        this.plain.known = false;
+    }
+
     private ask(camera: Camera, t: Travel): Feet {
         // The points lie along the ground where the keys want to go, not where the eye goes: one that has braked before a wall has to go on seeing it, or it drives at it again.
         // But an eye that slides along a wall goes elsewhere, and in the bend of a rock face it went straight in, looking at the wall beside it. Then every other answer is about its own way.

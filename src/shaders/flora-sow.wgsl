@@ -39,7 +39,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let ring = id.z;
     let across = i32(WIDTH << ring);
     let anchor = vec2i(grass.cell);
-    let middle = vec2i(floor(vec2f(anchor) / f32(across)));
+    let middle = anchor >> vec2u(ring + 1u);
     let own = middle + vec2i(id.xy) - i32(SQUARE / 2u);
     var place = own;
     for (var r = ring; r > 0u; r--) { place = heir(place, r); }
@@ -65,18 +65,56 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (b.w >= 0.9 * grass.flowers && !(lasting && a.z < 0.55 * grass.flowers)) { return; }
 
     let step = ground_height(plane, range);
-    if (step == -1e6) { return; }
-    var rel = plane + grass.up * step;
+    if (!lasting && step == -1e6) { return; }
+    var hill = plane + grass.up * select(0.0, step, step != -1e6);
+    var hill_bed = vec4f(0.0);
+    if (lasting) {
+        var base_h = 32.0;
+        let hill_iters = select(5, 2, step != -1e6);
+        for (var i = 0; i < hill_iters; i++) {
+            let base_leaf = stored_to(hill, 14u);
+            if (base_leaf.source == NONE) { return; }
+            hill_bed = coarse(base_leaf, hill);
+            base_h = base_leaf.edge / 16.0;
+            let v_rise = (hill_bed.w * base_h) / max(0.55, dot(hill_bed.xyz, grass.up));
+            hill -= grass.up * clamp(v_rise, -240.0, 240.0);
+        }
+        if (abs(hill_bed.w * base_h) > 36.0) { return; }
+    } else {
+        let base_leaf = stored_to(hill, 14u);
+        if (base_leaf.source == NONE) { return; }
+        hill_bed = coarse(base_leaf, hill);
+    }
+    let hill_step = dot(hill - plane, grass.up);
+    var rel = select(hill, plane + grass.up * step, step != -1e6 && (!lasting || abs(step - hill_step) < 20.0));
+    if (lasting) {
+        for (var i = 0; i < 2; i++) {
+            let seat_leaf = stored_to(rel, 19u);
+            if (seat_leaf.source == NONE) { break; }
+            let seat_bed = coarse(seat_leaf, rel);
+            let seat_h = seat_leaf.edge / 16.0;
+            let seat_v = (seat_bed.w * seat_h) / max(0.55, dot(seat_bed.xyz, grass.up));
+            rel -= grass.up * clamp(seat_v, -4.0, 4.0);
+        }
+        let rel_off = clamp(dot(rel - hill, grass.up), -14.0, 14.0);
+        rel = hill + grass.up * (rel_off - 0.03);
+    }
+    let check_pos = select(rel, hill, lasting);
+    let land = Spot(F.eye_at, F.eye_rest + check_pos);
+    let up = normalize(check_pos - F.middle);
+    let seat_land = Spot(F.eye_at, F.eye_rest + rel);
+    let seat_up = normalize(rel - F.middle);
+    let y = select(altitude(land) - lake_level(up), min(altitude(land) - lake_level(up), altitude(seat_land) - lake_level(seat_up)), lasting);
+    let shore = mix(1.55, 0.08, grass.lake);
+    if (y < shore || y > 3200.0) { return; }
+    let slope_ok = smoothstep(0.69, 0.79, dot(normalize(hill_bed.xyz), up));
+    if (slope_ok <= 0.01) { return; }
+
     // From high up what lies right below is far off too.
     let straight = length(rel);
     if (straight >= farthest) { return; }
     // A bush beside the picture may throw its shadow into it.
-    if (!in_view(F, rel + grass.up * 0.7, select(2.0, 6.0, lasting && range < 80.0))) { return; }
-    let land = Spot(F.eye_at, F.eye_rest + rel);
-    let up = select(grass.up, normalize(metres(land)), range >= 60.0);
-    let y = select(step + grass.altitude, altitude(land) - lake_level(up), range >= 60.0);
-    let shore = mix(1.55, 0.08, grass.lake);
-    if (y < shore || y > 3200.0) { return; }
+    if (!in_view(F, rel + grass.up * 0.7, select(2.0, 7.0, lasting && range < 80.0))) { return; }
 
     // The soil the grass wants, too: sow.wgsl.
     let beach = max(sand_cover(bay_local(land)), sediment(up, y));
@@ -109,8 +147,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         sums[which] += w;
     }
     let scrub = noise_in(land, 14u, 915u) + 0.5 * noise_in(land, 11u, 916u);
-    let bush = lasting && a.z < 0.55 * grass.flowers * min(1.0, sums.y) * soil * smoothstep(0.02, 0.36, scrub);
-    if (!bush && b.w >= grass.flowers * min(1.0, sums.x) * soil * (0.05 + 0.85 * smoothstep(-0.10, 0.34, field))) { return; }
+    let bush = lasting && a.z < 0.55 * grass.flowers * min(1.0, sums.y) * soil * slope_ok * smoothstep(0.02, 0.36, scrub);
+    if (!bush && b.w >= grass.flowers * min(1.0, sums.x) * soil * slope_ok * (0.05 + 0.85 * smoothstep(-0.10, 0.34, field))) { return; }
     let kind = select(picks.x, picks.y, bush);
     if (kind == KINDS) { return; }
     let k = kinds[kind];
@@ -121,15 +159,34 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let clump = smoothstep(-0.16, 0.40, noise_in(land, 11u, 921u) + 0.4 * noise_in(land, 9u, 922u));
     if (k.form == FERN && b.y > 0.10 + 0.75 * clump) { return; }
 
+    var h_cell = 0.25;
+    if (!bush) {
+        let leaf = stored_to(rel, 20u);
+        if (leaf.source == NONE) { return; }
+        let bed = coarse(leaf, rel);
+        h_cell = leaf.edge / 16.0;
+        let h_src = h_cell * f32(1u << (leaf.level - leaf.of_));
+        let rise = bed.w * h_cell;
+        let chart_m = 0.028 * range;
+        let pos_tol = 0.17 + 0.30 * h_src + 0.45 * chart_m;
+        let neg_tol = 0.35 + 0.60 * h_src + 0.65 * chart_m;
+        let rise_ok = (1.0 - smoothstep(pos_tol, pos_tol + 0.22 + 0.25 * h_src, rise))
+            * (1.0 - smoothstep(neg_tol, neg_tol + 0.35 + 0.35 * h_src, -rise));
+        fade *= rise_ok;
+        if (fade <= 0.01) { return; }
+        if (!lasting) { rel -= grass.up * (clamp(rise, 0.0, 0.28) + 0.03); }
+    }
     let z = dot(rel, F.ahead);
-    if (z > 3.0 && point_hidden(ground, rel + grass.up * (k.high + 0.3), F.deep / (z - 0.5 - 0.01 * z))) { return; }
-    let leaf = stored_to(rel, 20u);
-    if (leaf.source == NONE) { return; }
-    let bed = coarse(leaf, rel);
-    let h_cell = leaf.edge / 16.0;
-    let rise = bed.w * h_cell;
-    if (abs(rise) > 0.17 + 0.6 * h_cell || dot(normalize(bed.xyz), grass.up) < 0.76) { return; }
-    rel -= grass.up * (max(0.0, rise) + 0.03);
+    if (z > 6.0) {
+        let front_h = F.deep / (z - 2.0 - 0.02 * z);
+        let top_h = rel + grass.up * (k.high + 0.55);
+        var hid = point_hidden(ground, top_h, front_h);
+        if (hid && k.form >= FERN) {
+            let span_h = F.right * (0.75 * k.wide * max(0.5, k.high));
+            hid = point_hidden(ground, top_h - span_h, front_h) && point_hidden(ground, top_h + span_h, front_h);
+        }
+        if (hid) { return; }
+    }
     let dist = length(rel);
 
     // Among tall grass a flower grows until it sees the sky.
@@ -147,7 +204,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (bush) { high *= pow(spreads, 0.45); }
     let stands = select(clamp(range / 27.0, 1.0, 10.0), spreads, k.form >= FERN);
     let px = high * F.focal / max(z, 0.1);
-    if (px < 1.0 && k.form >= FERN) { return; }
+    if (k.form >= FERN) {
+        fade *= smoothstep(0.82, 1.40, px);
+        if (fade <= 0.01) { return; }
+    }
 
     let drift = vec3f(-0.36, 0.83, 0.41);
     let front = noise_in(Spot(land.at, land.rest - drift * grass.time * 5.0), 12u, 113u);

@@ -17,7 +17,7 @@ fn loose_at(p: vec3f, material: u32) -> vec4f {
 fn sand_normal(n: vec3f, d: vec4f) -> vec3f {
     return normalize(tread_slope(F,n,d));
 }
-fn stretch_sand(d: vec4f) -> f32 { return 1.0+0.66*length(d.yz)+0.12*d.w; }
+fn stretch_sand(d: vec4f) -> f32 { return min(1.36, 1.0+0.52*length(d.yz)+0.10*d.w); }
 
 // A fracture removes a shallow polygonal cap. Six planes meet at its
 // deepest point. The detached pieces use the very same rim vertices.

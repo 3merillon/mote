@@ -264,7 +264,9 @@ fn below(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: 
     if (z < wide + 0.1) { return Dark(vec4f(2, 2, 2, 1), vec3f(0), vec2f(1)); }
     let shift = (axis_of(F) - 0.5 * vec2f(F.width, F.height)) * vec2f(1, -1);
     let xy = 2.0 * ((vec2f(dot(herb.root, F.right), dot(herb.root, F.up)) + 1.5 * wide * corner) * F.focal / (z - wide) + shift) / vec2f(F.width, F.height);
-    return Dark(vec4f(xy, 1, 1), herb.root, vec2f(wide, 1.0 - smoothstep(200.0, 300.0, z)));
+    let lim = select(300.0, 88.0, k.form == FERN);
+    let shadow_fade = (1.0 - smoothstep(0.65 * lim, lim, length(herb.root))) * smoothstep(0.05, 0.25, herb.high / max(k.high, 0.1));
+    return Dark(vec4f(xy, 1, 1), herb.root, vec2f(wide, shadow_fade));
 }
 @fragment
 fn darken(d: Dark) -> @location(0) vec4f {

@@ -72,6 +72,7 @@ struct Frame {
     // Clouds between a place and the sun: `cloud_free` in sky.wgsl. Two rows give the place on the map of their shadows.
     cloud_s : vec4f,
     cloud_t : vec4f,
+    cloud_far : vec4f,  // offsets from the 48 km shadow map into the 168 km (.xy) and 560 km (.zw) cascades
     woods   : vec4f,    // density of the trees, autumn, how far out they are drawn in metres (0: no far forest), and how many bushes there are
     clouds  : vec4f,    // strength of their shadows (0: no clouds), the layer's floor and ceiling over the eye in km, light left beyond the map
     cloud_least : f32,  // the lowest floor the layer has anywhere near. All three heights are filled in on the card: cloud-floor.wgsl
@@ -95,6 +96,9 @@ struct Frame {
 
 const CLOUD_MAP = vec2f(768.0, 768.0);     // texels of the map of cloud shadows
 const CLOUD_ROW = 64.0;                    // and the first of its rows in the sheet it shares: sky.wgsl
+const CLOUD_HALF_0 = 24.0;                 // km from the middle of each shadow cascade to its rim: 48, 168 and 560 km wide
+const CLOUD_HALF_1 = 84.0;
+const CLOUD_HALF_2 = 280.0;
 
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift
 // (src/gpu/upscaler.ts). Every pass that goes between a pixel and a direction asks here, or the passes would draw

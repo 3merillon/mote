@@ -16,14 +16,14 @@ const text = shaderText('open');
 const of = (name: string): number => Number(new RegExp(`const ${name} = ([\\d.]+)`).exec(text)![1]);
 const SIDE = of('OPEN_SIDE'), SQUARES = of('OPEN_SQUARES'), ROUND = of('OPEN_ROUND');
 const MIPS = Math.log2(SIDE) + 1;
-const NEAR = of('NEAR_HALF');
+const NEAR = of('NEAR_HALF'), FAR = of('FAR_HALF');
 /** Metres along the edge of each square. No two repeat together. Then the longest and the shortest waves each one holds. */
 const SIZES = [640, 139, 31, 7.1];
 const LONGEST = [1e6, 12.6, 2.75, 0.61];
 const SHORTEST = [12.6, 2.75, 0.61, 0.14];
 /** The share of the white that is breaking at any moment, on the two squares that break, and how fast that whitens, per second and deviation. */
 const BREAKING = [0.09, 0.42], WHITEN = 22;
-const TURNS = 8;                // frames in which all rows of the depth maps are asked once
+const TURNS = 1;                // frames in which all rows of the depth maps are asked once
 
 const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -145,7 +145,7 @@ export class OpenSea {
     /** Works out this frame's sea and fills the record. Returns how high its crests may stand. */
     step(m: Moment, run: Dispatch): number {
         const r = this.record;
-        const amount = this.amount * m.room * Math.min(1, m.waves) * (1 - ease(9000, 14000, m.height));
+        const amount = this.amount * m.room * Math.min(1, m.waves) * (1 - ease(6000, 11800, m.height));
         const { eye } = m;
         const up = unit(eye);
         const along = dot(TRAVEL, up);
@@ -193,17 +193,21 @@ export class OpenSea {
         r.set('shoal', this.shoal); r.set('deep', this.deep);
 
         if (amount > 0) {
-            // The depth of the water, asked anew where the eye has gone.
+            // The depth of the water, asked on a grid fixed to the world and kept centred round the eye.
             const far = this.middle ? Math.hypot(...eye.map((v, k) => v - this.middle![k]!)) : Infinity;
-            const fresh = far > 0.25 * NEAR;
+            const fresh = far > 4096;
             if (fresh) { this.middle = [...eye]; this.axes = [x, y]; this.turn = 0; }
             const off = eye.map((v, k) => v - this.middle![k]!) as Vec3;
             const rows = fresh ? SIDE : SIDE / TURNS;
             r.set('row', fresh ? 0 : this.turn++ % TURNS * rows);
             r.set('fresh', Number(fresh));
             r.set('map_x', this.axes[0]); r.set('map_y', this.axes[1]);
-            const place = [dot(off, this.axes[0]), dot(off, this.axes[1])];
-            r.set('near_off', place); r.set('far_off', place);
+            const fx = dot(off, this.axes[0]), fy = dot(off, this.axes[1]);
+            const snapOff = (half: number): [number, number] => {
+                const step = 2 * half / SIDE;
+                return [fx - Math.round(fx / step) * step, fy - Math.round(fy / step) * step];
+            };
+            r.set('near_off', snapOff(NEAR)); r.set('far_off', snapOff(FAR));
             if (this.charts !== m.charts || this.frame !== m.frame) {
                 const [records, , , tops, , smooth] = m.charts.looks;
                 this.depthGroup = bind(this.gpu, this.programs.depth, m.frame, this.uniform, records!, tops!, smooth!, this.kept, this.laid.createView({ baseMipLevel: 0, mipLevelCount: 1 }));

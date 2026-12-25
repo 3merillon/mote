@@ -137,7 +137,7 @@ html:not([data-ready="true"]) #drapery, main:has(#panel:not(.shut)) #drapery { d
 #bar::-webkit-progress-bar { background: transparent; }
 #bar::-webkit-progress-value { background: linear-gradient(90deg, #84b9f5, var(--sky), var(--mark)); border-radius: 2px; transition: inline-size 0.18s ease-out; }
 #bar::-moz-progress-bar { background: linear-gradient(90deg, #84b9f5, var(--sky), var(--mark)); border-radius: 2px; }
-.hints { margin: 4px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; color: var(--quiet); font: 12px/1.5 var(--sans); }
+.hints { margin: 4px 0 0; max-inline-size: min(580px, 90vw); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; color: var(--quiet); font: 12px/1.5 var(--sans); }
 .hints kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: rgb(255 255 255 / 0.05); color: var(--ink); font: 11px var(--mono); }
 .note { margin: 0; max-inline-size: 34em; text-align: center; color: var(--faint); font: 12px/1.5 var(--sans); }
 #loading .note { position: absolute; inset-inline: 20px; inset-block-end: 22px; margin-inline: auto; }
@@ -279,6 +279,8 @@ kbd { font: 11px var(--mono); color: var(--quiet); }
     font: 12px var(--mono); color: rgb(232 235 242 / 0.82); font-variant-numeric: tabular-nums;
     text-shadow: 0 1px 3px rgb(0 0 0 / 0.85);
 }
+/* For recording: hides every control and the panel's circle, leaving only the frame rate when shown. */
+html.clean :is(#panel, #items, #drapery, #keys, #atlas), html.clean :is(#keys, #atlas)::backdrop { display: none !important; }
 
 /* What mote is and what it needs: the whole page without scripts, and the page when this browser or card cannot run it. */
 #about {
@@ -333,7 +335,7 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #keys, html:not(.js)
             <li data-step="shaders">Compiling shaders<output></output></li>
             <li data-step="ground">Building the first ground<output></output></li>
         </ol>
-        <p class="hints" aria-hidden="true"><span><kbd data-keys="forward left back right">WASD</kbd> fly</span><span><kbd data-keys="sun">L</kbd> + drag sun</span><span><kbd data-keys="walk">F</kbd> walk</span><span><kbd data-keys="orbit">O</kbd> orbit</span><span><kbd data-keys="bands">Y</kbd> twelve bands of light</span><span><kbd data-keys="bounce">Z</kbd> coloured bounce</span><span><kbd data-keys="keys">K</kbd> all keys</span></p>
+        <p class="hints" aria-hidden="true"><span><kbd data-keys="forward left back right">WASD</kbd> fly</span><span><kbd data-keys="walk">F</kbd> walk</span><span><kbd>Tab</kbd> tools &amp; places</span><span><kbd>F2</kbd> world atlas &amp; Earth</span><span><kbd data-keys="sun">L</kbd> + drag sun</span><span><kbd data-keys="orbit">O</kbd> orbit</span><span><kbd data-keys="bands">Y</kbd> twelve bands of light</span><span><kbd data-keys="bounce">Z</kbd> coloured bounce</span><span><kbd data-keys="keys">K</kbd> all keys</span></p>
         <p id="said" class="visually-hidden" role="status">Checking the graphics card</p>
         <p class="note">Needs Chrome or Edge 157 or newer on a desktop computer with a compatible WebGPU graphics card. Firefox, Safari and phones cannot run it yet.</p>
     </section>

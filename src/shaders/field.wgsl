@@ -119,6 +119,14 @@ fn relief_at(s: Spot) -> f32 {
     if (MAPPED) { return relief_of(s, vec3f(0.0)); }
     return relief_of(s, vec3f(noise_in(s, 27u, 11u), noise_in(s, 25u, 12u), noise_in(s, 23u, 15u)));
 }
+fn relief_2(s: Spot) -> f32 {
+    if (MAPPED) { return relief_of(s, vec3f(0.0)); }
+    return relief_of(s, vec3f(noise_in(s, 27u, 11u), 0.0, 0.0));
+}
+fn relief_4(s: Spot) -> f32 {
+    if (MAPPED) { return relief_of(s, vec3f(0.0)); }
+    return relief_of(s, vec3f(noise_in(s, 27u, 11u), noise_in(s, 25u, 12u), 0.0));
+}
 fn arid_of(s: Spot, n: vec2f) -> f32 {
     let up = normalize(metres(s));
     if (max(max(basin(up), region(up, SITE_TUNDRA)), max(region(up, SITE_BASALT), region(up, SITE_LAGOON))) >= 1.0) { return 0.0; }
@@ -511,9 +519,19 @@ fn place_of(s: Spot, h: f32, land: Land, high: f32, grain: vec2f, rock: vec2f, m
         r.strand = (1.0-smoothstep(0.05,0.82,wash))*0.47 + line*0.25;
     }
     // Where cells are too large for the ranges to stand on lifted land, they lie lower than they will. The snow
-    // knows better. Splat and parent are asked at the splat's own place, so this is one answer for both: with two,
-    // the parents of one single level had the lift twice, and a white ring went round the eye.
-    r.snow = snow_on(r.up, high + select(0.0, lift(land.relief), h > 1.01 * cell_size(LIFTED)));
+    // knows better. On seeded worlds levels 2 and 4 already hold the wide parts of `lift`, so add only what is left.
+    var snow_lift = 0.0;
+    if (!MAPPED && h > 1.01 * cell_size(LIFTED)) {
+        if (!EARTHLIKE || h > 1.01 * cell_size(2u)) {
+            snow_lift = lift(land.relief);
+        } else {
+            let already = select(relief_4(s), relief_2(s), h > 1.01 * cell_size(4u));
+            let beach_w = select(0.0, max(region(r.up, BANK_UP), max(region(r.up, SITE_LAGOON), region(r.up, SITE_BASALT))), h > 1.01 * cell_size(5u));
+            let share = clamp(1.0 - landmark_weight(r.up) + beach_w, 0.0, 1.0);
+            snow_lift = share * (lift(land.relief) - lift(already));
+        }
+    }
+    r.snow = snow_on(r.up, high + snow_lift);
     r.alpine = smoothstep(1300.0, 2600.0, high);
     r.peaks = land.relief * 9.5 * sqrt(vec2f(h, 2.0 * h)) / 3200.0;
     return r;

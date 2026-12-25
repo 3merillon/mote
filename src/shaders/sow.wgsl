@@ -83,8 +83,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (dist >= grass.reach || z < -margin || any(across > half_view * (max(z, 0.0) + margin) + margin)) { return; }
 
     let land = Spot(F.eye_at, F.eye_rest + rel);
-    let up_here = select(grass.up, normalize(metres(land)), EARTHLIKE && range >= 60.0);
-    let y = select(step + eye_height, altitude(land) - lake_level(up_here), EARTHLIKE && range >= 60.0);
+    let up_here = select(grass.up, normalize(rel - F.middle), EARTHLIKE);
+    let y = select(step + eye_height, altitude(land) - lake_level(up_here), EARTHLIKE);
     let shore = mix(1.55, 0.08, grass.lake);
     if (y < shore || y > 3200.0) { return; }
 
@@ -127,12 +127,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (leaf.source == NONE) { return; }
     let bed = coarse(leaf, rel);
     let h_cell = leaf.edge / 16.0;
+    let h_src = h_cell * f32(1u << (leaf.level - leaf.of_));
     let rise = bed.w * h_cell;
+    var slope_n = normalize(bed.xyz);
+    if (EARTHLIKE && range > 20.0) {
+        let base_leaf = stored_to(rel, 17u);
+        if (base_leaf.source != NONE) {
+            slope_n = normalize(mix(slope_n, normalize(coarse(base_leaf, rel).xyz), smoothstep(20.0, 48.0, range)));
+        }
+    }
     let slope = -grass_local(bed.xyz).xz / max(0.3, dot(bed.xyz, grass.up));
-    let extra = select(0.0, max(0.0, h_cell - 0.125), leaf.level < 19u);
-    let tol_lo = 0.065 + 0.35 * extra;
-    let tol_hi = 0.21 + min(0.21, 0.5 * h_cell) + 1.15 * extra;
-    let firm = (1.0 - smoothstep(tol_lo, tol_hi, abs(rise))) * smoothstep(0.73, 0.94, dot(normalize(bed.xyz), grass.up));
+    let extra = max(0.0, h_src - 0.5) + 0.45 * (0.028 * range);
+    let tol_lo = 0.065 + 0.40 * extra;
+    let tol_hi = 0.21 + min(0.21, 0.25 * h_src) + 1.25 * extra;
+    let rise_err = select(-rise * 0.55, rise, rise >= 0.0);
+    let firm = (1.0 - smoothstep(tol_lo, tol_hi, rise_err)) * smoothstep(0.73, 0.94, dot(slope_n, up_here));
     let fade = (1.0 - smoothstep(0.68 * grass.reach, grass.reach, dist)) * plot_fade;
     let vigour = smoothstep(0.0, 0.7, grass.density * cover - 0.54 * seed.z) * firm * fade;
     if (vigour < 0.035) { return; }

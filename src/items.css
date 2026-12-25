@@ -1,14 +1,34 @@
 /* A quiet sight while walking. Keep the world visible behind the selected item. */
 #items { font: 500 13px var(--sans); }
-html:not([data-ready="true"]) #items, main:has(#drapery:not([hidden])) :is(#aim, #inventory),
-main:has(#panel:not(.shut)) #inventory, #items:has(#wheel:not([hidden])) :is(#aim,#inventory) { display:none; }
 #aim, #choice, #sectors, #inventory, #wheel footer { position:fixed; left:50%; transform:translate(-50%,-50%); }
 #aim { top:50%; width:4px; height:4px; border-radius:50%; background:white; box-shadow:0 0 0 1px #1117,0 1px 4px #1118; pointer-events:none; }
-#inventory { bottom:20px; transform:translateX(-50%); background:#0b141dd4; color:white; font:inherit; border:1px solid #ffffff35;
-    border-radius:28px; padding:8px 14px 8px 9px; white-space:nowrap; cursor:pointer; }
-#inventory kbd { font:600 12px var(--sans); border-radius:6px; background:#ffffff22; padding:3px 7px; margin-right:4px; }
-#inventory span:not(:empty) { border-left:1px solid #ffffff45; margin-left:8px; padding-left:10px; color:#e2e6ec; }
-#inventory:hover kbd { color:#152333; background:var(--mark); }
+#inventory {
+    bottom:18px; transform:translateX(-50%); display:flex; align-items:center;
+    background:rgb(11 20 29 / 0.8); backdrop-filter:blur(14px) saturate(1.2); color:var(--ink); font:inherit;
+    border:1px solid rgb(255 255 255 / 0.22); border-radius:28px; padding:4px 6px;
+    box-shadow:0 6px 24px rgb(0 0 0 / 0.38); white-space:nowrap; cursor:pointer;
+}
+#inventory .act { display:inline-flex; align-items:center; gap:6px; font-weight:500; padding:4px 9px 4px 5px; border-radius:20px; transition:background-color .15s, color .15s; }
+#inventory .act + .act { position:relative; margin-left:7px; }
+#inventory .act + .act::before { content:''; position:absolute; left:-4px; top:18%; bottom:18%; width:1px; background:#ffffff33; pointer-events:none; }
+#inventory kbd {
+    font:600 12px var(--mono); color:var(--ink); border:1px solid #ffffff2b; border-radius:6px;
+    background:#ffffff1a; padding:2px 7px; transition:background-color .15s, color .15s, border-color .15s;
+}
+#inventory .act:hover { background:#ffffff12; color:white; }
+#inventory .act:hover kbd { color:#152333; background:var(--mark); border-color:transparent; }
+#inventory #atlas-key:hover kbd { color:#101d2c; background:var(--sky); border-color:transparent; }
+#inventory span:not(:empty) { border-left:1px solid #ffffff38; margin-left:4px; padding:0 9px 0 11px; color:#dce4ef; font-size:12.5px; }
+html:not([data-ready="true"]) #items, main:has(#drapery:not([hidden])) :is(#aim, #inventory),
+#items:has(#wheel:not([hidden])) :is(#aim,#inventory) { display:none; }
+@media (max-width: 980px) {
+    main:has(#panel:not(.shut)) #inventory { display:none; }
+}
+@media (max-width: 560px) {
+    #inventory { font-size:11.5px; padding:3px 5px; max-width:calc(100vw - 16px); overflow-x:auto; }
+    #inventory .act { padding:3px 6px 3px 4px; gap:4px; }
+    #inventory kbd { font-size:11px; padding:2px 5px; }
+}
 #wheel { position:fixed; inset:0; z-index:5; background:radial-gradient(circle,#0c101622,#090e16a8); backdrop-filter:blur(3px);
     --diameter:min(80vh,96vw,506px); color:white; user-select:none; }
 #sectors { width:var(--diameter); aspect-ratio:1; top:50%; filter:drop-shadow(0 8px 18px #0004); }

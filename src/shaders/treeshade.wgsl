@@ -3,15 +3,20 @@
 fn detail(q: vec3f, range: f32) -> f32 {
     return 1.0 - smoothstep(0.68, 0.99, max(max(abs(q.x), abs(q.y)), range / 76.0));
 }
+const CANOPY_DISK = array<vec2f, 8>(
+    vec2f(-0.326, -0.406), vec2f(-0.840, -0.074), vec2f(-0.696, 0.457), vec2f(-0.203, 0.621),
+    vec2f(0.962, -0.195), vec2f(0.473, -0.480), vec2f(0.519, 0.767), vec2f(0.185, -0.893),
+);
+
 fn occlusion(q: vec3f, layer: u32) -> f32 {
     let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
-    let z = q.z - 0.00045;
-    let r = vec2f(0.55 / 2048.0);
-    let light = textureSampleCompareLevel(shadows, compare_, uv + r, layer, z)
-        + textureSampleCompareLevel(shadows, compare_, uv - r, layer, z)
-        + textureSampleCompareLevel(shadows, compare_, uv + vec2f(-r.x, r.y), layer, z)
-        + textureSampleCompareLevel(shadows, compare_, uv + vec2f(r.x, -r.y), layer, z);
-    return 1.0 - light * 0.25;
+    let z = q.z - 0.00055;
+    let radius = 1.25 / 2048.0;
+    var light = 0.0;
+    for (var k = 0u; k < 8u; k++) {
+        light += textureSampleCompareLevel(shadows, compare_, uv + CANOPY_DISK[k] * radius, layer, z);
+    }
+    return 1.0 - light * 0.125;
 }
 
 fn dark(p: vec3f) -> f32 {

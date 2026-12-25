@@ -356,8 +356,16 @@ fn rough_row(job: Job, origin: vec3i, first: u32, yz: vec2u, busy: bool) -> u32 
                 if (job.level < LAND_SMOOTH) { land = vec2f(relief_at(Spot(at, vec3f(0.0))), 0.0); }
                 if (job.level < 14u) { high = altitude(Spot(at, vec3f(0.0))) - as_parent * cell_size(job.level); }
                 if (rocky) { land.y = rockiness_of(vec2f(between(rock_a.run, u.x), between(rock_b.run, u.y)), land.x); }
-                value += octave(own_at(own, x), steepness(job.level, land.x, land.y, high));
-                if (job.level == LIFTED) { value -= lift(land.x) / cell_size(LIFTED); }
+                let spot_here = Spot(at, vec3f(0.0));
+                var keep_oct = 1.0;
+                if (EARTHLIKE && !MAPPED && job.level >= 2u && job.level <= LIFTED) {
+                    keep_oct = 1.0 - landmark_weight(normalize(metres(spot_here)));
+                }
+                value += keep_oct * octave(own_at(own, x), steepness(job.level, land.x, land.y, high));
+                if (job.level == LIFTED) {
+                    let lifted = select(lift(land.x), keep_oct * (lift(land.x) - lift(relief_4(spot_here))), EARTHLIKE && !MAPPED);
+                    value -= lifted / cell_size(LIFTED);
+                }
             }
         }
         line[first + x] = value;
@@ -535,8 +543,7 @@ fn shores_row(job: Job, origin: vec3i, first: u32, yz: vec2u, close: u32) {
         let x = firstTrailingBit(bits);
         let s = Spot(origin, vec3f(vec3i(vec3u(x, yz)) - 1) * h);
         var value = line[first + x];
-        if (!MAPPED && job.level == 2u) { value -= continents(s) / h; }
-        if (job.level == LIFTED) { value = landmarks(s, value, h); }
+        if (job.level >= 2u && job.level <= LIFTED) { value = landmarks(s, value, job.level, h); }
         if (job.level >= select(6u, 8u, MAPPED) && job.level <= 16u) { value = shelf_at(s, value, h); }
         if (job.level == 14u || job.level == 23u) {
             let sand = region(normalize(metres(s)), SITE_DUNES);

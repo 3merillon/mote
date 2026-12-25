@@ -272,11 +272,12 @@ export class Charts {
     // A cut exposes ground below the old shadow caster immediately.
     // Refresh the local charts without blending the removed surface back in.
     private local = 0;
+    private localNow = false;
     disturb(strike:boolean, rebuild:boolean): void {
         this.madeAt = this.turn;
-        if (strike) this.local = Math.max(this.local, rebuild ? 22 : 1);
+        if (strike) this.local = Math.max(this.local, rebuild ? 14 : 2);
     }
-    get rebuilding() { return this.local > 1; }
+    get rebuilding() { return this.localNow || this.local > 0; }
     /** Added to how much every chart is needed: the checks have all of them drawn anew with it. */
     hurry = 0;
     private last: { eye: Vec3; sun: Vec3 } | null = null;
@@ -493,6 +494,7 @@ export class Charts {
         for (const i of suns) known.suns_due |= 1 << i;
         for (const i of tops) known.tops_due |= 1 << (i - SUN);
         this.known = known;
+        this.localNow = this.local > 0;
         if (this.local) this.local--;
         const { queue } = this.gpu.device;
         // Each chart from above that is drawn asks what the next larger one held before this frame.
@@ -534,7 +536,7 @@ export class Charts {
             const i = first + level % count;
             const c = this.charts[i];
             const half = halfOf(level);
-            if (this.local && level < this.from + (this.rebuilding ? 3 : 2)) {
+            if (this.local && level < this.from + (first === 0 ? 5 : 4)) {
                 wants.push({ i, level, need: 1100 - level, pressing: 1, must: true, edited: true });
                 continue;
             }
@@ -618,7 +620,7 @@ export class Charts {
             // at once.
             const waits = first === 0 && turning > 0 ? pressing < 1.8 && gap(eye, old?.at ?? eye) < MUST * halfOf(level)
                 : pressing < 0.9 && sunTurned < 1e-4;
-            if (room < 0 && waits && !goesOn && old?.level === level && this.hurry === 0) continue;
+            if (!edited && room < 0 && waits && !goesOn && old?.level === level && this.hurry === 0) continue;
             drawn.push(i);
             const texel = 2 * halfOf(level) / (first === 0 ? SUN_SIZE : TOP_SIZE);
             // Laid a little ahead of an eye that flies, a chart serves half as long again. Not up into the air: the ground is what it holds.
@@ -632,7 +634,12 @@ export class Charts {
             // The one before comes along, unless the sun has gone so far since that its light lies elsewhere. The checks
             // that have all drawn anew at once want them as they are.
             // And only while a layer is free to keep it in; else the new one shows at once, as when flying fast.
-            if (!goesOn) {
+            if (edited) {
+                this.was[i] = null;
+                this.bornFade[i] = false;
+                this.pace[i] = 1;
+                this.come[i] = 1;
+            } else if (!goesOn) {
                 this.was[i] = !edited && old && (old.level === level || (first === 0 && old.level < this.from)) && sunTurned < SNAP && this.hurry === 0 && room >= 0 ? old : null;
                 if (this.was[i]) { this.slot[i] = this.layer[i]!; this.layer[i] = room; }
                 this.bornFade[i] = this.was[i] === null && (!old || old.level > level) && hadAny && this.hurry === 0;

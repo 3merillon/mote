@@ -216,7 +216,7 @@ export class Surf {
             this.centre = undefined;
             return this.current;
         }
-        if (!this.centre || Math.hypot(...eye.map((x, k) => x - this.centre![k]!)) > 1024) {
+        if (!this.centre || Math.hypot(...eye.map((x, k) => x - this.centre![k]!)) > 16384) {
             this.centre = [...eye];
             const length = Math.hypot(...eye);
             const [a, b, c] = eye.map(x => x / length) as Vec3;

@@ -107,3 +107,42 @@ fn coarse_value(leaf: Leaf, p: vec3f) -> f32 {
     }
     return r * times;
 }
+
+// Signed distance to the coast at `p` in metres, sliding smoothly between the parent's field and the
+// grandparent's field by the leaf's own `slide` so opening or closing an orbital brick never steps the shoreline.
+fn water_wet(p: vec3f) -> vec2f {
+    let start = tree_root(p);
+    if (start.node == NONE) { return vec2f(0.0, 0.0); }
+    var node = start.node;
+    var edge = start.edge;
+    var at = start.at;
+    var source = NONE;
+    var of_ = 0u;
+    var elder = NONE;
+    var elder_of = 0u;
+    for (var level = start.level; level < DEEPEST; level++) {
+        let n = nodes[node];
+        if ((n.state & OPEN) == 0u) { break; }
+        let mid = from_eye(F, corner_of(2 * at + 1, level + 1u));
+        let o = select(vec3i(0), vec3i(1), p >= mid);
+        edge *= 0.5;
+        at = 2 * at + o;
+        if (n.field != NONE) {
+            elder = source;
+            elder_of = of_;
+            source = n.field;
+            of_ = level;
+        }
+        node = n.kids * 8u + u32(o.x | (o.y << 1u) | (o.z << 2u));
+    }
+    if (source == NONE) { return vec2f(0.0, 0.0); }
+    let leaf = nodes[node];
+    let low = from_eye(F, corner_of(at, leaf.level));
+    let cell = edge / 16.0;
+    var wet = coarse_value(Leaf(source, of_, leaf.level, leaf.slide, at, low, edge, node), p) * cell;
+    if (of_ + 1u == leaf.level && leaf.slide < 0.999 && elder != NONE) {
+        let before = coarse_value(Leaf(elder, elder_of, leaf.level, 1.0, at, low, edge, node), p) * cell;
+        wet = mix(before, wet, leaf.slide);
+    }
+    return vec2f(wet, 1.0);
+}

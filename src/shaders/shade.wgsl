@@ -272,21 +272,26 @@ fn in_the_open(rel: vec3f, n: vec3f, cell: f32, ask: u32, splat: u32, slide: f32
     // The air between. From far out all of it lies in a thin layer before the ground, too thin for the solid picture:
     // its steps showed as rings.
     let away = length(rel) * 0.001;
-    if (F.high > 40.0) {
-        let up_here = normalize(-F.middle);
-        let way = normalize(ray_of(at));
-        let mu = dot(way, up_here);
-        let air = in_air(F.high, mu);
-        let nu = dot(way, F.sun);
-        let r = air_along(F.high, mu, dot(F.sun, up_here), nu, air.x, max(away, air.x), 12u, NO_GLOW, -1);
-        return light * r.left + light_of(r, nu);
+    let high_air = smoothstep(30.0, 45.0, F.high);
+    var near_haze = vec3f(0.0);
+    if (high_air < 1.0) {
+        let s = sqrt(clamp((away - F.haze_near) / (F.haze_far - F.haze_near), 0.0, 1.0)) * 32.0;
+        let z = dot(rel, F.ahead);
+        let uv = (axis_of(F) + vec2f(dot(rel, F.right), -dot(rel, F.up)) * F.focal / max(z, F.near)) / vec2f(F.width, F.height);
+        let w = vec3f(uv, (max(s, 1.0) - 0.5) / 32.0);
+        let first = min(s, 1.0);
+        near_haze = light * mix(vec3f(1.0), textureSampleLevel(left_, level_, w, 0.0).rgb, first) + textureSampleLevel(added, level_, w, 0.0).rgb * first;
     }
-    let s = sqrt(clamp((away - F.haze_near) / (F.haze_far - F.haze_near), 0.0, 1.0)) * 32.0;
-    let z = dot(rel, F.ahead);
-    let uv = (axis_of(F) + vec2f(dot(rel, F.right), -dot(rel, F.up)) * F.focal / max(z, F.near)) / vec2f(F.width, F.height);
-    let w = vec3f(uv, (max(s, 1.0) - 0.5) / 32.0);
-    let first = min(s, 1.0);
-    return light * mix(vec3f(1.0), textureSampleLevel(left_, level_, w, 0.0).rgb, first) + textureSampleLevel(added, level_, w, 0.0).rgb * first;
+    if (high_air <= 0.0) { return near_haze; }
+    let up_here = normalize(-F.middle);
+    let mu = dot(view, up_here);
+    let perp = ray_perp(F.high, view, up_here);
+    let air = in_air_perp(F.high, mu, perp);
+    let nu = dot(view, F.sun);
+    let sun_mu_here = dot(F.sun, up_here);
+    let r = air_along_at(F.high, mu, perp, sun_mu_here, nu, air.x, max(away, air.x), 12u, NO_GLOW, -1);
+    let far_haze = light * r.left + light_under(r, nu, grey_low(whole, level_, sun_mu_here)) + NIGHT * (1.0 - r.left);
+    return mix(near_haze, far_haze, high_air);
 }
 
 // What the clouds put before a pixel, and what they leave of the light behind. Drawn at half the size, on a grid that does
@@ -307,7 +312,7 @@ fn open_sky(view: vec3f) -> vec3f {
     let up = normalize(-F.middle);
     let mu = dot(view, up);
     let nu = dot(view, F.sun);
-    let at = sky_place(F.high, mu, dot(F.sun, up), nu);
+    let at = sky_place_ray(F.high, view, up, dot(F.sun, up), nu);
     let gas = textureSampleLevel(skies, level_, at, 0, 0.0);
     let dust = textureSampleLevel(skies, level_, at, 1, 0.0);
     let many_ = textureSampleLevel(skies, level_, at, 2, 0.0);
@@ -315,7 +320,7 @@ fn open_sky(view: vec3f) -> vec3f {
     var light = light_under(Glow(gas.rgb, dust.rgb, many_.rgb, left), nu, grey_low(whole, level_, dot(F.sun, up))) + NIGHT;
     // The sun's disc, a little darker towards its edge.
     let off = length(view - F.sun) / SUN_WIDTH;
-    if (to_sea(F.high, mu) < 0.0 && under_shut(F) < 1.0) {
+    if (to_sea_perp(F.high, mu, ray_perp(F.high, view, up)) < 0.0 && under_shut(F) < 1.0) {
         if (off < 1.0) { light += left * SUN_POWER * 14.0 * (0.4 + 0.6 * sqrt(1.0 - off * off)); }
         // And the glare it makes in any eye.
         light += left * SUN_POWER * (0.5 * exp(-0.45 * max(off - 1.0, 0.0)) + 0.03 * exp(-0.06 * off));
@@ -523,10 +528,5 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
         light = in_the_open(lit_at, n, cell, atomicLoad(&asked_of), hit.x, slide, at, near_to);
     }
     if (F.breaks + F.destroyed > 0u && !fragment) { light *= chip_shadow(ray_of(at) / near_to); }
-    // From below, only a peak that stands among them has any before it.
-    if (F.clouds.y > 0.0 && (F.flags & PLAIN_LIGHT) == 0u && length(lit_at - F.middle) * 0.001 - SEA > F.cloud_least) {
-        let cloud = cloud_before(at);
-        light = light * cloud.a + cloud.rgb;
-    }
     textureStore(picture, id.xy, vec4f(light, min(near_to * F.deep, 60000.0)));
 }

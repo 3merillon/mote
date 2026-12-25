@@ -309,6 +309,8 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.aspect(0.1)` | Static snow trial, also `?aspect=0.1`. Favour pole-facing slopes near the snow line, from 0 to 0.2. Restarts the page to rebuild both levels of colour. Stone placement stays the same | 0 |
 | `mote.quality('low')` | One of the sets `automatic`, `low`, `medium`, `high`, `ultra`, or single values: `mote.quality({ inside: 0.5, ground: 0.8, shadows: 'none', smooth: true })`, the first two a share of the usual. What the panel shows, and kept like it | high |
 | `mote.height(1440)` | Lines drawn inside; the upscaler makes up the rest of the window's. 0: as the quality says | the window's |
+| `mote.reticle(false)` | Hides or shows the centre aiming dot (`#aim`), as on the panel, and kept like it | true |
+| `mote.clean(true)` | Hides all controls, hints and the panel circle for recording, leaving only the frame rate when shown (`V`). Call again or pass `false` to bring them back | false |
 | `mote.watch(true)` | Times each pass although no numbers are shown, for whoever reads `mote.renderer.timer` | false |
 | `mote.show({ pops: true })` | Switches for looking at the engine itself, below | |
 | `mote.upscale(true)` | Smoothing over time and the upscaler. Off: one frame, stretched. Kept, as with the key | true |

@@ -14,6 +14,7 @@
 @group(0) @binding(8) var whole : texture_2d_array<f32>;
 @group(0) @binding(9) var added : texture_3d<f32>;
 @group(0) @binding(10) var left_ : texture_3d<f32>;
+@group(0) @binding(11) var wet_mask : texture_2d<u32>;
 
 const STEPS = 18u;
 const SOFT = 13.0;          // metres in which a bank thins out towards its top
@@ -27,6 +28,7 @@ fn sum_to(u: f32) -> f32 { return select(select(0.5 * u * u, u - 0.5, u > 1.0), 
 fn main(@builtin(global_invocation_id) id: vec3u) {
     if (id.x >= u32(F.width) || id.y >= u32(F.height)) { return; }
     let seen = textureLoad(picture, id.xy, 0);
+    if (mist.wet != 0u && textureLoad(wet_mask, id.xy, 0).x != 0u) { textureStore(out, id.xy, seen); return; }
     let ray = ray_of(vec2f(id.xy) + 0.5);
     let long = length(ray);
     let view = ray / long;

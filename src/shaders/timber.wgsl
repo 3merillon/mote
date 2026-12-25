@@ -65,10 +65,8 @@ struct CastTip {
         a = flex(a, joint, amount);
         b = flex(b, joint, amount);
     }
-    if (leaf) {
-        let flutter = sin(wood.time * (2.7 + part.variation.y) + part.variation.z * 31.0);
-        b += wood.up * (part.a.w * tree.size * wood.wind * flutter * 0.065);
-    }
+    // Sub-texel leaf-tip flutter belongs on the visible crown (`crown_leaf`), not in the 5.5 cm shadow map where
+    // single cutout texels would blink on and off every frame; bough sway (`bend`, `flex`) still moves shadows gently.
     let axis = normalize(b - a);
     let side = normalize(cross(F.sun, axis) + 0.000001 * wood.side);
     let r = tree.size * select(mix(part.a.w, part.b.w, t), part.a.w, leaf);

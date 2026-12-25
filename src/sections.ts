@@ -15,13 +15,20 @@ const speed = (v: number): string => (v < 10000 ? `${Number(v.toPrecision(2)).to
 const percent = (share: number): string => `${Math.round(100 * share)} %`;
 
 /** `clearance`: metres above the ground, or not a number. Without `walk` there is nothing to walk on. */
-export function flightSection(camera: Camera, does: { home(): void; list(): void; orbit?(): void; walk?(on: boolean): void; clearance?(): number; keep(): void }): Section {
-    const { walk, orbit, clearance } = does;
+export function flightSection(
+    camera: Camera,
+    does: {
+        home(): void; list(): void; orbit?(): void; walk?(on: boolean): void; clearance?(): number; keep(): void;
+        items?(): void; atlas?(): void; reticle?: { state(): boolean; toggle(): void };
+    },
+): Section {
+    const { walk, orbit, clearance, items, atlas, reticle } = does;
     const key = (...names: ActionName[]): string => names.map((name) => called(camera.keys.first(name))).filter(Boolean).map((k) => `[${k}]`).join('\u00a0');
     const fly = (how: 'free' | 'level'): void => { camera.flight = how; if (camera.walking) walk?.(false); does.keep(); };
+    const more = items || atlas ? ' [Tab] opens tools and quick travel; [F2] opens the world atlas and the real Earth.' : '';
     return {
         id: 'flight', title: 'Flight and view', open: true,
-        note: () => `Click the picture to look around, [Esc] to let go. ${key('forward', 'left', 'back', 'right')} to move, ${key('fast')} faster, ${camera.walking ? `${key('down')} to kneel` : `${key('up')}\u00a0up, ${key('down')}\u00a0down${camera.free ? `, ${key('rollLeft', 'rollRight')} to roll` : ''}`}.`,
+        note: () => `Click the picture to look around, [Esc] to let go. ${key('forward', 'left', 'back', 'right')} to move, ${key('fast')} faster, ${camera.walking ? `${key('down')} to kneel` : `${key('up')}\u00a0up, ${key('down')}\u00a0down${camera.free ? `, ${key('rollLeft', 'rollRight')} to roll` : ''}`}.${more}`,
         items: [
             {
                 kind: 'choice', label: 'Moving', options: [...(walk ? [['walk', 'Walk'] as const] : []), ['level', 'Level flight'], ['free', 'Free flight']],
@@ -35,6 +42,12 @@ export function flightSection(camera: Camera, does: { home(): void; list(): void
             },
             ...(clearance ? [{ kind: 'readout', label: 'Above the ground', said: () => { const m = clearance(); return Number.isFinite(m) ? metres(m) : ''; } } as const] : []),
             { kind: 'readout', label: 'Moving at', said: () => { const v = Math.hypot(...camera.motion); return speed(v > 0.05 ? v : 0); } },
+            ...(reticle ? [{
+                kind: 'switch', label: 'Centre reticle', state: reticle.state, act: reticle.toggle,
+                hint: 'The small dot in the middle of the picture, used to aim the shovel and lift cloth.',
+            } as const] : []),
+            ...(items ? [{ kind: 'button', label: 'Tools and places', capText: 'Tab', act: items, hint: 'Shovel, cloth fabrics and quick travel round this world.' } as const] : []),
+            ...(atlas ? [{ kind: 'button', label: 'World atlas and Earth', capText: 'F2', act: atlas, hint: 'Biomes, new world seeds and the real Earth.' } as const] : []),
             { kind: 'button', label: 'Level the horizon', key: 'horizon', act: () => camera.straighten(), when: () => camera.free },
             ...(orbit ? [{ kind: 'button', label: 'Go to orbit', key: 'orbit', act: orbit } as const] : []),
             { kind: 'button', label: 'Back to the start', key: 'home', act: does.home },
@@ -43,11 +56,13 @@ export function flightSection(camera: Camera, does: { home(): void; list(): void
     };
 }
 
-export function timeSection(day: Day, does: { readonly places: readonly (readonly [id: string, title: string])[]; place(): string; go(name: string): void; at(hours: number): void }): Section {
+export function timeSection(day: Day, does: { readonly places: readonly (readonly [id: string, title: string])[]; place(): string; go(name: string): void; at(hours: number): void; atlas?(): void; items?(): void }): Section {
     return {
         // In a low window two open sections would not fit.
         id: 'time', title: 'Place and time', open: window.innerHeight >= 900, items: [
             { kind: 'choice', label: 'Place', options: does.places, value: does.place, set: does.go },
+            ...(does.atlas ? [{ kind: 'button', label: 'World atlas and Earth', capText: 'F2', act: does.atlas, hint: 'Biomes, new world seeds and the real Earth.' } as const] : []),
+            ...(does.items ? [{ kind: 'button', label: 'Tools and places', capText: 'Tab', act: does.items, hint: 'Shovel, cloth fabrics and quick travel round this world.' } as const] : []),
             { kind: 'slider', label: 'Time of day', least: 0, most: 24, step: 0.02, value: () => day.hours, said: () => day.clock, set: does.at },
             { kind: 'switch', label: 'Let the day run', key: 'day', state: () => day.running, act: () => { day.running = !day.running; } },
         ],

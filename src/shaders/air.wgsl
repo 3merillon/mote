@@ -131,6 +131,31 @@ fn in_air(high: f32, mu: f32) -> vec2f {
     let root = sqrt(d);
     return vec2f(max(0.0, -b - root), -b + root);
 }
+// Far out in space `b * b - c` subtracts two squares of 600,000 km in 32 bits, where one step is 32,768 km^2.
+// Taking the ray's miss distance from the world's middle before squaring keeps it true to tens of metres.
+fn ray_perp(high: f32, view: vec3f, up: vec3f) -> f32 {
+    return (SEA + high) * length(view - up * dot(view, up));
+}
+fn height_after_perp(high: f32, mu: f32, perp: f32, t: f32) -> f32 {
+    if (high <= SEA || perp < 0.0) { return height_after(high, mu, t); }
+    let u = t + (SEA + high) * mu;
+    return sqrt(perp * perp + u * u) - SEA;
+}
+fn to_sea_perp(high: f32, mu: f32, perp: f32) -> f32 {
+    if (high <= SEA || perp < 0.0) { return to_sea(high, mu); }
+    let d = (SEA - perp) * (SEA + perp);
+    if (mu >= 0.0 || d < 0.0) { return -1.0; }
+    return high * (2.0 * SEA + high) / (-(SEA + high) * mu + sqrt(d));
+}
+fn in_air_perp(high: f32, mu: f32, perp: f32) -> vec2f {
+    if (high <= SEA || perp < 0.0) { return in_air(high, mu); }
+    let rt = SEA + AIR;
+    let d = (rt - perp) * (rt + perp);
+    let b = (SEA + high) * mu;
+    if (b >= 0.0 || d < 0.0) { return vec2f(1.0, 0.0); }
+    let far_t = -b + sqrt(d);
+    return vec2f(max(0.0, (high - AIR) * (2.0 * SEA + AIR + high) / far_t), far_t);
+}
 
 const AIR_HORIZON = 1133.225485;        // sqrt(AIR * (2 * SEA + AIR))
 // The table of what is left of a ray that comes in from space: by height, and by the cosine with straight up.

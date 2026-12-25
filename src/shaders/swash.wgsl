@@ -64,7 +64,8 @@ fn bottom(@builtin(global_invocation_id) id: vec3u) {
     let edge = min(min(id.x,id.y),side-1u-max(id.x,id.y));
     let tide = sea.grid.z;
     let offshore = smoothstep(0.38,0.76,min(0.0,tide)-old.x);
-    let source = max(offshore,1.0-smoothstep(0.0,12.0,f32(edge)));
+    let rim = (1.0-smoothstep(8.0,96.0,f32(edge)))*select(0.0,1.0,abs(edit.x)<0.005);
+    let source = max(offshore,rim);
     if (source>0.0 && edit.w<0.001) {
         var rise = 0.0;
         for (var j=0u;j<8u;j++) {

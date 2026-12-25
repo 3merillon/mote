@@ -14,9 +14,9 @@ fn waterline(view: vec3f, up: vec3f, port: Port, limit: f32) -> f32 {
     let side = select(-1.0, 1.0, gap >= 0.0);
     let toward = -side * y;
     let start = side * sea.height - sea.peak;
-    if (start > 0.0 && toward <= 0.0) { return 1e8; }
+    if (start > 0.0 && toward <= 0.0) { return 1e9; }
     var lo = max(port.start, start / max(0.00001, toward) - 0.02);
-    if (lo > 250.0 || lo >= limit) { return 1e8; }
+    if (lo > 250.0 || lo >= limit) { return 1e9; }
     let ray = wave_ray(vec3f(0.0), view, sea.swell, lo, limit);
     var a = abs(gap);
     if (lo > port.start) { a = side * (above_sea(lo * view, up) - ray_elevation(ray, lo)); }
@@ -40,10 +40,10 @@ fn waterline(view: vec3f, up: vec3f, port: Port, limit: f32) -> f32 {
         }
         a = b;
         lo = hi;
-        if (lo >= limit) { return 1e8; }
+        if (lo >= limit) { return 1e9; }
     }
     if (toward > 0.0 && side * sea.height > 0.0) { return max(lo, side * sea.height / toward); }
-    return 1e8;
+    return 1e9;
 }
 
 // Approximate focusing of sunlight by neighbouring ripples. Project a point on the
@@ -224,7 +224,7 @@ fn submerged(bed: vec4f, view: vec3f, up: vec3f, exit: f32, depth: f32, at: vec2
     }
     var colour = vec3f(0.0);
     var nearness = bed.w;
-    let surface_first = exit < min(rock, 1e8);
+    let surface_first = exit < min(rock, 1e9);
     // Keep the same signed depth for history even under a solid leaf.
     if (surface_first) { nearness = min(60000.0, F.deep / (exit * forward)); }
     let history = select(nearness, -nearness, surface_first && sea.moving != 0u);
@@ -274,7 +274,9 @@ fn submerged(bed: vec4f, view: vec3f, up: vec3f, exit: f32, depth: f32, at: vec2
             let focus = caustic(p, up, light, below, rock / F.focal);
             lit = mix(1.0, focus, smoothstep(0.0, 0.28, mu));
         }
-        let rock_light = bed.rgb * downlight(below);
+        let behind = mist(at / vec2f(F.width, F.height), rock);
+        let clean_bed = max(vec3f(0.0), bed.rgb - behind.light) / max(behind.left, vec3f(0.001));
+        let rock_light = clean_bed * downlight(below);
         // Broad pools and narrow caustic folds ride over the existing shadows.
         let strength = smoothstep(0.0, 1.8, below);
         let pool = max(0.32, 1.0 + 1.4 * (columns - 0.26 * min(1.0, sea.caustics * sea.waves) * smoothstep(0.0, 0.35, mu)));

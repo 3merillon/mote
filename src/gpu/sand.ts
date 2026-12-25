@@ -74,12 +74,13 @@ class SandMap {
         this.frame = frame;
         this.changed = this.strike = true;
     }
-    upload = (x: number, z: number, width: number, data: Float16Array<ArrayBuffer>) => {
+    upload = (x: number, z: number, width: number, data: Float16Array<ArrayBuffer>, strike = false) => {
         const b = this.bounds;
         const lo = LEFT+x/SCALE, back = BACK+z/SCALE;
         if (b[2]!<b[0]!) { b[0]=b[2]=lo; b[1]=b[3]=back; }
         b[0]=Math.min(b[0]!,lo); b[1]=Math.min(b[1]!,back);
         b[2]=Math.max(b[2]!,lo+width/SCALE); b[3]=Math.max(b[3]!,back+width/SCALE);
+        if (strike) this.strike = true;
         this.device.queue.writeTexture({texture:this.texture,origin:[x,z]},data,{bytesPerRow:width*8},[width,width]);
         this.changed = true;
     };

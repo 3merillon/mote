@@ -26,6 +26,8 @@
 @group(0) @binding(5) var<storage, read> was_far : array<f32>;     // how far each shown pixel's surface was, metres; sky below 0
 @group(0) @binding(6) var result : texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var<storage, read_write> far : array<f32>;
+@group(0) @binding(10) var cloud_pic : texture_2d<f32>;
+@group(0) @binding(11) var cloud_far : texture_2d<f32>;
 
 override DIRECT: bool = false;
 const PI = 3.14159265;
@@ -110,6 +112,11 @@ fn keep_history(pixel: vec2u, value: vec4f) {
 // YCoCg, and nearness: below zero where the water pass wrote it.
 const EDGE = 11;
 var<workgroup> near_by : array<vec4f, 121>;
+fn ray_of(at: vec2f) -> vec3f {
+    let axis = axis_of(F);
+    return F.ahead + (F.right * (at.x - axis.x) + F.up * (axis.y - at.y)) / F.focal;
+}
+
 // Where the sample of a shown pixel would lie among the pixel numbers of this frame: pixel i's own lies at i + 0.5 - shift.
 fn among(id: vec2u) -> vec2f { return (vec2f(id) + 0.5) / vec2f(U.shown_width, U.shown_height) * vec2f(F.width, F.height) - 0.5 + F.shift; }
 
@@ -117,9 +124,41 @@ fn among(id: vec2u) -> vec2f { return (vec2f(id) + 0.5) / vec2f(U.shown_width, U
 fn main(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
     let last = vec2i(vec2f(F.width, F.height)) - 1;
     let first = vec2i(round(among(group.xy * 8u))) - 1;
+    let cloud_last = vec2i(textureDimensions(cloud_far)) - 1;
     for (var k = i32(l); k < EDGE * EDGE; k += 64) {
-        let c = textureLoad(picture, clamp(first + vec2i(k % EDGE, k / EDGE), vec2i(0), last), 0);
-        near_by[k] = vec4f(ycocg(squeeze(scrub(c.rgb) * F.exposure)), c.w);
+        let p = clamp(first + vec2i(k % EDGE, k / EDGE), vec2i(0), last);
+        let c = textureLoad(picture, p, 0);
+        var w = c.w;
+        if (F.clouds.z > 0.0) {
+            let unshifted = vec2f(p) + 0.5 - F.shift;
+            let c_pic = textureSampleLevel(cloud_pic, smooth_, unshifted / vec2f(F.width, F.height), 0.0);
+            let cq = unshifted * 0.5 - 0.5;
+            let cb = vec2i(floor(cq));
+            let cf = cq - vec2f(cb);
+            var km_sum = 0.0;
+            var km_w = 0.0;
+            for (var m = 0; m < 4; m++) {
+                let co = vec2i(m & 1, m >> 1);
+                let tap_km = textureLoad(cloud_far, clamp(cb + co, vec2i(0), cloud_last), 0).x;
+                if (tap_km < 1e5) {
+                    let bw = select(1.0 - cf.x, cf.x, co.x == 1) * select(1.0 - cf.y, cf.y, co.y == 1);
+                    km_sum += tap_km * bw;
+                    km_w += bw;
+                }
+            }
+            if (km_w > 1e-4) {
+                let c_km = km_sum / km_w;
+                let rp = ray_of(vec2f(p) + 0.5);
+                let zc = max(c_km * 1000.0 * dot(normalize(rp), F.ahead), F.near);
+                let wc = min(F.deep / zc, 60000.0);
+                if (F.high > F.clouds.y) {
+                    if ((w == 0.0 && c_pic.a < 0.985) || (wc > abs(w) && c_pic.a < 0.55)) { w = wc; }
+                } else if (w == 0.0 && c_pic.a < 0.985) {
+                    w = wc;
+                }
+            }
+        }
+        near_by[k] = vec4f(ycocg(squeeze(scrub(c.rgb) * F.exposure)), w);
     }
     workgroupBarrier();
     let shown = vec2f(U.shown_width, U.shown_height);

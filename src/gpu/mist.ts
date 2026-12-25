@@ -48,10 +48,12 @@ export class Mist {
     private readonly uniform: GPUBuffer;
     private readonly kept: GPUBuffer;
     private readonly lies: GPUTexture;
+    private readonly noWet: GPUTextureView;
     private readonly smooth: GPUSampler;
     private out: GPUTexture | null = null;
     private mapping: GPUBindGroup | null = null;
     private charts: Charts | null = null;
+    private lastWet: GPUTextureView | null = null;
     private readonly draws = new Map<GPUTexture, GPUBindGroup>();
     private middle: Vec3 | null = null;
     private axes: [Vec3, Vec3, Vec3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -63,6 +65,7 @@ export class Mist {
         this.uniform = device.createBuffer({ label: 'mist', size: this.record.bytes.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
         this.kept = device.createBuffer({ label: 'where fog lies', size: SIDE * SIDE * 16, usage: GPUBufferUsage.STORAGE });
         this.lies = device.createTexture({ label: 'where fog lies', size: [SIDE, SIDE], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
+        this.noWet = device.createTexture({ label: 'no wet mask', size: [1, 1], format: 'rg32uint', usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
         this.smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     }
 
@@ -74,7 +77,7 @@ export class Mist {
     forget(): void { this.middle = null; }
 
     /** Lays the fog over `image` and gives back the picture to go on with: the same one when there is none. */
-    draw(encoder: GPUCommandEncoder, named: (label: string) => GPUComputePassDescriptor, view: View, sun: Vec3, frame: GPUBuffer, charts: Charts, air: Air, image: GPUTexture): GPUTexture {
+    draw(encoder: GPUCommandEncoder, named: (label: string) => GPUComputePassDescriptor, view: View, sun: Vec3, frame: GPUBuffer, charts: Charts, air: Air, image: GPUTexture, wetMask?: GPUTextureView): GPUTexture {
         const { eye } = view;
         const high = Math.hypot(...eye) - RADIUS;
         this.now = Math.min(1.5, this.amount * fogAt(eye, sun)) * (1 - step(0.6 * CEILING, CEILING, high));
@@ -99,6 +102,7 @@ export class Mist {
         r.set('fresh', fresh ? 1 : 0);
         r.set('drift', DRIFT.map((v) => v * PACE * this.time));
         r.set('row', row);
+        r.set('wet', wetMask ? 1 : 0);
         gpu.device.queue.writeBuffer(this.uniform, 0, r.bytes);
 
         if (this.charts !== charts) { this.charts = charts; this.mapping = null; }
@@ -113,10 +117,15 @@ export class Mist {
                 usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT });
             this.draws.clear();
         }
+        const mask = wetMask ?? this.noWet;
+        if (this.lastWet !== mask) {
+            this.lastWet = mask;
+            this.draws.clear();
+        }
         let group = this.draws.get(image);
         if (!group) {
             if (this.draws.size > 3) this.draws.clear();
-            group = bind(gpu, this.drawer, frame, this.uniform, image.createView(), this.out.createView(), this.lies.createView(), this.smooth, through, null, whole, added, left);
+            group = bind(gpu, this.drawer, frame, this.uniform, image.createView(), this.out.createView(), this.lies.createView(), this.smooth, through, null, whole, added, left, mask);
             this.draws.set(image, group);
         }
         const pass = encoder.beginComputePass(named('fog'));

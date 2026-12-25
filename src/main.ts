@@ -43,7 +43,7 @@ import { PLACES, gaze, placeOf, type Place } from './world/places.ts';
 import { Steady } from './steady.ts';
 import { oceanAt, swimming } from './world/current.ts';
 import { drapery } from './world/drapery.ts';
-import { Kept, within } from './store.ts';
+import { Kept, group, within } from './store.ts';
 import { Walker } from './world/walker.ts';
 
 // The engine's code has been read and runs: from here on it says itself what went wrong (index.html).
@@ -212,7 +212,12 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
         return pages === 0 ? 0 : late <= pages * 0.002 ? 1 : Math.min(0.99, 1 - late / pages);
     };
 
-    let launching = 0;
+    let launchFrames = 0;
+    let awaitingView = false;
+    let startupSnap = true;
+    let steadyFoot = 0;
+    let settledFrames = 0;
+    let lastFoot = 0;
     // Each way to move has its own speed, set with the wheel, and comes back to it.
     const speeds = { foot: 3, air: 40 };
     const walk = (on: boolean): void => {
@@ -235,15 +240,23 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
         renderer.upscaler.forget();
         clouds?.forget();
         mist?.forget();
-        launching = 0.45;
+        launchFrames = 5;
+        awaitingView = true;
+        steadyFoot = 0;
+        settledFrames = 0;
+        lastFoot = 0;
         // The clock is that of the place, where it lies far from the last one.
         const here = typeof to === 'string' ? BAY : 'at' in to ? to.at : mapped ? to.centre : BAY;
         if (here !== clock) { clock = here; day.move(here); look.sun = day.sun; }
         if (typeof to !== 'string' && 'at' in to) {
+            launchFrames = 0;
+            awaitingView = false;
             const eye = at(RADIUS + 15000), ahead = gaze(to);
             camera.look(eye, eye.map((v, k) => v + ahead[k]!) as Vec3);
             walk(true);
         } else if (typeof to !== 'string') {
+            launchFrames = 0;
+            awaitingView = false;
             const landing = to.id === 'lake' || to.id === 'fen' ? 17000 : 0;
             const point = to.centre.map((v,i) => v * RADIUS + landing * to.east[i]!) as Vec3;
             const radius = Math.hypot(...point);
@@ -254,7 +267,8 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
             camera.turn(to.id==='river' || to.id==='creek' ? -0.98 : 0.46);
             walk(true);
         } else if (to === 'hills') {
-            launching = 0;
+            launchFrames = 0;
+            awaitingView = false;
             // A fixed coordinate on a new seed can be at the bottom of
             // the ocean. Follow the bank inland to the foothills.
             const east = [BAY[2],0,-BAY[0]];
@@ -303,6 +317,10 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
         shovel.equip(false);
         cloth.leave();
         walk(false);
+        launchFrames = 0;
+        awaitingView = false;
+        startupSnap = false;
+        steadyFoot = 0;
         walker.forget();
         camera.look(at(RADIUS * 2.9), [0, 0, 0]);
     };
@@ -344,7 +362,11 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
         cloth.place(fabric, height);
         return '';
     };
-    const items = itemWheel(camera, cloth, placeCloth, visit, shovel);
+    const savedReticle = group(kept.get('page'))['reticle'] !== false;
+    const items = itemWheel(camera, cloth, placeCloth, visit, shovel, savedReticle, (on) => {
+        kept.set('page', { ...group(kept.get('page')), reticle: on });
+    });
+    const reticle = { state: items.hasReticle, toggle: () => { items.reticle(!items.hasReticle()); } };
     const drop = () => {
         if (cloth.present && cloth.sheet.nearby(camera.eye)) cloth.sheet.reset();
         else placeCloth(cloth.sheet.fabric);
@@ -413,13 +435,17 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
     ];
     return {
         sections: [
-            flightSection(camera, { home, list, orbit, walk, clearance: () => walker.clearance, keep: () => keepFlight(camera) }),
-            timeSection(day, { places: destinations, place: () => went, go: (name) => { visit(name); }, at: at_ }),
+            flightSection(camera, { home, list, orbit, walk, clearance: () => walker.clearance, keep: () => keepFlight(camera), items: items.open, atlas: items.atlas, reticle }),
+            timeSection(day, { places: destinations, place: () => went, go: (name) => { visit(name); }, at: at_, atlas: items.atlas, items: items.open }),
             { id: 'sky', title: 'Sky and plants', items: [...skySlides, { kind: 'button', label: 'Go to the meadow', key: 'meadow', act: () => travel('meadow') }] },
             { id: 'water', title: 'Water', items: [...coast, cloth.tide, cloth.calm, ...waterSlides] },
             { id: 'things', title: 'Cloth and shovel', items: [
                 { kind: 'button', label: 'Item wheel', key: 'items', act: items.open },
                 { kind: 'switch', label: 'Shovel', key: 'shovel', state: () => renderer.digging, act: shovel.toggle },
+                {
+                    kind: 'switch', label: 'Centre reticle', state: reticle.state, act: reticle.toggle,
+                    hint: 'The small dot in the middle of the picture, used to aim the shovel and lift cloth.',
+                },
                 { kind: 'button', label: 'Drop cloth', key: 'drop', act: drop },
                 ...cloth.items,
             ] },
@@ -441,7 +467,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
         load: () => (governed ? governor.rest : last),
         learning: () => governed && !governor.learned && scene.stats.waiting > 0,
         levers: {
-            seed: () => planet, newWorld: nextWorld, visit,
+            seed: () => planet, newWorld: nextWorld, visit, reticle: items.reticle,
             time: (hours?: number) => { if (hours !== undefined) at_(hours); return day.hours; },
             ...cloth.levers, drop,
             trail: shovel.trail, soil,
@@ -577,6 +603,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
         home,
         settled,
         buildOnly: true,
+        landed: () => !awaitingView && settled() >= 1 && (!camera.walking || (steadyFoot >= 10 && (scene.stats.waiting === 0 || steadyFoot >= 30)) || settledFrames >= 120),
         step: (seconds, gap) => {
             governor.tick(gap * 1000);
             const ready = document.documentElement.dataset.ready === 'true';
@@ -585,19 +612,35 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => 
             renderer.rockStep=ready ? gap : 0;
             sea.swash.ready=ready && Math.hypot(...camera.eye.map((x,i)=>x-BAY[i]!*RADIUS))<90;
             if (ready) items.update();
-            // The first coarse bricks of a new coast can cover the launch point. Wait for the
-            // measured view before allowing those bricks to push the flier tens of metres up.
-            if (launching > 0) {
-                walker.forget();
-                if (settled() === 1 || camera.held.size > 0) launching -= gap;
+            // The first coarse bricks of a new coast can cover the launch point. Wait for a fresh
+            // measured view before allowing those bricks to push a flier up or bury a walker's rays.
+            if (awaitingView) {
+                if (launchFrames > 0) launchFrames--;
+                if (launchFrames === 0 && (settled() === 1 || camera.held.size > 0)) awaitingView = false;
+                else walker.forget();
+            }
+            if (startupSnap) {
+                if (ready || !camera.walking || camera.held.size > 0 || (!awaitingView && settled() >= 1 && steadyFoot >= 10 && (scene.stats.waiting === 0 || steadyFoot >= 30))) {
+                    startupSnap = false;
+                } else if (!awaitingView) {
+                    walker.snap();
+                }
             }
             walker.step(camera, renderer, seconds);
+            if (!awaitingView && camera.walking && Number.isFinite(walker.clearance)) {
+                const r = Math.hypot(...camera.eye);
+                steadyFoot = Math.abs(walker.clearance - 1.7) < 0.01 && Math.abs(r - lastFoot) < 0.0005 ? steadyFoot + 1 : 0;
+                lastFoot = r;
+            } else {
+                steadyFoot = 0;
+            }
+            if (!awaitingView && settled() >= 1) settledFrames++;
             // Flight and walking both follow the rock. Water can pass over the lens.
             sea.medium = waterAt(camera.up, Math.hypot(...camera.eye) - RADIUS, sea.level);
             if (sea.enabled && sea.running) sea.seconds += gap;
             grass.wind = sea.wind;
             grass.moving = sea.running;
-            grass.foot = camera.walking && ready && launching<=0 && Number.isFinite(walker.clearance) ? walker.clearance : -1;
+            grass.foot = camera.walking && ready && !awaitingView && Number.isFinite(walker.clearance) ? walker.clearance : -1;
             if (sea.running) grass.time += gap;
             if (trees) {
                 trees.time = grass.time;
@@ -682,7 +725,7 @@ async function start(loading: Loading): Promise<void> {
     camera.habits = kept.get('flight');
     camera.attach(canvas);
     const list = new KeyList(keys, () => named());
-    const listed = (): void => { camera.held.clear(); list.open(); };
+    const listed = (): void => { if (document.documentElement.classList.contains('clean')) return; camera.held.clear(); list.open(); };
     const stage = await (options.get('scene') === 'marbles' ? marbles : ground)(gpu, renderer, camera, listed);
     loading.begin('ground');
 
@@ -769,6 +812,19 @@ async function start(loading: Loading): Promise<void> {
             return look.sun;
         },
         warmup: () => warmupReport,
+        reticle: () => false,
+        /** Hides all controls and the panel circle for recording, leaving only the frame rate when shown. */
+        clean: (on?: boolean): boolean => {
+            const root = document.documentElement, next = on ?? !root.classList.contains('clean');
+            root.classList.toggle('clean', next);
+            if (next) {
+                document.querySelector<HTMLDialogElement>('#keys')?.close();
+                document.querySelector<HTMLDialogElement>('#atlas')?.close();
+                const wheel = document.getElementById('wheel');
+                if (wheel) wheel.hidden = true;
+            }
+            return next;
+        },
         ...stage.levers,
         errors: gpu.errors,
         camera, renderer, gpu,

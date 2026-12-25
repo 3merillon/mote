@@ -15,8 +15,8 @@ const text = shaderText('cloud');
 const wide = (name: string): number => Number(new RegExp(`const ${name} = ([\\d.]+)`).exec(text)![1]);
 const NOISE = wide('NOISE_SIZE'), LEVELS = 6, SLABS = 16;
 const SIDE = wide('FLOOR_SIDE'), SPAN = wide('FLOOR_HALF');      // the map of the land under them: cloud-floor.wgsl
-const HALF = 24;                // km from the middle of the map of shadows to its rim
-const REMAP = 6000;             // metres the eye may go before the map is laid out anew
+const HALF = 24, HALF_1 = 84, HALF_2 = 280;     // km from the middle of each shadow cascade to its rim: common.wgsl
+const REMAP = 24000;            // metres the eye may go before the map is laid out anew
 const START = 3000;             // seconds of wind before the first frame: a sky with clouds and sun at the start
 const DRIFT: Vec3 = [-0.36, 0.83, 0.41];    // the wind, as in woodland.wgsl
 
@@ -37,7 +37,7 @@ export class Clouds {
     /** Sunlight lost for each kilometre of dense cloud. */
     thick = 42;
     /** Thin ice clouds, far above. */
-    wisps = 0.6;
+    wisps = 0.34;
     /** How much the damp air below shows the sun's rays: 0 none. */
     beams = 7;
     /** Frames gathered into the picture of a cloud. */
@@ -45,6 +45,7 @@ export class Clouds {
     /** Seconds of wind. Held while the wind is. */
     time = 0;
     wind = 1;
+    warmed = false;
 
     private blown = START * 9;      // metres
     private last = 0;
@@ -52,9 +53,15 @@ export class Clouds {
     private readonly uniform: GPUBuffer;
     private pictures: GPUTexture[] = [];
     private fars: GPUTexture[] = [];
+    private picLooks: GPUTextureView[] = [];
+    private farLooks: GPUTextureView[] = [];
+    private readonly imageViews = new WeakMap<GPUTexture, GPUTextureView>();
     private readonly casts: (GPUBindGroup | null)[] = [null, null];
     private draws: (GPUBindGroup | null)[] = [null, null, null, null];
     private overs: (GPUBindGroup | null)[] = [null, null];
+    private lastSeen: GPUBuffer | null = null;
+    private lastHull: GPUTextureView | null = null;
+    private lastOverSeen: GPUBuffer | null = null;
     private flip = 0;
     private turn = 0;
     private was: { view: View; focal: number; width: number; height: number } | null = null;
@@ -151,6 +158,8 @@ export class Clouds {
         });
         this.pictures = [own('clouds 0', 'rgba16float'), own('clouds 1', 'rgba16float')];
         this.fars = [own('cloud distance 0', 'rg32float'), own('cloud distance 1', 'rg32float')];
+        this.picLooks = this.pictures.map((t) => t.createView());
+        this.farLooks = this.fars.map((t) => t.createView());
         this.draws = [null, null, null, null];
         this.overs = [null, null];
         this.was = null;
@@ -162,13 +171,19 @@ export class Clouds {
     closed = 0;
 
     /** The two pictures, drawn in turn, and which of them was drawn last. */
-    get looks(): GPUTextureView[] { return this.pictures.map((t) => t.createView()); }
+    get looks(): GPUTextureView[] { return this.picLooks; }
+    get farViews(): GPUTextureView[] { return this.farLooks; }
     get shown(): number { return this.flip ^ 1; }
+    get depthViews(): { pic: GPUTextureView; far: GPUTextureView } {
+        return { pic: this.picLooks[this.shown]!, far: this.farLooks[this.shown]! };
+    }
 
     /** Fills in this frame's numbers: its own, and those every shader reads (`F`). */
     write(frame: Records, view: View, sun: Vec3, focal: number, width: number, height: number): void {
         const r = this.record;
+        const wasBlown = this.blown;
         this.blown += Math.min(1, Math.max(0, this.time - this.last)) * 9 * this.wind;
+        const windStep = (this.blown - wasBlown) / 1000;
         this.last = this.time;
         const { eye } = view;
         const away = Math.hypot(...eye);
@@ -205,6 +220,7 @@ export class Clouds {
         r.set('was_width', was?.width ?? width);
         r.set('was_height', was?.height ?? height);
         r.set('moved', eye.map((v, k) => (v - old.eye[k]!) / 1000));
+        r.set('wind_moved', DRIFT.map((v) => v * windStep));
         r.set('fresh', was ? 0 : 1);
         r.set('turn', this.turn++);
         r.set('most', this.most);
@@ -217,15 +233,21 @@ export class Clouds {
             this.axes = [x, cross(up, x), up];
         }
         const [x, z, plumb] = this.axes;
-        const texel = 2 * HALF * 1000 / 768;
         const from = eye.map((v, k) => v - this.middle![k]!) as Vec3;
-        const snap = (axis: Vec3): number => { const d = dot(from, axis); return (Math.round(d / texel) * texel - d) / 1000; };
-        const [sx, sz] = [snap(x), snap(z)];        // km from the eye to the middle of the map
+        const snapFor = (half: number): [number, number] => {
+            const texel = 2 * half * 1000 / 768;
+            return [x, z].map((axis) => { const d = dot(from, axis); return (Math.round(d / texel) * texel - d) / 1000; }) as [number, number];
+        };
+        const [sx, sz] = snapFor(HALF);             // km from the eye to the middle of each shadow cascade
+        const [sx1, sz1] = snapFor(HALF_1);
+        const [sx2, sz2] = snapFor(HALF_2);
         r.set('map_x', x);
         r.set('map_z', z);
         r.set('map_up', plumb);
         r.set('map_half', HALF);
         r.set('map_off', [sx, sz]);
+        r.set('map_off1', [sx1, sz1]);
+        r.set('map_off2', [sx2, sz2]);
         const plot = 2 * SPAN * 1000 / SIDE;
         const off = [x, z].map((axis) => { const d = dot(from, axis); return (Math.round(d / plot) * plot - d) / 1000; });
         const old_ = this.floorWas ?? { x, z, off };
@@ -249,6 +271,7 @@ export class Clouds {
         };
         frame.set('cloud_s', row(x, sx));
         frame.set('cloud_t', row(z, sz));
+        frame.set('cloud_far', [(sx - sx1) / HALF_1, (sz - sz1) / HALF_1, (sx - sx2) / HALF_2, (sz - sz2) / HALF_2]);
         // Beyond the map the mean of the land's light stands in.
         frame.set('clouds', [this.shade, this.low, this.low + this.depth, 1 - 0.42 * Math.min(1, amount * 1.3) - 0.4 * this.closed]);
         frame.set('cloud_least', this.low);
@@ -290,11 +313,16 @@ export class Clouds {
     }
 
     /** The clouds, once it is known which pixels show sky. */
-    draw(encoder: GPUCommandEncoder, named: (label: string) => GPUComputePassDescriptor, frame: GPUBuffer, seen: GPUBuffer, air: Air): void {
+    draw(encoder: GPUCommandEncoder, named: (label: string) => GPUComputePassDescriptor, frame: GPUBuffer, seen: GPUBuffer, air: Air, hull: GPUTextureView): void {
+        if (seen !== this.lastSeen || hull !== this.lastHull) {
+            this.draws = [null, null, null, null];
+            this.lastSeen = seen;
+            this.lastHull = hull;
+        }
         const i = this.flip;
         const [through, many, whole, added, left] = air.looks as [GPUTextureView, GPUTextureView, GPUTextureView, GPUTextureView, GPUTextureView];
         const group = this.draws[i + 2 * this.side] ??= bind(this.gpu, this.drawer, frame, this.uniform, this.noise.createView(), this.again, this.smooth, seen,
-            through, many, whole, added, left, this.pictures[i ^ 1]!.createView(), this.fars[i ^ 1]!.createView(), this.pictures[i]!.createView(), this.fars[i]!.createView(), this.land);
+            through, many, whole, added, left, this.picLooks[i ^ 1]!, this.farLooks[i ^ 1]!, this.picLooks[i]!, this.farLooks[i]!, this.land, hull);
         const pass = encoder.beginComputePass(named('clouds'));
         pass.setPipeline(this.drawer);
         pass.setBindGroup(0, group);
@@ -307,12 +335,19 @@ export class Clouds {
     before(view: View): boolean { return Math.hypot(...view.eye) - RADIUS > this.low * 1000; }
 
     /** Lays them over the finished picture. */
-    over(encoder: GPUCommandEncoder, named: (label: string) => GPUComputePassDescriptor, frame: GPUBuffer, image: GPUTexture): void {
-        this.overs[this.shown] ??= bind(this.gpu, this.layer, frame, this.pictures[this.shown]!.createView(), this.smooth);
-        const pass = encoder.beginRenderPass({ ...named('clouds'), colorAttachments: [{ view: image.createView(), loadOp: 'load', storeOp: 'store' }] });
+    over(encoder: GPUCommandEncoder, named: (label: string) => GPUComputePassDescriptor, frame: GPUBuffer, image: GPUTexture, seen: GPUBuffer): void {
+        if (seen !== this.lastOverSeen) {
+            this.overs = [null, null];
+            this.lastOverSeen = seen;
+        }
+        this.overs[this.shown] ??= bind(this.gpu, this.layer, frame, this.picLooks[this.shown]!, this.smooth, this.farLooks[this.shown]!, seen);
+        let view = this.imageViews.get(image);
+        if (!view) { view = image.createView(); this.imageViews.set(image, view); }
+        const pass = encoder.beginRenderPass({ ...named('clouds'), colorAttachments: [{ view, loadOp: 'load', storeOp: 'store' }] });
         pass.setPipeline(this.layer);
         pass.setBindGroup(0, this.overs[this.shown]!);
         pass.draw(3);
         pass.end();
+        this.warmed = true;
     }
 }

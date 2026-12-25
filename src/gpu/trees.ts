@@ -85,8 +85,10 @@ export class Trees {
     /** The forest beyond the models. */
     far?: FarTrees;
     private source?: GPUTexture;
+    private bareSource?: GPUTexture;
     private out?: GPUTexture;
     private groups?: GPUBindGroup[];
+    private sunAnchor?: Vec3;
     private readonly gpu: Gpu;
     private readonly plant: GPUComputePipeline;
     private readonly pipelines: GPURenderPipeline[];
@@ -231,9 +233,14 @@ export class Trees {
         r.set('altitude', radius - RADIUS - waterAt(up).level);
     }
 
-    // Anchor each shadow texel to the world. Only the small remainder of
-    // the projected eye is passed to the shader, even on another continent.
+    // Anchor each shadow texel to a local point near the eye, never the planet's centre 6,371 km away:
+    // otherwise turning the sun slowly (`day.running`) sweeps `dot(side, eye)` by hundreds of metres a frame.
     private sunlight(eye: Vec3, sun: Vec3) {
+        if (!this.sunAnchor || Math.hypot(eye[0] - this.sunAnchor[0], eye[1] - this.sunAnchor[1], eye[2] - this.sunAnchor[2]) > 5000) {
+            this.sunAnchor = [...eye] as Vec3;
+        }
+        const anchor = this.sunAnchor;
+        const rel: Vec3 = [eye[0] - anchor[0], eye[1] - anchor[1], eye[2] - anchor[2]];
         const n = Math.hypot(...sun) || 1;
         const d = sun.map((v) => v / n) as Vec3;
         const u: Vec3 = Math.abs(d[1]) < 0.97 ? [-d[2], 0, d[0]] : [0, d[2], -d[1]];
@@ -246,7 +253,10 @@ export class Trees {
             const texel = (span * 4 ** i) / 1024;
             this.settings.set(
                 'snap' + i,
-                [side, vertical].map((v) => v.reduce((sum, x, k) => sum + x * eye[k], 0) % texel),
+                [side, vertical].map((v) => {
+                    const m = v.reduce((sum, x, k) => sum + x * rel[k]!, 0) % texel;
+                    return m < 0 ? m + texel : m;
+                }),
             );
         }
     }
@@ -264,12 +274,13 @@ export class Trees {
         answers: GPUBuffer,
         sun: Vec3,
         bushes?: Flora,
+        bare: GPUTexture = image,
     ): GPUTexture {
         const radius = Math.hypot(...eye);
         if (this.density <= 0 || radius > RADIUS + 3000 + Math.max(this.reach, this.far?.reach ?? 0) || radius < RADIUS - this.reach) return image;
         const { gpu, settings, plant, uniform, trees, order, indirect, shadow, compare } = this;
         const [caster, shade, footprint, crownWood, crownLeaf] = this.pipelines;
-        if (image !== this.source || !this.out || this.out.width !== image.width || this.out.height !== image.height) {
+        if (image !== this.source || bare !== this.bareSource || !this.out || this.out.width !== image.width || this.out.height !== image.height) {
             this.out?.destroy();
             this.out = gpu.device.createTexture({
                 label: 'trees out',
@@ -279,6 +290,7 @@ export class Trees {
             });
             const c = charts.looks;
             const soil = image.createView();
+            const bareSoil = bare === image ? soil : bare.createView();
             const [parts, offsets, , linear] = this.resources;
             this.groups = [
                 bind(
@@ -311,8 +323,9 @@ export class Trees {
                 bind(gpu, this.flex, null, trees, this.resources[1], uniform, this.levers, this.springs),
                 bind(gpu, this.contact, frame, trees, this.resources[1], uniform, this.levers, null, answers),
             ];
-            this.far?.attach(frame, uniform, ground, charts, air, soil, shadow, compare);
+            this.far?.attach(frame, uniform, ground, charts, air, bareSoil, shadow, compare);
             this.source = image;
+            this.bareSource = bare;
         }
         for (const name of ['time', 'wind', 'density', 'reach', 'autumn'] as const) settings.set(name, this[name]);
         settings.set('dt', this.moving ? Math.min(0.08, Math.max(0, this.time - this.last)) : 0);

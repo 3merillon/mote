@@ -35,23 +35,29 @@ fn sun_row(k: u32) -> SunRow {
 }
 
 // The wet front is a moving boundary. A dry cell inside the grid
-// occludes the analytic sea even when it lies below the tide.
-struct WashHit { distance: f32, weight: f32, foam: f32, wet: f32, slope: vec3f }
+// occludes the analytic sea close up, and fades smoothly into the
+// continuous shore wave across a rounded rim and as the eye pulls back.
+struct WashHit { distance: f32, weight: f32, surface: f32, cover: f32, lip: f32, foam: f32, wet: f32, slope: vec3f }
 fn pool_crossing(view: vec3f, bed: vec4f) -> WashHit {
     var hit = WashHit();
     let down = -dot(view,BANK_UP);
-    if (sea.pools==0u || bed.w<=0.0 || down<=0.02 || sea.height<=0.02) { return hit; }
+    if (sea.pools==0u || bed.w<=0.0 || down<=0.02 || sea.height<=0.02 || sea.height>=22.0) { return hit; }
     let end = F.deep/(bed.w*dot(view,F.ahead));
-    if (end>55.0) { return hit; }
+    if (end>=44.0) { return hit; }
     let q = bank_point(F,view*end);
     let cell = (q.xz-F.deposit.xy)/sea.grid.x;
     let edge = min(cell,sea.grid.y-1.0-cell);
-    if (min(edge.x,edge.y)<1.0 || abs(q.y)>5.0) { return hit; }
+    if (min(edge.x,edge.y)<4.0 || abs(q.y)>=4.8) { return hit; }
+    let half_grid = 0.5*sea.grid.y;
+    let from_mid = abs(cell+0.5-half_grid);
+    let border = 1.0-smoothstep(0.0,118.0,length(max(from_mid-vec2f(196.0),vec2f(0.0))));
+    let zoom = (1.0-smoothstep(14.0,44.0,end))*(1.0-smoothstep(7.5,22.0,sea.height))
+             * (1.0-smoothstep(3.0,4.8,abs(q.y)));
     let uv = (cell+0.5)/sea.grid.y;
     let water = textureSampleLevel(ponds,level_,uv,0.0);
     // Hand deep water back to the travelling swell. While a tide
     // recedes keep any remaining water on the bank in the solver.
-    let weight = smoothstep(1.0,16.0,min(edge.x,edge.y))*smoothstep(0.025,0.085,down)
+    let weight = border*zoom*smoothstep(0.025,0.085,down)
                * (1.0-smoothstep(0.37,0.66,min(sea.grid.z-(water.x-water.y),water.y)));
     if (weight<=0.0) { return hit; }
     hit.weight = weight;
@@ -69,6 +75,9 @@ fn pool_crossing(view: vec3f, bed: vec4f) -> WashHit {
         path=max(0.0,path+wake_at(view*(end-path)).x*smoothstep(0.0,0.06,water.y)/down);
     }
     hit.distance = max(0.001,end-path);
+    hit.cover = smoothstep(0.0,0.007,path);
+    hit.surface = weight*smoothstep(0.0,0.014,path);
+    hit.lip = weight*smoothstep(0.0,0.003,path);
     let at = uv-path*travel;
     let dx = vec2f(1.0/sea.grid.y,0.0);
     let w = textureSampleLevel(ponds,level_,at,0.0);
@@ -346,6 +355,22 @@ fn mist(uv: vec2f, away: f32) -> Fog {
     return Fog(textureSampleLevel(added, level_, w, 0.0).rgb * first,
                 mix(vec3f(1.0), textureSampleLevel(left_, level_, w, 0.0).rgb, first));
 }
+fn sea_fog(screen_uv: vec2f, distance: f32, view: vec3f, vertical: vec3f) -> Fog {
+    let high_air = smoothstep(30.0, 45.0, F.high);
+    var low = Fog(vec3f(0.0), vec3f(1.0));
+    if (high_air < 1.0) { low = mist(screen_uv, distance); }
+    if (high_air <= 0.0) { return low; }
+    let view_up = dot(view, vertical);
+    let sun_up = dot(F.sun, vertical);
+    let nu = dot(view, F.sun);
+    let perp = ray_perp(F.high, view, vertical);
+    let air = in_air_perp(F.high, view_up, perp);
+    let r = air_along_at(F.high, view_up, perp, sun_up, nu, air.x, max(distance * 0.001, air.x), 12u, NO_GLOW, -1);
+    var grey = vec3f(0.0);
+    if (under_shut(F) > 0.0) { grey = grey_low(whole, level_, sun_up); }
+    let high = Fog(light_under(r, nu, grey) + NIGHT * (1.0 - r.left), r.left);
+    return Fog(mix(low.light, high.light, high_air), mix(low.left, high.left, high_air));
+}
 
 // A flat lake and its inclined approach meet at x=20 km. The higher
 // of the two surfaces wins. Test both intersections even when the
@@ -354,9 +379,14 @@ fn mean_water(vertical: vec3f, view: vec3f) -> vec2f {
     let h = sea.height;
     let b = -dot(vertical-sea.grade, view) * (sea.radius+h);
     let c = h*(2.0*sea.radius+h);
-    let root = sqrt(max(0.0,b*b-c));
+    var d = b * b - c;
+    if (h > sea.radius && sea.fall == 0.0) {
+        let perp = (sea.radius + h) * length(view - vertical * dot(vertical, view));
+        d = (sea.radius - perp) * (sea.radius + perp);
+    }
+    let root = sqrt(max(0.0, d));
     var hit = vec2f(1e10,0.0);
-    if (b>0.0 && b*b>=c) { hit = vec2f(c/(b+root),root/sea.radius); }
+    if (b>0.0 && d>=0.0) { hit = vec2f(c/(b+root),root/sea.radius); }
     if (sea.fall>0.0) {
         let delta = sea.reach.x-20000.0;
         let slope = select(sea.fall,0.0,delta>0.0);
@@ -390,6 +420,7 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
     let pool = pool_crossing(view,bed);
     let damp_bed = bed.rgb*(1.0-sea.damp*pool.wet*vec3f(0.37,0.34,0.29));
     if (pool.weight>=1.0 && pool.distance==0.0) { return vec4f(damp_bed,bed.w); }
+    let dry_bed = vec4f(mix(bed.rgb,damp_bed,pool.weight),bed.w);
     var distance = 0.0;
     var mean_distance = 0.0;
     var visible = 1.0;
@@ -399,15 +430,15 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
         // a wave behind a stone can still darken the exposed rock.
         let bed_at = F.deep / max(1e-12, bed.w * dot(view, F.ahead));
         let gap = port.gap;
-        distance = waterline(view, vertical, port, select(1e8, bed_at, gap < 0.0));
+        distance = waterline(view, vertical, port, select(1e9, bed_at, gap < 0.0));
         if (gap < 0.0) {
             let depth = max(0.0, -gap + port.start * dot(view, vertical));
             return submerged(bed, view, vertical, distance, depth, at);
         }
-        if (distance >= 1e8 && pool.distance<=0.0) { return bed; }
+        if (distance >= 1e9 && pool.distance<=0.0) { return dry_bed; }
     } else {
         let crossing_ = mean_water(vertical,view);
-        if (crossing_.x>=1e8) { return bed; }
+        if (crossing_.x>=1e9) { return dry_bed; }
         let mean = crossing_.x;
         let down = crossing_.y;
         // Near the horizon many wavelengths fit in a single pixel. Ease the displacement
@@ -422,8 +453,8 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
         if (scale > 0.0 || sea.feedback>0.0 || open_ > 0.0) {
             let reach = visible * (sea.peak + sqrt(open_) * open.peak) / down;
             let forward = dot(view, F.ahead);
-            if (pool.distance<=0.0 && bed.w * ((mean - reach) * forward) >= F.deep) {
-                return bed;
+            if (pool.distance<=0.0 && bed.w * ((mean - reach - 0.05 / max(down, 0.02)) * forward) >= F.deep) {
+                return dry_bed;
             }
             var hi_limit = reach;
             if (FAST_HILIMIT && pool.distance <= 0.0 && h <= 12000.0 && bed.w > 0.0 && forward > 0.0) {
@@ -434,12 +465,16 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
         }
     }
     let trapped = pool.distance>0.0;
-    if (trapped) {
-        distance = mix(min(distance,pool.distance+2.0),pool.distance,pool.weight);
-        mean_distance = distance;
+    let pw = pool.surface;
+    if (pool.weight>0.0 && (trapped || bed.w>0.0)) {
+        let bed_dist = F.deep / (max(bed.w, 1e-20) * dot(view, F.ahead));
+        let target_dist = select(bed_dist, pool.distance, trapped);
+        let base_dist = select(distance, target_dist + 2.0, trapped && distance >= 1e7);
+        distance = mix(base_dist, target_dist, pool.weight);
+        mean_distance = mix(mean_distance, distance, pw);
     }
     let old = sqrt(max(0.0, 1.0 - share_open * share_open));
-    let scale = visible*sea.swell*old*select(1.0,1.0-pool.weight,trapped);
+    let scale = visible*sea.swell*old*(1.0-pw);
     let rel = view * distance;
     let z = dot(rel, F.ahead);
     var path = (F.deep / max(bed.w, 1e-20) - z) * (distance / z);
@@ -448,28 +483,27 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
     // at sea level tells which side of the coast is submerged, without rings round the eye.
     let far = smoothstep(12000.0, 60000.0, h);
     if (far > 0.0) {
-        let leaf = leaf_at(rel);
-        if (leaf.source != NONE) {
-            let wet = coarse(leaf, rel).w * (leaf.edge / 16.0);
+        let field_wet = water_wet(rel);
+        if (field_wet.y > 0.0) {
+            let wet = field_wet.x;
             let width = max(0.5, min(300.0, 0.07 * z / F.focal));
             share = mix(share, smoothstep(-width, width, wet), far);
             path = mix(path, max(0.0, wet), far);
         }
     }
     if (share <= 0.0) {
-        var exposed = bed;
+        var exposed = bed.rgb;
         if (scale > 0.0 && sea.damp > 0.0) {
             let p = rel + path * view;
             let high = above_sea(p, vertical);
             let wet = sea.damp * wetness(p, high, scale);
-            exposed = vec4f(bed.rgb * (1.0 - wet * vec3f(0.37, 0.34, 0.29)), bed.w);
+            exposed = bed.rgb * (1.0 - wet * vec3f(0.37, 0.34, 0.29));
         }
-        return exposed;
+        return vec4f(mix(exposed, damp_bed, pool.weight), bed.w);
     }
     path = max(path, 0.0);
 
-    if (trapped) { share *= smoothstep(0.0,0.007,path); }
-    else { share *= 1.0-pool.weight; }
+    share *= mix(1.0, pool.cover, pool.weight);
     let up = normalize(rel - F.middle);
     let mu = clamp(-dot(view, up), 0.0, 1.0);
     let footprint = distance / (F.focal * sqrt(max(mu, 0.015)));
@@ -486,7 +520,7 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
     var slope = riffles(rel, spread);
     if (old > 0.0) { slope += slopes(view * mix(distance, flat_at, far_water), up, spread) * vec4f(vec3f(old), old * old); }
     let open_ = open_water(rel, up, view, long_side, flat_at / F.focal, share_open);
-    if (trapped) { slope *= mix(vec4f(1),vec4f(0.28,0.28,0.28,0.0784),pool.weight); }
+    if (pw > 0.0) { slope *= mix(vec4f(1),vec4f(0.28,0.28,0.28,0.0784),pw); }
     let front = breaker(rel, up, scale);
     var wave = Surface(vec3f(0.0), 0.0, vec3f(0.0), 0.0);
     if (scale > 0.0 || sea.feedback>0.0) { wave = surface(rel, up, scale, front); }
@@ -499,8 +533,7 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
     var swell = vec4f(0.0);
     if (old > 0.0) { swell = long_swell(view, up, flat_at, mu, long_side, slope.xyz) * old; }
     slope += vec4f(open_.slope, 0.0);
-    if (!trapped) { wave.gradient += swell.xyz; }
-    else { wave.gradient += pool.slope*pool.weight; }
+    wave.gradient += mix(swell.xyz, pool.slope, pw);
     let n = wave_normal(rel, up, scale, wave, slope.xyz, front.tilt);
     let mirror = reflect(view, n);
     let cosine = clamp(-dot(n, view), 0.0, 1.0);
@@ -519,7 +552,7 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
                                    max(vec3f(0.0), horizon + zenith * max(dot(skyward, up), 0.0) + side * dot(skyward, sunward)));
     var reflected = sky_light;
     let soft = max(far_water, there);       // one ray to a facet cut the wooded shore into slivers
-    if (soft < 1.0) { reflected = bank(rel, mirror, up, sky_light, select(wave.height,above_sea(rel,vertical),trapped), distance); }
+    if (soft < 1.0) { reflected = bank(rel, mirror, up, sky_light, mix(wave.height,above_sea(rel,vertical),pw), distance); }
     if (soft > 0.0) {
         reflected = mix(reflected, distant_bank(view, mirror, up, sky_light, distance), soft);
     }
@@ -540,16 +573,7 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
     let deep = sea.tint * (light + 0.55 * through_crest * sun);
 
     let screen_uv = at / size;
-    var fog = Fog(vec3f(0.0), vec3f(1.0));
-    if (F.high > 40.0) {
-        let view_up = dot(view, vertical);
-        let air = in_air(F.high, view_up);
-        let r = air_along(F.high, view_up, dot(F.sun, vertical), dot(view, F.sun), air.x,
-                        max(distance * 0.001, air.x), 12u, NO_GLOW, -1);
-        fog = Fog(light_of(r, dot(view, F.sun)), r.left);
-    } else {
-        fog = mist(screen_uv, distance);
-    }
+    let fog = sea_fog(screen_uv, distance, view, vertical);
     var drift = vec2f(0.0);
     let need_kelp = sea.kelp > 0.0 && distance < 155.0;
     let shallow_bed = far == 0.0 && path < 80.0 * sea.clarity;
@@ -570,7 +594,7 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
                     let p = ray * (F.deep / abs(other.w));
                     let high = above_sea(p, vertical);
                     // A neighbour can sit in a trough even while our ray sees the crest.
-                    if (select(high < -sea.peak || (high < sea.peak && high < elevation(p, scale)),dot(p-rel,up)<0.0,trapped)) {
+                    if (select(high < -sea.peak || (high < sea.peak && high < elevation(p, scale)),dot(p-rel,up)<0.0,pw>0.5)) {
                         colour = other.rgb;
                     }
                 }
@@ -579,7 +603,7 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
         let sun_caustic = smoothstep(0.0, 0.28, sun_mu) * smoothstep(0.0, 0.5, sun.y);
         if (sun_caustic > 0.0 && sea.caustics > 0.0 && sea.waves > 0.0 && footprint < 0.18) {
             let bed_point = rel + view * path;
-            let depth = select(max(0.0, wave.height - above_sea(bed_point, vertical)),path*mu,trapped);
+            let depth = mix(max(0.0, wave.height - above_sea(bed_point, vertical)),path*mu,pw);
             let focus = caustic(bed_point, vertical, -refract(-F.sun, vertical, 0.75), depth, footprint);
             colour *= mix(1.0, focus, sun_caustic);
         }
@@ -599,27 +623,27 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
         let shoal = length(stream)*smoothstep(0.02,0.12,thickness)*(1.0-smoothstep(0.13,0.68,thickness));
         foam = max(foam,whitewater(rel,0.43*stream,0.65*shoal,footprint));
     }
-    if (trapped) {
+    if (pw > 0.0) {
         let open = foam;
         let drift=0.12*pool.slope+0.29*wave.drift+0.06*pool.foam*approach(up);
         let impact=scattered(rel).w*smoothstep(0.01,0.14,thickness)*(1.0-smoothstep(0.14,0.42,above_sea(rel,vertical)));
         let air=pool.foam*1.35+impact*0.78;
-        foam=whitewater(rel,drift,air,footprint);
-        foam = mix(open,max(foam,sea.foam*wake_at(rel).z),pool.weight);
+        let pool_foam=whitewater(rel,drift,air,footprint);
+        foam = mix(open,max(pool_foam,sea.foam*wake_at(rel).z),pw);
     }
     // Bubbles carried by the current remain under a receding crest.
     // The fine bank solver owns its own air and the thin wet edge.
     var aeration = 0.0;
-    if (sea.volume.w > 0.0 && sea.bubbles > 0.0 && distance < 60.0 && thickness > 0.0 && pool.weight < 1.0) {
+    if (sea.volume.w > 0.0 && sea.bubbles > 0.0 && distance < 60.0 && thickness > 0.0 && pw < 1.0) {
         let wet = min(2.0, min(thickness, path));
         let sample_at = rel - up * (0.32 * wet);
-        aeration = (1.0 - pool.weight) * sea.bubbles * air_in_water(sample_at, up) * smoothstep(0.0, 0.5, wet);
+        aeration = (1.0 - pw) * sea.bubbles * air_in_water(sample_at, up) * smoothstep(0.0, 0.5, wet);
         let density = aeration * 0.78;
         if (density >= 0.006 && sea.foam > 0.0 && foam < 0.94) {
             foam = max(foam, whitewater(rel, wave.drift, density, footprint));
         }
     }
-    let soaked = colour * (1.0 - sea.damp * select(smoothstep(0.0, 0.3, scale),1.0,trapped) * vec3f(0.37, 0.34, 0.29));
+    let soaked = colour * (1.0 - sea.damp * mix(smoothstep(0.0, 0.3, scale),1.0,pw) * vec3f(0.37, 0.34, 0.29));
     // Measure water over the visible splat itself. A thin film at contact
     // becomes wet rock continuously. Turbulent wash clouds the bed beyond it.
     let contact = smoothstep(0.0, min(0.08, 0.012 + footprint), thickness);
@@ -627,10 +651,10 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
                 * (1.0 - smoothstep(0.35, 3.6, thickness));
     // Suspended grains scatter light into a freshly flooded hollow.
     // The lip shades the bed even when the surface still sees the sky.
-    let wash = select(light * vec3f(0.079, 0.15, 0.155),
-                      (horizon+zenith+light*0.26)*vec3f(0.30,0.52,0.46),trapped);
+    let wash = mix(light * vec3f(0.079, 0.15, 0.155),
+                   (horizon+zenith+light*0.26)*vec3f(0.30,0.52,0.46),pw);
     let loss = water_loss();
-    var transmitted = through_wash(soaked, path, deep, wash, mix(stirred,sea.silt*(0.34+0.9*pool.foam+2.9*smoothstep(0.0,0.5,above_sea(rel,vertical))),pool.weight), loss);
+    var transmitted = through_wash(soaked, path, deep, wash, mix(stirred,sea.silt*(0.34+0.9*pool.foam+2.9*smoothstep(0.0,0.5,above_sea(rel,vertical))),pw), loss);
     if (aeration > 0.0) {
         transmitted = mix(transmitted, light * vec3f(0.16,0.32,0.34), 1.0 - exp(-0.65 * aeration));
     }
@@ -648,23 +672,26 @@ fn sea_colour(at: vec2f, view: vec3f, vertical: vec3f, bed: vec4f, port: Port) -
     }
     // The curved wet edge catches a sliver of sky. Fade over the
     // first few millimetres of the bed to avoid a hard dark outline.
-    let lip = select(0.0,0.16*exp(-thickness*75.0),trapped);
+    let lip = 0.16*pool.lip*exp(-thickness*75.0);
     reflected = mix(reflected,sky_light,lip*4.0);
     let clear = mix(soaked, mix(transmitted, reflected, min(1.0,fresnel+lip)), contact);
     let water = mix(clear, mix(light*vec3f(0.51,0.66,0.69),light*vec3f(0.88,0.94,0.96),foam), min(1.0,foam)*contact);
-    let rgb = mix(mix(bed.rgb,damp_bed,pool.weight), fog.light + fog.left * water, share);
+    let base_wet = sea.damp * mix(smoothstep(0.0, 0.3, scale), pool.wet, pool.weight);
+    let under_bed = bed.rgb * (1.0 - base_wet * vec3f(0.37, 0.34, 0.29));
+    let rgb = mix(under_bed, fog.light + fog.left * water, share);
     // A stone visible through water carries its own history. For deep water use the interface.
     // A negative sign asks the gather to respond quickly to moving highlights.
     let depth = select(min(F.deep / z, 60000.0), bed.w, loss.b * path < -log(0.2) && bed.w > 0.0);
     let moving = (sea.moving != 0u && (foam > 0.03 || fresnel > 0.08 || off < 8.0 * rough2))
-              || (trapped && pool.foam>0.01) || (sea.feedback>0.0 && abs(wake_at(rel).y)>0.008);
+              || (pw > 0.05 && pool.foam>0.01) || (sea.feedback>0.0 && abs(wake_at(rel).y)>0.008);
     return vec4f(rgb, select(depth, -depth, moving));
 }
 
 fn liquid_overlay(id: vec2u, view: vec3f, vertical: vec3f, shown: vec4f, raw_w: f32) -> vec4f {
     var rgb = shown.rgb;
     var depth = select(shown.w, -abs(shown.w), raw_w < 0.0);
-    if (sea.pools!=0u && sea.spray>0.0 && sea.height>0.0) {
+    let high_fade = 1.0 - smoothstep(10.0, 22.0, sea.height);
+    if (sea.pools!=0u && sea.spray>0.0 && sea.height>0.0 && high_fade>0.0) {
         let film=textureLoad(liquid,id,0);
         if (film.z>0.004 && film.w*F.deep>=abs(depth)*film.z*0.996) {
             // Light the combined film, so a dense stream has one
@@ -678,7 +705,9 @@ fn liquid_overlay(id: vec2u, view: vec3f, vertical: vec3f, shown: vec4f, raw_w: 
             let bubbles=smoothstep(1.2,5.2,film.z)*min(1.0,sea.foam);
             let wet=mix(vec3f(0.025,0.055,0.066),vec3f(0.19,0.29,0.38),sky);
             let tint=mix(wet,vec3f(0.52,0.59,0.61),0.72*bubbles)+glint*1.2;
-            let opacity=clamp(sea.spray*(0.23+0.38*edge+0.38*bubbles)*(1.0-exp(-1.8*film.z)),0.0,0.86);
+            let away=film.z/max(film.w,1e-6);
+            let near_film=high_fade*(1.0-smoothstep(18.0,42.0,away));
+            let opacity=near_film*clamp(sea.spray*(0.23+0.38*edge+0.38*bubbles)*(1.0-exp(-1.8*film.z)),0.0,0.86);
             rgb=mix(rgb,tint*(0.015+light),opacity);
             if (opacity>0.1) { depth=-abs(depth); }
         }
@@ -686,7 +715,7 @@ fn liquid_overlay(id: vec2u, view: vec3f, vertical: vec3f, shown: vec4f, raw_w: 
     return vec4f(rgb, depth);
 }
 
-// Pass 1 of the split above-water path (sea.height > peak + port + 0.025, h <= 12 km, F.high <= 40 km):
+// Pass 1 of the split above-water path (sea.height > peak + port + 0.025, h < 12 km, F.high <= 30 km):
 // intersect the surface and shade exposed/dry pixels directly; store (distance, mean_distance) in offsets.
 @compute @workgroup_size(8, 8)
 fn trace(@builtin(global_invocation_id) id: vec3u) {
@@ -705,10 +734,11 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
         textureStore(result, id.xy, liquid_overlay(id.xy, view, vertical, vec4f(damp_bed, bed.w), raw.w));
         return;
     }
+    let dry_bed = vec4f(mix(bed.rgb, damp_bed, pool.weight), bed.w);
     let crossing_ = mean_water(vertical,view);
-    if (crossing_.x>=1e8) {
+    if (crossing_.x>=1e9) {
         textureStore(water_hit_out, id.xy, vec4u(0u));
-        textureStore(result, id.xy, liquid_overlay(id.xy, view, vertical, bed, raw.w));
+        textureStore(result, id.xy, liquid_overlay(id.xy, view, vertical, dry_bed, raw.w));
         return;
     }
     let mean = crossing_.x;
@@ -719,12 +749,12 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
     let swell_scale = visible * sea.swell * sqrt(1.0 - open_);
     var mean_distance = mean;
     var distance = mean;
+    let forward = dot(view, F.ahead);
     if (swell_scale > 0.0 || sea.feedback > 0.0 || open_ > 0.0) {
         let reach = visible * (sea.peak + sqrt(open_) * open.peak) / down;
-        let forward = dot(view, F.ahead);
-        if (pool.distance <= 0.0 && bed.w * ((mean - reach) * forward) >= F.deep) {
+        if (pool.distance <= 0.0 && bed.w * ((mean - reach - 0.05 / max(down, 0.02)) * forward) >= F.deep) {
             textureStore(water_hit_out, id.xy, vec4u(0u));
-            textureStore(result, id.xy, liquid_overlay(id.xy, view, vertical, bed, raw.w));
+            textureStore(result, id.xy, liquid_overlay(id.xy, view, vertical, dry_bed, raw.w));
             return;
         }
         var hi_limit = reach;
@@ -735,24 +765,28 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
         else { distance += crossing(view * mean, view, down, swell_scale, reach, hi_limit); }
     }
     let trapped = pool.distance > 0.0;
-    if (trapped) {
-        distance = mix(min(distance, pool.distance + 2.0), pool.distance, pool.weight);
-        mean_distance = distance;
+    let pw = pool.surface;
+    if (pool.weight > 0.0 && (trapped || bed.w > 0.0)) {
+        let bed_dist = F.deep / (max(bed.w, 1e-20) * forward);
+        let target_dist = select(bed_dist, pool.distance, trapped);
+        distance = mix(distance, target_dist, pool.weight);
+        mean_distance = mix(mean_distance, distance, pw);
     }
-    let scale = swell_scale * select(1.0, 1.0 - pool.weight, trapped);
+    let scale = swell_scale * (1.0 - pw);
     let rel = view * distance;
     let z = dot(rel, F.ahead);
     let path = (F.deep / max(bed.w, 1e-20) - z) * (distance / z);
     if (path <= 0.0) {
-        var exposed = bed;
+        var exposed = bed.rgb;
         if (scale > 0.0 && sea.damp > 0.0) {
             let p = rel + path * view;
             let high = above_sea(p, vertical);
             let wet = sea.damp * wetness(p, high, scale);
-            exposed = vec4f(bed.rgb * (1.0 - wet * vec3f(0.37, 0.34, 0.29)), bed.w);
+            exposed = bed.rgb * (1.0 - wet * vec3f(0.37, 0.34, 0.29));
         }
+        let shown_dry = vec4f(mix(exposed, damp_bed, pool.weight), bed.w);
         textureStore(water_hit_out, id.xy, vec4u(0u));
-        textureStore(result, id.xy, liquid_overlay(id.xy, view, vertical, exposed, raw.w));
+        textureStore(result, id.xy, liquid_overlay(id.xy, view, vertical, shown_dry, raw.w));
         return;
     }
     textureStore(water_hit_out, id.xy, vec4u(bitcast<u32>(distance), bitcast<u32>(mean_distance), 0u, 0u));
@@ -818,9 +852,9 @@ fn caustic_pass(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let vertical = normalize(-F.middle);
-    let trapped = sea.pools != 0u && pool_crossing(view, bed).distance > 0.0;
+    let pool_w = select(0.0, pool_crossing(view, bed).surface, sea.pools != 0u);
     let bed_point = rel + view * path;
-    let depth = select(max(0.0, above_sea(rel, vertical) - above_sea(bed_point, vertical)), path * mu, trapped);
+    let depth = mix(max(0.0, above_sea(rel, vertical) - above_sea(bed_point, vertical)), path * mu, pool_w);
     let focus = caustic(bed_point, vertical, -refract(-F.sun, vertical, 0.75), depth, footprint);
     textureStore(water_caustic_out, id.xy, vec4f(mix(1.0, focus, sun_caustic), 0.0, 0.0, 0.0));
 }
@@ -843,19 +877,18 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
     let vertical = normalize(-F.middle);
     let h = sea.height;
     let pool = pool_crossing(view, bed);
-    let damp_bed = bed.rgb * (1.0 - sea.damp * pool.wet * vec3f(0.37, 0.34, 0.29));
+    let pw = pool.surface;
     let crossing_ = mean_water(vertical,view);
     let mean = crossing_.x;
     let down = crossing_.y;
     let visible = (1.0 - smoothstep(160.0, 420.0, mean)) * smoothstep(0.004, 0.045, down);
-    let trapped = pool.distance > 0.0;
     let share_open = sqrt(open_share(view * mean, mean / F.focal / sqrt(max(down, 0.015))));
     let old = sqrt(max(0.0, 1.0 - share_open * share_open));
-    let scale = visible * sea.swell * old * select(1.0, 1.0 - pool.weight, trapped);
+    let scale = visible * sea.swell * old * (1.0 - pw);
     let rel = view * distance;
     let z = dot(rel, F.ahead);
     let path = max(0.0, (F.deep / max(bed.w, 1e-20) - z) * (distance / z));
-    let share = select(1.0 - pool.weight, smoothstep(0.0, 0.007, path), trapped);
+    let share = mix(1.0, pool.cover, pool.weight);
     let up = normalize(rel - F.middle);
     let mu = clamp(-dot(view, up), 0.0, 1.0);
     let footprint = distance / (F.focal * sqrt(max(mu, 0.015)));
@@ -868,7 +901,7 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
     var slope = riffles(rel, spread);
     if (old > 0.0) { slope += slopes(view * mix(distance, flat_at, far_water), up, spread) * vec4f(vec3f(old), old * old); }
     let open_ = open_water(rel, up, view, long_side, flat_at / F.focal, share_open);
-    if (trapped) { slope *= mix(vec4f(1), vec4f(0.28, 0.28, 0.28, 0.0784), pool.weight); }
+    if (pw > 0.0) { slope *= mix(vec4f(1), vec4f(0.28, 0.28, 0.28, 0.0784), pw); }
     let front = breaker(rel, up, scale);
     var wave = Surface(vec3f(0.0), 0.0, vec3f(0.0), 0.0);
     if (scale > 0.0 || sea.feedback > 0.0) { wave = surface(rel, up, scale, front); }
@@ -880,8 +913,7 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
     var swell = vec4f(0.0);
     if (old > 0.0) { swell = long_swell(view, up, flat_at, mu, long_side, slope.xyz) * old; }
     slope += vec4f(open_.slope, 0.0);
-    if (!trapped) { wave.gradient += swell.xyz; }
-    else { wave.gradient += pool.slope * pool.weight; }
+    wave.gradient += mix(swell.xyz, pool.slope, pw);
     let n = wave_normal(rel, up, scale, wave, slope.xyz, front.tilt);
     let mirror = reflect(view, n);
     let cosine = clamp(-dot(n, view), 0.0, 1.0);
@@ -900,7 +932,7 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
                                    max(vec3f(0.0), horizon + zenith * max(dot(skyward, up), 0.0) + side * dot(skyward, sunward)));
     var reflected = sky_light;
     let soft = max(far_water, there);       // one ray to a facet cut the wooded shore into slivers
-    if (soft < 1.0) { reflected = bank(rel, mirror, up, sky_light, select(wave.height, above_sea(rel, vertical), trapped), distance); }
+    if (soft < 1.0) { reflected = bank(rel, mirror, up, sky_light, mix(wave.height, above_sea(rel, vertical), pw), distance); }
     if (soft > 0.0) {
         reflected = mix(reflected, distant_bank(view, mirror, up, sky_light, distance), soft);
     }
@@ -916,6 +948,7 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
     let deep = sea.tint * (light + 0.55 * through_crest * sun);
 
     let screen_uv = at / size;
+    // Below 30 km sea_fog is mist alone, and this pass already binds all sixteen pictures.
     let fog = mist(screen_uv, distance);
     var drift = vec2f(0.0);
     let need_kelp = sea.kelp > 0.0 && distance < 155.0;
@@ -935,7 +968,7 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
                     let ray = ray_of(vec2f(q) + 0.5);
                     let p = ray * (F.deep / abs(other.w));
                     let high = above_sea(p, vertical);
-                    if (select(high < -sea.peak || (high < sea.peak && high < elevation(p, scale)), dot(p - rel, up) < 0.0, trapped)) {
+                    if (select(high < -sea.peak || (high < sea.peak && high < elevation(p, scale)), dot(p - rel, up) < 0.0, pw > 0.5)) {
                         colour = other.rgb;
                     }
                 }
@@ -957,32 +990,32 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
         let shoal = length(stream)*smoothstep(0.02,0.12,thickness)*(1.0-smoothstep(0.13,0.68,thickness));
         foam = max(foam,whitewater(rel,0.43*stream,0.65*shoal,footprint));
     }
-    if (trapped) {
+    if (pw > 0.0) {
         let open = foam;
         let drift_ = 0.12 * pool.slope + 0.29 * wave.drift + 0.06 * pool.foam * approach(up);
         let impact = scattered(rel).w * smoothstep(0.01, 0.14, thickness) * (1.0 - smoothstep(0.14, 0.42, above_sea(rel, vertical)));
         let air = pool.foam * 1.35 + impact * 0.78;
-        foam = whitewater(rel, drift_, air, footprint);
-        foam = mix(open, max(foam, sea.foam * wake_at(rel).z), pool.weight);
+        let pool_foam = whitewater(rel, drift_, air, footprint);
+        foam = mix(open, max(pool_foam, sea.foam * wake_at(rel).z), pw);
     }
     var aeration = 0.0;
-    if (sea.volume.w > 0.0 && sea.bubbles > 0.0 && distance < 60.0 && thickness > 0.0 && pool.weight < 1.0) {
+    if (sea.volume.w > 0.0 && sea.bubbles > 0.0 && distance < 60.0 && thickness > 0.0 && pw < 1.0) {
         let wet = min(2.0, min(thickness, path));
         let sample_at = rel - up * (0.32 * wet);
-        aeration = (1.0 - pool.weight) * sea.bubbles * air_in_water(sample_at, up) * smoothstep(0.0, 0.5, wet);
+        aeration = (1.0 - pw) * sea.bubbles * air_in_water(sample_at, up) * smoothstep(0.0, 0.5, wet);
         let density = aeration * 0.78;
         if (density >= 0.006 && sea.foam > 0.0 && foam < 0.94) {
             foam = max(foam, whitewater(rel, wave.drift, density, footprint));
         }
     }
-    let soaked = colour * (1.0 - sea.damp * select(smoothstep(0.0, 0.3, scale), 1.0, trapped) * vec3f(0.37, 0.34, 0.29));
+    let soaked = colour * (1.0 - sea.damp * mix(smoothstep(0.0, 0.3, scale), 1.0, pw) * vec3f(0.37, 0.34, 0.29));
     let contact = smoothstep(0.0, min(0.08, 0.012 + footprint), thickness);
     let stirred = sea.silt * scale * (0.08 + 0.72 * white.back.w + 0.19 * abs(white.back.y))
                 * (1.0 - smoothstep(0.35, 3.6, thickness));
-    let wash = select(light * vec3f(0.079, 0.15, 0.155),
-                      (horizon + zenith + light * 0.26) * vec3f(0.30, 0.52, 0.46), trapped);
+    let wash = mix(light * vec3f(0.079, 0.15, 0.155),
+                   (horizon + zenith + light * 0.26) * vec3f(0.30, 0.52, 0.46), pw);
     let loss = water_loss();
-    var transmitted = through_wash(soaked, path, deep, wash, mix(stirred, sea.silt * (0.34 + 0.9 * pool.foam + 2.9 * smoothstep(0.0, 0.5, above_sea(rel, vertical))), pool.weight), loss);
+    var transmitted = through_wash(soaked, path, deep, wash, mix(stirred, sea.silt * (0.34 + 0.9 * pool.foam + 2.9 * smoothstep(0.0, 0.5, above_sea(rel, vertical))), pw), loss);
     if (aeration > 0.0) {
         transmitted = mix(transmitted, light * vec3f(0.16, 0.32, 0.34), 1.0 - exp(-0.65 * aeration));
     }
@@ -996,14 +1029,16 @@ fn shade_split(@builtin(global_invocation_id) id: vec3u) {
             transmitted = mix(transmitted, through, plant.w * smoothstep(0.0, 0.14, wet));
         }
     }
-    let lip = select(0.0, 0.16 * exp(-thickness * 75.0), trapped);
+    let lip = 0.16 * pool.lip * exp(-thickness * 75.0);
     reflected = mix(reflected, sky_light, lip * 4.0);
     let clear = mix(soaked, mix(transmitted, reflected, min(1.0, fresnel + lip)), contact);
     let water = mix(clear, mix(light * vec3f(0.51, 0.66, 0.69), light * vec3f(0.88, 0.94, 0.96), foam), min(1.0, foam) * contact);
-    let rgb = mix(mix(bed.rgb, damp_bed, pool.weight), fog.light + fog.left * water, share);
+    let base_wet = sea.damp * mix(smoothstep(0.0, 0.3, scale), pool.wet, pool.weight);
+    let under_bed = bed.rgb * (1.0 - base_wet * vec3f(0.37, 0.34, 0.29));
+    let rgb = mix(under_bed, fog.light + fog.left * water, share);
     let depth = select(min(F.deep / z, 60000.0), bed.w, loss.b * path < -log(0.2) && bed.w > 0.0);
     let moving = (sea.moving != 0u && (foam > 0.03 || fresnel > 0.08 || off < 8.0 * rough2))
-              || (trapped && pool.foam > 0.01) || (sea.feedback > 0.0 && abs(wake_at(rel).y) > 0.008);
+              || (pw > 0.05 && pool.foam > 0.01) || (sea.feedback > 0.0 && abs(wake_at(rel).y) > 0.008);
     let shown = vec4f(rgb, select(depth, -depth, moving));
     textureStore(result, id.xy, liquid_overlay(id.xy, view, vertical, shown, raw.w));
 }
@@ -1023,6 +1058,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (sea.height <= sea.peak + sea.port + 0.025) {
         let rock = F.deep / max(1e-12, bed.w * dot(view, F.ahead));
         port = on_lens(view, vertical, rock);
+        if (all(id.xy < textureDimensions(water_hit_out))) {
+            textureStore(water_hit_out, id.xy, vec4u(select(0u, 1u, port.gap < 0.0), 0u, 0u, 0u));
+        }
     }
     let colour = sea_colour(at, view, vertical, bed, port);
     let shown = meniscus(port, view, vertical, at, colour);
