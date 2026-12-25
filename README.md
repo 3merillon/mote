@@ -41,7 +41,8 @@ made on the graphics card, from the field that defines the world, at the moment 
   open together, and only once their parent has finished sliding, so fine and coarse ground meet on the same surface.
 - **The card decides.** Which bricks exist, which are made next, which are drawn and which are let go is all worked out in
   compute shaders. The processor only writes a few small blocks of uniforms and records 13 to 19 passes a frame.
-- **Nearest wins, no sort.** Each splat writes its nearness and its number in one 64-bit atomic. A hidden hull of solid
+- **Nearest wins, no sort.** Each splat writes its nearness and its number in one 64-bit atomic, or in two 32-bit ones
+  on cards that have no others, such as Apple's M1: the same picture, bit for bit, still in one pass. A hidden hull of solid
   cells hides what is behind it and catches the gaps; a filter blends neighbouring splats at their true positions.
 - **Light every frame.** Sun shadows, sky light and light thrown back by the ground come for each pixel from nested charts
   of the ground, drawn a few at a time. The air gives the sky, the colour of the sun and the haze through a day of 24 minutes.
@@ -68,6 +69,10 @@ making up the rest (key I), the ground at rest. Two ideas behind that are Yowshi
 each brick's field made in one workgroup, and fields that are let go and made again when they are needed, which saves 0.75
 GB. What was done and what it brought, piece by piece: [docs/performance-pass.md](docs/performance-pass.md).
 
+The coloured light that ground throws back is Yowshi's too ([#12](https://github.com/3merillon/mote/pull/12)), and so are the
+quicker way to make plain ground and shadow charts that hold twice as many bounds in the same room. Key Y shows another sky
+of the same pull request: air worked out in twelve bands of light, with the AgX curve.
+
 The plan behind it is in [docs/plan.md](docs/plan.md), and every measurement and decision, dated, in [docs/log.md](docs/log.md).
 The [beach](http://localhost:5200/) opens on foot in the bay. Ridges, boulders and
 the bed still come from the same splats. Seeded worlds also grow trees from procedural branch patterns and leaf sprays. Houses and characters remain to be built.
@@ -75,8 +80,12 @@ the bed still come from the same splats. Seeded worlds also grow trees from proc
 ## Requirements
 
 - **Browser:** Chrome or Edge 157 or newer, on a desktop computer. No slower path is built for others.
-- **WebGPU features:** `atomic-vec2u-min-max` (64-bit atomics), `subgroups`, `texture-formats-tier1` and
-  `float32-filterable`. `timestamp-query` is used when it is there, to time the passes on the panel.
+- **WebGPU features:** `subgroups`, `texture-formats-tier1` and `float32-filterable`. `atomic-vec2u-min-max` (64-bit atomics)
+  is used when it is there, and so is `timestamp-query`, to time the passes on the panel. `?atomics=32` draws without the
+  64-bit ones on a card that has them.
+- **No 64-bit atomics needed.** diesdaas ([@diesdaas](https://github.com/diesdaas)) found how a splat can win its pixel in two
+  32-bit words, in the same pass and with the same picture, in [#10](https://github.com/3merillon/mote/pull/10), and brought
+  mote to Apple's M1.
 - **No `shader-f16` needed.** The ground's fields are 16-bit floats kept two to a 32-bit word, so every card gets the
   same world and the same store. Gerry ([@gerrywastaken](https://github.com/gerrywastaken)) made half precision optional
   in [#1](https://github.com/3merillon/mote/pull/1) and ran mote on a GTX 1080 Ti.
@@ -251,6 +260,8 @@ The sheet pauses when you are beyond 40 m from both its drop and the last drag.
 | G | Close gaps, on or off |
 | J | Blend neighbouring splats, on or off |
 | B | Draw every splat, needed or not |
+| Z | Coloured bounce, on or off: light thrown back by the ground takes on the ground's colour |
+| Y | Light in twelve bands, on or off: a paler sky and softer colours, closer to what is measured |
 | P | Colour by page |
 | U | Smoothing over time, on or off: anti-aliasing, and the upscaler when fewer lines are drawn than shown. Off, a plain stretch |
 | I | Draw two thirds of the window's lines (1440 of a 4K screen's 2160) and let the upscaler make up the rest, or every pixel again |
@@ -402,6 +413,8 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.cloudFrames(14)` | How many frames a cloud's picture is gathered over, 1 to 64. Fewer: grain. More: trails | 14 |
 | `mote.haze(1)` | Dust in the air, times what is usual. 0 is the clearest air there is | 1 |
 | `mote.bounce(1)` | Light thrown back by the ground, times what is true | 1 |
+| `mote.colouredBounce(true)` | That light takes on the colour of the ground around it (key Z) | true |
+| `mote.bands(true)` | Air worked out in twelve bands of light, and the AgX curve (key Y) | false |
 | `mote.exposure(1)` | Brightness, on top of what the eye gets used to | 1 |
 | `mote.skyline(false)` | Lets every place see the whole sky, to see what the skyline does | true |
 | `mote.splats(20)` | Marbles only: builds the scene again with this many million splats | 10.5 |

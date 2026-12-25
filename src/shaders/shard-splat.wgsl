@@ -1,9 +1,9 @@
-//! uses light shard
+//! uses light shard nearest
 // WHY: give each chip its own depth and broken edges in the same
 // nearest-splat picture as the rock it came from. Clip to a pixel first.
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<storage,read> pieces: array<Shard>;
-@group(0) @binding(2) var<storage,read_write> seen: array<atomic<vec2u>>;
+@group(0) @binding(2) var<storage,read_write> seen: array<Pixel>;
 
 @compute @workgroup_size(8,8)
 fn main(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_id) local:vec3u) {
@@ -24,17 +24,16 @@ fn main(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_id) local:v
             let ray=ray_of(vec2f(f32(x),f32(y))+0.5);
             var enter=F.near;
             var leave=1e8;
-            var normal=vec3f(0);
+            var face=0u;
             for (var i=0u;i<8u;i++) {
                 let p=planes[i];
                 let cosine=dot(ray,p.xyz);
                 let dist=(p.w+dot(centre,p.xyz))/select(cosine,1e-9,abs(cosine)<1e-9);
-                if (cosine<0.0 && dist>enter) { enter=dist; normal=p.xyz; }
+                if (cosine<0.0 && dist>enter) { enter=dist; face=i; }
                 if (cosine>=0.0) { leave=min(leave,dist); }
             }
             if (enter<leave && enter>F.near) {
-                let tag=0x80000000u | (index<<24u) | pack_normal(normal);
-                atomicStoreMax(&seen[x+y*u32(F.width)],vec2u(tag,bitcast<u32>(1.0/enter)));
+                offer(x+y*u32(F.width),FRAGMENT|(index<<3u)|face,1.0/enter);
             }
         }
     }

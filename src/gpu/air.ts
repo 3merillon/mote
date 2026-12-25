@@ -44,7 +44,7 @@ export class Air {
     private readonly textures: GPUTexture[];
     private programs: Programs | null = null;
     private groups: { through: GPUBindGroup; again: GPUBindGroup; whole: GPUBindGroup; haze: GPUBindGroup; sky: GPUBindGroup } | null = null;
-    private dust = NaN;
+    private kind = '';
 
     constructor(gpu: Gpu) {
         this.gpu = gpu;
@@ -71,15 +71,15 @@ export class Air {
         this.programs = { through, again, whole, haze, sky };
         this.groups = {
             through: bind(gpu, through, frame, null, null, null, t),
-            again: bind(gpu, again, frame, t, null, smooth, m),
+            again: bind(gpu, again, frame, null, null, null, m),
             whole: bind(gpu, whole, frame, t, m, smooth, null, w),
             haze: bind(gpu, haze, frame, t, m, smooth, a, l),
             sky: bind(gpu, sky, frame, t, m, smooth, null, null, this.sky),
         };
     }
 
-    /** `dust`: how much there is in the air. The tables are made again when it changes. */
-    draw(encoder: GPUCommandEncoder, dust: number, named: (label: string) => GPUComputePassDescriptor): void {
+    /** `kind`: how much dust there is, and which light it is worked out for. The tables are made again when it changes. */
+    draw(encoder: GPUCommandEncoder, kind: string, named: (label: string) => GPUComputePassDescriptor): void {
         const { programs: p, groups: g } = this;
         if (!p || !g) return;
         const pass = encoder.beginComputePass(named('air'));
@@ -88,11 +88,11 @@ export class Air {
             pass.setBindGroup(0, group);
             pass.dispatchWorkgroups(x, y);
         };
-        if (dust !== this.dust) {
+        if (kind !== this.kind) {
             run(p.through, g.through, 32, 8);
             run(p.again, g.again, 4, 4);
             run(p.whole, g.whole, 16, 2);
-            this.dust = dust;
+            this.kind = kind;
         }
         run(p.haze, g.haze, Math.ceil(HAZE[0] / 8), Math.ceil(HAZE[1] / 8));
         run(p.sky, g.sky, SKY[0] / 8, SKY[1] / 8);

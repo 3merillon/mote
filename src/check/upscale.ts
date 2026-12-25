@@ -15,14 +15,43 @@ const PLACE: Vec3 = [0.2, 0.6, -0.8];
 /** What a screen shows, 0 to 255 a channel, three channels a pixel. */
 interface Shown { values: Float32Array; width: number; height: number }
 
-/** The tone curve of tone.wgsl, for pictures read back as light. */
+/** The usual curve of tone.wgsl, for pictures read back as light. */
 function toned(light: Float32Array, exposure: number): Float32Array {
+    if (DEFAULT_LOOK.bands) return filmed(light, exposure);
     const out = new Float32Array(light.length / 4 * 3);
     for (let i = 0, o = 0; i < light.length; i += 4) {
         for (let k = 0; k < 3; k++) {
             const x = Math.max(0, light[i + k]!) * 1.15 * exposure;
             out[o++] = 255 * Math.pow(Math.min(1, Math.max(0, (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14))), 1 / 2.2);
         }
+    }
+    return out;
+}
+
+/** And the one that goes with the twelve bands (AgX + IEC 61966-2-1 sRGB). */
+function filmed(light: Float32Array, exposure: number): Float32Array {
+    const out = new Float32Array(light.length / 4 * 3);
+    const scale = 1.45 * exposure;
+    const poly = (x: number): number => {
+        const v = Math.min(1, Math.max(0, (Math.log2(Math.max(x, 1e-10)) + 12.47393) / 16.5));
+        const v2 = v * v, v4 = v2 * v2;
+        return 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
+    };
+    const srgb = (x: number): number => {
+        const c = Math.min(1, Math.max(0, x));
+        return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+    };
+    for (let i = 0, o = 0; i < light.length; i += 4) {
+        const r = Math.max(0, light[i]!) * scale, g = Math.max(0, light[i + 1]!) * scale, b = Math.max(0, light[i + 2]!) * scale;
+        const vr = poly(0.84247906 * r + 0.07843360 * g + 0.07922375 * b);
+        const vg = poly(0.04232824 * r + 0.87846864 * g + 0.07916613 * b);
+        const vb = poly(0.04237565 * r + 0.07843360 * g + 0.87914297 * b);
+        const or = Math.pow(Math.min(1, Math.max(0, 1.19687901 * vr - 0.09802088 * vg - 0.09902974 * vb)), 2.2);
+        const og = Math.pow(Math.min(1, Math.max(0, -0.05289685 * vr + 1.15190313 * vg - 0.09896118 * vb)), 2.2);
+        const ob = Math.pow(Math.min(1, Math.max(0, -0.05297164 * vr - 0.09804345 * vg + 1.15107367 * vb)), 2.2);
+        out[o++] = 255 * srgb(or);
+        out[o++] = 255 * srgb(og);
+        out[o++] = 255 * srgb(ob);
     }
     return out;
 }

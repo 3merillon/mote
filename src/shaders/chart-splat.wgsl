@@ -1,23 +1,23 @@
-//! uses field forest chart sand
+//! uses field forest chart sand top-hit
 // WHY: draws splats onto the charts. Like splat.wgsl, but nothing gets smaller with distance, and only the height
 // is kept: the highest wins.
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
-@group(0) @binding(2) var<storage, read> nodes : array<Node>;
-@group(0) @binding(3) var<storage, read> batches : array<vec2u>;
+@group(0) @binding(2) var<storage, read> table : array<u32>;     // the chunks of each page, from chunks_from(F)
+@group(0) @binding(3) var<storage, read> batches : array<vec2u>;   // page (26 bits) and chart, number of splats (16 bits) and slide
 @group(0) @binding(4) var<storage, read> work : ChartWork;
 @group(0) @binding(5) var<storage, read> place : array<Splat>;
 @group(0) @binding(6) var<storage, read> look : array<u32>;
 @group(0) @binding(7) var<uniform> charts : array<Chart, ON_HAND>;
 @group(0) @binding(8) var<storage, read_write> heights : array<atomic<u32>>;
-@group(0) @binding(9) var<storage, read> table : array<u32>;     // the chunks of each page, from chunks_from(F)
 struct ChartWork { x : u32, y : u32, z : u32, batches : u32 }
 
 const WIDEST = 48.0;        // texels: ground still coarser than this gets its shadow when it is finer
 
 // Most of a page falls in this square. Combine overlapping splats here first, so only the
-// highest in each texel has to compete with the other pages. Nothing is clipped to the square.
+// highest in each texel has to compete with the other pages. Nothing is clipped to the square. Only for the sun's charts:
+// those from above keep the colour of what is highest too, in one write with its height (top-hit64.wgsl).
 const PATCH = 24u;
 var<workgroup> patch_height : array<atomic<u32>, PATCH * PATCH>;
 
@@ -33,11 +33,15 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     let page = pages[index];
     let middle = on_chart(chart, from_eye(F, page.origin) + page.centre).xy * f32(size);
     let corner = vec2i(floor(middle)) - vec2i(i32(PATCH / 2u));
-    for (var k = i; k < entry.y; k += CHUNK) {
+    let count = entry.y & 0xffffu;
+    let slide = f32(entry.y >> 16u) / 65535.0;
+    let is_sun = which < SUN_CHARTS;
+    for (var k = i; k < count; k += CHUNK) {
         let chunk = table[chunks_from(F) + index * 8u + k / CHUNK];
-        draw(chunk * CHUNK + i, page, nodes[index].slide, chart, which < SUN_CHARTS, size, corner);
+        draw(chunk * CHUNK + i, page, slide, chart, is_sun, size, corner);
     }
     workgroupBarrier();
+    if (!is_sun) { return; }
     for (var j = i; j < PATCH * PATCH; j += CHUNK) {
         let h = atomicLoad(&patch_height[j]);
         if (h == 0u) { continue; }
@@ -94,6 +98,14 @@ fn draw(id: u32, page: Page, slide: f32, chart: Chart, is_sun: bool, size: u32, 
     let hi = min(vec2i(floor(at + reach - 0.5)), vec2i(i32(size) - 1));
     let wide = max(hi - lo + 1, vec2i(0));
     let start = first_of(chart.room);
+    var colour = 0u;
+    if (!is_sun) {
+        colour = look[id] & 0xffffffu;
+        if (slide < 1.0) {
+            let own = unpack_colour(look[id]);
+            colour = pack_colour(mix(elder_colour(look[elder_from(F) + id], own), own, slide));
+        }
+    }
     var next = lo;
     // One loop, not two: a batch of threads then waits for the one with most texels, not for the most rows and the widest row.
     for (var left = wide.x * wide.y; left > 0; left--) {
@@ -107,11 +119,13 @@ fn draw(id: u32, page: Page, slide: f32, chart: Chart, is_sun: bool, size: u32, 
         if (o2 + slope * slope > r * r) { continue; }
         let dz = clamp(rise, -lim, min(lim, sqrt(max(0.0, r0 * r0 - min(o2, r0 * r0)))));
         let h = pack_height(p.z + dz / f32(size), chart.room);
+        let idx = start + u32(texel.y) * size + u32(texel.x);
+        if (!is_sun) { write_top_hit(idx, colour, h); continue; }
         let q = vec2u(texel - corner);
         if (all(q < vec2u(PATCH))) {
             atomicMax(&patch_height[q.y * PATCH + q.x], h);
         } else {
-            atomicMax(&heights[start + u32(texel.y) * size + u32(texel.x)], h);
+            atomicMax(&heights[idx], h);
         }
     }
 }

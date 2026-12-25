@@ -30,7 +30,7 @@ fn rays(ray: vec3f, mu: f32, sun_mu: f32, nu: f32, gas: f32, dust: f32, from_: f
         let damp = max(-1.0, (1.0 + F.beams) * open - F.beams * usual - 1.0);
         let here = ((SEA + F.high) * sun_mu + t * nu) / (SEA + h);
         let sent = m.dust * dust * damp + m.gas * gas * (open - 1.0);
-        let white = m.dust * dust * damp + m.gas.g * gas * (open - 1.0);
+        let white = m.dust.g * dust * damp + m.gas.g * gas * (open - 1.0);
         sum += vec4f(SUN_POWER * sun_through(h, here) * sent * left, white * left.g) * width;
     }
     return sum;
@@ -86,7 +86,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         }
         if (b > a) { r = air_slice(F.high, mu, sun_mu, nu, a, b, r); }
         // By night the air glows as dimly as the sky behind it, or far hills and clouds would stand there brown.
-        textureStore(added, vec3u(id.xy, k), vec4f(max(light_of(r, nu) + beams.rgb, vec3f(0.0)) + NIGHT * (1.0 - r.left), beams.a));
+        textureStore(added, vec3u(id.xy, k), vec4f(max(SUN_POWER * (r.gas * gas + r.dust * dust + r.many) + beams.rgb, vec3f(0.0)) + NIGHT * (1.0 - r.left), beams.a));
         textureStore(left, vec3u(id.xy, k), vec4f(r.left, 1.0));
         last = next;
     }

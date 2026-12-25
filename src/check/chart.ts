@@ -82,7 +82,7 @@ export async function chartHeights({ gpu, read, must }: Tools): Promise<string> 
         pass.setBindGroup(0, bind(gpu, finish, null, null, null, null, null, batches, work));
         pass.dispatchWorkgroups(1);
         pass.setPipeline(splat);
-        pass.setBindGroup(0, bind(gpu, splat, f, p, n, batches, work, own(place.bytes), own(4), c, heights, own(table.buffer), ...sandBindings(gpu,10)));
+        pass.setBindGroup(0, bind(gpu, splat, f, p, own(table.buffer), batches, work, own(place.bytes), own(4), c, heights, own(8), ...sandBindings(gpu, 10)));
         pass.dispatchWorkgroupsIndirect(work, 0);
         pass.end();
         device.queue.submit([encoder.finish()]);

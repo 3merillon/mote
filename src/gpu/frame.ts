@@ -43,6 +43,10 @@ export interface Look {
     haze: number;
     /** Light thrown back by the ground, times what is true. */
     bounce: number;
+    /** Coloured ground bounce from surrounding terrain albedo and two-surface multi-bounce sky ambient. */
+    colouredBounce: boolean;
+    /** The air for twelve bands of light, and the AgX curve. Off: for red, green and blue alone, and a curve for each. */
+    bands: boolean;
     /** Brightness of the picture, on top of what the eye gets used to. */
     exposure: number;
     /** Draw every page and every splat, whatever the pixels can use. */
@@ -72,7 +76,7 @@ export const DEFAULT_LOOK: Readonly<Look> = {
     radius: 1.1, spacing: 1, widest: 96, blend: 0.35, sun: [-0.52, 0.66, -0.54],
     everything: false, showPages: false, magenta: false, closing: true, filter: true,
     slide: true, detail: 1.5, build: 384, pops: false, upscale: true, shownDetail: 1,
-    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, exposure: 1,
+    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, bands: false, exposure: 1,
 };
 
 /** Where rays look for the ground: down from `at`, and down along the way. */
@@ -115,11 +119,14 @@ const BACK_BYTES = AT_COUNTS + COUNT_BYTES;
 const READBACKS = 6;
 const MOST_BLOCKS = 1 << 20;
 const MOST_WIDE = 1 << 16;
+/** Splats exactly as near as another, a frame. At 4K up to 33,000 were counted; beyond the list the first one keeps the pixel. */
+const MOST_TIES = 1 << 16;
 
 interface Back { readonly buffer: GPUBuffer; busy: boolean }
 interface Groups {
     empty: GPUBindGroup; cut: GPUBindGroup; finish: GPUBindGroup; hull: GPUBindGroup; shrink: GPUBindGroup; pick: GPUBindGroup; picked: GPUBindGroup;
     splat: GPUBindGroup; wide: GPUBindGroup; shade: GPUBindGroup[]; filter: GPUBindGroup;
+    ties: GPUBindGroup | null;
     /** The scene's own cut, if it has one. */
     show: { program: GPUComputePipeline; group: GPUBindGroup } | null;
     pieces?: GPUBindGroup;
@@ -207,10 +214,13 @@ export class Renderer {
     private readonly blocks: GPUBuffer;
     private readonly wide: GPUBuffer;
     private readonly noneWide: GPUBuffer;
+    /** For cards without 64-bit atomics: nearest32.wgsl. */
+    private readonly ties: GPUBuffer | null;
     private readonly backs: Back[];
     private readonly sampler: GPUSampler;
     private readonly nearest: GPUSampler;
     private programs: Programs | null = null;
+    private buildGroups: BuildGroups | null = null;
     private scene: Scene | null = null;
     /** The Work of the frame, then the pages drawn, then the batches of chunks: `Drawing`, common.wgsl. One store, so that
      * no pass binds more than eight; the dispatches and draws it sizes read their numbers from its head. */
@@ -259,6 +269,7 @@ export class Renderer {
         this.wide = own('wide', WIDE_BYTES + MOST_WIDE * 4, STORAGE | INDIRECT | COPY_DST | COPY_SRC);
         this.noneWide = own('none wide', WIDE_BYTES, COPY_SRC | COPY_DST);
         device.queue.writeBuffer(this.noneWide, 0, new Uint32Array([6, 0, 0, 0]));
+        this.ties = gpu.atomics64 ? null : own('ties', 4 + MOST_TIES * 12, STORAGE | COPY_DST);
         this.backs = Array.from({ length: READBACKS }, () => ({ buffer: own('back', BACK_BYTES, MAP_READ | COPY_DST), busy: false }));
         this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
         this.nearest = device.createSampler();
@@ -303,6 +314,7 @@ export class Renderer {
             label: 'drawing', size: WORK_BYTES + (scene.pageCount + scene.chunkCount) * 8, usage: STORAGE | INDIRECT | COPY_DST | COPY_SRC,
         });
         this.inPicture = device.createBuffer({ label: 'pages in the picture', size: 16 + scene.pageCount * 8, usage: STORAGE | INDIRECT });
+        this.buildGroups = null;
         this.groups = null;
         this.shown = null;
     }
@@ -351,17 +363,18 @@ export class Renderer {
             shrink: bind(gpu, p.shrink, null, solid, ...[0, 1, 2, 3].map((k) => least.createView({ baseMipLevel: k, mipLevelCount: 1 })), null, null, null, null, null, this.nearest),
             pick: bind(gpu, p.pick, uniform, null, null, null, null, null, least.createView(), scene.pages, inPicture, scene.table, drawing),
             picked: bind(gpu, p.picked, null, null, null, null, null, null, null, null, null, null, drawing),
-            splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide, ...sandBindings(gpu,8)),
-            wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid, ...sandBindings(gpu,9)),
+            splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide, null, this.ties, ...sandBindings(gpu,10)),
+            wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid, this.ties, ...sandBindings(gpu,10)),
+            ties: p.ties && bind(gpu, p.ties, seen, this.ties),
             // One for each of the two pictures the clouds are drawn into by turns.
             shade: (this.cloudLooks = this.clouds?.looks ?? [this.noClouds]).map((clouds) => bind(gpu, p.shade, uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
-                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, ...sandBindings(gpu,24),this.pieces, clouds, this.charts.rows, this.air.sky)),
+                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, ...sandBindings(gpu,24),this.pieces, clouds, this.charts.rows, this.air.sky, this.charts.tintsView)),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), filtered.createView()),
         };
         if (scene.ground) {
             const { nodes, field, stock } = scene.ground;
             groups.split = bind(gpu,p.split,uniform,nodes,field,this.pieces,...sandBindings(gpu,4));
-            groups.pieces = bind(gpu,p.pieces,uniform,this.pieces,seen);
+            groups.pieces = bind(gpu,p.pieces,uniform,this.pieces,seen,null,null,null,null,null,null,this.ties);
             groups.feet = bind(gpu, p.feet, uniform, nodes, field, heights, filtered.createView(), seen, scene.look, stock, ...sandBindings(gpu,8),this.pieces);
             groups.walk = bind(gpu, p.walk, uniform, nodes, field, heights, null, null, null, ...sandBindings(gpu,7),this.pieces);
         }
@@ -370,7 +383,7 @@ export class Renderer {
     }
 
     /** `finer`: how many times smaller cells and splat spacings are asked for than the pixels drawn would want. */
-    private write(view: View, scene: Scene, shift: readonly [number, number], finer: number): void {
+    private write(view: View, scene: Scene, shift: readonly [number, number], finer: number, buildOnly = false): void {
         const { look, record: r } = this;
         const real = !!scene.ground && !look.plain;
         // The eye in whole steps and a rest. Further out than whole numbers reach, the rest takes it all: from there
@@ -428,13 +441,13 @@ export class Renderer {
         const away = Math.hypot(...view.eye);
         const high = Math.max(0.001, (away - RADIUS) / 1000);
         const [hazeNear, hazeFar] = hazeRange(high);
-        if (real) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0);
+        if (real && !buildOnly) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0);
         r.set('high', high);
         r.set('haze', look.haze);
         r.set('haze_near', hazeNear);
         r.set('haze_far', hazeFar);
         r.set('bounce', look.bounce);
-        const cloudy = real && !look.plain && this.clouds?.on;
+        const cloudy = real && !look.plain && !buildOnly && this.clouds?.on;
         if (cloudy) this.clouds!.write(r, view, sun, 0.5 * this.height / Math.tan(view.fov * 0.5), this.width, this.height);
         else r.set('clouds', [0, 0, 0, 1]);
         this.exposure = look.exposure * (real ? exposureFor(view.eye.reduce((sum, v, k) => sum + v / away * sun[k]!, 0), high) : 1);
@@ -456,14 +469,14 @@ export class Renderer {
         r.set('chunks', scene.chunkCount);
         r.set('flags', (look.everything ? 3 : 0) | (look.showPages ? 4 : 0) | (look.magenta ? 8 : 0)
             | (look.closing ? 0 : 16) | (look.filter ? 0 : 32) | (look.slide ? 0 : 64)
-            | (real ? 0 : 256) | (look.shadows ? 0 : 512));
+            | (real ? 0 : 256) | (look.shadows ? 0 : 512) | (look.colouredBounce ? 1024 : 0) | (look.bands ? 2048 : 0));
         r.set('feet', seen(this.feet?.at));
         r.set('down', this.feet?.down ?? [0, -1, 0]);
         r.set('course', this.feet?.course ?? [0, 0, 0]);
         r.set('arc', this.feet?.arc ?? 0);
         r.set('rise', this.feet?.rise ?? 0);
         r.set('speed', this.speed);
-        if (this.moving) this.clock++;
+        if (this.moving && !buildOnly) this.clock++;
         r.set('clock', this.clock);
         r.set('detail', look.detail / finer);
         r.set('soon', seen(this.soon?.eye));
@@ -472,6 +485,60 @@ export class Renderer {
         r.set('budget', Math.max(0, Math.min(MOST_FAMILIES, Math.round(look.build * this.share))));
         r.set('turn', this.turn);
         this.gpu.device.queue.writeBuffer(this.uniform, 0, r.bytes);
+    }
+
+    /**
+     * Runs only ground building, visibility cut (skyline + late count), and walker feet — skipping Charts, Air, Hull,
+     * Splat, Shade, Filter, Upscale and Present while the start-up screen hides the canvas (and while shade.wgsl compiles).
+     */
+    buildStep(view: View): void {
+        const { device } = this.gpu;
+        const { scene, programs: bp, height } = this;
+        if (!scene || !bp || !this.drawing || !this.inPicture || !this.sight) return;
+        if (!this.buildGroups) {
+            const { gpu, uniform, drawing, inPicture, blocks, sight, heights } = this;
+            this.buildGroups = {
+                show: scene.attach?.({ uniform, drawing, blocks, inPicture, sight }) ?? null,
+                finish: bind(gpu, bp.finish, null, null, drawing, inPicture),
+                feet: scene.ground ? bind(gpu, bp.walk, uniform, scene.ground.nodes, scene.ground.field, heights, null, null, null, ...sandBindings(gpu, 7), this.pieces) : undefined,
+            };
+        }
+        const bg = this.buildGroups;
+        this.turn++;
+        const finer = this.look.upscale ? Math.max(1, this.shownHeight / height) ** Math.min(1, Math.max(0, this.look.shownDetail)) : 1;
+        this.write(view, scene, [0, 0], finer, true);
+
+        const encoder = device.createCommandEncoder({ label: 'buildStep' });
+        const named = (label: string): GPUComputePassDescriptor => ({ label });
+        scene.prepare?.(encoder, named);
+        encoder.clearBuffer(this.drawing, 0, WORK_BYTES);
+        if (bg.show) {
+            const cut = encoder.beginComputePass(named('cut'));
+            cut.setPipeline(bg.show.program);
+            cut.setBindGroup(0, bg.show.group);
+            cut.dispatchWorkgroups(Math.ceil(scene.pageCount / 64));
+            cut.setPipeline(bp.finish);
+            cut.setBindGroup(0, bg.finish);
+            cut.dispatchWorkgroups(1);
+            cut.end();
+        }
+        const { counts } = scene;
+        const back = this.backs.find((b) => !b.busy);
+        const feet = back && this.feet && bg.feet ? this.feet : null;
+        if (feet) {
+            const pass = encoder.beginComputePass(named('feet'));
+            pass.setPipeline(bp.walk);
+            pass.setBindGroup(0, bg.feet!);
+            pass.dispatchWorkgroups(64);
+            pass.end();
+        }
+        if (back) {
+            encoder.copyBufferToBuffer(this.drawing, 0, back.buffer, 0, WORK_BYTES);
+            if (feet) encoder.copyBufferToBuffer(this.heights, 0, back.buffer, AT_HEIGHTS, HEIGHTS * 4);
+            if (counts) encoder.copyBufferToBuffer(counts.buffer, 0, back.buffer, AT_COUNTS, Math.min(counts.bytes, COUNT_BYTES));
+        }
+        device.queue.submit([encoder.finish()]);
+        if (back) this.readBack(back, scene, feet, false);
     }
 
     /** Draws one frame. With no target the picture is made but not shown. */
@@ -519,6 +586,7 @@ export class Renderer {
             encoder.clearBuffer(this.meterBuffer);
             encoder.clearBuffer(this.drawing!, 0, WORK_BYTES);
             encoder.copyBufferToBuffer(this.noneWide, 0, this.wide, 0, WIDE_BYTES);
+            if (this.ties) encoder.clearBuffer(this.ties, 0, 4);
             const cut = encoder.beginComputePass(says('cut'));
             cut.setPipeline(p.empty);
             cut.setBindGroup(0, groups.empty);
@@ -564,6 +632,7 @@ export class Renderer {
             wide.drawIndirect(this.wide, 0);
             wide.end();
             if (groups.pieces && this.fragmentCount) one('splat',p.pieces,groups.pieces,16,this.fragmentCount);
+            if (p.ties && groups.ties) one('ties', p.ties, groups.ties, MOST_TIES / 64);
             if (timed && cloudy) cloudy.draw(encoder, named, this.uniform, this.seen!, this.air);
             one('shade', p.shade, groups.shade[this.clouds?.shown ?? 0]!, ...tiles);
             this.shadeDispatches++;
@@ -579,7 +648,7 @@ export class Renderer {
             const { clouds: heights, cloud_least: least } = this.record.layout.fields;
             cloudy?.survey(encoder, named, this.uniform, { clouds: heights!.offset, least: least!.offset }, this.charts);
             cloudy?.shadow(encoder, named, this.uniform, this.air);
-            this.air.draw(encoder, this.look.haze, named);
+            this.air.draw(encoder, `${this.look.haze} ${this.look.bands}`, named);
         }
         if (groups.split && this.fragmentCount) run('splat',p.split,groups.split,1);
         // For the pop meter: the same camera, but still with the bricks and slides of the last frame.
@@ -785,6 +854,12 @@ export class Renderer {
     }
 }
 
+interface BuildGroups {
+    show: { program: GPUComputePipeline; group: GPUBindGroup } | null;
+    finish: GPUBindGroup;
+    feet?: GPUBindGroup;
+}
+
 interface Programs {
     readonly empty: GPUComputePipeline;
     readonly cut: GPUComputePipeline;
@@ -797,6 +872,7 @@ interface Programs {
     readonly wide: GPURenderPipeline;
     readonly split: GPUComputePipeline;
     readonly pieces: GPUComputePipeline;
+    readonly ties: GPUComputePipeline | null;
     readonly shade: GPUComputePipeline;
     readonly filter: GPUComputePipeline;
     readonly pops: GPUComputePipeline;
@@ -808,7 +884,7 @@ interface Programs {
 async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Programs> {
     if (structLayout(COMMON, 'Work').size !== WORK_BYTES) throw new Error('the Work record changed size');
     // The shading first: it takes longest to compile by far, and the others find room beside it.
-    const [shade, empty, cut, finish, hull, shrink, pick, picked, splat, wide, split, pieces, filter, pops, feet, walk, present] = await Promise.all([
+    const [shade, empty, cut, finish, hull, shrink, pick, picked, splat, wide, split, pieces, ties, filter, pops, feet, walk, present] = await Promise.all([
         computeProgram(gpu, 'shade'),
         computeProgram(gpu, 'empty'),
         computeProgram(gpu, 'cut'),
@@ -817,19 +893,20 @@ async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Program
         computeProgram(gpu, 'behind', { entry: 'shrink' }),
         computeProgram(gpu, 'behind', { entry: 'pick' }),
         computeProgram(gpu, 'behind', { entry: 'finish' }),
-        computeProgram(gpu, 'splat', { enable: ['atomic_vec2u_min_max'] }),
-        drawProgram(gpu, 'wide', ['atomic_vec2u_min_max'], (module) => ({
+        computeProgram(gpu, 'splat'),
+        drawProgram(gpu, 'wide', [], (module) => ({
             fragment: { module, entryPoint: 'show', targets: [] },
             // No test: a disc leans, and its corner's depth says nothing. The shader asks the hull itself.
             depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
         })),
         computeProgram(gpu, 'breakage'),
-        computeProgram(gpu, 'shard-splat', { enable: ['atomic_vec2u_min_max'] }),
+        computeProgram(gpu, 'shard-splat'),
+        gpu.atomics64 ? null : computeProgram(gpu, 'ties'),
         computeProgram(gpu, 'filter'),
         computeProgram(gpu, 'pops'),
         computeProgram(gpu, 'feet'),
         computeProgram(gpu, 'feet', { entry: 'walk' }),
         drawProgram(gpu, 'present', [], (module) => ({ fragment: { module, entryPoint: 'show', targets: [{ format }] } })),
     ]);
-    return { empty, cut, finish, hull, shrink, pick, picked, splat, wide, split, pieces, shade, filter, pops, feet, walk, present };
+    return { empty, cut, finish, hull, shrink, pick, picked, splat, wide, split, pieces, ties, shade, filter, pops, feet, walk, present };
 }

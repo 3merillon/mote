@@ -153,7 +153,7 @@ try {
     for (const world of only?.includes('special') ? [`special&${process.argv[3] ?? ''}`] : ['world=classic', 'special']) {
         const page = await openPage(`${server.url}check.html?${world}${only ? `&only=${encodeURIComponent(only)}` : ''}`);
         try {
-            await ready(page, 570);
+            await ready(page, 2400);     // an M1 Max takes some 20 minutes, an RTX 3080 less than ten
             const outcomes = await page.evaluate<Outcome[]>('window.outcomes');
             ran += outcomes.length;
             for (const o of outcomes) {

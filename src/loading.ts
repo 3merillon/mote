@@ -9,8 +9,8 @@ import { byId } from './panel.ts';
 
 type Step = 'card' | 'shaders' | 'ground';
 
-/** Where each step starts and ends on the bar. The ground takes longest at 4K; the shaders on a first visit. */
-const SPANS: Readonly<Record<Step, readonly [number, number]>> = { card: [0, 0.04], shaders: [0.04, 0.5], ground: [0.5, 1] };
+/** Where each step starts and ends on the bar. Shaders and ground overlap on start-up. */
+const SPANS: Readonly<Record<Step, readonly [number, number]>> = { card: [0, 0.04], shaders: [0.04, 0.45], ground: [0.45, 1] };
 const SAID: Readonly<Record<Step, string>> = {
     card: 'Checking the graphics card', shaders: 'Compiling shaders', ground: 'Building the first ground',
 };
@@ -23,11 +23,12 @@ export class Loading {
     private readonly bar = byId<HTMLProgressElement>('bar');
     private readonly said = byId('said');
     private step: Step = 'card';
-    private watching = 0;
+    private raf = 0;
+    private lastDraw = 0;
 
     /** Moves on to `step`, marking those before it done. */
     begin(step: Step, detail = ''): void {
-        if (this.step === 'shaders') this.detail('shaders', `${compiling.made} of ${compiling.asked}`);
+        if (this.step === 'shaders' && compiling.asked > 0) this.detail('shaders', `${compiling.made} of ${compiling.asked}`);
         this.step = step;
         const order = Object.keys(SPANS);
         for (const item of this.root.querySelectorAll<HTMLLIElement>('#steps li')) {
@@ -37,12 +38,19 @@ export class Loading {
         this.said.textContent = SAID[step];
         this.detail(step, detail);
         this.share(0);
-        clearInterval(this.watching);
-        if (step === 'shaders') {
-            this.watching = window.setInterval(() => {
-                this.detail('shaders', `${compiling.made} of ${Math.max(PROGRAMS, compiling.asked)}`);
-                this.share(compiling.made / Math.max(PROGRAMS, compiling.asked));
-            }, 100);
+        cancelAnimationFrame(this.raf);
+        this.raf = 0;
+        if (step === 'shaders' || step === 'ground') {
+            const tick = (now: number): void => {
+                if (now - this.lastDraw >= 60) {
+                    this.lastDraw = now;
+                    const total = Math.max(PROGRAMS, compiling.asked);
+                    if (compiling.asked > 0) this.detail('shaders', `${compiling.made} of ${total}`);
+                    if (this.step === 'shaders') this.share(compiling.made / total);
+                }
+                this.raf = requestAnimationFrame(tick);
+            };
+            this.raf = requestAnimationFrame(tick);
         }
     }
 
@@ -60,18 +68,21 @@ export class Loading {
 
     /** Fades the screen out over the world, which is drawn by now. */
     async finish(): Promise<void> {
-        clearInterval(this.watching);
+        cancelAnimationFrame(this.raf);
+        this.raf = 0;
+        if (compiling.asked > 0) this.detail('shaders', `${compiling.made} of ${compiling.asked}`);
         this.bar.value = 1;
         this.said.textContent = 'Ready';
         const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
         this.root.classList.add('leaving');
-        if (!reduced) await new Promise((done) => { setTimeout(done, 500); });
+        if (!reduced) await new Promise((done) => { setTimeout(done, 300); });
         this.root.hidden = true;
     }
 
     /** Shows why mote cannot run: the page about it for a browser or card that cannot, plain words for anything else. */
     fail(error: unknown): void {
-        clearInterval(this.watching);
+        cancelAnimationFrame(this.raf);
+        this.raf = 0;
         const root = document.documentElement;
         const why = byId('why');
         if (error instanceof NoGpu) {

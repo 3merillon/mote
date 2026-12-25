@@ -12,6 +12,7 @@ export const byId = <T extends HTMLElement>(id: string): T => {
 
 export interface Control {
     readonly label: string;
+    /** Empty where every letter is taken: then the button is all there is. */
     readonly key: string;
     /** A switch reports its state; a plain action returns nothing. */
     readonly state?: () => boolean;
@@ -70,9 +71,12 @@ export class Panel {
         for (const control of controls) {
             const button = document.createElement('button');
             button.type = 'button';
-            const key = document.createElement('kbd');
-            key.textContent = control.key;
-            button.append(control.label, key);
+            button.append(control.label);
+            if (control.key) {
+                const key = document.createElement('kbd');
+                key.textContent = control.key;
+                button.append(key);
+            }
             button.addEventListener('click', () => this.run(control));
             box.append(button);
             this.buttons.push({ control, button });
@@ -80,7 +84,11 @@ export class Panel {
         window.addEventListener('keydown', (event) => {
             if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
             if (event.code === 'KeyH') { this.toggle(); return; }
-            const hit = controls.find((c) => event.code === (/^\d$/.test(c.key) ? `Digit${c.key}` : `Key${c.key}`));
+            // Keys go by their place, so that flying lies the same on every keyboard. Z and Y alone go by what is printed on
+            // them: a German keyboard has them the other way round, and the start-up screen speaks of Z.
+            const printed = event.key.toUpperCase();
+            const place = /^Key[YZ]$/.test(event.code) && /^[YZ]$/.test(printed) ? `Key${printed}` : event.code;
+            const hit = controls.find((c) => place === (/^\d$/.test(c.key) ? `Digit${c.key}` : `Key${c.key}`));
             if (hit) this.run(hit);
         });
         this.toggler.addEventListener('click', () => this.toggle());
@@ -101,6 +109,13 @@ export class Panel {
     toggle(): void {
         this.open = !this.open;
         this.place();
+    }
+
+    /** A few words above the numbers, for as long as the page is open. */
+    note(text: string): void {
+        const place = byId('card-note');
+        place.textContent = text;
+        place.hidden = text === '';
     }
 
     /** Frames a second, in their corner. */

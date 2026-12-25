@@ -48,7 +48,7 @@ const server = await serve();
 try {
     const page = await openPage(`${server.url}bench.html${biomes ? biomeQuery : spikes ? `?spikes${warmupQuery}` : emission ? '?emission' : cloth ? '?cloth' : meadow ? '?meadow' : coast ? '?water' : ocean ? '?ocean' : surface ? '?surface' : raster ? '?raster' : kelp ? '?kelp' : particles ? '?particles' : history ? '?history' : ''}`, { exactTimes: true });
     try {
-        await ready(page, 180);
+        await ready(page, 900);      // an M1 Max takes some 4 minutes
         const report = await page.evaluate<Report>('window.report');
         console.log(`${report.card}, ${report.size}, ${new Date().toLocaleDateString('sv-SE')}\n`);
         if (biomes) console.log('Grounds at 1440p, GPU ms. Making a place from nothing is a sum; standing, turning and walking are medians of 120 frames.');

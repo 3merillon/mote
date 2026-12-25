@@ -56,6 +56,9 @@ interface Stage {
     home(): void;
     /** How much of the first ground is in, 0 to 1, a few frames late. 1: the start-up screen may go. */
     settled(): number;
+    /** Optional fast build-only startup phase before 4 warm-up render frames. */
+    readonly buildOnly?: boolean;
+    landed?(): boolean;
     /** Before each frame. */
     step(seconds: number, gap: number): void;
     rows(panel: Panel): void;
@@ -115,6 +118,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     sandMap(gpu,sand>0);
     // The programs of the frame are asked for first: the shading takes longest to compile. Then comes the ground's store. The
     // charts themselves come last, in `setScene`: the check that the card has room for the store must not see them.
+    // Behind the start-up screen the ground is then made alone (`buildStep`), with nothing drawn, until it is fine enough.
     const frame = renderer.prepare(false);
     const [scene, grass, trees, clouds, mist, stars]: [Ground, Meadow, Trees | undefined, Clouds | undefined, Mist | undefined, Stars | undefined, void, void] = await Promise.all([
         buildGround(gpu, roomOf(share), { aspect, beach: sand, outcrops }), Meadow.load(gpu, sand),
@@ -358,6 +362,8 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             ...cloth.controls.slice(1), ...coast,
             { label: 'Let the day run', key: 'T', state: () => day.running, act: () => { day.running = !day.running; } },
             { label: 'Shadows', key: 'X', state: () => look.shadows, act: () => { look.shadows = !look.shadows; } },
+            { label: 'Coloured bounce', key: '', state: () => look.colouredBounce, act: () => { look.colouredBounce = !look.colouredBounce; } },
+            { label: 'Light in twelve bands', key: '', state: () => look.bands, act: () => { look.bands = !look.bands; } },
             { label: 'Magenta sky', key: 'M', state: () => look.magenta, act: () => { look.magenta = !look.magenta; } },
             { label: 'Slide detail', key: 'N', state: () => look.slide, act: () => { look.slide = !look.slide; } },
             { label: 'Pop meter', key: 'K', state: () => look.pops, act: () => { look.pops = !look.pops; } },
@@ -499,6 +505,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         },
         home,
         settled,
+        buildOnly: true,
         step: (seconds, gap) => {
             governor.tick(gap * 1000);
             const ready = document.documentElement.dataset.ready === 'true';
@@ -565,6 +572,10 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
 
 /** Longest the start-up screen waits for the first ground, ms. A slow card gets the world as it comes. */
 const LONGEST_START = 30000;
+/** Frames drawn behind the start-up screen once the ground is there, with every chart drawn over and over. A chart from above
+ * takes what lies far off from the next larger one, so what is known of the far skyline comes down one chart at a time: after 4
+ * frames the charts round the eye knew of hills no further than 0.2 m off, and shade there grew darker for many seconds. */
+const WARM_UP = 24;
 
 async function start(loading: Loading): Promise<void> {
     const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -604,6 +615,7 @@ async function start(loading: Loading): Promise<void> {
         { label: 'Draw two thirds of the lines', key: 'I', state: () => lines > 0, act: () => { lines = lines > 0 ? 0 : Math.round(canvas.height * 2 / 3); fit(); } },
         { label: 'Back to the start', key: 'R', act: stage.home },
     ], stage.slides);
+    panel.note(gpu.hint);
 
     const lever = <K extends 'radius' | 'spacing' | 'widest' | 'blend' | 'detail' | 'build' | 'bounce' | 'exposure'>(name: K) => (value?: number): number => {
         if (value !== undefined && value > 0) look[name] = value;
@@ -619,6 +631,8 @@ async function start(loading: Loading): Promise<void> {
         detail: lever('detail'),
         build: lever('build'),
         bounce: lever('bounce'),
+        colouredBounce: (on?: boolean) => { look.colouredBounce = on ?? look.colouredBounce; return look.colouredBounce; },
+        bands: (on?: boolean) => { look.bands = on ?? look.bands; return look.bands; },
         exposure: lever('exposure'),
         haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
         skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },
@@ -647,6 +661,8 @@ async function start(loading: Loading): Promise<void> {
     const began = last;
     let started = false;
     let settled = 0;
+    let building = !!stage.buildOnly;
+    let warmup = 0;
     let done: Promise<unknown> = Promise.resolve();     // the card's work up to the last frame, until `started`
     let lost = false;           // a card that is gone is always done at once: the page would run round and never show why
     void gpu.device.lost.then(() => { lost = true; });
@@ -664,35 +680,51 @@ async function start(loading: Loading): Promise<void> {
         // Behind the start-up screen frames follow the card's pace: the governor must not take that for the screen's.
         stage.step(seconds, started ? gap : 0);
         renderer.watch = panel.visible;
-        renderer.frame(camera.view(), context.getCurrentTexture().createView());
+        if (!started && building) {
+            renderer.buildStep(camera.view());
+        } else {
+            renderer.frame(camera.view(), context.getCurrentTexture().createView());
+        }
 
         frames++;
         if (!started) {
             // Readbacks come a few frames late and may go back a little as finer bricks are asked for: show the best yet.
             settled = Math.max(settled, stage.settled());
-            const timedOut = now - began > LONGEST_START;
-            loading.share(warmupPlan ? settled * 0.8 : settled);
-            loading.detail('ground', `${Math.floor(100 * settled)} %`);
-            if (settled >= 1 || timedOut) {
-                started = true;
-                if (warmupPlan && !timedOut) {
-                    loading.detail('ground', 'warming 0 %');
-                    void warmShadePipeline(renderer, warmupPlan, share => {
-                        loading.share(0.8 + 0.2 * share);
-                        loading.detail('ground', `warming ${Math.floor(100 * share)} %`);
-                    }).then(report => {
-                        warmupReport = report;
-                        frames = 0;
-                        counted = last = performance.now();
-                        requestAnimationFrame(loop);
-                        return reveal();
-                    }).catch((error: unknown) => {
-                        loading.fail(error);
-                        document.documentElement.dataset.ready = 'failed';
-                    });
-                    return;
+            const bricks = renderer.drawn.pages > 0 ? ` · ${count(renderer.drawn.pages)} bricks` : '';
+            loading.detail('ground', `${Math.floor(100 * settled)} %${bricks}`);
+            if (building) {
+                loading.share(settled * 0.8);
+                if (settled >= 1 && (stage.landed?.() ?? true) || now - began > LONGEST_START) {
+                    building = false;
+                    renderer.charts.hurry = 99;
                 }
-                void reveal();
+            } else {
+                warmup++;
+                loading.share(0.8 + 0.1 * Math.min(1, warmup / WARM_UP));
+                // The warm-up has five seconds of its own: a card that took the whole 30 for the ground still has its shadows first.
+                const timedOut = now - began > LONGEST_START + (stage.buildOnly ? 5000 : 0);
+                if (timedOut || (stage.buildOnly ? warmup >= WARM_UP : settled >= 1)) {
+                    renderer.charts.hurry = 0;
+                    started = true;
+                    if (warmupPlan && !timedOut) {
+                        loading.detail('ground', 'warming 0 %');
+                        void warmShadePipeline(renderer, warmupPlan, share => {
+                            loading.share(0.9 + 0.1 * share);
+                            loading.detail('ground', `warming ${Math.floor(100 * share)} %`);
+                        }).then(report => {
+                            warmupReport = report;
+                            frames = 0;
+                            counted = last = performance.now();
+                            requestAnimationFrame(loop);
+                            return reveal();
+                        }).catch((error: unknown) => {
+                            loading.fail(error);
+                            document.documentElement.dataset.ready = 'failed';
+                        });
+                        return;
+                    }
+                    void reveal();
+                }
             }
         }
         if (now - counted >= 250) {

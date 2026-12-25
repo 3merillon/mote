@@ -12,7 +12,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   for the owner carries no co-author line and no tool's name or branding: the message says what changed, nothing else.
 - **Each step ends with a test the owner does by hand.** Their eyes decide, not a number. Say where to fly, what to press, and
   what failure looks like.
-- **No slower second path** for browsers without 64-bit atomics. They get a plain message.
+- **One path.** Cards without 64-bit atomics run the same passes. Only how a splat wins its pixel differs, `nearest64.wgsl` or
+  `nearest32.wgsl`, and the picture is the same bit for bit. Browsers without the other features get a plain message.
 - **Never time anything while the card is busy.** `npm run bench` looks first. Do not go round it.
 
 ## How it fits together
@@ -95,6 +96,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   in `field.wgsl` read them). Only `refine` writes them, in pairs, each rounded first by `nearest_half`: packed without it the
   ground came out different from the one f16 made. Never declare `array<f16>` or ask for `shader-f16`: cards without it (a GTX
   1080 Ti) run mote, and 4 bytes a weight halved the store, since the fields must fit in one 2 GB buffer.
+- **The coarsest bricks must be rounded alike on every card** (`root_at` in `refine.wgsl`): the last bit of a weight there is worth up
+  to 500 m. Never write it as a difference of radii in metres. A compiler may put a sum in another order, and the world is another.
 - The store is `ROOM_SHARE` (2) times `ROOM`, 3 GB, a setting (`?room=`, `mote.room`); `largestRoom` caps it at 4.2, where
   the splats fill 2 GB buffers and `init` a whole dispatch. When it is nearly full (under 3 % free), ground out of view
   gives way first (`keep` up to `KEEP_MOST`, 2, choose.wgsl) and ground in view only below `KEEP_SEEN`; `control.strain`,
@@ -165,7 +168,8 @@ first. Read both before changing anything, and add to the log when a step ends.
 - Small files, each with a header that says WHY it exists. British spelling, plain words, no em dashes.
 - A splat's number is `chunk * 64 + index`; the start of the chunk table (`table`) says which page a chunk belongs to. Nearness (1 / depth) sits in the high word, the number in the low word, and the
   buffer is cleared to zero, so a missing splat is infinitely far away.
-- The 64-bit atomics have no load and return nothing, so a splat can never react to another splat in the same pass.
+- The 64-bit atomics have no load and return nothing, so a splat can never react to another splat in the same pass. The 32-bit
+  ones can (`nearest32.wgsl`), but only to settle who has the pixel. There a number in `seen` carries a mark: read it with `NUMBER`.
 - No shader binds more than 8 storage buffers, the WebGPU default, and the device asks for no more, so a ninth fails on the
   owner's card first. Stores read together share one buffer in parts, found from `F.chunks` and `F.pages` (`elder_from`,
   `chunks_from`, `hull_from` in `common.wgsl`). A dispatch or draw is never sized from a store the same pass writes: WebGPU

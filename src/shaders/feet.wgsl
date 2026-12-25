@@ -109,8 +109,9 @@ fn find_owner(i:u32) {
         scores[i]=1e6;
         let pixel=vec2u(vec2f(F.width,F.height))/2u;
         let hit=hits[pixel.x+pixel.y*u32(F.width)];
+        let number=hit.x&NUMBER;
         let depth=bitcast<f32>(hit.y);
-        if (hit.x<0x80000000u && depth>0.2 && (colours[hit.x]&STONE_BIT)!=0u) {
+        if (number<FRAGMENT && depth>0.2 && (colours[number]&STONE_BIT)!=0u) {
             let p=F.ahead/depth;
             let size=17u+i/8u;
             let bits=vec3u(ROOT_BITS-1u-size);
@@ -198,9 +199,10 @@ fn main(@builtin(local_invocation_index) i: u32) {
     if (F.deposit.w>0.0 && i<UNDER && i!=12u) {
         let pixel = vec2u(vec2f(F.width,F.height))/2u;
         let hit = hits[pixel.x+pixel.y*u32(F.width)];
+        let number = hit.x&NUMBER;
         let depth = bitcast<f32>(hit.y);
-        if (hit.x<0x80000000u && depth>0.2 && abs(textureLoad(surface,pixel,0).w)>0.0) {
-            let material = colours[hit.x];
+        if (number<FRAGMENT && depth>0.2 && abs(textureLoad(surface,pixel,0).w)>0.0) {
+            let material = colours[number];
             let p = F.ahead/depth;
             let base = p-F.tread_up*loose_at(p,material).x;
             let local = tread_point(F,base);

@@ -6,7 +6,7 @@
 @group(0) @binding(0) var<uniform> charts : array<Chart, ON_HAND>;
 @group(0) @binding(1) var<storage, read> heights : array<u32>;
 @group(0) @binding(2) var<storage, read_write> rough : array<u32>;          // highest and lowest of a tile alone
-@group(0) @binding(3) var tiles : texture_storage_2d_array<rg32float, write>;
+@group(0) @binding(3) var tiles : texture_storage_2d_array<rgba16float, write>;
 @group(0) @binding(4) var<storage, read> due : array<u32, 8>;               // which charts
 @group(0) @binding(5) var depths : texture_depth_2d_array;                  // the finished pictures
 @group(0) @binding(6) var plain : sampler;
@@ -66,5 +66,18 @@ fn spread(@builtin(global_invocation_id) id: vec3u) {
         high = max(high, w >> 16u);
         low = min(low, w & 0xffffu);
     }
-    textureStore(tiles, id.xy, charts[due[id.z]].lies >> 8u, vec4f(f32(high), f32(low), 0.0, 0.0) / 65535.0);
+    let own = rough[(id.z * TILES + id.y) * TILES + id.x];
+    let own_hi = own >> 16u;
+    let own_lo = own & 0xffffu;
+    // Store heights centred at 0.5 (`z - 0.5`) so f16 has 16x-32x finer precision near the ground, with a whole step of
+    // it for padding (`|d|/1024 + 1e-6`: a card may cut the rest off instead of rounding it) and full-rate hardware bilinear filtering on `.x`.
+    let d_hi = f32(high) / 65535.0 - 0.5;
+    let d_lo = f32(low) / 65535.0 - 0.5;
+    let o_hi = f32(own_hi) / 65535.0 - 0.5;
+    let o_lo = f32(own_lo) / 65535.0 - 0.5;
+    let s_hi = select(-0.5, d_hi + abs(d_hi) * (1.0 / 1024.0) + 1e-6, high > 0u);
+    let s_lo = select(-0.5, d_lo - abs(d_lo) * (1.0 / 1024.0) - 1e-6, low > 0u);
+    let w_hi = select(-0.5, o_hi + abs(o_hi) * (1.0 / 1024.0) + 1e-6, own_hi > 0u);
+    let w_lo = select(-0.5, o_lo - abs(o_lo) * (1.0 / 1024.0) - 1e-6, own_lo > 0u);
+    textureStore(tiles, id.xy, charts[due[id.z]].lies >> 8u, vec4f(s_hi, s_lo, w_hi, w_lo));
 }

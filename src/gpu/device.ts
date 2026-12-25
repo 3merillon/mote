@@ -5,9 +5,11 @@
 
 import { mapped } from '../world/atlas.ts';
 
+/** Used where it is there. Without it splats win their pixels in two words: src/shaders/nearest32.wgsl. */
+const ATOMICS64 = 'atomic-vec2u-min-max';
+
 /** No slower path is built for browsers without these: see docs/plan.md, "Language and tools". */
 const REQUIRED: Readonly<Record<string, string>> = {
-    'atomic-vec2u-min-max': '64-bit atomics',
     'subgroups': 'subgroups',
     'texture-formats-tier1': 'the wider set of texture formats',
     'float32-filterable': 'smooth look-ups of 32-bit textures',
@@ -42,6 +44,16 @@ export function builtInHint(vendor: string, windows: boolean): string {
     return ` If this computer also has a faster graphics card, as many laptops do, the browser may be using the built-in one.${how}`;
 }
 
+/**
+ * Said on the panel while mote runs, when the card is Intel's or AMD's and has no 64-bit atomics. Until splats could do
+ * without them (nearest32.wgsl) such a card was turned away with the hint above; now it would only be slow, and nobody
+ * would know why. Apple's M1 lacks them too, but no Mac with one has a second card.
+ */
+export function slowCardHint(vendor: string, windows: boolean, atomics64: boolean): string {
+    const hint = atomics64 ? '' : builtInHint(vendor, windows);
+    return hint && `This graphics card has no 64-bit atomics, as faster ones do.${hint}`;
+}
+
 /** This browser or card cannot run mote: the page says why, and what mote needs. `roomy`: a smaller store might do. */
 export class NoGpu extends Error {
     readonly roomy: boolean;
@@ -56,9 +68,16 @@ export interface Gpu {
     readonly card: string;
     /** Whether passes can be timed on the card. */
     readonly timed: boolean;
+    /** Whether splats win their pixels with 64-bit atomics. */
+    readonly atomics64: boolean;
+    /** What the panel says when the browser may have picked the slower of two cards, or nothing (`slowCardHint`). */
+    readonly hint: string;
     /** Every error the card or browser has reported, oldest first. */
     readonly errors: string[];
 }
+
+/** `?atomics=32`: draw as a card without 64-bit atomics would, to compare the two on one card. */
+const narrow = new URLSearchParams(globalThis.location?.search).get('atomics') === '32';
 
 export async function openGpu(onError: (message: string) => void): Promise<Gpu> {
     if (!navigator.gpu) {
@@ -70,7 +89,8 @@ export async function openGpu(onError: (message: string) => void): Promise<Gpu> 
 
     // Read before the checks below, so a browser without `info` must still reach their plain message.
     const maker = (adapter.info as GPUAdapterInfo | undefined)?.vendor ?? '';
-    const hint = builtInHint(maker, navigator.userAgent.includes('Windows'));
+    const windows = navigator.userAgent.includes('Windows');
+    const hint = builtInHint(maker, windows);
     const missing = Object.entries(REQUIRED).filter(([name]) => !adapter.features.has(name));
     if (missing.length > 0) {
         throw new NoGpu(`This browser or graphics card lacks ${missing.map(([name, words]) => `${words} (${name})`).join(', ')}.${hint}`);
@@ -83,8 +103,9 @@ export async function openGpu(onError: (message: string) => void): Promise<Gpu> 
     }
 
     const timed = adapter.features.has('timestamp-query');
+    const atomics64 = adapter.features.has(ATOMICS64) && !narrow;
     const device = await adapter.requestDevice({
-        requiredFeatures: [...Object.keys(REQUIRED), ...(timed ? ['timestamp-query'] : [])] as GPUFeatureName[],
+        requiredFeatures: [...Object.keys(REQUIRED), ...(timed ? ['timestamp-query'] : []), ...(atomics64 ? [ATOMICS64] : [])] as GPUFeatureName[],
         requiredLimits: {
             ...Object.fromEntries(AS_LARGE.map((name) => [name, adapter.limits[name]])),
             ...Object.fromEntries(NEEDED.map(({ limit, least }) => [limit, least])),
@@ -103,7 +124,7 @@ export async function openGpu(onError: (message: string) => void): Promise<Gpu> 
         if (info.reason !== 'destroyed') report(`The graphics card stopped drawing (${info.message || 'no reason given'}). Reload the page to start again.`);
     });
     const { vendor, architecture } = adapter.info;
-    const gpu: Gpu = { device, card: [vendor, architecture].filter(Boolean).join(' ') || 'unknown', timed, errors };
+    const gpu: Gpu = { device, card: [vendor, architecture].filter(Boolean).join(' ') || 'unknown', timed, atomics64, hint: slowCardHint(maker, windows, adapter.features.has(ATOMICS64)), errors };
     if (mapped) await (await import('./earth.ts')).earthly(gpu);
     return gpu;
 }

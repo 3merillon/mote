@@ -29,13 +29,30 @@ export function counted<T>(making: Promise<T>): Promise<T> {
     return making.finally(() => { compiling.made++; });
 }
 
-/** A file may start with `//! uses a b`: those files go in front of it, after common.wgsl. `read` fails with its mistakes. */
-function moduleOf(gpu: Gpu, file: string, enable: readonly string[] = [], change = (text: string): string => text): { module: GPUShaderModule; read: Promise<void> } {
-    const own = change(shaderText(file));
-    const uses = /^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? [];
+const moduleCache = new WeakMap<GPUDevice, Map<string, { module: GPUShaderModule; read: Promise<void> }>>();
+
+/**
+ * A file may start with `//! uses a b`: those files go in front of it, after common.wgsl. `nearest` is the one of nearest64.wgsl
+ * and nearest32.wgsl that the card can run; `top-hit` likewise picks top-hit64.wgsl or top-hit32.wgsl. `read` fails with its mistakes.
+ */
+function moduleOf(gpu: Gpu, file: string, enable: readonly string[] = [], change?: (text: string) => string): { module: GPUShaderModule; read: Promise<void> } {
+    let byKey: Map<string, { module: GPUShaderModule; read: Promise<void> }> | undefined;
+    let key = '';
+    if (!change) {
+        byKey = moduleCache.get(gpu.device);
+        if (!byKey) { byKey = new Map(); moduleCache.set(gpu.device, byKey); }
+        key = `${file}\0${gpu.atomics64 ? 64 : 32}\0${enable.join(',')}`;
+        const cached = byKey.get(key);
+        if (cached) return cached;
+    }
+    const own = change ? change(shaderText(file)) : shaderText(file);
+    const bits = gpu.atomics64 ? 64 : 32;
+    const listed = (/^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? []).map((name) => (name === 'nearest' || name === 'top-hit' ? `${name}${bits}` : name));
+    const uses = listed.flatMap((name) => (name === 'field' ? [name, 'biome', 'grounds'] : name === 'sun' && !own.includes('fn sun_row(') ? ['sun-row', name] : [name]));
+    const needs = uses.includes('nearest64') || uses.includes('top-hit64') ? [...enable, 'atomic_vec2u_min_max'] : enable;
     const parts = [
-        { name: 'enable', text: enable.map((name) => `enable ${name};\n`).join('') },
-        ...['common', ...uses.flatMap(name => name === 'field' ? [name, 'biome', 'grounds'] : name === 'sun' && !own.includes('fn sun_row(') ? ['sun-row', name] : [name]), file].map((name) => ({ name: `${name}.wgsl`, text: name === file ? own : shaderText(name) })),
+        { name: 'enable', text: needs.map((name) => `enable ${name};\n`).join('') },
+        ...['common', ...uses, file].map((name) => ({ name: `${name}.wgsl`, text: name === file ? own : shaderText(name) })),
     ];
     const module = gpu.device.createShaderModule({ label: file, code: parts.map((p) => p.text).join('') });
     const read = counted(module.getCompilationInfo()).then(({ messages }) => {
@@ -51,7 +68,9 @@ function moduleOf(gpu: Gpu, file: string, enable: readonly string[] = [], change
             return m.message;
         }).join('\n'));
     });
-    return { module, read };
+    const entry = { module, read };
+    byKey?.set(key, entry);
+    return entry;
 }
 
 /** The module alone, once it is known to be sound: for those that make their own pipelines. */

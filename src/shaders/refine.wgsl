@@ -1,4 +1,4 @@
-//! uses field forest stones
+//! uses field forest stones refine-core
 // WHY: makes a brick's field from its parent's. Cubic B-spline refinement is exact: without the detail
 // the child holds the very same surface, which is why no seam or step can open between two levels.
 //
@@ -13,17 +13,13 @@ override LIST_BASE : u32 = 0u;
 // Two groups a brick, each with half its rows. Of the bricks being split, and of the fields made again, a frame has too few to
 // fill the card: what counts is how long one takes. Of their children it has enough.
 override HALVES : bool = false;
-const HALF = 182u;              // rows
 override KEEP_LAND : bool = false;      // for bricks that get splats: `made` gets what the wide waves come to at their corners
 
 @group(0) @binding(0) var<storage, read> lists : array<List>;          // each with its job
 @group(0) @binding(1) var<storage, read_write> field : array<u32>;      // halves, two to a word
 @group(0) @binding(2) var<uniform> F : Frame;
 @group(0) @binding(3) var<storage, read_write> made : array<Made>;     // KEEP_LAND: for emit.wgsl
-
-const ROWS  = 361u;             // of weights in a brick: SIDE * SIDE
-const GROUP = 192u;             // threads: 181 make rows, two each
-const NEAR  = 4.0;              // cells of the parent: further from the surface no detail will ever matter
+@group(0) @binding(5) var<storage, read> queue_in : RefineQueueRead;   // only referenced by `main_queued`; binding 4 reserved for check/again.ts `fresh`
 
 // The 11 x 11 x 11 parent weights needed, two to a word as they are stored: 6 words a row.
 var<workgroup> src : array<u32, 726>;
@@ -43,15 +39,7 @@ var<workgroup> in_beds : array<atomic<u32>, 3>;     // by their turn: from the f
 // Its waves are 8 cells long. From level `SMOOTH` on all other waves are as long at least, and the same is kept of those of `RUNS`:
 // how rocky it is, then the folds and the ripples of the beds. How long they are, in bits, and their seeds.
 var<workgroup> waves : array<u32, 175>;
-const SMOOTH = 18u;
-const RUNS = array<vec2u, 7>(vec2u(0u), vec2u(12u, 91u), vec2u(11u, 92u), vec2u(17u, 61u), vec2u(14u, 62u), vec2u(12u, 63u), vec2u(10u, 33u));
 
-// The special grounds (grounds.wgsl) that may lie in a brick, a bit each. Regions are kilometres wide: its middle says enough.
-const MAY_SAND = 1u;            // of the bay
-const MAY_LAVA = 2u;
-const MAY_CLAY = 4u;
-const MAY_CRACK = 8u;
-const MAY_RIDGE = 16u;
 var<workgroup> patches : array<f32, 8>;         // `patch_at` at the corners, from `PATCH_SMOOTH` on
 // Basalt columns that a brick of level 20 to 25 can meet: the middle of each and how far it is off the mean height, worked out once.
 const MOST_TILES = 361u;
@@ -61,38 +49,65 @@ var<workgroup> grid : TileGrid;
 
 @compute @workgroup_size(GROUP)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
-    // The bricks' jobs and lists come first, then those of the bricks that are split.
-    let list = LIST_BASE + select(group.x, group.x >> 1u, HALVES);
+    let slot = select(group.x, group.x >> 1u, HALVES);
+    refine_brick(LIST_BASE + slot, group.x, l);
+}
+
+@compute @workgroup_size(GROUP)
+fn main_queued(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
+    let slot = select(group.x, group.x >> 1u, HALVES);
+    refine_brick(queue_in.list[slot], group.x, l);
+}
+
+fn refine_brick(list: u32, gx: u32, l: u32) {
     let job = lists[list].job;
     let k = ledge_level(job.level);
     let origin = corner_of(job.at, job.level);
-    // The wide waves at the corners of the brick, a thread for each. With one thread a corner the other 184 waited until these eight
-    // had asked for them all, one after the other, and then for the same once more in emit.wgsl.
+    // The wide waves at the corners of the brick, a thread for each. Skip unused waves when !KEEP_LAND or k < 0.
     if (job.level >= LAND_SMOOTH && l < 174u) {
-        var at = corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, (l >> 2u) & 1u)), job.level);
-        var wave = l >> 3u;
-        if (l >= 168u) {
-            at = middle_of(job);
-            wave = l - select(159u, 161u, l < 170u);
+        let wave_id = l >> 3u;
+        var want = KEEP_LAND;
+        if (!KEEP_LAND) {
+            // relief (0..2), kind (5..8, if k>=0), rockiness (9..10), folds (11..14, if k>=0), center (l>=168, if k>=0).
+            want = wave_id < 3u || wave_id == 9u || wave_id == 10u || (k >= 0 && ((wave_id >= 5u && wave_id <= 8u) || (wave_id >= 11u && wave_id <= 14u) || l >= 168u));
+        } else if (l >= 120u && l < 168u) {
+            want = WIDE[wave_id].x >= land_from(job.level);
         }
-        wide[l] = noise_in(Spot(at, vec3f(0.0)), WIDE[wave].x, WIDE[wave].y);
+        if (want) {
+            var at = corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, (l >> 2u) & 1u)), job.level);
+            var wave = wave_id;
+            if (l >= 168u) {
+                at = middle_of(job);
+                wave = l - select(159u, 161u, l < 170u);
+            }
+            wide[l] = noise_in(Spot(at, vec3f(0.0)), WIDE[wave].x, WIDE[wave].y);
+        }
     }
     if (EARTHLIKE && job.level >= PATCH_SMOOTH && l >= 176u && l < 184u) {
         let c = l - 176u;
         patches[c] = patch_at(Spot(corner_of(job.at + vec3i(vec3u(c & 1u, (c >> 1u) & 1u, c >> 2u)), job.level), vec3f(0.0)));
     }
-    if (l < 25u || (l < 175u && job.level >= SMOOTH && (job.level < ROCK_SMOOTH || k >= 0))) {
+    if (l < 175u) {
         let wave = l / 25u;
-        var begin = job.at * 2 - 1;
-        var seed = 200u + job.level;
-        if (wave > 0u) {
-            begin = cell_in(origin - (1 << (ROOT_BITS - 4u - job.level)), RUNS[wave].x, RUNS[wave].y).at;
-            seed = RUNS[wave].y;
+        var need_w = wave == 0u;
+        if (wave > 0u && job.level >= SMOOTH) {
+            if (wave <= 2u) { need_w = job.level < ROCK_SMOOTH; }
+            else if (k >= 0) {
+                need_w = (wave == 3u && k < 2) || (wave == 4u && k < 3) || (wave == 5u && k < 4) || (wave == 6u && k > 1);
+            }
         }
-        let first = begin + vec3i(0, i32(l % 5u), i32((l / 5u) % 5u));
-        var row = 0u;
-        for (var x = 0u; x < 5u; x++) { row |= slope_of(first + vec3i(i32(x), 0, 0), seed) << (6u * x); }
-        waves[l] = row;
+        if (need_w) {
+            var begin = job.at * 2 - 1;
+            var seed = 200u + job.level;
+            if (wave > 0u) {
+                begin = cell_in(origin - (1 << (ROOT_BITS - 4u - job.level)), RUNS[wave].x, RUNS[wave].y).at;
+                seed = RUNS[wave].y;
+            }
+            let first = begin + vec3i(0, i32(l % 5u), i32((l / 5u) % 5u));
+            var row = 0u;
+            for (var x = 0u; x < 5u; x++) { row |= slope_of(first + vec3i(i32(x), 0, 0), seed) << (6u * x); }
+            waves[l] = row;
+        }
     }
     let near = lists[list].near;
     if (l < near + lists[list].far) {
@@ -143,7 +158,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     let first = SIDE * l;
     // Two weights to a word, which is all a card without 16-bit floats can write. The second half of a brick's last word is padding.
     if (HALVES) {
-        let above = HALF * (group.x & 1u);
+        let above = HALF * (gx & 1u);
         let row = above + l;
         let mine = l < HALF && row < ROWS;
         if (mine) { row_of(list, job, origin, first, row, busy, k, ground); }
@@ -184,11 +199,16 @@ fn row_of(list: u32, job: Job, origin: vec3i, first: u32, row: u32, busy: bool, 
     }
     if (EARTHLIKE && close != 0u && (job.level <= 16u || (job.level == 23u && !WITH_WIND))) { shores_row(job, origin, first, yz, close); }
     // The stones that have grown large enough become ground.
+    let yz_f = vec2f(vec2i(yz) - 1);
     for (var word = 0u; word < 2u; word++) {
         for (var bits = atomicLoad(&joining[word]); bits != 0u; bits &= bits - 1u) {
             let s = lists[list].stones[32u * word + firstTrailingBit(bits)];
+            let dyz = yz_f - s.at.yz;
+            let d2_yz = dot(dyz, dyz);
+            let max_r = 1.14 * s.bound + 0.01 + 1.75 * 60.0;
+            if (d2_yz >= max_r * max_r) { continue; }
             for (var x = 0u; x < SIDE; x++) {
-                let i = vec3f(vec3i(vec3u(x, yz)) - 1);
+                let i = vec3f(f32(i32(x) - 1), yz_f);
                 let value = line[first + x];
                 let off = i - s.at;
                 let most = stone_within(s.bound, value);
@@ -198,13 +218,26 @@ fn row_of(list: u32, job: Job, origin: vec3i, first: u32, row: u32, busy: bool, 
     }
 }
 
-// Weights that give back the round shape itself, not its mean over a cell of 262 km: that lies 3.6 km lower.
+// Weights that give back the round shape itself, not its mean over a cell of 262 km: that lies 3.6 km lower. So twice the height at
+// a point less the mean of those at the six round it.
+//
+// Here a weight's last bit is worth up to 500 m, and nothing below ever makes it good again. As a difference of radii in metres it came
+// out rounded otherwise on some cards, by how the compiler had put the sum in order: on an M1 Max the ground lay 9 to 13 m
+// off in places. So nothing large is taken from anything nearly as large here but in whole numbers. All is counted in cells: `n`
+// is the square of the point's radius, and each pair of points across from each other gives what their mean lies above it.
+const ROUND   = RADIUS / ROOT_CELL;
+const SQUARED = ROUND * ROUND;
 fn root_at(job: Job, i: vec3i) -> f32 {
-    let g = vec3f(job.at * CELLS + i) * ROOT_CELL;
-    let c = vec2f(ROOT_CELL, 0.0);
-    let around = base_height(g + c.xyy) + base_height(g - c.xyy) + base_height(g + c.yxy) + base_height(g - c.yxy)
-        + base_height(g + c.yyx) + base_height(g - c.yyx);
-    return (2.0 * base_height(g) - around / 6.0) / ROOT_CELL;
+    let g = job.at * CELLS + i;
+    let n = dot(g, g);
+    let r = sqrt(f32(n));
+    var above = 0.0;
+    for (var k = 0u; k < 3u; k++) {
+        let far = 4 * g[k] * g[k];
+        let both = sqrt(f32((n + 1) * (n + 1) - far));      // the radii of the pair, multiplied
+        above += (f32(3 * n + 1 - far) + both) / ((f32(n) + both) * (sqrt(2.0 * (f32(n + 1) + both)) + 2.0 * r));
+    }
+    return (f32(n - i32(floor(SQUARED))) - fract(SQUARED)) / (r + ROUND) - above / 3.0;
 }
 
 // The parent's weights on a row of the child's, at two of its own places along it. Even lattice points (`odd` 1) sit on a parent's
@@ -215,10 +248,14 @@ fn parents_at(two: u32, yz: vec2u) -> vec2f {
     let first = two + 6u * ((yz.x >> 1u) + 11u * (yz.y >> 1u));
     let share = select(vec3f(0.5, 0.5, 0.0), vec3f(0.125, 0.75, 0.125), odd.x == 1u);
     let deep = select(vec3f(0.5, 0.5, 0.0), vec3f(0.125, 0.75, 0.125), odd.y == 1u);
-    return deep.x * parents_in(first, share, odd.x) + deep.y * parents_in(first + 66u, share, odd.x) + deep.z * parents_in(first + 132u * odd.y, share, odd.x);
+    var r = deep.x * parents_in(first, share, odd.x) + deep.y * parents_in(first + 66u, share, odd.x);
+    if (odd.y == 1u) { r += deep.z * parents_in(first + 132u, share, odd.x); }
+    return r;
 }
 fn parents_in(o: u32, share: vec3f, odd: u32) -> vec2f {
-    return share.x * unpack2x16float(src[o]) + share.y * unpack2x16float(src[o + 6u]) + share.z * unpack2x16float(src[o + 12u * odd]);
+    var r = share.x * unpack2x16float(src[o]) + share.y * unpack2x16float(src[o + 6u]);
+    if (odd == 1u) { r += share.z * unpack2x16float(src[o + 12u]); }
+    return r;
 }
 
 // The parent's surface at a weight of a row, in cells of the child, which are half as long. `p` holds four of the parent's weights and
@@ -330,20 +367,6 @@ fn rough_row(job: Job, origin: vec3i, first: u32, yz: vec2u, busy: bool) -> u32 
 
 // ---- The special grounds --------------------------------------------------------------------------------------------
 
-fn specials_of(job: Job) -> u32 {
-    if (!EARTHLIKE || job.level < FIRST_RELIEF) { return 0u; }
-    var some = 0u;
-    let h = cell_size(job.level);
-    let middle = Spot(corner_of(job.at, job.level), vec3f(8.0 * h));
-    if (job.level >= 20u && BEACH > 0.0 && all(abs(bay_local(middle)) < vec3f(55.0, 6.0, 55.0) + 16.0 * h)) { some |= MAY_SAND; }
-    if (job.level > LAST_RELIEF) { return some; }
-    let up = normalize(metres(middle));
-    if (region(up, SITE_BASALT) > 0.0) { return some | select(0u, MAY_LAVA, WITH_COLUMNS); }
-    if (basin(up) > 0.0) { return some | select(0u, MAY_CLAY, WITH_CLAY && job.level >= 21u); }
-    if (WITH_BLOCKS) { some |= MAY_CRACK; }
-    if (WITH_WIND && (region(up, SITE_DUNES) > 0.0 || polar(up) > 0.0)) { some |= MAY_RIDGE; }
-    return some;
-}
 fn still_special(job: Job, special: u32) -> u32 {
     if ((special & (MAY_LAVA | MAY_CRACK)) == 0u || job.level < PATCH_SMOOTH) { return special; }
     var least = vec2f(9.0);
@@ -353,11 +376,7 @@ fn still_special(job: Job, special: u32) -> u32 {
         least = min(least, v);
         most = max(most, v);
     }
-    most += 0.25 * (most - least);          // a weight lies up to a cell outside the corners
-    var left = special;
-    if (most.x < -0.10 || most.y < 0.60) { left &= ~MAY_CRACK; }                                                                  // `bedrock_at`
-    if (outcrop_at(most.x) <= select(-COLUMN_STEP, 0.05, job.level > 25u)) { left &= ~MAY_LAVA; }
-    return left;
+    return left_of(job, special, least, most);
 }
 
 // The columns: a grid of tiles on a plane, as in `tiles_near` (grounds.wgsl). Which of them the brick meets, and where weight 0 lies.
@@ -635,13 +654,16 @@ fn off_stones(l: u32, x: u32) -> f32 { return f32(extractBits(aside[5u * l + (x 
 fn keep_off_row(list: u32, l: u32, yz: vec2u) {
     for (var x = 0u; x < 5u; x++) { aside[5u * l + x] = 0xffffffffu; }
     let near = lists[list].near;
+    let yz_f = vec2f(vec2i(yz) - 1);
     for (var word = 0u; word < 3u; word++) {
         for (var bits = atomicLoad(&in_beds[word]); bits != 0u; bits &= bits - 1u) {
             let j = 32u * word + firstTrailingBit(bits);
             let s = lists[list].stones[select(ROOM_ - 1u - (j - near), j, j < near)];
             let most = s.bound + 4.0;
+            let dyz = yz_f - s.at.yz;
+            if (dot(dyz, dyz) >= most * most) { continue; }
             for (var x = 0u; x < SIDE; x++) {
-                let i = vec3f(vec3i(vec3u(x, yz)) - 1);
+                let i = vec3f(f32(i32(x) - 1), yz_f);
                 let off = i - s.at;
                 if (dot(off, off) >= most * most) { continue; }
                 let apart = u32(255.0 * smoothstep(1.0, 3.5, stone_at(s, i).w));
@@ -660,8 +682,6 @@ const TABLED = 16u;
 var<workgroup> beds : array<u32, 48>;           // where one ends, 12 bits, its number and the next one's, 10 bits each
 var<workgroup> lowest : array<i32, 3>;
 var<workgroup> rock : u32;                      // 1: has beds. 2: with a fault in them. From bit 8: else how far they have slipped, half metres
-fn middle_of(job: Job) -> vec3i { return corner_of(job.at, job.level) + (1 << (ROOT_BITS - 1u - job.level)); }
-fn slipped(y: f32, z: f32) -> f32 { return select(0.0, SLIPS.x, y > 0.06) + select(0.0, SLIPS.y, z > -0.05); }
 fn deep_of(job: Job) -> f32 {
     // The weight in the middle, if it lies near the surface: only such are asked.
     let value = clamp(2.0 * unpack2x16float(src[362]).y, -8.0, 8.0);
@@ -731,34 +751,6 @@ fn corner(list: u32, job: Job, l: u32) {
     }
 }
 
-// A wave along a row of weights. Within a cell of its lattice only x changes, so what the slopes round the row come to is
-// worked out once for the cell, at its end before and its end behind: how the wave rises along x there, and the rest. The same
-// as `noise` (field.wgsl), summed in another order.
-struct Run { before : vec2f, behind : vec2f }
-fn fade(t: f32) -> f32 { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
-fn between(run: Run, t: f32) -> f32 {
-    return mix(run.before.x * t + run.before.y, run.behind.x * (t - 1.0) + run.behind.y, fade(t));
-}
-// The four slopes round a row at one end of a cell, weighed by how near each is. `f`: where the row runs between them.
-fn across(ways: vec4u, f: vec2f) -> vec2f {
-    let n = ways & vec4u(15u);
-    let a = select(vec4f(1.0), vec4f(-1.0), (ways & vec4u(16u)) != vec4u(0u));
-    let b = select(vec4f(1.0), vec4f(-1.0), (ways & vec4u(32u)) != vec4u(0u));
-    let y = vec4f(f.x, f.x - 1.0, f.x, f.x - 1.0);
-    let z = vec4f(f.y, f.y, f.y - 1.0, f.y - 1.0);
-    let along = select(vec4f(0.0), a, n < vec4u(8u));
-    let rest = select(a * y + b * z, b * select(z, y, n < vec4u(4u)), n < vec4u(8u));
-    let w = vec2f(fade(f.x), fade(f.y));
-    let share = vec4f((1.0 - w.x) * (1.0 - w.y), w.x * (1.0 - w.y), (1.0 - w.x) * w.y, w.x * w.y);
-    return vec2f(dot(along, share), dot(rest, share));
-}
-// Where a place of whole steps lies in the lattice of a wave, as `noise_in` has it.
-struct Cell { at : vec3i, t : vec3f }
-fn cell_in(at: vec3i, bits: u32, seed: u32) -> Cell {
-    let f = vec3f(at & vec3i((1 << bits) - 1)) / f32(1u << bits) + fract(f32(seed) * vec3f(0.618, 0.414, 0.732));
-    let whole = floor(f);
-    return Cell((at >> vec3u(bits)) + vec3i(whole), f - whole);
-}
 // One of `RUNS` along a row, from the slopes kept: in cell c, counted from the one where the brick begins.
 fn kept_run(wave: u32, c: u32, from_: vec3i, steps: i32, yz: vec2u) -> Run {
     let whole = cell_in(from_, RUNS[wave].x, RUNS[wave].y).at.yz;
@@ -766,20 +758,4 @@ fn kept_run(wave: u32, c: u32, from_: vec3i, steps: i32, yz: vec2u) -> Run {
     let o = 25u * wave + dot(vec2u(here.at.yz - whole), vec2u(1u, 5u));
     let ways = vec4u(waves[o], waves[o + 1u], waves[o + 5u], waves[o + 6u]) >> vec4u(6u * c);
     return Run(across(ways & vec4u(63u), here.t.yz), across((ways >> vec4u(6u)) & vec4u(63u), here.t.yz));
-}
-// Any wave, in a coarse brick: its slopes are asked for on the way. Takes it on to the weight at `at` and gives how far along its
-// cell that lies.
-struct Walk { run : Run, cell : i32 }
-const NOWHERE = -2147483647;
-fn run_on(walk: ptr<function, Walk>, at: vec3i, bits: u32, seed: u32) -> f32 {
-    let here = cell_in(at, bits, seed);
-    if (here.at.x != (*walk).cell) {
-        if (here.at.x == (*walk).cell + 1) { (*walk).run.before = (*walk).run.behind; } else { (*walk).run.before = across(ways_at(here.at, seed), here.t.yz); }
-        (*walk).run.behind = across(ways_at(here.at + vec3i(1, 0, 0), seed), here.t.yz);
-        (*walk).cell = here.at.x;
-    }
-    return here.t.x;
-}
-fn ways_at(c: vec3i, seed: u32) -> vec4u {
-    return vec4u(slope_of(c, seed), slope_of(c + vec3i(0, 1, 0), seed), slope_of(c + vec3i(0, 0, 1), seed), slope_of(c + vec3i(0, 1, 1), seed));
 }

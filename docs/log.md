@@ -3260,6 +3260,171 @@ The limits, the walker and the ground are unchanged.
 
 By hand, press R and fly low with W, looking almost level along the rocks. Hold Space up to about 60 m, look down, then
 turn right round. Try I at 4K and O then R. Look for sky pinholes, flickering edges or rock disappearing as you pass it.
+## 2026-12-24: light from the ground, twelve bands of light, and quicker plain ground
+
+HYowshi's six commits ([#12](https://github.com/3merillon/mote/pull/12)), held against main before they went in, and one on top
+that keeps the colours main had.
+
+**What it costs.** Whole frames on a 4K screen in ms, one run each:
+
+| View | Drawn | main | #12 |
+| --- | --- | ---: | ---: |
+| Standing at the start | every pixel | 8.20 | 8.49 |
+| | 1440 lines, upscaled | 5.20 | 5.39 |
+| 60 m up | every pixel | 10.26 | 10.76 |
+| | 1440 lines, upscaled | 5.84 | 6.09 |
+
+Most of it is the shading, 2.52 to 2.72 ms and 3.90 to 4.35 ms with every pixel drawn. The most a frame spends making
+ground is what it was.
+
+**The colours stay as they were.** The pull request worked out the ground's colours from pigments, the air in twelve bands, and
+the picture along the AgX curve. The owner flew both: dusk had lost its red, and the ground its strength. So the ground keeps its
+own colours, and the bands and the curve wait behind key Y (`mote.bands`).
+
+**Why patches of bare earth lit up round the eye.** With a low sun, bare patches shone pale out to a kilometre and more, and past a line
+there were none. It was not their colour but their roughness: the pull request made bare earth 0.70 rough and grass 0.94, and below
+0.9 the shading begins to mirror the sky at a flat angle (`rim`, light.wgsl). Far cells know no patches, so they did not shine. How
+far the ground's brightness strays round its mean, half way out, of 255: 4.4 on main, 10.0 with the pull request, 4.3 with nothing
+changed but the roughness, back to 0.93 for all ground. Whoever gives ground a shine again has to give far cells the mean of it.
+
+**Far ground is not as bare as it seems it should be, and that is right.** `rocky_on_the_whole` gives cells too large for the
+patches about half of the bareness the patches have on the plains. The measured share in its place made far ground redder: with
+cells 16 times as large, seen straight down from 220 m, red went up by 4.7 % and blue by 9.7 %, where main moves by 0.4 and 1.4 %.
+So it stays.
+
+**The start.** The ground is made without drawing it, and then the light charts are drawn behind the screen. Four frames were too
+few: a chart from above takes the far skyline from the next larger one, and the ones round the eye knew of nothing further than
+0.2 m off, so shade at the foot of slopes would have grown darker for seconds. Followed in node with a card that does nothing: 12
+frames give 3.4 m, 24 give 54 m and more, 32 give 870 m. There are 24 now. And pressing O behind that screen held it for the whole
+30 seconds, because it waited for an eye that was on its way to orbit.
+
+## 2026-12-23: cards without 64-bit atomics, and the coarsest ground, on the RTX 3080
+
+diesdaas's two commits ([#10](https://github.com/3merillon/mote/pull/10)), held against main before they went in. The two
+entries below are theirs, measured on an M1 Max.
+
+**Cards with 64-bit atomics pay nothing.** Whole frames on a 4K screen in ms, main and the pull request twice each:
+
+| View | Drawn | main | #10 | #10 with `?atomics=32` |
+| --- | --- | ---: | ---: | ---: |
+| Standing at the start | every pixel | 8.25, 8.16 | 8.26, 8.15 | 9.79 |
+| | 1440 lines, upscaled | 5.21, 5.20 | 5.19, 5.22 | 6.01 |
+| 60 m up | every pixel | 10.36, 10.27 | 10.30, 10.33 | 12.55 |
+| | 1440 lines, upscaled | 5.86, 5.82 | 5.79, 5.80 | 6.92 |
+
+The splat pass alone at 4K, 60 m up: 1.95 and 1.94 on main, 1.93 with #10, 4.26 with `?atomics=32`. So both ways stay.
+
+**The same picture.** Six views of the ground at 4K, from kneeling to 3 km up, drawn both ways: 44,169,206 pixels of ground, and
+not one differs, in depth or in splat number. The new check finds none either, in 44 rounds of two million writes.
+
+**The coarsest ground was rounded wrong here too.** With main's `root_at` 192 of the 99,824 weights near the surface were not the
+half nearest to the truth, by up to 16 m. Now none. So the ground does move here, once. By the weights both versions made on the
+card, 72 % of 200,000 places stay where they were, one in 8.5 moves by more than 10 cm, one in 27 by more than a metre, and the
+most is 4.7 m, not the 2.4 m worked out below. The finer levels round again, so only standing there tells: of four places picked
+because they should move, one lay 4.4 m lower, one 2.8 m, and two within 4 cm of where they were. The start, the hills, the
+mountains, the cliff, the boulder and the slope stay put. Pictures from the start, from orbit, on the way down and over the place
+that moved most show no step and no gap.
+
+**Checks.** All 90 pass with both commits, the normal way and with `?atomics=32`, in nine minutes each. No new holes: over the
+coarse ground at your feet, with a full store and in four fast flights, main and #10 twice each in turn, the counts are the same
+or as close as main's own are from run to run. In the flights together 273 and 357 on main, 264 and 230 with #10, of 93 million
+pixels of ground each.
+
+**Broken on purpose,** the new checks go red for a store without the exchange, for ties left alone, for an Apple card taken for a
+built-in one, for the old `root_at` and for weights a hair off. Without the mark on splat 0 it stays green here, though it goes
+red on the M1 Max: that one hangs on timing.
+
+## 2026-12-23: the coarsest ground is rounded alike on every card
+
+Measured on an M1 Max (32 cores, macOS 27.3). Four checks were red there after the performance pass (the table in the next entry).
+One cause for all four: `root_at` in `refine.wgsl`, which makes the coarsest ground, in cells of 262 km.
+
+**What went wrong.** A weight there is kept as a half, and its last bit is worth up to 500 m. It was worked out as a difference of
+radii in metres, where a 32-bit number is good to half a metre at best. Which way such a weight rounds hung on the order in which
+the compiler puts the sum. Since the performance pass Apple's puts it in another order, and in places the ground lay 9 to 13 m
+off: at the cliff and at the slope of the shallow angle, not at the start or at the boulder. So those checks stood in another
+landscape than the one they were written for. The passes that were red had done nothing wrong.
+
+**Now** it is worked out in cells, and nothing large is taken from anything nearly as large but in whole numbers. Of the 99,824
+weights near the surface every one is the half nearest to the truth. Worked out with every root and quotient up to three units
+off in the last place, none came out otherwise. A new check, "The world is as round on every card", asks for just that. With the
+old `root_at` it is red on the M1 Max: 222 weights wrong, by up to 64 m.
+
+**On other cards the ground may move a little, once.** Not tried on one. Worked out for a card that adds up in the order written:
+of 200,000 places one in eight moves by more than 10 cm, one in 45 by more than a metre, none by more than 2.4 m. Of the places the
+checks use only one moves, in the hills, by 14 cm.
+
+**Checks.** All 90 pass on the M1 Max, in 20.5 minutes. The four that were red: no hole at the shallow angle, never closer to the
+rock than 0.47 m under the overhang, no speck at the boulder or the cliff, and shadows that go to and fro by 1.5 % in the
+afternoon and 2.7 % in the evening.
+
+**Times** are as in the next entry or a little better, for the ground in view is no longer quite the same. Whole frames on a 4K
+screen: 34.3 ms standing at the start and 50.6 at 60 m up with every pixel, 19.6 and 27.4 with 1440 lines. Nine more cold starts,
+six with the shaders compiled again, all clean: 3.6 and 3.4 s at 1280 x 720, 6.9 and 6.7 at 2560 x 1440, 17.7 and 17.8 at 3840 x
+2160.
+
+**By hand.** Open the start, then fly to places you know. They must look as they did, though the ground may lie up to two metres
+higher or lower. Failure is a step or a gap in the ground, seen best from orbit and on the way down, or an eye that starts inside
+rock.
+
+## 2026-12-22: cards without 64-bit atomics
+
+Measured on an M1 Max (32 cores, macOS 27.3), with the desktop and one browser window open behind it. What
+64-bit cards and `?atomics=32` cost on the RTX 3080 was measured by the owner and stands in
+[#9](https://github.com/3merillon/mote/issues/9).
+
+**Nearest wins in two 32-bit words** (`nearest32.wgsl`, `ties.wgsl`). Apple's M1 has no `atomic-vec2u-min-max`. The plan was
+against a slower second path; this is the same pass with another last step, and draws the same picture bit for bit. A splat reads
+the number in the pixel, wins on nearness with a 32-bit maximum, and exchanges the number only for the one it read. Splats
+exactly as near as another go on a list, and the largest number gets the pixel, as with the 64-bit maximum. Cards with 64-bit
+atomics run what they ran before (`nearest64.wgsl`).
+
+Held against two exact passes, nearness first and then the number, on the seven views of "Ground against the exact picture" at
+800 x 450: no pixel differs, in depth or in colour. Two mistakes on the way, both worth knowing:
+
+- **Pixels that only help.** At a triangle's edge the card also runs pixels outside it and throws their writes away. In
+  `wide.wgsl` one of those tried for ever to put its number in. Now they leave at once (`sample_mask`), and the loop has an end.
+- **Splat 0** looked like an empty pixel, and one farther away could take its place. Every number put in now carries a mark, bit
+  31, and readers take it off (`NUMBER` in `common.wgsl`). The first test had started counting at 1 and could not see it.
+
+**The hint about a second card** showed only when a card was turned away. Intel and AMD cards without 64-bit atomics now run, so
+the panel says it there (`slowCardHint`). Not on Apple's: no Mac with an M1 has a second card. Seen on the M1 (nothing shown) and
+with the card's maker changed to Intel by hand (shown); not tried on a real Intel or AMD card.
+
+**What an M1 Max does**, `npm run bench`, one run each, before and after the performance pass below. Whole frames on a 4K screen, ms:
+
+| View | Drawn | Before | Now |
+| --- | --- | ---: | ---: |
+| Standing at the start | every pixel | 67.0 | 36.7 |
+| | 1440 lines, upscaled | 34.3 | 20.6 |
+| 60 m up | every pixel | 101.1 | 51.8 |
+| | 1440 lines, upscaled | 49.9 | 28.1 |
+
+Shade at 2560 x 1440: 21.4 to 6.6 standing at the start, 31.2 to 9.8 at your feet, 28.8 to 10.6 at 60 m up. The most ground a frame
+can make: 25.0 to 9.5.
+
+**Cold starts.** Nine, each with a new profile, six of them with the shaders changed by a hair so that macOS compiled them again.
+From opening the page to flying, s: 3.9 and 3.8 at 1280 x 720 (2.2 with the shaders known), 7.9 and 7.4 at 2560 x 1440 (5.7), 16.3
+and 17.5 at 3840 x 2160 (16.8). None hung, and the console stayed silent.
+
+**Checks.** Two new ones: "Nearest wins in two 32-bit words as it does in 64 bits", which goes red for a store without the exchange,
+for ties left alone and for splat 0, and "A slow built-in card is pointed out, and no other". `scripts/check.ts` and
+`scripts/bench.ts` wait longer, for the whole run takes 18 minutes on this card.
+
+On the M1 Max 85 of 89 pass. Four are red, every time and with two exact passes in place of `nearest32.wgsl` as well, so it is not the
+atomics. The first three passed here before the performance pass; the fourth came with it. The cause was found a day later and
+stands in the entry above; since then all pass:
+
+| Check | On the M1 Max | Allowed |
+| --- | --- | --- |
+| Ground against the exact picture, ground at a shallow angle | 7 holes in 232,961 pixels, none to the sky | 6 |
+| Fast flight, under an overhang from all sides | at side 3 the eye gets 1.4 m into the rock | never |
+| The shade of a boulder has no specks | 28 to 36 tiles with specks at the cliff, none at the boulder | 3 in all |
+| Shadows do not sway while the day goes by | 6.9 % to and fro in the evening, 1.1 % in the afternoon | 4.5 % |
+
+**By hand.** On a card with 64-bit atomics open the page with and without `?atomics=32`, stand at the start, look at your feet, fly low
+over stones: the two must look the same. Failure is a speck of the ground behind on a stone's edge, or a pixel that flickers while the
+eye is still. On an M1: the page starts, and no line about another graphics card stands on the panel.
 
 ## 2026-12-22: a performance pass over the whole engine
 

@@ -110,9 +110,13 @@ const NO_FILTER        = 32u;   // each pixel takes its own splat's colour, unbl
 const NO_SLIDING       = 64u;   // detail switches at once, as before step 3
 const PLAIN_LIGHT      = 256u;  // a sun that nothing hides, and no air: light.wgsl
 const NO_SHADOWS       = 512u;
+const COLOURED_BOUNCE  = 1024u; // real terrain albedo bounce and two-surface multi-bounce sky ambient
+const TWELVE_BANDS     = 2048u; // air worked out for twelve bands of light, not for red, green and blue alone (air.wgsl), and the AgX curve (tone.wgsl)
 
 // Splats are stored in chunks of 64. A splat's number is its chunk times 64 plus its place there.
 const CHUNK = 64u;
+const NUMBER = 0x7fffffffu;     // a splat's number in the picture, without the mark nearest32.wgsl puts on it
+const FRAGMENT = 0x20000000u;   // not a splat but a chip of rock (shard-splat.wgsl). The largest store holds half as many splats
 
 // Stores read together share a buffer to stay within eight storage bindings per pass.
 // Rasterisation needs only these two words once a splat has finished sliding.

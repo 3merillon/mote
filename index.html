@@ -31,7 +31,7 @@
     "description": "A WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training, from orbit down to a pebble.",
     "applicationCategory": "MultimediaApplication",
     "operatingSystem": "Windows, macOS, Linux, ChromeOS",
-    "browserRequirements": "Desktop Chrome or Edge 157 or newer with WebGPU (atomic-vec2u-min-max, subgroups, texture-formats-tier1, float32-filterable and 25 KiB of workgroup storage)",
+    "browserRequirements": "Desktop Chrome or Edge 157 or newer with WebGPU (subgroups, texture-formats-tier1, float32-filterable and 25 KiB of workgroup storage)",
     "image": "https://mote.gs/og.jpg",
     "screenshot": "https://mote.gs/og.jpg",
     "isAccessibleForFree": true,
@@ -106,9 +106,9 @@ html:not([data-ready="true"]) #drapery, main:has(#panel:not(.shut)) #drapery { d
 #loading {
     position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px;
     background: radial-gradient(ellipse at 50% 42%, #0f1522 0%, #06070a 62%); font-family: var(--sans);
-    transition: opacity 0.5s ease;
+    transition: opacity 0.3s ease, transform 0.3s ease; will-change: opacity, transform;
 }
-#loading.leaving { opacity: 0; pointer-events: none; }
+#loading.leaving { opacity: 0; transform: scale(1.015); pointer-events: none; }
 /* The wordmark, as on the launch video's end card: mote in white to silver, .gs in ice blue, a hairline beneath. */
 .word {
     margin: 0; font: 300 40px/1.1 var(--sans); letter-spacing: 0.3em; margin-inline-end: -0.3em; padding-block-end: 14px;
@@ -134,8 +134,10 @@ html:not([data-ready="true"]) #drapery, main:has(#panel:not(.shut)) #drapery { d
     border-radius: 2px; background: rgb(255 255 255 / 0.1);
 }
 #bar::-webkit-progress-bar { background: transparent; }
-#bar::-webkit-progress-value { background: var(--sky); border-radius: 2px; transition: inline-size 0.25s; }
-#bar::-moz-progress-bar { background: var(--sky); border-radius: 2px; }
+#bar::-webkit-progress-value { background: linear-gradient(90deg, #84b9f5, var(--sky), var(--mark)); border-radius: 2px; transition: inline-size 0.18s ease-out; }
+#bar::-moz-progress-bar { background: linear-gradient(90deg, #84b9f5, var(--sky), var(--mark)); border-radius: 2px; }
+.hints { margin: 4px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; color: var(--quiet); font: 12px/1.5 var(--sans); }
+.hints kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: rgb(255 255 255 / 0.05); color: var(--ink); font: 11px var(--mono); }
 .note { margin: 0; max-inline-size: 34em; text-align: center; color: var(--faint); font: 12px/1.5 var(--sans); }
 #loading .note { position: absolute; inset-inline: 20px; inset-block-end: 22px; margin-inline: auto; }
 
@@ -194,6 +196,7 @@ tr.apart + tr > * { padding-block-start: 1px; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
 kbd { font: inherit; color: var(--quiet); }
 #help { margin: 12px 0 0; color: var(--quiet); }
+#card-note { margin: 8px 0 4px; color: var(--mark); }
 /* Frames a second, as plain text in a corner. A switch on the panel (V) shows or hides it. */
 #rate {
     position: fixed; inset-block-end: 12px; inset-inline-end: 14px; pointer-events: none;
@@ -254,6 +257,7 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #view { display: non
             <li data-step="shaders">Compiling shaders<output></output></li>
             <li data-step="ground">Building the first ground<output></output></li>
         </ol>
+        <p class="hints" aria-hidden="true"><span><kbd>WASD</kbd> fly</span><span><kbd>L</kbd> + drag sun</span><span><kbd>F</kbd> walk</span><span><kbd>O</kbd> orbit</span></p>
         <p id="said" class="visually-hidden" role="status">Checking the graphics card</p>
         <p class="note">Needs Chrome or Edge 157 or newer on a desktop computer with a compatible WebGPU graphics card. Firefox, Safari and phones cannot run it yet.</p>
     </section>
@@ -273,6 +277,7 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #view { display: non
             </div>
         </div>
         <div id="panel-body">
+            <p id="card-note" hidden></p>
             <table>
                 <caption class="visually-hidden">Readouts</caption>
                 <tbody id="rows"></tbody>

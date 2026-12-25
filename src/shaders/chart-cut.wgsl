@@ -6,7 +6,7 @@
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
 @group(0) @binding(2) var<storage, read> nodes : array<Node>;
 @group(0) @binding(4) var<uniform> charts : array<Chart, ON_HAND>;
-@group(0) @binding(5) var<storage, read_write> batches : array<vec2u>;      // page (26 bits) and chart, number of splats
+@group(0) @binding(5) var<storage, read_write> batches : array<vec2u>;      // page (26 bits) and chart, number of splats (16 bits) and slide
 @group(0) @binding(6) var<storage, read_write> work : ChartWork;
 struct ChartWork { x : u32, y : u32, z : u32, batches : atomic<u32> }
 
@@ -31,7 +31,7 @@ fn put(index: u32, page: Page, slide: f32, which: u32, chart: Chart) {
     let texels = page.spacing / chart.texel;
     let dense = select(1.0, mix(1.0, 1.45, smoothstep(0.45, 0.75, page.spread)), near_sun);
     let count = clamp(u32(ceil(min(dense * texels * texels, 1.0) * f32(page.count))), 1u, page.count);
-    chosen[used] = vec2u(index | (which << 26u), count);
+    chosen[used] = vec2u(index | (which << 26u), count | (u32(round(clamp(slide, 0.0, 1.0) * 65535.0)) << 16u));
     used++;
 }
 
