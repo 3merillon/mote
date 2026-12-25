@@ -8,6 +8,8 @@ no sorting.
 
 **Live demo: [mote.gs](https://mote.gs)** · [Video on X](https://x.com/3merillon/status/2134029486584901721) · [Source on GitHub](https://github.com/3merillon/mote) · By [@3merillon](https://x.com/3merillon)
 
+Community branch by [Ava](https://github.com/Ava14281) ([@AvaAutomatesAI](https://x.com/AvaAutomatesAI), sea, woods, clouds, Earth): [ava.mote.gs](https://ava.mote.gs)
+
 > Needs desktop Chrome or Edge 157 or newer and a GPU that meets the [WebGPU requirements](#requirements).
 > Firefox, Safari and phones cannot run it yet.
 
@@ -65,8 +67,13 @@ The coloured light that ground throws back is Yowshi's too ([#12](https://github
 quicker way to make plain ground and shadow charts that hold twice as many bounds in the same room. Key Y shows another sky
 of the same pull request: air worked out in twelve bands of light, with the AgX curve.
 
-The plan behind it is in [docs/plan.md](docs/plan.md), and every measurement and decision, dated, in [docs/log.md](docs/log.md).
-Not built yet: crisp solids such as houses, trees, water, digging, and characters.
+Ava ([@Ava14281](https://github.com/Ava14281)) built a living planet on mote in [#13](https://github.com/3merillon/mote/pull/13):
+seeded worlds and the real Earth, an open sea and breakers on the shore, forests, grass and flowers out to the horizon, clouds
+that throw shadows, valley fog, stars, sound, cloth and a shovel. It lives on the [`ava`](https://github.com/3merillon/mote/tree/ava)
+branch and at **[ava.mote.gs](https://ava.mote.gs)**, so that [mote.gs](https://mote.gs) stays the plain ground engine.
+
+The plan behind mote is in [docs/plan.md](docs/plan.md), and every measurement and decision, dated, in [docs/log.md](docs/log.md).
+Not built here on main yet: crisp solids such as houses, trees, water, digging, and characters.
 
 ## Requirements
 
