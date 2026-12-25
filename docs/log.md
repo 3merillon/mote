@@ -3,6 +3,36 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-25 | The original engine's newer work, stages 3 and 4, and a sky that closes
+
+RTX 4090, Chrome 159. Everything up to `3e4bf52` is in: twelve bands of light, colour thrown back by the ground, a picture on cards without 64-bit atomics (stage 3, up to `ff2a7f1`), then the panel in sections, keys that can be changed and are kept, free flight, going straight down with C, and the new shadow charts (stage 4).
+
+**Keys that moved**, for both sides had used the same ones: sound is M, water J, waves N, the waterline comma. The debug keys are gone; `mote.show` does what they did.
+
+**Overcast.** `mote.clouds` goes to 2, and between 1 and 2 the gaps shut. The light then comes from the whole sky, brightest overhead (the CIE's overcast sky), and none from the sun. Three things went wrong on the way and each is held by a check now: stones stood blue, trees threw a sun's shadow, grass was black on bright sand. From 40 to 400 km up the layer opens again, or the planet was white all over.
+
+**Fog** is read from a map that is asked for all of its rows a frame, so its edge no longer moves in steps. The pass costs the same, 0.19 to 0.23 ms.
+
+**Blocks of sea on the coast, seen from orbit.** Stage 2 brought this in: bricks let their fields go, the sea takes its coast from them when seen from high up, and so it asked ground a level coarser. From 8 km up bricks at the waterline keep theirs. Doing so everywhere filled the store to 95 % at a reef; as it is, no height measured took more than 61 %. "Seen from high up the sea knows the coast" finds 4,343 of 6,661 bricks without a field on the version before and none now.
+
+**The classic world sank by 43 to 55 cm** at the bay when its coarsest ground began to be rounded alike on every card. The seeded worlds did not, to the millimetre. The cloth's sphere hung in the air there, and the waves reached a pool that should lie dry of them. The cloth, its tide and the tides of the sand check have moved with the ground.
+
+**Checks that asked the wrong thing.** "No cloud smears" had failed since stage 2: a visit switches walking on, and the walker pulled the eye back from space while the picture was read. "Every wave of the ground's colour" read a splat by the original's layout, not ours. The sound check pressed the old key. "Flight turns beside a wall" asks the level walker now, which is the one that has that guard.
+
+**What still fails.** All else passes, most of it with two or three pages beside each other, the large ones alone.
+
+- "Down to the real ground" at the snowfield. The original's own version fails there on this card too, and at three more places.
+- "Water stays behind dry ground": one pixel's depth differs by rounding. The version before the merge fails it as well, by three pixels.
+
+**What it costs** is not known yet: the card was busy with something else each time. The numbers of stage 2, below, are the last ones taken. The new checks and pictures ran on the finished code; what remains is `npm run bench` on a quiet card.
+
+**By hand.**
+
+- Drag Clouds to the right end, at the beach and at the river. It fails if stones turn blue, a sun's shadow stays, or the light jumps.
+- Press O for orbit and look along the coasts on the way down. It fails if squares of sea or sand with straight edges appear.
+- Open every section of the panel; press K, change a key, load the page again: it must be kept. B is free flight, with Q and E to roll. Level flight must feel as it did.
+- Stand by a boulder in the afternoon and look under its overhang while you walk up and back. It fails if a bright strip moves with you.
+
 ## 2026-12-24 | The original engine's newer work, stage 2: the pass over the whole engine for speed
 
 RTX 4090, Chrome 159. This brings in everything up to `874911a`: his pass of 21 and 22 December (its own entry stands below ours, and [performance-pass.md](performance-pass.md) tells it piece by piece). Both sides had made the same passes faster in their own ways, so where both had, his was taken and what only this world has was put back into it.
@@ -3260,6 +3290,84 @@ The limits, the walker and the ground are unchanged.
 
 By hand, press R and fly low with W, looking almost level along the rocks. Hold Space up to about 60 m, look down, then
 turn right round. Try I at 4K and O then R. Look for sky pinholes, flickering edges or rock disappearing as you pass it.
+
+## 2026-12-24: straight down with C, a panel in sections, and keys that can be changed
+
+The panel, the keys, the settings and the free flight (B) come over from the branch with the woods, without anything of the woods.
+
+**Level flight is as it was.** The new way down to the ground was made for both ways to fly. Flown by hand it did not feel right in level flight, which therefore has its old walker
+back (`src/world/level-walker.ts`), as walking has. All that follows about C and the ground is about the free flight. Checked by flying the version before and this one side by side over
+made-up ground: 40 flights with random keys, the same but for rounding.
+
+**What was wrong with C.** Three things. It moved along the camera's own axis, so an eye that looked down a little slid away
+sideways, and rock pushed it out along its slope. A height was kept from the ground by the speed the wheel was set to, not by the
+speed of the flight. And near ground the whole motion was braked, not its way down, so a flight that still had some way on hung
+there. Now ground and ceilings change only how fast the eye rises or sinks, and walls only how fast it goes along the ground
+(`src/world/approach.ts`). C and Space go along the plumb line.
+
+Three seconds forwards over the plains, then C held, 60 pictures a second with answers five frames late:
+
+| Forwards let go | from | aside | up again | at rest | after |
+| --- | ---: | ---: | ---: | --- | ---: |
+| before, wheel 40 | 200 m | 1.2 m | 0.3 m | 0.45 m up | 5.7 s |
+| | 2 km | 0 | 0 | 44 m up and still sinking | 25 s |
+| before, wheel 40 and Shift | 200 m | 16 m | 2.4 m | hangs at 3.8 m | never lower |
+| | 2 km | 67 m | 13 m | hangs at 3.6 m | never lower |
+| before, wheel 2000 | 200 m | 94 m | 3.3 m | hangs at 11.8 m | never lower |
+| | 2 km | 434 m | 12 m | hangs at 12.6 m | never lower |
+| now, wheel 40 | 200 m, 2 km, 20 km | 0 | 0 | 0.40 m up | 4.3, 7.8, 16.1 s |
+| now, wheel 40 and Shift | the same | 0 | 0 | 0.40 m up | 2.0, 3.5, 6.5 s |
+| now, wheel 2000 | the same | 0 | 0 | 0.40 m up | 1.4, 2.4, 4.7 s |
+
+Over mountains it is the same: before, up to 350 m aside, up again by 68 m, and at rest 3 to 12 m up or not at all in 25 s; now 0
+m aside, 0.40 m up after 2.1 to 4.4 s from 200 m, 1.3 to 8.2 s from 2 km and 4.7 to 14.8 s from 20 km. Once in 24 flights it went
+up first, by 4 m: C was pressed close to a slope, at 1,770 m/s.
+
+With forwards held as well, a flight at 700 m/s stayed 26 to 35 m up, went 3 km to the side in 30, and was thrown up by as much as
+94 m where nothing was in its way. Now it goes straight on and sinks: to a metre or two at 40 m/s, 4 to 7 m at 200 m/s and about
+20 m at 700 m/s. Mountains ahead at 2,000 m/s still turn it, by up to 390 m in 9 km.
+
+**C and Space act at once.** They felt like mush. The speed they ask for was eased, and the motion again: 0.33 s to nine tenths of it, now 0.07 s. And over ground that falls away C seemed dead with W and
+Shift held: the eye sank no faster than it flew, and near the ground no faster than over a plain, so down a slope of half a metre a metre it hung 43 m up at 200 m/s and 130 m at 500, and behind a mountain of 45
+degrees it never came down. What C asks for now counts from the ground, falling as it falls, it goes by the height over what is really below, and brakes in half the time: at 200 m/s 3 m up over the first slope, 5 m
+over the second, a third of a second after the crest. From 1 km C alone is down in 4 s (6 before) and with Shift in 1.6 (2.5). Above some 400 m/s along the ground the motion follows a little more softly:
+as closely as below that it went into steep mountains between two of the points ahead.
+
+**Holes that this flight had.** The old one pushed the eye out of rock afterwards, the new one never does, so whatever it does not
+see coming it flies into. Each of these was seen in ground made up for the checks (`src/check/pretend.ts`), and then over the real
+one:
+
+- The points along the way lie 4 to 15 m apart at 200 to 700 m/s, with room for a boulder between them. The three answers before the
+  last are kept now, and their points lie in between.
+- A boulder leans out over its foot, and one that was hit below its middle counted as a ceiling: the eye was held down before it.
+- Before the first answer about the way there is, a tenth of a second, a flight off from the ground at 680 m/s had gone 20 m. Near
+  rock it waits for it.
+- The height it keeps at speed was asked for only 0.8 s ahead, so a crest was brushed by a flight that had just come up to it. Now
+  from 0.3 s on, and up to 4 m by its speed.
+- A dive that sinks as fast as it goes on knew the cliff before it by points well below its height, and when it was down there by points
+  well above, and a wall counted only a few metres up and down. 41 of 288 dives at the foot of a cliff ended inside it; none does now.
+- An eye that slides along a wall asked where the keys want to go, into the wall beside it, and not where it went. In the bend of a
+  rock face it went in by 47 m. Every other answer is about its own way now, and a wall holds for as far as one flies while waiting.
+
+`npm run check -- "fast flight into"`, 24 flights into a rock that leans out, 30 to 500 m/s: inside or within 3 cm of it in 79 of the 1,665 frames near rock, and now in none, 0.13 m at the nearest. What is left: off from the ground at 680 m/s over boulders, 11 of 1,800
+frames still touch a stone, by half a metre at most, and who comes from 20 km at the highest speed with both keys held may brush a
+mountainside, by 0.2 m in one flight of eight. All of it costs 0.03 ms of a frame on the processor.
+
+**The card answers one thing more.** `feet.wgsl` said how far the nearest rock is and the way out of it. It also says now how high
+the ground lies at each point along the way: so a stone is flown over, and only a wall stops a flight.
+
+**Keys go by their place, their letters by the keyboard.** The table of keys knows places (`event.code`), and what is shown is
+what is printed there. Chrome says so by itself. Firefox and Safari do not, so there every letter that is typed is learned and
+kept. Where only Y and Z change places, as on a German keyboard, the two change over, so the key with a Y on it is always the one
+for the twelve bands of light.
+
+**Pictures and settings.** The sets of settings (Low to Ultra) change what is drawn; High is what was drawn before, every pixel of
+the screen, and is what a first visitor gets. Fewer lines are drawn only by choice: the resolution in the panel, or Automatic,
+which goes by the card's own time. With another number of lines the upscaler now keeps what the frames before have gathered.
+
+**Behind the loading screen** only O, Y, Z and the list of keys answer. Whatever else is pressed there is forgotten when the
+ground is shown, so nobody starts in mid-air.
+
 ## 2026-12-24: light from the ground, twelve bands of light, and quicker plain ground
 
 HYowshi's six commits ([#12](https://github.com/3merillon/mote/pull/12)), held against main before they went in, and one on top

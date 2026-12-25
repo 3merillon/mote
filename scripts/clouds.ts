@@ -123,7 +123,7 @@ export async function cloudsKeepOff(url: string): Promise<string> {
             };
             mote.runWaves(false); mote.clouds(0.7); camera.walking=false;
             // Out into space, looking past the globe to one side.
-            const {up,east}=placeOf(10,-30); mote.visit('beach'); mote.time(12+(-156.605+30)/15); let worst=0, rim=0;
+            const {up,east}=placeOf(10,-30); mote.visit('beach'); camera.walking=false; /* a visit walks, and the walker pulled the eye back to the ground from space */ mote.time(12+(-156.605+30)/15); let worst=0, rim=0;
             for(const [from,to] of [[3e7,1.8e7],[1.2e7,2.4e7]]) for(let k=0;k<=80;k++) {
                 const l=6371000+from+(to-from)*k/80, eye=up.map(v=>v*l);
                 camera.look(eye,eye.map((v,i)=>v+1e6*(-up[i]+0.35*east[i])));

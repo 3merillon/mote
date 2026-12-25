@@ -15,7 +15,7 @@ fn occlusion(q: vec3f, layer: u32) -> f32 {
 }
 
 fn dark(p: vec3f) -> f32 {
-    if ((F.flags & NO_SHADOWS) != 0u || wood.shade <= 0.0) { return 0.0; }
+    if ((F.flags & NO_SHADOWS) != 0u || wood.shade <= 0.0 || cloud_shut(F) >= 1.0) { return 0.0; }
     var range = length(p);
     if (range >= 1204.0) { return 0.0; }
     let lxy = light_xy(p);
@@ -32,5 +32,5 @@ fn dark(p: vec3f) -> f32 {
         if (left <= 0.0) { break; }
         range *= 0.25;
     }
-    return min(1.0, shadow * wood.shade);
+    return min(1.0, shadow * wood.shade) * (1.0 - cloud_shut(F));     // no sun, no shadow of it
 }

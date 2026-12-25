@@ -157,6 +157,10 @@ export class Clouds {
         return true;
     }
 
+    /** How far the gaps between the clouds are shut in this frame, 0 to 1: at 1 it is overcast. That is weather, not a planet's lid: from 40 km up they
+     * open again, and by 400 km the globe has its usual clouds. */
+    closed = 0;
+
     /** The two pictures, drawn in turn, and which of them was drawn last. */
     get looks(): GPUTextureView[] { return this.pictures.map((t) => t.createView()); }
     get shown(): number { return this.flip ^ 1; }
@@ -169,6 +173,10 @@ export class Clouds {
         const { eye } = view;
         const away = Math.hypot(...eye);
         const up = unit(eye);
+        const far = Math.min(1, Math.max(0, (away - RADIUS - 40000) / 360000));
+        const asked = Math.min(1, Math.max(0, this.amount - 1)), out = far * far * (3 - 2 * far);
+        this.closed = asked * (1 - out);
+        const amount = Math.min(1, Math.max(0, this.amount)) - 0.55 * asked * out;
         // Metres in 64 bits here, a share of one period on the card.
         const phase = (size: number, share: number, turned = (p: Vec3): Vec3 => p): number[] => {
             const p = turned(eye.map((v, k) => v - DRIFT[k]! * this.blown * share) as Vec3);
@@ -182,7 +190,7 @@ export class Clouds {
         const drift = unit(DRIFT);
         r.set('high_at', phase(17, 2.6, (p) => { const along = dot(p, drift) * 0.86; return p.map((v, k) => v - drift[k]! * along) as Vec3; }));
         r.set('drift', drift);
-        r.set('amount', Math.min(1, Math.max(0, this.amount)));
+        r.set('amount', amount + this.closed);
         r.set('thick', this.thick);
         r.set('low', this.low);
         r.set('high', this.low + this.depth);
@@ -242,7 +250,7 @@ export class Clouds {
         frame.set('cloud_s', row(x, sx));
         frame.set('cloud_t', row(z, sz));
         // Beyond the map the mean of the land's light stands in.
-        frame.set('clouds', [this.shade, this.low, this.low + this.depth, 1 - 0.42 * Math.min(1, this.amount * 1.3)]);
+        frame.set('clouds', [this.shade, this.low, this.low + this.depth, 1 - 0.42 * Math.min(1, amount * 1.3) - 0.4 * this.closed]);
         frame.set('cloud_least', this.low);
     }
 

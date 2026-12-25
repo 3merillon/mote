@@ -63,6 +63,7 @@
     --faint: #6f7889;
     --line: rgb(255 255 255 / 0.12);
     --glass: rgb(12 15 22 / 0.72);
+    --wide: min(328px, 100vw - 28px);
     --mark: #f0c27a;
     --sky: #bedaf8;
     --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
@@ -141,20 +142,20 @@ html:not([data-ready="true"]) #drapery, main:has(#panel:not(.shut)) #drapery { d
 .note { margin: 0; max-inline-size: 34em; text-align: center; color: var(--faint); font: 12px/1.5 var(--sans); }
 #loading .note { position: absolute; inset-inline: 20px; inset-block-end: 22px; margin-inline: auto; }
 
-/* The panel: readouts and switches. Its title bar is one button: a click there (or H) shuts the panel down to a circle
+/* The panel: a few sections that open and shut. Its title bar is one button: a click there (or H) shuts the panel down to a circle
    that holds only the mark, and a click on the circle opens it out again. The mark never moves. Every part keeps the
    width of the open panel, so nothing reflows while it grows or shrinks: the panel only uncovers it. Its corners are
    rounded by half the circle's width in both, so it shuts into a circle without their changing. */
 #panel {
     position: fixed; inset-block-start: 14px; inset-inline-start: 14px; z-index: 1; box-sizing: border-box;
-    inline-size: 328px; block-size: auto; max-block-size: calc(100% - 28px); overflow: hidden;
+    inline-size: var(--wide); block-size: auto; max-block-size: calc(100% - 28px); overflow: hidden;
     display: flex; flex-direction: column; interpolate-size: allow-keywords;
     background: var(--glass); border: 1px solid var(--line); border-radius: 20px;
     backdrop-filter: blur(14px) saturate(1.2); box-shadow: 0 8px 30px rgb(0 0 0 / 0.35);
     transition: inline-size 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), block-size 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.15s, box-shadow 0.15s, opacity 0.3s;
 }
 @starting-style { #panel { opacity: 0; } }
-#panel > * { flex: none; inline-size: 326px; box-sizing: border-box; }
+#panel > * { flex: none; inline-size: calc(var(--wide) - 2px); box-sizing: border-box; }
 #panel.shut { inline-size: 40px; block-size: 40px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.35); }
 #panel.shut:hover { border-color: rgb(190 218 248 / 0.55); box-shadow: 0 0 0 3px rgb(190 218 248 / 0.08), 0 6px 20px rgb(0 0 0 / 0.35); }
 /* 38 high inside the border, the mark 26 across and 6 in from the edge: its middle is 20 from the corner, as in the circle. */
@@ -176,28 +177,103 @@ html:not([data-ready="true"]) #drapery, main:has(#panel:not(.shut)) #drapery { d
 }
 .icon:hover { color: var(--ink); background: rgb(255 255 255 / 0.08); }
 .icon svg { inline-size: 15px; block-size: 15px; }
-#panel-body { flex: 0 1 auto; min-block-size: 0; overflow: auto; scrollbar-width: thin; padding: 4px 14px 12px; border-block-start: 1px solid var(--line); }
-table { border-collapse: collapse; inline-size: 100%; margin-block-start: 6px; }
+#panel-body { flex: 0 1 auto; min-block-size: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; border-block-start: 1px solid var(--line); }
+/* A section: its title is the button, with the arrow in front, so that the eye finds title and arrow in one place. */
+.section { padding-inline: 12px; }
+.section + .section { border-block-start: 1px solid var(--line); }
+.section > summary {
+    display: flex; align-items: center; gap: 8px; min-block-size: 32px; margin-inline: -12px; padding-inline: 12px; cursor: pointer; list-style: none;
+    font: 14px var(--sans); color: var(--ink); user-select: none;
+}
+.section > summary::-webkit-details-marker { display: none; }
+.section > summary::before {
+    content: ''; flex: none; inline-size: 6px; block-size: 6px; margin-inline: 2px 1px; border: solid var(--quiet); border-width: 0 1.5px 1.5px 0;
+    rotate: -45deg; transition: rotate 0.2s;
+}
+.section[open] > summary::before { rotate: 45deg; }
+.section > summary:hover { background: rgb(255 255 255 / 0.05); }
+.section > summary:focus-visible { outline-offset: -2px; }
+.section::details-content { block-size: 0; overflow: clip; transition: block-size 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), content-visibility 0.25s allow-discrete; }
+.section[open]::details-content { block-size: auto; }
+.section > :last-child:not(summary) { margin-block-end: 12px; }
+.words { margin: 0 0 8px; font: 12px/1.5 var(--sans); color: var(--quiet); }
+.words kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; font: 11px var(--mono); color: var(--ink); }
+/* What stands in a section: a name, and what it is now at the other end of the line. */
+.switch, .button, .readout, .slider, .list, .choice > legend { display: flex; align-items: center; gap: 8px; inline-size: 100%; box-sizing: border-box; font: 13px/1.35 var(--sans); }
+.switch > span, .button > span, .readout > span, .slider > span, .list > span, .choice > legend > span { flex: 1; min-inline-size: 0; text-align: start; }
+#panel output { font: 12px/1.35 var(--mono); color: var(--mark); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.readout { min-block-size: 22px; color: var(--quiet); }
+#panel .readout output { color: var(--ink); }
+.switch, .button { min-block-size: 28px; padding: 2px 0; border: 0; background: transparent; color: var(--ink); cursor: pointer; }
+.switch::after {
+    content: ''; flex: none; inline-size: 26px; block-size: 14px; border-radius: 7px; border: 1px solid var(--faint); box-sizing: border-box;
+    background: radial-gradient(circle at 6px 6px, var(--quiet) 4px, transparent 4.5px) no-repeat; transition: background-position 0.15s, border-color 0.15s, background-color 0.15s;
+}
+.switch[aria-checked="true"]::after {
+    border-color: var(--mark); background-color: rgb(240 194 122 / 0.28);
+    background-image: radial-gradient(circle at 6px 6px, var(--mark) 4px, transparent 4.5px); background-position: 12px 0;
+}
+.switch:hover, .slider:hover, .list:hover { color: #ffffff; }
+.switch:hover::after { border-color: var(--ink); }
+.buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding-block: 4px; }
+.buttons:not(:has(> :not([hidden]))) { display: none; }
+.buttons > :only-child { grid-column: 1 / -1; }
+.button { padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; }
+.button:hover { border-color: var(--quiet); }
+.slider, .list { flex-wrap: wrap; padding-block: 4px; }
+/* Drawn 14 high, and 24 to take hold of. */
+.slider input { flex: 0 0 100%; inline-size: 100%; block-size: 24px; margin: -5px 0; accent-color: var(--mark); cursor: pointer; }
+.list select { flex: 0 0 160px; block-size: 28px; padding-inline: 6px; border: 1px solid var(--line); border-radius: 6px; background: rgb(12 15 22 / 0.6); color: var(--ink); font: inherit; cursor: pointer; }
+.list select option { background: #0c0f16; }
+.choice { margin: 0; padding: 4px 0 8px; border: 0; min-inline-size: 0; }
+.choice > legend { padding: 0; margin-block-end: 4px; }
+.choice > div { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: clip; }
+.choice label { flex: 1 1 auto; position: relative; display: grid; cursor: pointer; }
+.choice label + label { border-inline-start: 1px solid var(--line); }
+.choice input { appearance: none; position: absolute; inset: 0; margin: 0; cursor: pointer; border-radius: 5px; }
+.choice input:checked { background: rgb(240 194 122 / 0.16); }
+.choice label > span { position: relative; pointer-events: none; padding: 4px 6px; text-align: center; font: 12px/1.35 var(--sans); color: var(--quiet); white-space: nowrap; }
+.choice label:hover > span { color: var(--ink); }
+.choice input:checked + span { color: var(--mark); }
+table { border-collapse: collapse; inline-size: 100%; margin-block-start: 6px; font: 12px/1.4 var(--mono); }
 th, td { white-space: nowrap; }
 th { font-weight: 400; text-align: start; color: var(--quiet); padding-block: 1px; }
 td { text-align: end; font-variant-numeric: tabular-nums; }
 tr.apart > * { border-block-start: 1px solid var(--line); padding-block-start: 6px; }
 tr.apart + tr > * { padding-block-start: 1px; }
-.controls { display: grid; gap: 6px; margin-block-start: 12px; }
-.controls button {
-    font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 6px;
-    min-block-size: 28px; padding: 4px 8px; text-align: start; display: flex; justify-content: space-between; cursor: pointer;
+button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+.choice input:focus-visible { outline-offset: -2px; }
+kbd { font: 11px var(--mono); color: var(--quiet); }
+#card-note { margin: 8px 12px; color: var(--mark); }
+/* All keys, over the picture. */
+#keys {
+    box-sizing: border-box; inline-size: min(820px, 100vw - 32px); max-block-size: calc(100dvh - 32px); padding: 0; overflow: hidden; color: var(--ink);
+    background: rgb(12 15 22 / 0.9); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(18px) saturate(1.2); box-shadow: 0 16px 60px rgb(0 0 0 / 0.55);
 }
-.controls label { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
-.controls label input { inline-size: 100%; margin: 4px 0 2px; accent-color: var(--mark); }
-.controls label:focus-within { border-color: var(--mark); }
-.controls button:hover { border-color: var(--quiet); }
-.controls button[aria-pressed="true"] { border-color: var(--mark); color: var(--mark); }
-button:focus-visible, a:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
-kbd { font: inherit; color: var(--quiet); }
-#help { margin: 12px 0 0; color: var(--quiet); }
-#card-note { margin: 8px 0 4px; color: var(--mark); }
-/* Frames a second, as plain text in a corner. A switch on the panel (V) shows or hides it. */
+#keys[open] { display: flex; flex-direction: column; }
+#keys::backdrop { background: rgb(4 6 10 / 0.35); }
+#keys header, #keys footer { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 20px; }
+#keys header { border-block-end: 1px solid var(--line); }
+#keys footer { border-block-start: 1px solid var(--line); min-block-size: 30px; }
+#keys h2 { margin: 0; flex: 1; font: 300 18px var(--sans); letter-spacing: 0.06em; }
+#keys-list { flex: 0 1 auto; min-block-size: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 6px 20px 14px; columns: 2 320px; column-gap: 36px; }
+#keys-list section { break-inside: avoid; padding-block-start: 8px; }
+#keys-list h3 { margin: 0 0 2px; font: 12px var(--sans); letter-spacing: 0.08em; color: var(--sky); }
+.key { display: flex; align-items: center; gap: 6px; min-block-size: 28px; font: 13px/1.3 var(--sans); }
+.key > span { flex: 1; min-inline-size: 0; }
+.key > button:not(.icon) {
+    flex: none; min-inline-size: 58px; block-size: 24px; padding: 0 7px; border: 1px solid var(--line); border-radius: 5px; background: rgb(255 255 255 / 0.05);
+    color: var(--ink); font: 12px var(--mono); cursor: pointer;
+}
+.key > button:not(.icon):hover { border-color: var(--quiet); }
+.key > button.waits { border-color: var(--mark); color: var(--mark); }
+.key > .icon { inline-size: 24px; block-size: 24px; }
+.key > .icon svg { inline-size: 12px; block-size: 12px; }
+.key > .icon:disabled { visibility: hidden; }
+#keys-said { flex: 1; margin: 0; font: 13px/1.4 var(--sans); color: var(--mark); min-block-size: 1.4em; }
+#keys-usual { flex: none; inline-size: auto; }
+.button:disabled { color: var(--faint); cursor: default; border-color: var(--line); }
+/* Frames a second, as plain text in a corner. A switch on the panel shows or hides it. */
 #rate {
     position: fixed; inset-block-end: 12px; inset-inline-end: 14px; pointer-events: none;
     font: 12px var(--mono); color: rgb(232 235 242 / 0.82); font-variant-numeric: tabular-nums;
@@ -211,7 +287,7 @@ kbd { font: inherit; color: var(--quiet); }
 }
 .js #about { display: none; }
 .js.cannot #about { display: grid; }
-.js.cannot #loading, .js.cannot #panel, .js.cannot #rate { display: none; }
+.js.cannot #loading, .js.cannot #panel, .js.cannot #keys, .js.cannot #rate { display: none; }
 #about > div { max-inline-size: 36em; display: grid; justify-items: center; gap: 14px; text-align: center; }
 #about h2 { margin: 0; }
 #about .lede { margin: 0; color: var(--ink); }
@@ -223,7 +299,7 @@ kbd { font: inherit; color: var(--quiet); }
     background: rgb(255 255 255 / 0.04);
 }
 #about .links a:hover { border-color: var(--sky); }
-html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #view { display: none; }
+html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #keys, html:not(.js) #view { display: none; }
 
 #trouble {
     position: fixed; inset-inline: 14px; inset-block-end: 14px; margin-inline: auto; max-inline-size: 900px;
@@ -231,7 +307,7 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #view { display: non
     white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 40%; overflow: auto;
 }
 @media (prefers-reduced-motion: reduce) {
-    #loading, #panel, #bar::-webkit-progress-value { transition: none; }
+    #loading, #panel, #bar::-webkit-progress-value, .section::details-content, .section > summary::before, .switch::after { transition: none; }
 }
 </style>
 </head>
@@ -257,14 +333,14 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #view { display: non
             <li data-step="shaders">Compiling shaders<output></output></li>
             <li data-step="ground">Building the first ground<output></output></li>
         </ol>
-        <p class="hints" aria-hidden="true"><span><kbd>WASD</kbd> fly</span><span><kbd>L</kbd> + drag sun</span><span><kbd>F</kbd> walk</span><span><kbd>O</kbd> orbit</span></p>
+        <p class="hints" aria-hidden="true"><span><kbd data-keys="forward left back right">WASD</kbd> fly</span><span><kbd data-keys="sun">L</kbd> + drag sun</span><span><kbd data-keys="walk">F</kbd> walk</span><span><kbd data-keys="orbit">O</kbd> orbit</span><span><kbd data-keys="bands">Y</kbd> twelve bands of light</span><span><kbd data-keys="bounce">Z</kbd> coloured bounce</span><span><kbd data-keys="keys">K</kbd> all keys</span></p>
         <p id="said" class="visually-hidden" role="status">Checking the graphics card</p>
         <p class="note">Needs Chrome or Edge 157 or newer on a desktop computer with a compatible WebGPU graphics card. Firefox, Safari and phones cannot run it yet.</p>
     </section>
 
-    <aside id="panel" aria-label="Readouts and controls" hidden>
+    <aside id="panel" aria-label="Controls and readouts" hidden>
         <div class="bar">
-            <button id="toggle" type="button" aria-expanded="true" aria-controls="panel-body" title="Hide the panel (H)">
+            <button id="toggle" type="button" aria-expanded="true" aria-controls="panel-body" title="Hide the panel">
                 <svg class="mark" aria-hidden="true"><use href="#mote-mark"/></svg><span>mote<span class="gs">.gs</span></span>
             </button>
             <div id="links">
@@ -278,14 +354,22 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #view { display: non
         </div>
         <div id="panel-body">
             <p id="card-note" hidden></p>
-            <table>
-                <caption class="visually-hidden">Readouts</caption>
-                <tbody id="rows"></tbody>
-            </table>
-            <div class="controls" id="controls"></div>
-            <p id="help">Click the picture to look around, Esc to let go. W A S D to move, Shift faster, wheel sets the speed. Flying: Space up, C down. Walking: C kneels. Hold L and move the mouse to drag the sun.</p>
+            <div id="controls"></div>
         </div>
     </aside>
+    <dialog id="keys" aria-labelledby="keys-title" closedby="any">
+        <header>
+            <h2 id="keys-title">Keys</h2>
+            <button id="keys-shut" class="icon" type="button" aria-label="Close" title="Close">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+        </header>
+        <div id="keys-list"></div>
+        <footer>
+            <p id="keys-said" role="status"></p>
+            <button id="keys-usual" class="button" type="button">All keys as usual</button>
+        </footer>
+    </dialog>
     <output id="rate" title="Frames a second" hidden></output>
 
     <section id="about" aria-labelledby="about-title">

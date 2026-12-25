@@ -149,7 +149,8 @@ export async function sandHolds(url: string, contact = false) {
                 while(r.water.seconds<until) await frame();
             };
             if (await mote.poolVolume()>0.1) throw Error('water in a dry cut');
-            mote.level(1.49);
+            // The bank stood 0.545 m higher when these tides were measured: at 0 the waves would now reach the pool.
+            mote.level(0.945);
             await wait(3);
             const first=await mote.poolVolume();
             const pending=await read();
@@ -203,7 +204,7 @@ export async function sandHolds(url: string, contact = false) {
             }
             if (!(hole.water<0.001 && full.water>0.001 && Math.abs(hole.z-full.z)<0.04))
                 throw Error('water did not cover the same hollow '+JSON.stringify({hole,full}));
-            mote.level(0);
+            mote.level(-0.545);
             await seconds(7);
             const pool=await read();
             const trapped=await mote.poolVolume();

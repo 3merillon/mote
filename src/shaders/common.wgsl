@@ -112,6 +112,7 @@ const PLAIN_LIGHT      = 256u;  // a sun that nothing hides, and no air: light.w
 const NO_SHADOWS       = 512u;
 const COLOURED_BOUNCE  = 1024u; // real terrain albedo bounce and two-surface multi-bounce sky ambient
 const TWELVE_BANDS     = 2048u; // air worked out for twelve bands of light, not for red, green and blue alone (air.wgsl), and the AgX curve (tone.wgsl)
+const ASK_TOPS         = 4096u; // the feet also tell how high the land is along the way: only a free flight asks (feet.wgsl)
 
 // Splats are stored in chunks of 64. A splat's number is its chunk times 64 plus its place there.
 const CHUNK = 64u;
@@ -356,3 +357,8 @@ fn near_edits(f: Frame, p: vec3f, r: f32) -> bool {
     let q = tread_point(f,p);
     return abs(q.y)<f.tread_reach+r && all(q.xz+r>=f.edits.xy) && all(q.xz-r<=f.edits.zw);
 }
+
+// How far the layer is closed, 0 to 1: clouds.ts, `closed`. Broken cloud never leaves less than 0.58 of the sun on the whole.
+fn cloud_shut(f: Frame) -> f32 { return select(0.0, clamp((0.58 - f.clouds.w) / 0.399, 0.0, 1.0), f.clouds.y > 0.0); }
+// And for an eye below it: from above, the sun shines on it as ever.
+fn under_shut(f: Frame) -> f32 { return cloud_shut(f) * (1.0 - smoothstep(f.clouds.y, f.clouds.z, f.high)); }

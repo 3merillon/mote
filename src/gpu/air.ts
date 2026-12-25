@@ -45,6 +45,7 @@ export class Air {
     private programs: Programs | null = null;
     private groups: { through: GPUBindGroup; again: GPUBindGroup; whole: GPUBindGroup; haze: GPUBindGroup; sky: GPUBindGroup } | null = null;
     private kind = '';
+    private cover = '';
 
     constructor(gpu: Gpu) {
         this.gpu = gpu;
@@ -73,13 +74,13 @@ export class Air {
             through: bind(gpu, through, frame, null, null, null, t),
             again: bind(gpu, again, frame, null, null, null, m),
             whole: bind(gpu, whole, frame, t, m, smooth, null, w),
-            haze: bind(gpu, haze, frame, t, m, smooth, a, l),
+            haze: bind(gpu, haze, frame, t, m, smooth, a, l, null, w),
             sky: bind(gpu, sky, frame, t, m, smooth, null, null, this.sky),
         };
     }
 
-    /** `kind`: how much dust there is, and which light it is worked out for. The tables are made again when it changes. */
-    draw(encoder: GPUCommandEncoder, kind: string, named: (label: string) => GPUComputePassDescriptor): void {
+    /** `kind`: how much dust there is, and which light it is worked out for. `cover`: how far clouds close the sky. The tables are made again when these change. */
+    draw(encoder: GPUCommandEncoder, kind: string, cover: string, named: (label: string) => GPUComputePassDescriptor): void {
         const { programs: p, groups: g } = this;
         if (!p || !g) return;
         const pass = encoder.beginComputePass(named('air'));
@@ -91,9 +92,9 @@ export class Air {
         if (kind !== this.kind) {
             run(p.through, g.through, 32, 8);
             run(p.again, g.again, 4, 4);
-            run(p.whole, g.whole, 16, 2);
-            this.kind = kind;
         }
+        if (kind !== this.kind || cover !== this.cover) run(p.whole, g.whole, 16, 2);
+        [this.kind, this.cover] = [kind, cover];
         run(p.haze, g.haze, Math.ceil(HAZE[0] / 8), Math.ceil(HAZE[1] / 8));
         run(p.sky, g.sky, SKY[0] / 8, SKY[1] / 8);
         pass.end();

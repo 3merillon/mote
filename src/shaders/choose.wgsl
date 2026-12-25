@@ -53,6 +53,16 @@ fn under_foot(centre: vec3f, half_: f32) -> bool {
     return length(max(abs(near_ - centre) - half_, vec3f(0.0))) < 0.2 + next;
 }
 
+// Does the waterline run through this brick? From 12 km up the water asks the kept fields where the coast is (`far` in water.wgsl). With those
+// let go it asked ground a level coarser, and from orbit straight-edged pieces of land lay under the sea and pieces of its floor stood out.
+// Only from a little below that height: at a beach most bricks touch the waterline, and all their fields together overfill the store.
+const COAST_FROM = 8.0;         // kilometres
+fn at_the_coast(n: Node, h: f32) -> bool {
+    if (!EARTHLIKE || F.high < COAST_FROM) { return false; }
+    let middle = Spot(corner_of(n.at, n.level), vec3f(8.0 * h));
+    return abs(altitude(middle) - lake_level(normalize(metres(middle)))) < 13.9 * h;
+}
+
 // A place for the field of `e`, which is made again there. All it needs is kept: a brick with children has a parent that keeps
 // its field. `most` lists are free for this.
 fn again(e: u32, most: u32) {
@@ -245,7 +255,7 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     } else if (n.kids != NONE && now > 1.0 && need >= keep && n.slide >= 0.999) {
         open = n.parent == NONE || (nodes[n.parent].state & OPEN) != 0u;
     }
-    let foot = under_foot(centre, 8.0 * h);
+    let foot = under_foot(centre, 8.0 * h) || at_the_coast(n, h);
     let hidden = need < before;
     var plan = select(0u, PLAN_OPEN, open) | select(0u, PLAN_HIDDEN, hidden) | select(0u, PLAN_FOOT, foot)
         | select(0u, PLAN_READY, now > 1.0 && n.slide >= 0.999 && !hidden)

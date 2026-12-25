@@ -1,6 +1,6 @@
 /**
  * WHY: fog that lies in the valleys through the night and burns off in the morning. Where it lies is asked of the charts from
- * above (mist-map.wgsl), a few rows in each frame; then it is laid over the finished picture (mist-draw.wgsl). In the hours that have
+ * above (mist-map.wgsl), all of it in each frame; then it is laid over the finished picture (mist-draw.wgsl). In the hours that have
  * none, nothing is run. Seeded worlds only.
  */
 import type { Vec3, View } from '../camera.ts';
@@ -15,7 +15,7 @@ const text = shaderText('mist');
 const SIDE = Number(/const MIST_SIDE = (\d+)/.exec(text)![1]);
 const HALF = 12000;             // metres from the middle of the map to its rim
 const REMAP = 3500;             // metres the eye may go before the map is laid out anew
-const ROUND = 8;                // frames in which all rows are asked once
+const ROUND = 1;                // frames in which all rows are asked once. Asked an eighth at a time each place moved every eighth frame, and in slow fog one saw it step; whole it costs no more (0.2 ms)
 const CEILING = 6500;           // metres: from higher up there is none to see
 const DRIFT: Vec3 = [-0.36, 0.83, 0.41];    // the wind, as in woodland.wgsl
 const PACE = 0.7;               // metres a second: fog lies where the air is nearly still

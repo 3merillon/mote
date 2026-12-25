@@ -82,8 +82,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var next = now;
     if (mist.fresh == 0.0) {
         // A bank thins out before its top may go far: one that has none yet takes the new top at once.
-        let there = select(mix(was.x, now.x, 0.16), now.x, was.y < 0.004);
-        next = vec4f(select(was.x, there, known > 0.0), mix(was.y, now.y, 0.16), mix(was.z, now.z, 0.5), 0.0);
+        let there = select(mix(was.x, now.x, 0.0216), now.x, was.y < 0.004);
+        next = vec4f(select(was.x, there, known > 0.0), mix(was.y, now.y, 0.0216), mix(was.z, now.z, 0.083), 0.0);
     }
     lain[k] = next;
     textureStore(lies_, at, next);

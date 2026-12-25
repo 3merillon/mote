@@ -161,7 +161,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (sun.x > 0.0 && (F.flags & NO_SHADOWS) == 0u) { sun *= sun_free(rel + grass.up * high * 0.7, up, max(0.02, 0.35 * h_cell), 2u); }
     sun *= cloud_free(rel);
     let at = inset(vec2f((mu + 0.3) / 1.3, sqrt(clamp(above / AIR, 0.0, 1.0))), vec2f(128, 16));
-    var sky = textureSampleLevel(whole, level_, at, 0, 0.0).rgb + NIGHT;
+    var sky = sky_upon(whole, level_, at);
     var haze = vec3f(0.0);
     if (dist >= 20.0 && z > F.near) {
         let s = sqrt(clamp((dist * 0.001 - F.haze_near) / (F.haze_far - F.haze_near), 0.0, 1.0)) * 32.0;

@@ -183,7 +183,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     sun *= cloud_free(rel);
     let at = inset(vec2f((mu + 0.3) / 1.3, sqrt(clamp(high / AIR, 0.0, 1.0))), vec2f(128, 16));
-    let ambient = textureSampleLevel(whole, level_, at, 0, 0.0).rgb + NIGHT;
+    let ambient = sky_upon(whole, level_, at);
     let back = pow(clamp(dot(rel / max(dist, 0.01), F.sun), 0.0, 1.0), 4.0);
     // A high sun falls on the tops of the blades, and farther off those are what one sees.
     let tops = select(0.0, 0.20 * smoothstep(30.0, 200.0, dist), EARTHLIKE);

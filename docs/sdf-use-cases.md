@@ -510,7 +510,7 @@ offers the strongest engineering return with the lowest architectural risk:
    - Open `/?sdfCache=1` at the beach, walk to the bay boulders, press **9** to
      dig a trench beside a boulder and break a rock cap (4 taps), then watch
      breaking waves hit the boulder faces, overhanging ledges and fallen rubble.
-   - Dive with **1** + **C** beside a curved rock wall and pause with **Q** to
+   - Dive with **1** + **C** beside a curved rock wall and pause with **N** to
      inspect currents and entrained bubbles around the rock.
    - *Failure looks like:* spray droplets climbing vertically onto boulder tops,
      water passing through fallen rubble or undercut ledges, jagged stepped

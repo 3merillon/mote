@@ -2,13 +2,15 @@
  * A captured mouse steers a virtual pointer. A free mouse can click a sector directly. */
 import type { spade } from './world/spade.ts';
 import type { Camera } from './camera.ts';
+import { called, type ActionName } from './keys.ts';
 import type { drapery } from './world/drapery.ts';
 import { textiles } from './world/textiles.ts';
 import './items.css';
 import { atlasMenu } from './atlas-menu.ts';
 
 type Cloth = Awaited<ReturnType<typeof drapery>>;
-interface Item { name: string; hint: string; icon: string; act: () => string | void }
+/** `key`: the action whose key is named beside the hint. */
+interface Item { name: string; hint: string; key?: ActionName; icon: string; act: () => string | void }
 
 export function itemWheel(camera: Camera, cloth: Cloth, place: (fabric: number) => string,
     visit: (destination: string) => void, shovel: ReturnType<typeof spade>) {
@@ -24,12 +26,12 @@ export function itemWheel(camera: Camera, cloth: Cloth, place: (fabric: number) 
             icon: '<i class="sample ' + name.toLowerCase() + '"></i>', act: () => place(i),
         })),
         { name: 'Remove', hint: 'Pack away cloth', icon: 'M6 9h20l-2 18H8ZM4 5h24M12 5V3h8v2M13 13v10m6-10v10', act: cloth.remove },
-        { name: 'Shovel', hint: 'Equip or stow · 9', icon: 'M21 3l8 8-3 3-8-8ZM22 10l-9 9M9 15l8 8-5 5-9 1 1-9Z', act: shovel.toggle },
+        { name: 'Shovel', hint: 'Equip or stow', key: 'shovel', icon: 'M21 3l8 8-3 3-8-8ZM22 10l-9 9M9 15l8 8-5 5-9 1 1-9Z', act: shovel.toggle },
         { name: 'Beach', hint: 'Walk on the sand', icon: 'M3 26q10-5 26 0M13 23l4-14M4 9q13-13 24 5ZM17 4l.4-2M12 10q1-4 5-6 4 4 4 8', act: () => visit('beach') },
         { name: 'Waterline', hint: 'Fly above the swell', icon: 'M3 11q4 3 8 0t9 0t9 0M3 17q4 3 8 0t9 0t9 0M3 23q4 3 8 0t9 0t9 0', act: () => visit('water') },
         { name: 'Rocks', hint: 'Fly over the bay', icon: 'M2 25l4-10 10-9 8 4 6 15ZM6 15l9 2 9-7M15 17l-3 8M16 6l-1 11', act: () => visit('rocks') },
         { name: 'Hills', hint: 'Walk inland', icon: 'M2 25 13 6l11 19ZM18 14l4-5 9 16h-7M8 15l4-1 2 2 3-3', act: () => visit('hills') },
-        { name: 'Meadow', hint: 'Walk through the grass · 0', icon: 'M4 27h24M14 27Q13 16 4 11q10 3 12 14Q13 10 20 4q-3 11-2 21 4-12 11-12-7 6-8 14', act: () => visit('meadow') },
+        { name: 'Meadow', hint: 'Walk through the grass', key: 'meadow', icon: 'M4 27h24M14 27Q13 16 4 11q10 3 12 14Q13 10 20 4q-3 11-2 21 4-12 11-12-7 6-8 14', act: () => visit('meadow') },
         { name: 'Atlas', hint: 'Biomes and seeds · F2', icon: 'M16 3a13 13 0 1 0 0 26 13 13 0 1 0 0-26M3 16h26M16 3c-9 6-9 20 0 26 9-6 9-20 0-26', act: atlas },
     ];
     const hud = document.createElement('div');
@@ -73,7 +75,8 @@ export function itemWheel(camera: Camera, cloth: Cloth, place: (fabric: number) 
         buttons.forEach((b,k) => b.setAttribute('aria-pressed', String(k === current)));
         choice.children[0].textContent = current < 5 ? 'Equipment' : 'Travel';
         choice.children[1].textContent = item.name;
-        choice.children[2].textContent = item.hint;
+        const key = item.key && called(camera.keys.first(item.key));
+        choice.children[2].textContent = item.hint + (key ? ' · ' + key : '');
     }
     function open() {
         if (!dialog.hidden) return;
@@ -107,7 +110,7 @@ export function itemWheel(camera: Camera, cloth: Cloth, place: (fabric: number) 
         if (e.code === 'ArrowRight' || e.code === 'ArrowDown') select(current+1);
         if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') select(current-1);
         if (e.repeat) return;
-        if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'Digit6') close();
+        if (e.code === 'Escape' || e.code === 'Tab' || camera.keys.of(e.code) === 'items') close();
         if (e.code === 'Enter' || e.code === 'Space') confirm();
     }, true);
     window.addEventListener('wheel', e => {

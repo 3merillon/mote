@@ -22,7 +22,7 @@ export class Day {
         this.hours = hours;
     }
 
-    /** The clock of another place. Around the real Earth it is afternoon somewhere else. */
+    /** The clock of another place: there it is as late as it was here. */
     move(place: Vec3): void { this.home = Math.atan2(place[2], place[0]); }
 
     get sun(): Vec3 {

@@ -9,6 +9,21 @@ fn inset(x: vec2f, size: vec2f) -> vec2f { return (clamp(x, vec2f(0.0), vec2f(1.
 const SUN_TABLE = vec2f(256.0, 64.0);
 const SUN_SHEET = vec2f(CLOUD_MAP.x, CLOUD_ROW + CLOUD_MAP.y);
 
+// The sky a plant stands in, from the table of `whole_sky`. On a clear day the sky near the horizon is what lights leaf and blade. A closed layer is
+// dimmest there and three times as bright overhead: what lies open to all of it gets the mean, or plants stood black on bright sand.
+fn sky_upon(table: texture_2d_array<f32>, smooth_: sampler, at: vec2f) -> vec3f {
+    let low = textureSampleLevel(table, smooth_, at, 0, 0.0).rgb + NIGHT;
+    let shut = cloud_shut(F);
+    if (shut <= 0.0) { return low; }
+    return low + textureSampleLevel(table, smooth_, at, 1, 0.0).rgb * (2.0 / 3.0 * shut);
+}
+
+// What a closed layer gives from low down, for an eye below it.
+fn grey_low(table: texture_2d_array<f32>, smooth_: sampler, sun_mu: f32) -> vec3f {
+    let at = inset(vec2f((sun_mu + 0.3) / 1.3, sqrt(clamp(F.high / AIR, 0.0, 1.0))), vec2f(128.0, 16.0));
+    return textureSampleLevel(table, smooth_, at, 0, 0.0).rgb + 0.1 * textureSampleLevel(table, smooth_, at, 1, 0.0).rgb;
+}
+
 // How much of the sun the clouds let through to a place, 0 to 1. `rel` is seen from the eye, metres.
 fn cloud_free(rel: vec3f) -> f32 {
     if (F.clouds.x <= 0.0) { return 1.0; }
@@ -25,7 +40,9 @@ fn cloud_free(rel: vec3f) -> f32 {
     }
     // A peak that stands among the clouds has fewer of them above it, and one above them none.
     let high = length(rel - F.middle) * 0.001 - SEA;
-    return mix(1.0, free, F.clouds.x * (1.0 - smoothstep(floor_, floor_ + F.clouds.z - F.clouds.y, high)));
+    // A closed layer has no disc of the sun in it, however thin the picture draws it: no shadow is thrown under one.
+    let shut = cloud_shut(F);
+    return mix(1.0, free * (1.0 - shut), mix(F.clouds.x, 1.0, shut) * (1.0 - smoothstep(floor_, floor_ + F.clouds.z - F.clouds.y, high)));
 }
 
 // The sky a wave mirrors, with the clouds in it. The map of their shadows says where they are: a place among the clouds lies on
@@ -53,7 +70,8 @@ fn cloud_mirrored(rel: vec3f, mirror: vec3f, cone: f32, up: vec3f, sun_mu: f32, 
         }
         there = mix(there, covered, sure);
     }
-    return mix(sky, SUN_POWER * sun_through(middle, sun_mu) * 0.17 + around * 0.6, 0.85 * there);
+    // Under a closed layer the sky's own table is that of the cloud (`whole_sky`), and the sunny side of a cloud is out of sight.
+    return mix(sky, SUN_POWER * sun_through(middle, sun_mu) * 0.17 + around * 0.6, 0.85 * there * (1.0 - cloud_shut(F)));
 }
 
 // What is left of sunlight at a height, where the sun's cosine with straight up is `mu`. The world itself is in the
@@ -76,6 +94,11 @@ fn many_at(high: f32, mu: f32) -> vec3f {
 struct Glow { gas : vec3f, dust : vec3f, many : vec3f, left : vec3f }
 // What an eye sees of it: gas and dust throw the sun's light on by the angle, which is the same all along a ray.
 fn light_of(r: Glow, nu: f32) -> vec3f { return SUN_POWER * (r.gas * gas_phase(nu) + r.dust * dust_phase(nu) + r.many); }
+// The same from below the clouds. Under a closed layer the air has no sun to throw on, but the grey sky from every side, `around` (its light low down,
+// from the table of `whole_sky`): it adds exactly as much of that as it takes from what lies behind, so far things fade to grey and turn no colour.
+fn light_under(r: Glow, nu: f32, around: vec3f) -> vec3f {
+    return mix(light_of(r, nu), around * (1.0 - r.left), under_shut(F));
+}
 // The air along a piece of a ray, added to what lies before it. `mu`, `sun_mu`: cosines of the ray and the sun with
 // straight up where the ray begins; `nu`: of the two with each other. `close`: where the steps are short, since the air is
 // thickest there: 1 at the eye, -1 at the far end, 0 nowhere.

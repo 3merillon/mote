@@ -112,7 +112,7 @@ fn main(@builtin(workgroup_id) which: vec3u, @builtin(local_invocation_id) id: v
     if (sun.x > 0.0 && (F.flags & NO_SHADOWS) == 0u) { sun *= sun_free(rel + wood.up * size * 7.0, up, 0.3 * h, 1u); }
     sun *= cloud_free(rel);
     let at = inset(vec2f((mu + 0.3) / 1.3, sqrt(high / AIR)), vec2f(128, 16));
-    let sky = textureSampleLevel(whole, level_, at, 0, 0.0).rgb + NIGHT;
+    let sky = sky_upon(whole, level_, at);
 
     let slot = atomicAdd(&drawn.instances, 1u);
     if (slot >= MOST_FAR) { atomicSub(&drawn.instances, 1u); return; }

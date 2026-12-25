@@ -173,6 +173,7 @@ fn scatter_again(@builtin(global_invocation_id) id: vec3u) {
     textureStore(out, id.xy, vec4f(spectral_to_rgb(m0, m1, m2), 1.0));
 }
 
+const OVERCAST = 0.32;
 // The sky over the ground, boiled down to three colours: what it is at the horizon, how it changes towards straight
 // up, and how it changes towards the sun's side.
 @compute @workgroup_size(8, 8)
@@ -195,7 +196,20 @@ fn whole_sky(@builtin(global_invocation_id) id: vec3u) {
     }
     let part = 2.0 / f32(N);
     let up = rising * part * 12.0;
-    textureStore(outs, id.xy, 0, vec4f(all_ * part - 0.5 * up, 1.0));
-    textureStore(outs, id.xy, 1, vec4f(up, 1.0));
-    textureStore(outs, id.xy, 2, vec4f(sideways * part * 3.0, 1.0));
+    var low = all_ * part - 0.5 * up;
+    var top = up;
+    var side = sideways * part * 3.0;
+    // Under a closed layer of cloud the light comes from all of it: grey, the same on every side, and three times as bright overhead as over the
+    // horizon (the overcast sky the CIE agreed on, L = Lz (1 + 2 sin h) / 3). What reaches the ground is OVERCAST of what sun and sky together give it.
+    let shut = cloud_shut(F) * (1.0 - smoothstep(F.clouds.y, F.clouds.z, high));
+    if (shut > 0.0) {
+        let falls = SUN_POWER * sun_through(high, sun_mu) * max(sun_mu, 0.0) + PI * max(low + up * 2.0 / 3.0, vec3f(0.0));
+        let zenith = OVERCAST * dot(falls, vec3f(0.2126, 0.7152, 0.0722)) * 9.0 / (7.0 * PI) * vec3f(0.96, 1.0, 1.05);
+        low = mix(low, zenith / 3.0, shut);
+        top = mix(top, zenith * 2.0 / 3.0, shut);
+        side *= 1.0 - shut;
+    }
+    textureStore(outs, id.xy, 0, vec4f(low, 1.0));
+    textureStore(outs, id.xy, 1, vec4f(top, 1.0));
+    textureStore(outs, id.xy, 2, vec4f(side, 1.0));
 }

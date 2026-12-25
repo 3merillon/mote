@@ -33,7 +33,7 @@ down a surface slope, drag slows it, and the higher bed limits the depth that ca
 a step. A face can take at most a quarter of its donor in a substep. Fluxes cancel in
 pairs, even on the first step into a dry hole. Open boundaries, seepage and corrections
 when a coarse bed is refined can change the total volume. The [clock](../src/gpu/swash.ts)
-takes steps of at most 1/120 second, up to 50 ms per frame. **Q** pauses the water.
+takes steps of at most 1/120 second, up to 50 ms per frame. **N** pauses the water.
 
 Foam travels with the flow and a wet trace fades behind it. The [sea pass](../src/shaders/water.wgsl)
 uses the simulated surface and slope for nearby shallows. A dry cell can hide the underlying

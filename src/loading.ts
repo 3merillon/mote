@@ -5,6 +5,7 @@
  */
 import { NoGpu } from './gpu/device.ts';
 import { compiling } from './gpu/programs.ts';
+import { called, type ActionName, type Keys } from './keys.ts';
 import { byId } from './panel.ts';
 
 type Step = 'card' | 'shaders' | 'ground';
@@ -16,7 +17,7 @@ const SAID: Readonly<Record<Step, string>> = {
 };
 /** Shader modules and programs a start on the ground asks for (`compiling`), counted once. It only paces the bar. */
 const options = new URLSearchParams(location.search);
-const PROGRAMS = options.get('scene') === 'marbles' ? 54 : 180 + (options.get('sdfCache') === '1' ? 7 : 0) + (options.get('world') === 'classic' ? 0 : 49) + (options.get('kelpSamples') === '4' ? 3 : 0);
+const PROGRAMS = options.get('scene') === 'marbles' ? 46 : 157 + (options.get('sdfCache') === '1' ? 7 : 0) + (options.get('world') === 'classic' ? 0 : 46) + (options.get('kelpSamples') === '4' ? 1 : 0);
 
 export class Loading {
     private readonly root = byId('loading');
@@ -25,6 +26,15 @@ export class Loading {
     private step: Step = 'card';
     private raf = 0;
     private lastDraw = 0;
+
+    /** The hints name keys (`data-keys`): each gets what is printed on the one that does it now. What has no key any more is not hinted at. */
+    name(keys: Keys): void {
+        for (const cap of this.root.querySelectorAll<HTMLElement>('[data-keys]')) {
+            const caps = (cap.dataset.keys!.split(' ') as ActionName[]).map((name) => called(keys.first(name))).filter(Boolean);
+            cap.textContent = caps.join(caps.every((text) => text.length === 1) ? '' : ' ');
+            cap.parentElement!.hidden = caps.length === 0;
+        }
+    }
 
     /** Moves on to `step`, marking those before it done. */
     begin(step: Step, detail = ''): void {

@@ -140,8 +140,8 @@ and the optional gather inputs in `Upscaler.load` removes the experiment. The li
 ## The live coast
 
 Open `/?water=1`. The camera starts at a measured bay on the planet, with the sun at 16:39 local time.
-Hold **L** and drag towards 17:40 to see evening light reach across the water. Use **Q** to freeze
-the waves without freezing the light. Press **Y** to see the same splats without water.
+Hold **L** and drag towards 17:40 to see evening light reach across the water. Use **N** to freeze
+the waves without freezing the light. Press **J** to see the same splats without water.
 
 The ordinary draw shades and filters the bed, including its shadows. After the terrain pop meter,
 the GPU advances the local waves, shades the water into the earlier shade target and draws spray
@@ -213,9 +213,9 @@ Q and set Breaking waves to zero. The reflected waves and foam already in the gr
 
 ### Crossing the waterline
 
-Press **Q** then **Z** for a still view just off the rocks. **Z** places the camera once using the
+Press **N** then **,** (comma) for a still view just off the rocks. That key places the camera once using the
 incoming swell. Local rebounds can shift the line a little. Tap **C** to sink or **Space** to rise.
-Press **Q** again to let the waves pass across the lens. **R** returns to the high view.
+Press **N** again to let the waves pass across the lens. **R** returns to the high view.
 
 Near the surface, start each ray on a dome of radius 0.36 m, shortened where rock is closer.
 Compare that point with the displaced sea, including the local rebound and breaking lip. The six

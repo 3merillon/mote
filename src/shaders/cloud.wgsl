@@ -75,13 +75,15 @@ fn patch_at(p: vec3f, cell: f32) -> f32 {
         w = 0.50 * near_ + 0.26 * far + 0.24 * land;
     }
     if (high > 0.0) { w = mix(w, 0.76 * from_space(p, cell) + 0.24 * land, high); }
-    let clear = 1.0 - C.amount;
-    return smoothstep(clear - 0.17, clear + 0.21, w) * min(1.0, C.amount * 12.0);
+    let clear = 1.0 - min(C.amount, 1.0);
+    return max(smoothstep(clear - 0.17, clear + 0.21, w) * min(1.0, C.amount * 12.0), 0.9 * closed());
 }
+// Past an amount of 1 the gaps between the clouds shut as well; at 2 it is overcast.
+fn closed() -> f32 { return clamp(C.amount - 1.0, 0.0, 1.0); }
 // Flat below, where the damp air turns to drops, and domed above. The fuller the patch, the taller its clouds.
 fn dome_at(h: f32, full: f32, bulge: f32) -> f32 {
     let top = mix(0.30, 1.0, full);
-    let floor_ = 0.13 * bulge;
+    let floor_ = (0.13 + 0.55 * closed()) * bulge;     // a closed layer hangs down in folds: flat, it had no shape at all
     return smoothstep(floor_, floor_ + 0.085, h) * (1.0 - smoothstep(0.35 * top, top, h));
 }
 // From space a pixel holds whole clouds, and they are given by what they come to on the whole: how far that has come in.
@@ -97,7 +99,8 @@ fn body_at(p: vec3f, h: f32, full: f32, cell: f32, plain: bool) -> f32 {
     if (whole_ >= 1.0) { return whole_cloud; }
     let n = textureSampleLevel(noise_, again, C.body + p / BODY_WIDE, level_for(cell, BODY_WIDE));
     let least = 1.0 - 0.80 * full;
-    let d = clamp((select(n.r, n.g, plain) * dome_at(h, full, n.b) - 0.34 * least) / (1.0 - 0.34 * least) - 0.30 * least, 0.0, 1.0);
+    let grain = select(n.r, n.g, plain);
+    let d = clamp((mix(grain, 0.50 + 0.50 * grain, closed()) * dome_at(h, full, n.b) - 0.34 * least) / (1.0 - 0.34 * least) - 0.30 * least, 0.0, 1.0);
     return mix(d, whole_cloud, whole_);
 }
 // Far off the noise comes down to its mean, so a cloud loses as much of its rim there as close by.

@@ -16,7 +16,7 @@ import { PassTimer } from '../gpu/timing.ts';
 import { buildMarbles, marbleField } from '../scene/marbles.ts';
 import { Day } from '../world/day.ts';
 import { RADIUS, buildGround } from '../world/ground.ts';
-import { lookingSoon } from '../world/walker.ts';
+import { lookingSoon } from '../world/looking.ts';
 import { shadeBurst } from './burst.ts';
 import { groundsBench } from './grounds.ts';
 

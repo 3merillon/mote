@@ -10,6 +10,7 @@
 @group(0) @binding(3) var level_ : sampler;
 @group(0) @binding(4) var added : texture_storage_3d<rgba16float, write>;
 @group(0) @binding(5) var left : texture_storage_3d<rgba16float, write>;
+@group(0) @binding(7) var whole : texture_2d_array<f32>;
 @group(0) @binding(6) var skies : texture_storage_2d_array<rgba16float, write>;     // see `sky_place`
 
 // The sun's rays between the clouds. The air is lit where the map of shadows lets the sun through and dark where it does not, so this adds
@@ -73,7 +74,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var r = NO_GLOW;
     var last = F.haze_near;
     var beams = vec4f(0.0);
-    let cloudy = F.clouds.x > 0.0 && F.beams > 0.0 && F.high < F.clouds.z && (F.flags & NO_SHADOWS) == 0u && sun_mu > -0.05;
+    var grey = vec3f(0.0);
+    if (under_shut(F) > 0.0) { grey = grey_low(whole, level_, sun_mu); }
+    let cloudy = F.clouds.x > 0.0 && F.beams > 0.0 && F.high < F.clouds.z && (F.flags & NO_SHADOWS) == 0u && sun_mu > -0.05 && cloud_shut(F) < 1.0;
     let gas = gas_phase(nu);
     let dust = dust_phase(nu);
     for (var k = 0u; k < size.z; k++) {
@@ -82,11 +85,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let a = max(last, air.x);
         let b = min(next, air.y);
         if (cloudy && b > a && a < RAYS_END && !(mu >= 0.0 && height_after(F.high, mu, a) > F.clouds.z)) {
-            beams += rays(ray, mu, sun_mu, nu, gas, dust, a, min(b, RAYS_END), r.left);
+            beams += rays(ray, mu, sun_mu, nu, gas, dust, a, min(b, RAYS_END), r.left) * (1.0 - cloud_shut(F));
         }
         if (b > a) { r = air_slice(F.high, mu, sun_mu, nu, a, b, r); }
         // By night the air glows as dimly as the sky behind it, or far hills and clouds would stand there brown.
-        textureStore(added, vec3u(id.xy, k), vec4f(max(SUN_POWER * (r.gas * gas + r.dust * dust + r.many) + beams.rgb, vec3f(0.0)) + NIGHT * (1.0 - r.left), beams.a));
+        textureStore(added, vec3u(id.xy, k), vec4f(max(light_under(r, nu, grey) + beams.rgb, vec3f(0.0)) + NIGHT * (1.0 - r.left), beams.a));
         textureStore(left, vec3u(id.xy, k), vec4f(r.left, 1.0));
         last = next;
     }

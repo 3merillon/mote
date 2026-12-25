@@ -14,7 +14,7 @@ import { sites } from '../world/atlas.ts';
 import { Day } from '../world/day.ts';
 import { grounds, kinds, read, slab, type Grounds } from '../world/grounds.ts';
 import { RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf } from '../world/ground.ts';
-import { lookingSoon } from '../world/walker.ts';
+import { lookingSoon } from '../world/looking.ts';
 import type { GroundRow } from './bench.ts';
 
 const middle = (v: number[]): number => [...v].sort((a, b) => a - b)[v.length >> 1] ?? NaN;

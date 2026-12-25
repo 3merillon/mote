@@ -52,6 +52,9 @@ first. Read both before changing anything, and add to the log when a step ends.
   phase the host counts. The cover must stay the same at every height; the check asks that from 40 to 1,200 km up.
   The layer rises with the land as a whole: `cloud-floor.wgsl` keeps a map of it, 240 km wide, read from the charts from above, and writes the heights over the eye into the settings on the card, so nothing comes back. Whoever needs the layer's height asks that map, never `F.clouds.yz` alone.
   Clear air has a distance too when the last picture is read again: that of the layer it is a gap in. Taken as far away, the last clouds smeared over the empty sky as the eye flew; past the globe's rim no last picture is read at all.
+- **A closed layer** (`mote.clouds` above 1, up to 2) is overcast: `closed` in `clouds.ts` goes to the card, `cloud_shut(F)` in `common.wgsl` reads it, `under_shut(F)` is how far that counts at the eye. All light then comes from the sky and none from
+  the sun, so whatever lights a thing must hand over by it: plants take `sky_upon` (the mean of the sky, for under cloud the horizon is its dimmest part), haze and open sky `light_under`, shadows of trees fade in `dark`. Leave one out and it stands blue, black or with a sun's shadow
+  in grey light. From 40 to 400 km up the layer opens again, or the whole planet is white. The check "closed sky" holds all of it.
 - **The far forest** (`src/gpu/far-trees.ts`, seeded worlds only). `stand.wgsl` alone says where trees stand, what kind they are and where grass
   ripens; whoever draws them asks there. Three things draw a wood: models to `mote.treeCrowns` (`plant.wgsl`), a picture of each
   tree on one splat out to `mote.farTrees` (`far-plant.wgsl`, `far-draw.wgsl`, pictures made once by `far-bake.wgsl`), and the colour of the
@@ -78,8 +81,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   than all its light, so the bright side wins: towards a low sun the sky gains some 20 %, away from it nothing. `added.a` holds them for the open sky, which is worked out elsewhere (`rays_before`).
 - **Leaf light** (`leaf_colour` in `leaves.wgsl`) is one function for the models (`timber.wgsl`) and the pictures of far trees (`far-draw.wgsl`): change one alone and a wood jumps at the hand-over. Light
   through a leaf has the leaf's own colour, squared: that is why a crown against the sun glows yellow-green and is not merely brighter.
-- **Fog** (`src/gpu/mist.ts`, seeded worlds only). `mist-map.wgsl` says where it lies: the softly lowest ground or water within 900 m, plus a depth by how far the land rises around it, read from the charts from above, a few
-  rows a frame, each answer coming in slowly. `mist-draw.wgsl` lays it over the finished picture at each pixel's own distance. Put into the haze's solid picture instead, its steps of hundreds of metres would show on the ground. It
+- **Fog** (`src/gpu/mist.ts`, seeded worlds only). `mist-map.wgsl` says where it lies: the softly lowest ground or water within 900 m, plus a depth by how far the land rises around it, read from the charts from above, all of
+  it in every frame, each answer coming in slowly. `mist-draw.wgsl` lays it over the finished picture at each pixel's own distance. Put into the haze's solid picture instead, its steps of hundreds of metres would show on the ground. It
   gives back another picture than it was handed, so whatever comes after must take what it returns. `fogAt` alone says at what hour there is any; with none, nothing runs.
 - **Stars** (`src/gpu/stars.ts`, seeded worlds only) are drawn after the filter and before grass and trees, only where the ground's depth is empty. The sky's place follows from the sun's: `sunAmongStars`. `src/world/stars.bin` is
   made by `scripts/stars.ts` from Wikidata (CC0). Do not take the Bright Star Catalogue: its owner never gave leave to pass it on.
@@ -98,6 +101,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   1080 Ti) run mote, and 4 bytes a weight halved the store, since the fields must fit in one 2 GB buffer.
 - **The coarsest bricks must be rounded alike on every card** (`root_at` in `refine.wgsl`): the last bit of a weight there is worth up
   to 500 m. Never write it as a difference of radii in metres. A compiler may put a sum in another order, and the world is another.
+- Only bricks with grandchildren keep their field; the others let it go and have it made again. Whoever asks the kept fields (`leaf_at`, `stored_to`) so gets ground a level coarser than what is drawn, except under the walker and, from 8 km up, where the waterline
+  runs through (`at_the_coast` in `choose.wgsl`), for from there the sea takes its coast from them. Not lower down: at a beach most bricks touch the waterline, and keeping all their fields took 95 % of the store.
 - The store is `ROOM_SHARE` (2) times `ROOM`, 3 GB, a setting (`?room=`, `mote.room`); `largestRoom` caps it at 4.2, where
   the splats fill 2 GB buffers and `init` a whole dispatch. When it is nearly full (under 3 % free), ground out of view
   gives way first (`keep` up to `KEEP_MOST`, 2, choose.wgsl) and ground in view only below `KEEP_SEEN`; `control.strain`,
@@ -112,10 +117,36 @@ first. Read both before changing anything, and add to the log when a step ends.
 - Where a turning head will look is `lookingSoon` (walker.ts), a quarter of a second ahead; ground there counts as in view.
   A check that turns the eye must ask the same, or it tests a game that does not exist.
 - `src/world/walker.ts` is the only thing that keeps the eye out of the ground. Each frame it asks (`feet.wgsl`) for 25 heights under
-  the eye, and at 39 points along the way for the distance to the nearest rock and the way out. The answers are a few frames old.
-  Motion is bent before it is made; being pushed out afterwards is the last resort. **The ground is not always below:** there are
-  arches, and nothing here or in the skyline may assume it. Speed must not follow the ground or the nearest rock: near the ground
-  the wheel alone sets it, and along slopes motion is turned, not slowed (`npm run check -- smooth`).
+  the eye, and at 39 points along the way the keys want to go for the distance to the nearest rock, the way out and how high the ground lies
+  there. The answers are a few frames old. Motion is bent before it is made; being pushed out afterwards is the last resort. **The ground is
+  not always below:** there are arches, and nothing here or in the skyline may assume it. Speed must not follow the ground or the nearest
+  rock: near the ground the wheel alone sets it, and along slopes motion is turned, not slowed (`npm run check -- smooth`).
+- **Level flight and walking have a walker of their own** (`src/world/level-walker.ts`, and `plainly` in camera.ts): the one they have had from the start. `walker.ts` hands over to it
+  whenever the flight is not a free one, and passes it every answer. The rules below are the free flight's. They were tried for level flight too, and did not feel right there yet.
+- **What bends a free flight never moves it by itself** (`src/world/approach.ts`): ground and ceilings change only how fast it rises or sinks, walls only how
+  fast it goes along the ground, never sideways out of a slope. Pushed along the way out of the rock, C slid down every hillside and boulders threw the
+  eye up. Space and C are `camera.lift`, straight up and down however the camera is turned, and no part of the wish that is bent. The points of the
+  last few answers count together (`older`), for at speed a boulder has room between two points of one, near rock nobody goes faster than the first
+  answer about the way allows (`blind`), and an eye that slides along a wall asks about its own way and the keys' way in turns. Nothing pushes an eye out of
+  rock that went in: whoever changes this runs `npm run check -- "fast flight into"`.
+- **Space and C act at once** (`LIFTS`, `PROMPT` in camera.ts: nine tenths of the speed within 0.07 s), and what C asks for counts from the ground: it falls as that falls (`falls` in
+  approach.ts), goes by the height over what is really below (`suits`), and brakes late (`HARD`). Eased twice and measured from the sea it felt like mush, and behind a mountain it never came down.
+- **Coming down is held back by the sinking alone** (`sinking` in approach.ts), never by the speed as a whole: so a dive bends into a glide, and 680 m/s
+  at 40 m stays 680. Only steeply at the ground, more than 37 degrees and wholly from 64, it comes to rest where it was going. Ground that rises against
+  a flight that keeps its height is no sinking: held back as gently, every mountain lifted a flight further, and it flew 3 km over their tops. Only who comes down is
+  slowed by the ground that is really there (`low`); by the mean of the land it arrived among mountains at 2000 m/s. `src/check/dives.ts` has dives,
+  mountainsides and arrivals from orbit, `landings.ts` boulders, cliffs and the key for down, without a card; `approach.ts` the same over real ground.
+- **The camera** (`src/camera.ts`) flies in two ways. Level, as the page opens: `heading` and `pitch`, up is away from the ground, as on foot. Free
+  (`flight`, key B): one turn about its own axes, kept as a quaternion (`turn.ts`), with no up and no end to it. The planet lies straight down from orbit,
+  where a level gaze can only spin: that was why the way there and back was so awkward. A new `Camera` flies level, and setting `heading` or `pitch` or
+  calling `look` always gives a level horizon, so checks and tools need not know of the other. From one way to the other the gaze never jumps (`lean`).
+  In space a free flight's speed goes by the height (`freePace` in walker.ts) and slowing down must follow at once: eased over 0.4 s it fell past its place.
+- `camera.held` holds places on the keyboard (`KeyW`), and `camera.keys` says what each stands for (`src/keys.ts`, the one table of all keys). Never
+  compare an `event.code` with a letter anywhere else: ask `keys.of(code)` or `camera.does(name)`, or the key cannot be changed. What is printed on a key
+  comes from `called(code)`: from the browser, or learned from the presses where it does not say (`learn`). Y and Z go by their letter (`swapped`),
+  for people are told to press them.
+- What the hands do is checked without a card, in a minute: `node scripts/hands.ts` (`src/check/hands.ts` flying, `dives.ts` and `landings.ts` coming
+  down, `cockpit.ts` keys, store and settings).
 - `src/shaders/field.wgsl` is what the ground is: shape, detail and colour. `stones.wgsl` is the rule for stones, `skin.wgsl` the
   colour of a splat with everything too small to show averaged in.
 - `src/shaders/grounds.wgsl` gives special grounds their shape and coat (columns, bedrock blocks, broken stone, pebbles, clay plates,
@@ -145,16 +176,23 @@ first. Read both before changing anything, and add to the log when a step ends.
   is far too slow and froze the browser. Do not bring it back there.
 - `src/gpu/layout.ts` reads record layouts out of the WGSL text. Never count a byte offset by hand.
 - `src/scene/` and `src/world/` make things out of splats. `src/check/` proves the passes, `src/bench/` prices them.
-- **The page** (`index.html`, `src/loading.ts`, `src/panel.ts`). A loading screen covers the start in three steps: the card, the
-  shaders (counted as they are made, `compiling` in `programs.ts`, out of `PROGRAMS`, 180 at a start of the classic world and 49 more in a seeded one: change it when a
+- **The page** (`index.html`, `src/main.ts`, `src/loading.ts`, `src/panel.ts`). A loading screen covers the start in three steps: the card, the
+  shaders (counted as they are made, `compiling` in `programs.ts`, out of `PROGRAMS`, 157 at a start of the classic world and 46 more in a seeded one: change it when a
   start makes more), and the first ground, done once no more than 0.2 % of the pages in view are late (`Stage.settled`) or after
   `LONGEST_START`. Only then is the panel shown and `dataset.ready` set, which the checks wait for. A browser or card that
   cannot run mote throws `NoGpu`, and the page shows the about card with its words instead of the canvas; that card also stands
-  without scripts. The panel's title bar is its button: a click (or H) shuts it down to a circle holding only the mark,
+  without scripts. The hints on the loading screen name actions of the table of keys (`data-keys`), and `Loading.name` writes what is printed
+  on those keys. Behind it only what it hints at works already (`EARLY` in `panel.ts`), and no key moves the eye: `npm run check -- behind`.
+- **What stands in the panel is in `src/sections.ts`**, as plain lists of switches, buttons, sliders, choices and readouts: a control more is
+  a line there, with its key, if it has one, in the table of `src/keys.ts`. Switches for looking at the engine itself do not belong there: they are
+  `mote.show({...})`. What a person sets is kept by `src/store.ts` in one versioned piece of text; every reader takes anything it finds there and
+  never throws. Settings for quality are shares of the usual (`src/quality.ts`), so 1 is always what the engine is made for.
+  The panel's title bar is its button: a click (or H) shuts it down to a circle holding only the mark,
   and the circle opens it again. Every part keeps the open width (`#panel > *`), so shutting only covers it; the mark sits
   20 px from the corner either way and never moves, which the page check holds to the pixel. The title bar links to the
-  source on GitHub and the author on X (`#links`, inert while shut). The meters run only while the panel is open
-  (`renderer.watch = panel.visible`). The frame rate is plain text in the bottom right corner, with its own switch (V).
+  source on GitHub and the author on X (`#links`, inert while shut). The meters run only while the numbers are shown (`panel.measuring`), somebody
+  listens to `timer.onFrame`, or `mote.watch(true)` asks for it: a tool that reads `timer.mean` has to. The frame rate is plain text in the bottom
+  right corner, with its own switch (V).
 - **Visitors fly.** `home()` sets the eye down by walking and takes off once the screen has settled and the ground has held
   the eye still for a second, or after `STAND` seconds (`landing` in `main.ts`), so the start view stays 1.7 m above the
   ground, as on the social card. Taken off at the first touch, it hung 9.5 m up once the coarse ground below grew fine; with
@@ -223,9 +261,9 @@ first. Read both before changing anything, and add to the log when a step ends.
   is still, read the upscaler's history.
 - Clamp a cosine before taking a power of it. Rounding makes it a hair more than 1, and the card turns the rest into a white dot.
 - Every constant that shapes the look has a lever on `window.mote`, in `src/main.ts`, and a line in the README.
-- With the panel hidden only the whole frame is timed, for the governor, and no meters run. Only the rays that look for the ground and the
+- With the numbers hidden, as they are at the start, only the whole frame is timed, for the governor, and no meters run. Only the rays that look for the ground and the
   ground's own counts are read back, in one buffer. Keep it so. The counts (`counts` in `ground.ts`) are not for show: the governor and
-  the charts go by them, and once stood still with the panel hidden, so that shadows of new stones came late.
+  the charts go by them, and once stood still with the numbers hidden, so that shadows of new stones came late.
 - The browser console stays silent. `npm run check` fails on any warning, and the page check fails on any console line at all
   (Vite's own debug lines aside).
 - A chart's texels lie on a grid fixed to the world, counted from a point near the eye (`ANCHORED`), never from the world's middle. Which

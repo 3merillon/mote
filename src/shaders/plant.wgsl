@@ -82,7 +82,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     sun *= cloud_free(root);
     let at = inset(vec2f((mu+0.3)/1.3,sqrt(high/AIR)),vec2f(128,16));
-    let sky = textureSampleLevel(whole,level_,at,0,0.0).rgb+NIGHT;
+    let sky = sky_upon(whole, level_, at);
     let fade = left_at(dist,wood.reach,b.w);
     let crown = min(fade,left_at(dist,wood.crowns,b.w));
     if (fade<=0.0) { return; }

@@ -134,7 +134,10 @@ export class Upscaler {
         ]);
     }
 
-    /** The sizes drawn and shown. A change lets the history go. */
+    /**
+     * The sizes drawn and shown. Another size shown needs another history. Another size drawn does not: the history is kept at the size shown, and the shader is told how wide
+     * the last frame was. The page changes the lines drawn by itself when the card has too much to do, and each time the picture was new, and crawled for a quarter of a second.
+     */
     size(drawnWidth: number, drawnHeight: number, shownWidth: number, shownHeight: number): void {
         if (this.drawn[0] === drawnWidth && this.drawn[1] === drawnHeight && this.shown[0] === shownWidth && this.shown[1] === shownHeight) return;
         this.drawn = [drawnWidth, drawnHeight];
@@ -148,9 +151,9 @@ export class Upscaler {
             }));
             this.fars = [0, 1].map((i) => device.createBuffer({ label: `history depth ${i}`, size: shownWidth * shownHeight * 4, usage: GPUBufferUsage.STORAGE }));
             this.shows = [null, null];
+            this.forget();
         }
         this.groups = [null, null];
-        this.forget();
     }
 
     /** The next frame starts a new history: a new world, or a jump. */

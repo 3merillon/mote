@@ -1,17 +1,21 @@
 /**
  * WHY: the page. It opens the card, builds the scene, and runs the loop, behind a start-up screen until the first
  * ground is in (loading.ts). `window.mote` holds the levers: every constant that shapes the look can be changed there
- * while the picture runs.
+ * while the picture runs. What stands in the panel is in sections.ts, and what of it a person set is kept (store.ts).
  *
  * Address options: ?scene=marbles (step 1), ?splats=20 (millions, marbles only), ?height=1440 (lines drawn
  * inside; the upscaler makes up the window's own, or with smoothing off a stretch; without it every pixel of the window is
- * drawn), ?room=2 (times 1.5 GB the ground may use: 2 unless asked, 4.2 at most).
+ * drawn), ?room=2 (times 1.5 GB the ground may use: 2 unless asked, 4.2 at most), ?at=cliff (where the walk begins: a name
+ * from src/world/places.ts, or three numbers). They go before what was kept.
  */
 import { WorldSound } from './audio/world.ts';
 import { Camera, type Vec3 } from './camera.ts';
 import { NoGpu, openGpu, type Gpu } from './gpu/device.ts';
 import { Renderer } from './gpu/frame.ts';
 import { Governor } from './gpu/governor.ts';
+import { KeyList } from './keylist.ts';
+import { Keys, hearLayout, learn, learned, recall } from './keys.ts';
+import { Lighting } from './lighting.ts';
 import { parseWarmup, warmShadePipeline, type WarmupReport } from './gpu/warmup.ts';
 import { Trunks } from './world/trunks.ts';
 import { Trees } from './gpu/trees.ts';
@@ -26,15 +30,20 @@ import { itemWheel } from './items.ts';
 import { classic, mapped, planet, sites, nextWorld, waterAt, type Site } from './world/atlas.ts';
 import { BAY, beach, meadow, shore, waterline } from './world/coast.ts';
 import { Loading } from './loading.ts';
-import { Panel, showTrouble, type Control, type Slide } from './panel.ts';
+import { Pace } from './pace.ts';
+import { Panel, showTrouble, type Item, type Section, type Slider } from './panel.ts';
+import { Settings, lookOf, type Preset, type Quality } from './quality.ts';
+import { flightSection, handsSection, lightSection, qualitySection, timeSection } from './sections.ts';
 import { buildMarbles, marbleField, type Marbles } from './scene/marbles.ts';
 import { Day, sunHeight } from './world/day.ts';
 import { grounds } from './world/grounds.ts';
 import { soil } from './world/soils.ts';
 import { MOST_FAMILIES, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf, type Ground } from './world/ground.ts';
+import { PLACES, gaze, placeOf, type Place } from './world/places.ts';
 import { Steady } from './steady.ts';
 import { oceanAt, swimming } from './world/current.ts';
 import { drapery } from './world/drapery.ts';
+import { Kept, within } from './store.ts';
 import { Walker } from './world/walker.ts';
 
 // The engine's code has been read and runs: from here on it says itself what went wrong (index.html).
@@ -50,8 +59,7 @@ const count = (n: number): string => n.toLocaleString('en-GB');
 
 /** What a scene adds to the page. */
 interface Stage {
-    readonly controls: readonly Control[];
-    readonly slides?: readonly Slide[];
+    readonly sections: readonly Section[];
     readonly levers: Readonly<Record<string, unknown>>;
     home(): void;
     /** How much of the first ground is in, 0 to 1, a few frames late. 1: the start-up screen may go. */
@@ -62,9 +70,28 @@ interface Stage {
     /** Before each frame. */
     step(seconds: number, gap: number): void;
     rows(panel: Panel): void;
+    /** Room for the ground: what it has, and how to begin with another. */
+    readonly room?: { readonly now: number; readonly most: number; begin(times: number): void };
+    /** Ms the card had to do in the last frame, without what can wait. */
+    load?(): number;
+    /** The passes have to be timed for a while, though nobody reads the numbers. */
+    learning?(): boolean;
 }
 
-async function marbles(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Stage> {
+/** What was kept from the last visit; and what of it this one goes by: if a start with it did not come to its end, not the settings,
+ * nor the room on the card: one of them may have been too much. */
+const kept = new Kept();
+const failed = kept.get('starting') === true;
+const settings = new Settings(kept, failed);
+// The second time in a row they are let go: whichever was too much would be too much for ever, and every other start failed. Not the first time, for a second page
+// that opens while the first one still starts looks the same.
+if (failed && kept.get('fell') === true) for (const name of ['quality', 'light', 'room', 'fell'] as const) kept.set(name, undefined);
+else if (failed) kept.set('fell', true);
+const keepFlight = (camera: Camera): void => kept.set('flight', camera.habits);
+/** The card gave up while the page started. */
+let gaveUp = false;
+
+async function marbles(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => void): Promise<Stage> {
     let scene: Marbles | null = null;
     const home = (): void => {
         const away = scene!.extent;
@@ -80,7 +107,7 @@ async function marbles(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<St
     };
     await build(number('splats', 10.5));
     return {
-        controls: [], levers: { splats: build }, home, step: () => undefined, settled: () => 1,
+        sections: [flightSection(camera, { home, list, keep: () => keepFlight(camera) })], levers: { splats: build }, home, step: () => undefined, settled: () => 1,
         rows: (panel) => {
             panel.row('Splats in scene', millions(scene!.splatCount), true);
             panel.row('Splats drawn', millions(renderer.drawn.splats));
@@ -89,11 +116,10 @@ async function marbles(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<St
     };
 }
 
-const PLACE: Vec3 = [0.2, 0.6, -0.8];       // where the walk begins, as a direction from the middle
-const HOURS = 15.5;                         // and when
+const HOURS = 15.5;                         // when a walk begins that has no better hour of its own
 const DRAG = 0.008;                         // hours for each pixel of mouse travel, with L held
 
-async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Stage> {
+async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => void): Promise<Stage> {
     const { look } = renderer;
     const withCloth = options.get('cloth') === '1';
     // Load the shore tools alongside the water pipelines. Marbles need neither.
@@ -109,7 +135,8 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     sea.enabled = options.get('water') !== '0';
     renderer.water = sea;
     // The store's size is a setting: more room on the card, more ground held at full detail. A buffer may be 2 GB at most.
-    const share = Math.min(number('room', ROOM_SHARE), largestRoom(gpu.device.limits));
+    const largest = largestRoom(gpu.device.limits);
+    const share = Math.min(number('room', failed ? ROOM_SHARE : within(kept.get('room'), 0.5, 4.2, ROOM_SHARE)), largest);
     const aspect = Math.min(number('aspect', 0), 0.2);
     const amount = Number(options.get('sand') ?? 1);
     const sand = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 1;
@@ -134,7 +161,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     if (clouds) {
         renderer.clouds = clouds;
         const share = Number(options.get('clouds') ?? clouds.amount);
-        if (Number.isFinite(share)) clouds.amount = Math.min(1, Math.max(0, share));
+        if (Number.isFinite(share)) clouds.amount = Math.min(2, Math.max(0, share));
     }
     if (mist) {
         renderer.mist = mist;
@@ -152,15 +179,17 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const cloth = await drapery(gpu, camera, sea, options.get('wash') === '1', withCloth);
     sea.open.amount = options.get('openSea') === '0' ? 0 : 1;
     if (options.get('calm') === '1') sea.waves = 0;
+    // Somewhere else than this world's own places: `?at=`, or `mote.go`. The home bay stays the start.
+    let place: Place | undefined = placeOf(options.get('at') ?? '');
     const walker = new Walker();
     const trunks = new Trunks();
     const audio = new WorldSound();
-    const day = new Day(BAY, withCloth ? HOURS : 16.65);
+    const day = new Day(place?.at ?? BAY, place || withCloth ? HOURS : 16.65);
     look.sun = day.sun;
     const at_ = (hours: number): void => { day.set(hours); look.sun = day.sun; };
     let dragging = false;
-    window.addEventListener('keydown', (event) => { if (event.code === 'KeyL') dragging = true; });
-    window.addEventListener('keyup', (event) => { if (event.code === 'KeyL') dragging = false; });
+    window.addEventListener('keydown', (event) => { if (camera.keys.of(event.code) === 'sun' && !event.ctrlKey && !event.metaKey && !event.altKey) dragging = true; });
+    window.addEventListener('keyup', (event) => { if (camera.keys.of(event.code) === 'sun') dragging = false; });
     window.addEventListener('blur', () => { dragging = false; });
     camera.grab = (x) => { if (dragging) at_(day.hours + x * DRAG); return dragging; };
     const shovel = spade(gpu, renderer, camera, sea, sand, cloth.release);
@@ -184,23 +213,37 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     };
 
     let launching = 0;
+    // Each way to move has its own speed, set with the wheel, and comes back to it.
+    const speeds = { foot: 3, air: 40 };
     const walk = (on: boolean): void => {
+        if (on !== camera.walking) speeds[camera.walking ? 'foot' : 'air'] = camera.speed;
         camera.walking = on;
-        camera.speed = on ? 3 : 40;
+        camera.speed = speeds[on ? 'foot' : 'air'];
     };
-    const length = Math.hypot(...PLACE);
-    const at = (away: number): Vec3 => [PLACE[0] / length * away, PLACE[1] / length * away, PLACE[2] / length * away];
-    const travel = (to: 'beach' | 'rocks' | 'hills' | 'water' | 'meadow' | 'studio' | Site) => {
+    const at = (away: number): Vec3 => { const p = place?.at ?? PLACES.start.at as unknown as Vec3; return p.map((v) => v / Math.hypot(...p) * away) as Vec3; };
+    /** Which of this world's places one went to last, for the panel. */
+    let went = '', clock: Vec3 = place?.at ?? BAY;
+    const travel = (to: 'beach' | 'rocks' | 'hills' | 'water' | 'meadow' | 'studio' | Site | Place) => {
         shovel.equip(false);
         cloth.leave();
+        if (typeof to === 'string' || 'id' in to) place = undefined;
+        went = typeof to === 'string' ? to : 'id' in to ? to.id : '';
         walk(false);
+        [speeds.foot, speeds.air] = [3, 40];
+        camera.speed = speeds.air;
         walker.forget();
         renderer.upscaler.forget();
         clouds?.forget();
         mist?.forget();
         launching = 0.45;
-        if (mapped) { day.move(typeof to === 'string' ? BAY : to.centre); look.sun = day.sun; }
-        if (typeof to !== 'string') {
+        // The clock is that of the place, where it lies far from the last one.
+        const here = typeof to === 'string' ? BAY : 'at' in to ? to.at : mapped ? to.centre : BAY;
+        if (here !== clock) { clock = here; day.move(here); look.sun = day.sun; }
+        if (typeof to !== 'string' && 'at' in to) {
+            const eye = at(RADIUS + 15000), ahead = gaze(to);
+            camera.look(eye, eye.map((v, k) => v + ahead[k]!) as Vec3);
+            walk(true);
+        } else if (typeof to !== 'string') {
             const landing = to.id === 'lake' || to.id === 'fen' ? 17000 : 0;
             const point = to.centre.map((v,i) => v * RADIUS + landing * to.east[i]!) as Vec3;
             const radius = Math.hypot(...point);
@@ -242,12 +285,17 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             travel('meadow');
             camera.turn(2.55);
             camera.pitch = 0.26;
+            went = 'grove';
         } else if (site && !classic) travel(site);
         else if (id === 'beach' || id === 'meadow' || id === 'hills' || id === 'water' || id === 'rocks') travel(id);
         else return false;
         return true;
     };
+    /** What the panel offers: the walks round the home bay, and the atlas's own. */
+    const destinations: readonly (readonly [id: string, title: string])[] = [['beach', 'Beach'], ['water', 'Waterline'], ['rocks', 'Rocks'], ['hills', 'Hills'], ['meadow', 'Meadow'],
+        ...(trees ? [['grove', 'Grove'] as const] : []), ...(classic ? [] : sites.filter((s) => s.id !== 'grove').map((s) => [s.id, s.title] as const))];
     const home = () => {
+        if (place) { travel(place); return; }
         if (visit(options.get('biome') ?? '')) return;
         travel(withCloth ? 'studio' : options.has('meadow') ? 'meadow' : options.get('water') === '1' ? 'rocks' : 'beach');
     };
@@ -258,18 +306,28 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         walker.forget();
         camera.look(at(RADIUS * 2.9), [0, 0, 0]);
     };
+    const go = (where: string): boolean => {
+        const next = placeOf(where);
+        if (!next) return false;
+        if (next !== place) {
+            place = next;
+            travel(next);
+        }
+        return true;
+    };
     home();
     // Paces the making of ground: see governor.ts. `mote.govern(false)` lets it rest, to see what it does.
     const governor = new Governor(MOST_FAMILIES);
     let governed = true;
     renderer.timer.onWhole = (ms) => {
-        // Each pass is timed only while the readouts are shown. What was measured last says nothing of the ground made since.
+        // Each pass is timed only while the readouts are shown, or for the first ground made in view. What was measured last says nothing of the ground made since.
         const making = renderer.watch ? renderer.timer.mean.get('build') : undefined;
         if (governed) governor.hear(ms, MOST_FAMILIES, scene.stats.waiting > 0, renderer.drawn.late / Math.max(1, renderer.drawn.pages), making);
         renderer.share = governed ? governor.families / MOST_FAMILIES : 1;
         whole = Math.max(whole, ms);
+        last = ms;
     };
-    let whole = 0;
+    let whole = 0, last = 0;
     let lastMade = 0;
     let lastAt = performance.now();
     let worst = 0;
@@ -291,12 +349,11 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         if (cloth.present && cloth.sheet.nearby(camera.eye)) cloth.sheet.reset();
         else placeCloth(cloth.sheet.fabric);
     };
-    const coast: Control[] = [
-        { label: 'Go to meadow', key: '0', act: () => travel('meadow') },
-        { label: 'Water', key: 'Y', state: () => sea.enabled, act: () => { sea.enabled = !sea.enabled; } },
-        { label: 'Go to waterline', key: 'Z', act: () => travel('water') },
-        { label: 'Swim', key: '1', state: () => swim, act: () => { swim = !swim; } },
-        { label: 'Run waves and wind', key: 'Q', state: () => sea.running, act: () => { sea.running = !sea.running; } },
+    const coast: Item[] = [
+        { kind: 'switch', label: 'Water', key: 'water', state: () => sea.enabled, act: () => { sea.enabled = !sea.enabled; } },
+        { kind: 'switch', label: 'Swim', key: 'swim', state: () => swim, act: () => { swim = !swim; }, hint: 'In flight under water: the current carries you, and you rise towards the surface.' },
+        { kind: 'switch', label: 'Run waves and wind', key: 'waves', state: () => sea.running, act: () => { sea.running = !sea.running; } },
+        { kind: 'button', label: 'Go to the waterline', key: 'waterline', act: () => travel('water') },
     ];
     type WaterSetting = 'waves' | 'swell' | 'foam' | 'interaction' | 'breakers' | 'port' | 'rim' | 'spray' | 'caustics' | 'wind' | 'offshore' | 'rollers'
         | 'ocean' | 'lagoon' | 'silt' | 'bubbles' | 'lens' | 'current' | 'kelpRange' | 'flecks' | 'kelp' | 'damp' | 'clarity' | 'reflections' | 'glint' | 'rough' | 'refraction';
@@ -321,7 +378,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         if (clouds && value !== undefined && Number.isFinite(value)) clouds[name] = Math.min(high, Math.max(low, value));
         return clouds?.[name] ?? 0;
     };
-    const overcast = sky('amount', 0, 1);
+    const overcast = sky('amount', 0, 2);
     const autumn = forest('autumn', 0, 1);
     if (options.has('autumn')) autumn(Number(options.get('autumn') || 1));
     const wind = seaLever('wind', 0, 2);
@@ -331,47 +388,58 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const breakers = seaLever('breakers', 0, 1.5);
     const interaction = seaLever('interaction', 0, 1);
     const ocean = seaLever('ocean', 0, 1);
-    const tideSlide: Slide[] = [
-        ...(clouds ? [{ label: 'Clouds', least: 0, most: 1, step: 0.01, value: overcast, said: () => overcast() === 0 ? 'None' : Math.round(overcast() * 100) + '%', set: overcast }] : []),
-        ...(trees ? [{ label: 'Autumn leaves', least: 0, most: 1, step: 0.01, value: autumn, said: () => Math.round(autumn() * 100) + '%', set: autumn }] : []),
-        { label: 'Coastal wind', least: 0, most: 2, step: 0.05, value: () => wind(), said: () => wind().toFixed(2) + '×', set: wind },
-        { label: 'Sea level', least: -5, most: 5, step: 0.05, value: () => tide(), said: () => tide().toFixed(2) + ' m', set: tide },
-        { label: 'Swell', least: 0, most: 2.5, step: 0.05, value: () => swell(), said: () => swell().toFixed(2) + '×', set: swell },
+    const skySlides: Slider[] = [
+        ...(clouds ? [{ kind: 'slider', label: 'Clouds', least: 0, most: 2, step: 0.01, value: overcast, hint: 'To the middle more clouds, past it the gaps between them close.',
+            said: () => { const a = overcast(); return a === 0 ? 'None' : a <= 1 ? `${Math.round(a * 100)} %` : a < 2 ? `closing, ${Math.round(a * 100 - 100)} %` : 'Overcast'; }, set: overcast } as const] : []),
+        ...(trees ? [{ kind: 'slider', label: 'Autumn leaves', least: 0, most: 1, step: 0.01, value: autumn, said: () => Math.round(autumn() * 100) + '%', set: autumn } as const] : []),
+    ];
+    const waterSlides: Slider[] = [
+        { kind: 'slider', label: 'Coastal wind', least: 0, most: 2, step: 0.05, value: () => wind(), said: () => wind().toFixed(2) + '×', set: wind },
+        { kind: 'slider', label: 'Sea level', least: -5, most: 5, step: 0.05, value: () => tide(), said: () => tide().toFixed(2) + ' m', set: tide },
+        { kind: 'slider', label: 'Swell', least: 0, most: 2.5, step: 0.05, value: () => swell(), said: () => swell().toFixed(2) + '×', set: swell },
         // Off: the sea as it was before, so that the two can be held against each other from one spot.
-        { label: 'Open sea waves', least: 0, most: 1, step: 1, value: () => openSea(), said: () => openSea() ? 'On' : 'Off', set: openSea },
-        { label: 'Sea wind', least: 0, most: 15, step: 0.5, value: () => seaWind(), said: () => seaWind().toFixed(1) + ' m/s', set: seaWind },
-        { label: 'Foam', least: 0, most: 2, step: 0.05, value: () => foam(), said: () => foam().toFixed(2) + '×', set: foam },
-        { label: 'Breaking waves', least: 0, most: 1.5, step: 0.05, value: () => breakers(), said: () => breakers().toFixed(2) + '×', set: breakers },
-        { label: '3D currents', least: 0, most: 1, step: 0.05, value: () => ocean(), said: () => Math.round(ocean() * 100) + '%', set: ocean },
+        { kind: 'slider', label: 'Open sea waves', least: 0, most: 1, step: 1, value: () => openSea(), said: () => openSea() ? 'On' : 'Off', set: openSea },
+        { kind: 'slider', label: 'Sea wind', least: 0, most: 15, step: 0.5, value: () => seaWind(), said: () => seaWind().toFixed(1) + ' m/s', set: seaWind },
+        { kind: 'slider', label: 'Foam', least: 0, most: 2, step: 0.05, value: () => foam(), said: () => foam().toFixed(2) + '×', set: foam },
+        { kind: 'slider', label: 'Breaking waves', least: 0, most: 1.5, step: 0.05, value: () => breakers(), said: () => breakers().toFixed(2) + '×', set: breakers },
+        { kind: 'slider', label: '3D currents', least: 0, most: 1, step: 0.05, value: () => ocean(), said: () => Math.round(ocean() * 100) + '%', set: ocean },
         ...(cache ? [{
-            label: 'Ocean SDF boundaries', least: 0, most: 1, step: 1,
+            kind: 'slider', label: 'Ocean SDF boundaries', least: 0, most: 1, step: 1,
             value: () => Number(sea.surf.ocean.fractional), said: () => sea.surf.ocean.fractional ? 'On' : 'Off',
             set: (value: number) => { sea.surf.ocean.fractional = value === 1; },
-        }] : []),
-        { label: 'Wave rebound', least: 0, most: 1, step: 0.05, value: () => interaction(), said: () => Math.round(interaction() * 100) + '%', set: interaction },
-        { label: 'Spray', least: 0, most: 2, step: 0.05, value: () => spray(), said: () => spray().toFixed(2) + '×', set: spray },
+        } as const] : []),
+        { kind: 'slider', label: 'Wave rebound', least: 0, most: 1, step: 0.05, value: () => interaction(), said: () => Math.round(interaction() * 100) + '%', set: interaction },
+        { kind: 'slider', label: 'Spray', least: 0, most: 2, step: 0.05, value: () => spray(), said: () => spray().toFixed(2) + '×', set: spray },
     ];
     return {
-        slides: [{ label: 'Time of day', least: 0, most: 24, step: 0.02, value: () => day.hours, said: () => day.clock, set: at_ }, ...cloth.slides, ...tideSlide,
-            { label: 'World volume', least: 0, most: 1, step: 0.01, value: audio.gain, said: () => Math.round(audio.gain() * 100) + '%', set: audio.gain }],
-        controls: [
-            { label: 'World sound', key: 'E', state: audio.sound, act: () => audio.sound(!audio.sound()) },
-            { label: 'Item wheel', key: '6', act: items.open },
-            { label: 'Shovel', key: '9', state: () => renderer.digging, act: shovel.toggle },
-            { label: 'Drop cloth', key: '2', act: drop },
-            ...cloth.controls.slice(1), ...coast,
-            { label: 'Let the day run', key: 'T', state: () => day.running, act: () => { day.running = !day.running; } },
-            { label: 'Shadows', key: 'X', state: () => look.shadows, act: () => { look.shadows = !look.shadows; } },
-            { label: 'Coloured bounce', key: '', state: () => look.colouredBounce, act: () => { look.colouredBounce = !look.colouredBounce; } },
-            { label: 'Light in twelve bands', key: '', state: () => look.bands, act: () => { look.bands = !look.bands; } },
-            { label: 'Magenta sky', key: 'M', state: () => look.magenta, act: () => { look.magenta = !look.magenta; } },
-            { label: 'Slide detail', key: 'N', state: () => look.slide, act: () => { look.slide = !look.slide; } },
-            { label: 'Pop meter', key: 'K', state: () => look.pops, act: () => { look.pops = !look.pops; } },
-            { label: 'Close gaps', key: 'G', state: () => look.closing, act: () => { look.closing = !look.closing; } },
-            { label: 'Blend splats', key: 'J', state: () => look.filter, act: () => { look.filter = !look.filter; } },
-            { label: 'Walk', key: 'F', state: () => camera.walking, act: () => walk(!camera.walking) },
-            { label: 'Go to orbit', key: 'O', act: orbit },
+        sections: [
+            flightSection(camera, { home, list, orbit, walk, clearance: () => walker.clearance, keep: () => keepFlight(camera) }),
+            timeSection(day, { places: destinations, place: () => went, go: (name) => { visit(name); }, at: at_ }),
+            { id: 'sky', title: 'Sky and plants', items: [...skySlides, { kind: 'button', label: 'Go to the meadow', key: 'meadow', act: () => travel('meadow') }] },
+            { id: 'water', title: 'Water', items: [...coast, cloth.tide, cloth.calm, ...waterSlides] },
+            { id: 'things', title: 'Cloth and shovel', items: [
+                { kind: 'button', label: 'Item wheel', key: 'items', act: items.open },
+                { kind: 'switch', label: 'Shovel', key: 'shovel', state: () => renderer.digging, act: shovel.toggle },
+                { kind: 'button', label: 'Drop cloth', key: 'drop', act: drop },
+                ...cloth.items,
+            ] },
+            { id: 'sounds', title: 'Sound', items: [
+                { kind: 'switch', label: 'World sound', key: 'sound', state: audio.sound, act: () => { audio.sound(!audio.sound()); } },
+                { kind: 'slider', label: 'World volume', least: 0, most: 1, step: 0.01, value: audio.gain, said: () => Math.round(audio.gain() * 100) + ' %', set: audio.gain },
+            ] },
         ],
+        room: {
+            now: share, most: largest,
+            begin: (times) => {
+                kept.set('room', times);
+                const address = new URL(location.href);
+                // In a browser that keeps nothing the address says it.
+                if (kept.get('room') === times) address.searchParams.delete('room'); else address.searchParams.set('room', String(times));
+                if (address.href === location.href) location.reload(); else location.href = address.href;
+            },
+        },
+        load: () => (governed ? governor.rest : last),
+        learning: () => governed && !governor.learned && scene.stats.waiting > 0,
         levers: {
             seed: () => planet, newWorld: nextWorld, visit,
             time: (hours?: number) => { if (hours !== undefined) at_(hours); return day.hours; },
@@ -479,6 +547,9 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             },
             water: (on?: boolean) => { sea.enabled = on ?? sea.enabled; return sea.enabled; },
             runWaves: (on?: boolean) => { sea.running = on ?? sea.running; return sea.running; },
+            /** To another place, by its name in places.ts or as three numbers. R comes back to it, and the clock is that of the new place. */
+            go: (...where: [string] | [number, number, number] | []) => (where.length === 0 || go(where.join()) ? (place?.at ?? BAY).join(', ')
+                : `No such place. There are ${Object.keys(PLACES).join(', ')}; or three numbers, a direction from the middle of the world`),
             govern: (on?: boolean) => { governed = on ?? governed; return governed; },
             making: (ms?: number) => { if (ms !== undefined && ms >= 0) governor.seenMs = ms; return governor.seenMs; },
             // Both colours are baked when the brick is made. Restart to replace all of them.
@@ -562,13 +633,15 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
             whole = 0;
             panel.row('Gaps closed, left', `${count(meter.gaps - meter.open)}, ${count(meter.open)}`);
             panel.row('Pops, limit 3', look.pops ? `${popped.patch} of 255, single pixels ${popped.p999}` : 'off');
-            panel.refresh();
             panel.row('World seed', planet.slice(0,20));
             panel.row('Sun above the horizon', `${sunHeight(look.sun, camera.eye).toFixed(1)}\u00b0`);
-            panel.row('Above the ground', Number.isFinite(walker.clearance) ? `${walker.clearance < 10 ? walker.clearance.toFixed(1) : count(Math.round(walker.clearance))} m` : '');
         },
     };
 }
+
+/** What `mote.show` calls things, and what they are in the renderer: every splat drawn whether needed or not, colour by page, a sky that cannot be
+ * mistaken for ground, detail that slides in rather than switches, the pop meter (draws everything twice), gaps closed, splats blended. */
+const SHOWN = { everything: 'everything', pages: 'showPages', magenta: 'magenta', slide: 'slide', pops: 'pops', gaps: 'closing', blended: 'filter' } as const;
 
 /** Longest the start-up screen waits for the first ground, ms. A slow card gets the world as it comes. */
 const LONGEST_START = 30000;
@@ -578,6 +651,20 @@ const LONGEST_START = 30000;
 const WARM_UP = 24;
 
 async function start(loading: Loading): Promise<void> {
+    // The keys first: the start-up screen names a few, as they are printed on this keyboard and as they were changed.
+    recall(kept.get('letters'));
+    const keys = new Keys(kept.get('keys'));
+    let named = (): void => { keys.follow(); loading.name(keys); };
+    named();
+    void hearLayout().then(() => named());
+    // Before anybody else hears of the key: the first Y pressed on a German keyboard must do what Y does.
+    window.addEventListener('keydown', (event) => {
+        if (!learn(event)) return;
+        const letters = learned();
+        if (letters) kept.set('letters', letters);
+        named();
+    }, { capture: true });
+
     const canvas = document.getElementById('view') as HTMLCanvasElement;
     const context = canvas.getContext('webgpu');
     const gpu = await openGpu(showTrouble);
@@ -589,33 +676,57 @@ async function start(loading: Loading): Promise<void> {
 
     const renderer = new Renderer(gpu, format);
     const { look } = renderer;
-    const camera = new Camera();
+    Object.assign(look, lookOf(settings.now));
+    const light = new Lighting(look, kept, failed);
+    const camera = new Camera(keys);
+    camera.habits = kept.get('flight');
     camera.attach(canvas);
-    const stage = await (options.get('scene') === 'marbles' ? marbles : ground)(gpu, renderer, camera);
+    const list = new KeyList(keys, () => named());
+    const listed = (): void => { camera.held.clear(); list.open(); };
+    const stage = await (options.get('scene') === 'marbles' ? marbles : ground)(gpu, renderer, camera, listed);
     loading.begin('ground');
 
     // Every pixel of the window is drawn unless fewer lines are asked for: the owner times the real 4K picture, and a
-    // picture drawn smaller and stretched hid what 4K costs. 0 means the window's own lines.
+    // picture drawn smaller and stretched hid what 4K costs. 0 means the share of the window's own lines that the settings say.
     let lines = options.has('height') ? Math.round(number('height', 0)) : 0;
+    let pace = new Pace();
     const fit = (): void => {
         const ratio = window.devicePixelRatio || 1;
         canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
         canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
-        const drawn = lines > 0 ? Math.min(lines, canvas.height) : canvas.height;
+        const drawn = lines > 0 ? Math.min(lines, canvas.height) : Math.round(canvas.height * (settings.now.inside || pace.share));
         renderer.resize(Math.max(8, Math.round(drawn * canvas.width / canvas.height)), drawn, canvas.width, canvas.height);
     };
     new ResizeObserver(fit).observe(canvas);
     fit();
 
-    const panel = new Panel([
-        ...stage.controls,
-        { label: 'Draw every splat', key: 'B', state: () => look.everything, act: () => { look.everything = !look.everything; } },
-        { label: 'Show pages', key: 'P', state: () => look.showPages, act: () => { look.showPages = !look.showPages; } },
-        { label: 'Smooth over time', key: 'U', state: () => look.upscale, act: () => { look.upscale = !look.upscale; } },
-        { label: 'Draw two thirds of the lines', key: 'I', state: () => lines > 0, act: () => { lines = lines > 0 ? 0 : Math.round(canvas.height * 2 / 3); fit(); } },
-        { label: 'Back to the start', key: 'R', act: stage.home },
-    ], stage.slides);
-    panel.note(gpu.hint);
+    let watched = false;
+    const panel = new Panel(keys, kept, [
+        ...stage.sections,
+        lightSection(light),
+        qualitySection(settings, { size: () => `${renderer.width} x ${renderer.height}`, lines: () => lines > 0, share: () => { lines = 0; }, room: stage.room }),
+        handsSection(camera, { list: listed, keep: () => keepFlight(camera) }),
+        // By the sea the view comes first: the panel begins as its circle.
+    ], !renderer.water && !renderer.cloth);
+    named = () => { keys.follow(); loading.name(keys); panel.name(); list.name(); };
+    named();
+    keys.onChange = () => { kept.set('keys', keys.kept()); named(); };
+    panel.note(failed ? 'The last start did not come to its end, so this one began with the usual settings.' : gpu.hint, failed);
+
+    let before = settings.now;
+    settings.onChange = () => {
+        const { now } = settings, was = lookOf(before);
+        // Only what this change is about: the rest may have been turned with a lever since.
+        for (const [name, value] of Object.entries(lookOf(now))) if (was[name as keyof typeof was] !== value) Object.assign(look, { [name]: value });
+        if (now.inside !== before.inside) { lines = 0; pace = new Pace(); }
+        before = now;
+        fit();
+    };
+    const told = renderer.timer.onWhole;
+    renderer.timer.onWhole = (ms) => {
+        told?.(ms);
+        if (started && lines === 0 && settings.now.inside === 0 && pace.hear(stage.load?.() ?? ms)) fit();
+    };
 
     const lever = <K extends 'radius' | 'spacing' | 'widest' | 'blend' | 'detail' | 'build' | 'bounce' | 'exposure'>(name: K) => (value?: number): number => {
         if (value !== undefined && value > 0) look[name] = value;
@@ -631,19 +742,28 @@ async function start(loading: Loading): Promise<void> {
         detail: lever('detail'),
         build: lever('build'),
         bounce: lever('bounce'),
-        colouredBounce: (on?: boolean) => { look.colouredBounce = on ?? look.colouredBounce; return look.colouredBounce; },
-        bands: (on?: boolean) => { look.bands = on ?? look.bands; return look.bands; },
+        colouredBounce: (on?: boolean) => { if (on !== undefined) light.set({ colouredBounce: on }); return look.colouredBounce; },
+        bands: (on?: boolean) => { if (on !== undefined) light.set({ bands: on }); return look.bands; },
         exposure: lever('exposure'),
+        /** Switches for looking at the engine itself. What is given is changed. */
+        show: (wanted: Partial<Record<keyof typeof SHOWN, boolean>> = {}) => {
+            for (const [name, on] of Object.entries(wanted)) { const at = SHOWN[name as keyof typeof SHOWN]; if (at && typeof on === 'boolean') look[at] = on; }
+            return Object.fromEntries(Object.entries(SHOWN).map(([name, at]) => [name, look[at]]));
+        },
         haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
         skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },
-        upscale: (on?: boolean) => { look.upscale = on ?? look.upscale; return look.upscale; },
+        upscale: (on?: boolean) => { if (on !== undefined) settings.set({ smooth: on }); return look.upscale; },
+        /** One of the sets, or any of the values that make one: src/quality.ts. */
+        quality: (wanted?: Preset | Partial<Quality>) => { if (wanted !== undefined) settings.set(wanted); return { set: settings.preset ?? 'own', ...settings.now }; },
+        /** Has each pass timed although no numbers are shown, for whoever reads `renderer.timer`. */
+        watch: (on?: boolean) => { watched = on ?? watched; return watched; },
         sharpen: (value?: number) => { if (value !== undefined && value >= 0 && value <= 1) renderer.upscaler.sharpness = value; return renderer.upscaler.sharpness; },
         history: (frames?: number) => { if (frames !== undefined && frames >= 1) renderer.upscaler.most = frames; return renderer.upscaler.most; },
         directHistory: (on?: boolean) => renderer.upscaler.direct = on ?? renderer.upscaler.direct,
         roundHistory: (on?: boolean) => renderer.upscaler.rounding = on ?? renderer.upscaler.rounding,
         ages: (on?: boolean) => { renderer.upscaler.showAge = on ?? renderer.upscaler.showAge; return renderer.upscaler.showAge; },
         shownDetail: (share?: number) => { if (share !== undefined && share >= 0 && share <= 1) look.shownDetail = share; return look.shownDetail; },
-        height: (value?: number) => { if (value === 0 || (value && value >= 90)) { lines = Math.round(value); fit(); } return lines || canvas.height; },
+        height: (value?: number) => { if (value === 0 || (value && value >= 90)) { lines = Math.round(value); fit(); } return renderer.height; },
         sun: (x?: number, y?: number, z?: number) => {
             if (x !== undefined && y !== undefined && z !== undefined) look.sun = [x, y, z];
             return look.sun;
@@ -665,10 +785,12 @@ async function start(loading: Loading): Promise<void> {
     let warmup = 0;
     let done: Promise<unknown> = Promise.resolve();     // the card's work up to the last frame, until `started`
     let lost = false;           // a card that is gone is always done at once: the page would run round and never show why
-    void gpu.device.lost.then(() => { lost = true; });
+    // Lost before the start has come to its end: that start has failed, whatever the visitor does next, and the next one goes without the settings.
+    void gpu.device.lost.then(() => { lost = true; gaveUp ||= !started; });
     const reveal = async (): Promise<void> => {
+        if (!lost) kept.set('starting', false);
+        if (!lost && !failed) kept.set('fell', undefined);
         await loading.finish();
-        if (renderer.water || renderer.cloth) panel.toggle();
         panel.show();
         document.documentElement.dataset.ready = 'true';
     };
@@ -676,10 +798,12 @@ async function start(loading: Loading): Promise<void> {
         const gap = Math.min(0.1, Math.max(0, (now - last) / 1000));
         const seconds = steady.next(gap);
         last = now;
+        // Who holds a key behind the start-up screen would have gone somewhere by the time it is gone. Still held then, it counts from there.
+        if (!started) camera.held.clear();
         camera.step(seconds);
         // Behind the start-up screen frames follow the card's pace: the governor must not take that for the screen's.
         stage.step(seconds, started ? gap : 0);
-        renderer.watch = panel.visible;
+        renderer.watch = watched || panel.measuring || renderer.timer.onFrame !== null || (started && (stage.learning?.() ?? false));
         if (!started && building) {
             renderer.buildStep(camera.view());
         } else {
@@ -730,7 +854,8 @@ async function start(loading: Loading): Promise<void> {
         if (now - counted >= 250) {
             const rate = (frames * 1000 / (now - counted)).toFixed(0);
             panel.rate(`${rate} fps`);
-            if (panel.visible) {
+            if (panel.visible) panel.refresh();
+            if (panel.measuring) {
                 panel.row('Drawn inside', `${renderer.width} x ${renderer.height}`);
                 panel.row('Shown at', `${canvas.width} x ${canvas.height}`);
                 stage.rows(panel);
@@ -739,9 +864,6 @@ async function start(loading: Loading): Promise<void> {
                     const t = renderer.timer.mean.get(name);
                     if (t !== undefined) panel.row(name[0]!.toUpperCase() + name.slice(1), `${t.toFixed(2)} ms`, i === 0);
                 });
-                const moving = Math.hypot(...camera.motion);
-                panel.row('Speed', `${count(Number((moving > 0.05 ? moving : 0).toPrecision(2)))} m/s`, true);
-                panel.row('Wheel set to', `${count(Number(camera.speed.toPrecision(2)))} m/s`);
             }
             frames = 0;
             counted = now;
@@ -764,6 +886,10 @@ declare global {
     interface Window { mote: Record<string, unknown> }
 }
 
+// Should this start not come to its end, the next one goes without the settings: one of them may be too much for the card.
+// Somebody who only leaves before it has come to its end is not taken for that.
+kept.set('starting', true);
+window.addEventListener('pagehide', () => { if (!gaveUp && document.documentElement.dataset.ready !== 'failed') kept.set('starting', false); });
 const loading = new Loading();
 start(loading).catch((error: unknown) => {
     loading.fail(error);

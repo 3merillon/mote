@@ -83,7 +83,14 @@ fn march(view: vec3f, up: vec3f, mu: f32, stop: f32, start: f32) -> Drawn {
         a = first;
     }
 
+    // From below a closed layer is the grey sky that lights the land, and so as bright as `whole_sky` says: worked out from the sun, it had a sunny side.
+    let shut = under_shut(F);
+    var grey = vec3f(0.0);
     let sun_mu = dot(F.sun, up);
+    if (shut > 0.0) {
+        let at = inset(vec2f((sun_mu + 0.3) / 1.3, sqrt(clamp(F.high / AIR, 0.0, 1.0))), vec2f(128.0, 16.0));
+        grey = textureSampleLevel(whole, level_, at, 0, 0.0).rgb + textureSampleLevel(whole, level_, at, 1, 0.0).rgb * max(mu, 0.0) + NIGHT;
+    }
     let nu = dot(view, F.sun);
     let w0 = mix(lobe(nu, 0.80), lobe(nu, -0.28), 0.34);
     let w1 = 0.62 * mix(lobe(nu, 0.80 * 0.45), lobe(nu, -0.28 * 0.45), 0.34);
@@ -137,7 +144,8 @@ fn march(view: vec3f, up: vec3f, mu: f32, stop: f32, start: f32) -> Drawn {
         let sky_ = (base + 0.55 * rise) * mix(0.34, 1.0, h) * mix(0.55, 1.0, open)
                  + vec3f(0.085, 0.085, 0.075) * sun_base * max(here, 0.0) * (1.0 - h) * 0.6 + vec3f(0.0005, 0.0007, 0.0012);
         let gone = 1.0 - exp(-loss * (t1 - t0));
-        r.light += r.left * gone * (sun * 2.0 + sky_ * 1.35);
+        // Folds that hang low are darker, and where it is thin one sees further up into it.
+        r.light += r.left * gone * mix(sun * 2.0 + sky_ * 1.35, grey * mix(0.80, 1.25, smoothstep(0.0, 0.6, h)), shut);
         far += r.left * gone * t;
         weight += r.left * gone;
         r.left *= 1.0 - gone;

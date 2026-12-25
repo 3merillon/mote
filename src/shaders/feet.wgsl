@@ -1,8 +1,9 @@
 //! uses field forest stones stored sand owner shard rubble
 // WHY: the ground exists only on the card, so this tells the host where it is: under the eye, and around the
-// way it is going. The host lays out the same points: see src/world/walker.ts.
+// way it is going, and how high the land is there. The host lays out the same points: see src/world/walker.ts.
 
-@group(0) @binding(3) var<storage, read_write> answers : array<vec4f>;
+// Four numbers for each: a ray down leaves its height, a point its way out and how far. The points' heights come last, behind the trunks (branches.wgsl).
+@group(0) @binding(3) var<storage, read_write> answers : array<f32>;
 
 @group(0) @binding(4) var surface: texture_2d<f32>;
 @group(0) @binding(5) var<storage,read> hits: array<vec2u>;
@@ -11,7 +12,9 @@
 
 const UNDER = 25u;      // 5 x 5 rays down, a quarter of a metre apart
 const ALONG = 39u;      // points along the way, closer together near the eye
+const TOPS = 64u * 4u + ALONG * 8u;
 const SECONDS = 0.8;    // as far as the eye gets in this time
+const OVER = 8.0;       // metres: a point in rock is told where the open air begins above it, up to here
 
 const PATIENCE = 700u;  // steps a ray may take
 
@@ -146,6 +149,17 @@ fn find_owner(i:u32) {
     workgroupBarrier();
 }
 
+fn write_(i: u32, answer: vec4f) {
+    for (var k = 0u; k < 4u; k++) { answers[i * 4u + k] = answer[k]; }
+}
+
+// How high the ground lies under a point in the open, seen from there, so below zero; 1e9 where the point is in rock.
+fn ground_from(at: vec3f, down: vec3f) -> f32 {
+    if (rock_at(at).w <= 0.0) { return 1e9; }
+    let far = to_ground(at, down, 1e8);
+    return select(1e9, -far, far >= 0.0);
+}
+
 // What every frame asks: the ground under the eye, or how far the rock is along the way.
 fn probe(i: u32) -> vec4f {
     let down = F.down;
@@ -183,12 +197,21 @@ fn probe(i: u32) -> vec4f {
     let rise = F.rise * seconds;
     let away = length(F.middle);
     let half_ = sin(0.5 * angle);
-    return rock_at(-down * (rise * cos(angle) - 2.0 * away * half_ * half_) + F.course * ((away + rise) * sin(angle)));
+    let p = -down * (rise * cos(angle) - 2.0 * away * half_ * half_) + F.course * ((away + rise) * sin(angle));
+    let rock = rock_at(p);
+    // A stone in the way has a top, and a flight goes over it; a wall has none.
+    if ((F.flags & ASK_TOPS) != 0u) {
+        let lift = select(0.0, OVER, rock.w <= 0.0);
+        let straight = normalize(F.middle - p);
+        let high = ground_from(p - straight * lift, straight);
+        answers[TOPS + i - UNDER] = select(high + lift, 1e9, high > 1e8);
+    }
+    return rock;
 }
 
 // Each probe is a group of its own, or the card runs all 64 in step and every one waits for the longest ray.
 @compute @workgroup_size(1)
-fn walk(@builtin(workgroup_id) id: vec3u) { answers[id.x] = probe(id.x); }
+fn walk(@builtin(workgroup_id) id: vec3u) { write_(id.x, probe(id.x)); }
 
 // With the shovel in hand the same, and what it would dig. The search for the stone's owner is shared by one group.
 @compute @workgroup_size(64)
@@ -250,5 +273,5 @@ fn main(@builtin(local_invocation_index) i: u32) {
             }
         }
     }
-    answers[i] = vec4f(answer.x,extra);
+    write_(i, vec4f(answer.x,extra));
 }

@@ -12,8 +12,8 @@ struct Sample { light : f32, waves : array<f32, 10> }       // the logarithm of 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> nodes : array<Node>;
 @group(0) @binding(2) var<storage, read> pages : array<Page>;
-@group(0) @binding(3) var<storage, read> place : array<u32>;
-@group(0) @binding(4) var<storage, read> look : array<vec2u>;
+@group(0) @binding(3) var<storage, read> place : array<Splat>;
+@group(0) @binding(4) var<storage, read> look : array<u32>;
 @group(0) @binding(5) var<storage, read> table : array<u32>;
 @group(0) @binding(6) var<storage, read_write> counts : array<atomic<u32>, 8>;
 @group(0) @binding(7) var<storage, read_write> samples : array<Sample>;
@@ -30,9 +30,9 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     let k = i * (pages[e].count / 4u);
     let splat = table[chunks_from(F) + e * 8u + k / CHUNK] * CHUNK + k % CHUNK;
     let h = cell_size(n.level);
-    let spot = Spot(corner_of(n.at, n.level), unpack_place(place[splat]) * 16.0 * h);
+    let spot = Spot(corner_of(n.at, n.level), unpack_place(place[splat].at) * 16.0 * h);
     var s : Sample;
-    s.light = log(dot(unpack_colour(look[splat].y), vec3f(0.33)) + 1e-4);
+    s.light = log(dot(unpack_colour(look[splat]), vec3f(0.33)) + 1e-4);
     for (var bits = 0u; bits < 10u; bits++) { s.waves[bits] = kept(f32(1u << bits) * STEP, h).x * noise_in(spot, bits, 300u + bits); }
     samples[(n.level - FIRST) * MOST_OF_EACH + turn] = s;
 }

@@ -32,9 +32,9 @@ export async function soundHolds(url: string): Promise<string> {
         };
         await page.press('H');
         await sample(true);
-        await page.press('E');
+        await page.press('M');
         await sample(false);
-        await page.press('E');
+        await page.press('M');
         await sample(true);
         await page.evaluate('mote.volume(0)');
         await sample(false);

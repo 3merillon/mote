@@ -85,6 +85,8 @@ export interface Feet {
     /** Level direction of travel, and how fast that goes round the world, radians a second. */
     course?: Vec3; arc?: number;
     /** How fast the eye climbs, and whatever the one who asks wants back with the answer. */
+    /** `tops`: also how high the land is at each point along the way. It costs a ray for each, so level flight and walking go without. */
+    tops?: boolean;
     rise?: number; way?: { r: number; up: Vec3; rise: number; level: number; course: Vec3 };
 }
 
@@ -109,7 +111,9 @@ const WORK_BYTES = 48;
 const METER_BYTES = 8;
 const RAYS = 25;                    // answers of feet.wgsl, four numbers each: rays down, then probes along the way
 const GROUND_WORDS = 64 * 4;
-const HEIGHTS = GROUND_WORDS + 39 * 8; // a tapered trunk segment per forward probe
+const PROBES = 39;                  // of those, the points along the way
+const TOPS = GROUND_WORDS + PROBES * 8; // behind a tapered trunk segment per probe: how high the land is at each
+const HEIGHTS = TOPS + PROBES;
 const STEPS_BYTES = 2048;
 const WIDE_BYTES = 16;
 const COUNT_BYTES = 48;             // a scene's own, at most
@@ -451,6 +455,8 @@ export class Renderer {
         if (cloudy) this.clouds!.write(r, view, sun, 0.5 * this.height / Math.tan(view.fov * 0.5), this.width, this.height);
         else r.set('clouds', [0, 0, 0, 1]);
         this.exposure = look.exposure * (real ? exposureFor(view.eye.reduce((sum, v, k) => sum + v / away * sun[k]!, 0), high) : 1);
+        // Under a closed layer the light is a third of a clear day's, and an eye opens up to it. Above the layer the sun is as bright as ever.
+        if (cloudy && this.clouds!.closed > 0) this.exposure *= 1 + 0.6 * this.clouds!.closed * Math.min(1, Math.max(0, 2 - high / 1.5));
         r.set('exposure', this.exposure);
         r.set('beams', cloudy ? this.clouds!.beams : 0);
         r.set('charts_from', this.charts.from);
@@ -469,7 +475,7 @@ export class Renderer {
         r.set('chunks', scene.chunkCount);
         r.set('flags', (look.everything ? 3 : 0) | (look.showPages ? 4 : 0) | (look.magenta ? 8 : 0)
             | (look.closing ? 0 : 16) | (look.filter ? 0 : 32) | (look.slide ? 0 : 64)
-            | (real ? 0 : 256) | (look.shadows ? 0 : 512) | (look.colouredBounce ? 1024 : 0) | (look.bands ? 2048 : 0));
+            | (real ? 0 : 256) | (look.shadows ? 0 : 512) | (look.colouredBounce ? 1024 : 0) | (look.bands ? 2048 : 0) | (this.feet?.tops ? 4096 : 0));
         r.set('feet', seen(this.feet?.at));
         r.set('down', this.feet?.down ?? [0, -1, 0]);
         r.set('course', this.feet?.course ?? [0, 0, 0]);
@@ -648,7 +654,9 @@ export class Renderer {
             const { clouds: heights, cloud_least: least } = this.record.layout.fields;
             cloudy?.survey(encoder, named, this.uniform, { clouds: heights!.offset, least: least!.offset }, this.charts);
             cloudy?.shadow(encoder, named, this.uniform, this.air);
-            this.air.draw(encoder, `${this.look.haze} ${this.look.bands}`, named);
+            // Under a closed layer the sky's light is that of the cloud, whose floor goes up and down with the land.
+            const shut = cloudy?.closed ?? 0;
+            this.air.draw(encoder, `${this.look.haze} ${this.look.bands}`, shut > 0 ? `${shut} ${this.turn >> 5}` : '', named);
         }
         if (groups.split && this.fragmentCount) run('splat',p.split,groups.split,1);
         // For the pop meter: the same camera, but still with the bricks and slides of the last frame.
@@ -672,7 +680,7 @@ export class Renderer {
         }
         // Filtering keeps the original depth in picture. Test blades against it
         // and give the cloth, water and temporal gather the nearest leaf.
-        if (this.trees) encoder.clearBuffer(this.heights, GROUND_WORDS * 4);
+        if (this.trees) encoder.clearBuffer(this.heights, GROUND_WORDS * 4, PROBES * 32);
         let base = this.filtered!;
         if (scene.ground && !this.look.plain) {
             // Wide was the last reader of hull depth. Reuse it for the leaves.
@@ -827,7 +835,11 @@ export class Renderer {
             if (feet) {
                 const found = new Float32Array(all, AT_HEIGHTS, HEIGHTS), heights = new Float32Array(RAYS);
                 for (let i = 0; i < RAYS; i++) heights[i] = found[i * 4]!;
-                this.onFeet?.(feet, heights, found.slice(RAYS * 4, GROUND_WORDS), found.slice(0, RAYS * 4), found.slice(GROUND_WORDS));
+                // Behind the probes, how high the land is at each.
+                const probes = new Float32Array(PROBES * 5);
+                probes.set(found.subarray(RAYS * 4, GROUND_WORDS));
+                if (feet.tops) probes.set(found.subarray(TOPS), PROBES * 4); else probes.fill(1e9, PROBES * 4);
+                this.onFeet?.(feet, heights, probes, found.slice(0, RAYS * 4), found.slice(GROUND_WORDS, TOPS));
             }
             if (pops) {
                 const first = AT_STEPS / 4;

@@ -312,10 +312,10 @@ fn open_sky(view: vec3f) -> vec3f {
     let dust = textureSampleLevel(skies, level_, at, 1, 0.0);
     let many_ = textureSampleLevel(skies, level_, at, 2, 0.0);
     let left = vec3f(gas.a, dust.a, many_.a);
-    var light = light_of(Glow(gas.rgb, dust.rgb, many_.rgb, left), nu) + NIGHT;
+    var light = light_under(Glow(gas.rgb, dust.rgb, many_.rgb, left), nu, grey_low(whole, level_, dot(F.sun, up))) + NIGHT;
     // The sun's disc, a little darker towards its edge.
     let off = length(view - F.sun) / SUN_WIDTH;
-    if (to_sea(F.high, mu) < 0.0) {
+    if (to_sea(F.high, mu) < 0.0 && under_shut(F) < 1.0) {
         if (off < 1.0) { light += left * SUN_POWER * 14.0 * (0.4 + 0.6 * sqrt(1.0 - off * off)); }
         // And the glare it makes in any eye.
         light += left * SUN_POWER * (0.5 * exp(-0.45 * max(off - 1.0, 0.0)) + 0.03 * exp(-0.06 * off));

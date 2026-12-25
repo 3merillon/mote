@@ -2,10 +2,6 @@
 
 # mote.gs
 
-> **An independent build, not the official version.** It builds on [mote](https://github.com/3merillon/mote) by
-> [@3merillon](https://x.com/3merillon) and adds forests, flowers, clouds, the real Earth and an open sea. The live demo
-> below is the original and has none of these; to see them, [run this build yourself](#run-it).
-
 mote.gs is a WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training,
 from orbit down to a pebble. It is written in TypeScript and WGSL, with no engine framework, no triangles for the ground and
 no sorting.
@@ -122,7 +118,7 @@ reloading clears temporary edits. Visiting a region within the same world keeps 
   **Savanna** for dry bunchgrass, **Dunes** for rust-coloured ridges and **Tundra** for low grass and granite.
 - Walk into the [maple grove](http://localhost:5200/?biome=grove&autumn=0.85). Open **H** and move
   **Autumn leaves** from green to red. Drag the sun with **L** held to move the dappled light.
-  Press **Q** to hold the wind. Look across the highland lake for conifers or visit the savanna for
+  Press **N** to hold the wind. Look across the highland lake for conifers or visit the savanna for
   broad, flat crowns. Trees follow the seed, height, slope and soil. Walk into a leaning trunk and
   slide around it, or fly into an outer bough and back away to see it spring back. Hold **L** and
   drag to see how the shadows of the distant crowns follow the sun.
@@ -131,7 +127,7 @@ reloading clears temporary edits. Visiting a region within the same world keeps 
 - Visit [Highland river](http://localhost:5200/?biome=river) or [Marsh creek](http://localhost:5200/?biome=creek).
   Press **F** to fly, then **Space** to rise. Follow the bends downhill to the lake.
   Descend into the channel and press **1** in flight. Stop paddling to feel the current.
-  Compare the middle with the shallows. Press **Q** to pause the water.
+  Compare the middle with the shallows. Press **N** to pause the water.
 - The [original terrain](http://localhost:5200/?world=classic) remains available for earlier surveyed views.
   Use the atlas to generate a seeded world from there.
 
@@ -183,15 +179,15 @@ the hole. Press **7** again to see backwash and a pool that slowly seeps away. D
 through the low side towards the sea to let it out sooner.
 
 Stand just to one side of the channel and look along the beach. Watch a stream leave
-the rim or turn upwards against a stone. **Q** freezes both the wave and the airborne
+the rim or turn upwards against a stone. **N** freezes both the wave and the airborne
 water. The beach uses 3D particles for water leaving and rejoining the shallow flow.
 The open ocean has depth-dependent wave motion. A 40 × 40 × 17.5 m volume follows
 the eye, solving local pressure, currents and entrained air. The top follows breaking
 waves and the base moves down with a deep dive. [How the ocean works](docs/ground-materials.md#ocean-volume).
 
-Press **Z** to reach the waterline. Press **1** in flight to swim, dive with **C** and
+Press **,** (comma) to reach the waterline. Press **1** in flight to swim, dive with **C** and
 look back at a breaking wave. Watch air trail behind the crest and rise. Compare **3D currents**
-at zero and full strength, letting several waves pass after each change. Pause with **Q**.
+at zero and full strength, letting several waves pass after each change. Pause with **N**.
 Look for grid lines, bubbles inside rock or the current moving with the camera.
 
 For the low slab ahead, turn slightly left and walk about 3.5 m. Aim down until the hint says
@@ -205,7 +201,7 @@ Open `/?sdfCache=1` to try 3D contact at the starting beach. Look along the side
 the wash. Set `mote.swell(1.7)` and `mote.liquid(2)` for a stronger test. Compare several waves
 with `mote.sdfCache(false)` and `mote.sdfCache(true)`, then dig beside the rock and split it.
 Look for spray sliding along the face or clearing an opening below it. Watch for drops jumping
-to the top, crossing a solid face or bouncing off an empty space after a split. **Q** pauses the waves.
+to the top, crossing a solid face or bouncing off an empty space after a split. **N** pauses the waves.
 The free liquid trial covers the starting 32 m square, from 1.5 m below mean sea level
 to 2.5 m above it. The shallow grid still handles pools and their spill levels.
 
@@ -214,7 +210,7 @@ Press **H** to open the panel. Switch **Ocean SDF boundaries** off and on while 
 across a partly submerged rock. Let several waves pass after each change. Dive with
 **C** in flight and watch the bubbles and suspended particles along the wall. Look for
 flow through solid faces, abrupt changes as you move, or a wave that keeps changing
-with **Q** paused. This switch leaves the free liquid trial alone.
+with **N** paused. This switch leaves the free liquid trial alone.
 
 The editable layer covers the sandy part of a 32 m square at the start. Each cell can rise or fall
 by about 48 cm. Dry banks slump further than damp ones. Water moves between neighbouring 5 cm
@@ -234,47 +230,64 @@ The sheet pauses when you are beyond 40 m from both its drop and the last drag.
 | Key | Does |
 | --- | --- |
 | Click, then mouse | Look around. Esc lets the mouse go. Dragging works too |
-| W A S D or arrows | Move. When flying, Space goes up and C down |
-| C while walking | Kneel, to look at a pebble |
-| F | Walk or fly. You start walking, 1.7 m above the sand |
-| Shift | Five times faster |
-| Wheel | Sets the speed. Up to a few hundred metres that is how fast you fly; higher up you go faster by yourself. Near the ground 600 m/s is the most, and a fall is braked |
-| L held, mouse | Drags the sun through the day. The slider on the panel does the same |
+| W A S D or arrows | Move. When flying, Space goes up and C down. In free flight C goes straight down to the ground, wherever you look |
+| Shift | Faster: five times, and in free flight two and a half times far out, where you go faster by yourself |
+| Wheel | Sets the speed; walking and flying each keep their own. Up to a few hundred metres that is how fast you fly; higher up you go faster by yourself, and slow down again before you arrive. In free flight 700 m/s is the most near the ground: fly at it at a slant and you glide along it at the speed you set, fly at it steeply and you come to rest at the place you looked at |
+| F | Walk or fly. You start walking, 1.7 m above the sand. On foot C kneels, to look at a pebble |
+| B | Fly with a level horizon, as you do at first, or freely. Freely, nothing is up: the mouse turns the camera about its own axes, without end, and W A S D move it along them |
+| Q E | Roll, in free flight |
+| G | Takes the horizon level, softly |
+| O | Go to orbit. R brings you back to the ground. Nobody flies further than 600,000 km out: from there the planet is still a small disc |
 | Tab or 6 | Open the item wheel. Point, scroll or use arrow keys. Click or press Enter to confirm. Esc cancels |
 | F2 | Open or close the world atlas, travel between biomes or generate another seed |
 | 0 | Stand in the coastal meadow looking out across the beach |
 | 9 | Equip or stow the shovel. Hold left to dig, right to pour. Four left taps on one spot chip a rock |
 | Right drag on cloth | Lift the fabric. With mouse look on, aim the centre dot at a fold and hold the right button. Scroll to change reach |
-| Y | Switch the sea on or off in place |
 | 2 | Drop the current fabric again, or place it ahead if there is no sheet nearby |
 | 3, 4, 5 with cloth | Toggle the support sphere and drop, change fabric in place, pause or resume |
-| 7 | Raise the tide to 1.39 m or return to mean sea level |
+| J | Switch the sea on or off in place |
+| 7 | Raise the tide to 1.39 m (0.96 m in the classic world) or return to mean sea level |
 | 8 | Calm the sea to isolate cloth wakes. Press again to restore the previous waves |
-| Z | Move to the waterline and slow to 0.65 m/s |
+| , (comma) | Move to the waterline and slow to 0.65 m/s |
 | 1 | In flight, switch swimming on or off. C dives, Space rises, the current carries you and you float towards the surface |
-| Q | Pause or resume the waves, clouds, surf sound, grass gusts, tree motion and recovery underfoot |
-| E | Mute or restore world sound. Click or press a key to start listening. H opens the volume control |
-| T | Lets the day run: 24 hours in 24 minutes |
-| O | Go to orbit. R brings you back to the ground |
+| N | Pause or resume the waves, clouds, surf sound, grass gusts, tree motion and recovery underfoot |
+| M | Mute or restore world sound. Click or press a key to start listening. The panel has the volume |
 | R | Back to the start |
-| X | Shadows, on or off |
-| N | Slide detail in, or switch it at once |
-| K | Pop meter: how much the picture jumps when detail changes, in patches of 4 x 4 pixels and in single ones. Draws everything twice |
-| M | Magenta sky, so that a hole in the ground cannot hide |
-| G | Close gaps, on or off |
-| J | Blend neighbouring splats, on or off |
-| B | Draw every splat, needed or not |
-| Z | Coloured bounce, on or off: light thrown back by the ground takes on the ground's colour |
+| T | Lets the day run: 24 hours in 24 minutes |
+| L held, mouse | Drags the sun through the day. The slider on the panel does the same |
 | Y | Light in twelve bands, on or off: a paler sky and softer colours, closer to what is measured |
-| P | Colour by page |
+| Z | Coloured bounce, on or off: light thrown back by the ground takes on the ground's colour |
+| X | Shadows, on or off |
 | U | Smoothing over time, on or off: anti-aliasing, and the upscaler when fewer lines are drawn than shown. Off, a plain stretch |
 | I | Draw two thirds of the window's lines (1440 of a 4K screen's 2160) and let the upscaler make up the rest, or every pixel again |
-| H | Hides the panel, or shows it again; so does the round button with the mark. Nothing is timed while it is hidden |
 | V | Frame rate in the bottom right corner, on or off |
+| H | Shuts the panel to a circle, or opens it again; so does a click on its title bar |
+| K | The list of all keys, and the place to change them |
 
-The switches have buttons on the panel too.
+Every key can be another one: open the list with K, click a key and press the one it shall be. If that did something else, the two change
+places, and the list says so. A key is its place on the keyboard, shown as your layout calls it, so W A S D lie under the same fingers
+everywhere. Y and Z are the exception: on a German keyboard, where they have changed places, the key with a Y on it is the one for the
+twelve bands. A browser that does not say what is printed on the keys learns it as you press them.
 
-By default mote draws every pixel of the window. Use `?height=1440` to draw fewer lines on a taller screen and upscale.
+The panel has a section each for flight, for place and time, for the light, for quality and performance, for keys and mouse, and for the
+numbers. The passes on the card are timed only while the numbers are shown, and for a few seconds until mote knows what making ground costs on your card. What you set there is kept in your browser: which sections are
+open, the keys, the light, the quality, the way to fly. The place and the time begin anew with each visit.
+
+**Quality and performance.** High is what mote is made for, and what it starts with: every pixel of the window is drawn.
+
+| | Lines drawn | Detail of the ground |
+| --- | --- | --- |
+| Low | 50 % | 60 % |
+| Medium | 67 % | 80 % |
+| High | 100 % | 100 % |
+| Ultra | 100 % | 125 % |
+
+Auto is High with as many lines as the card manages at 60 pictures a second. Only the lines follow the load: ground that grew coarser with
+it would be seen changing. Room on the card is what the ground may hold; another one needs a new start. A start that did not come to its
+end is followed by one with the usual settings, and if it happens twice in a row they stay, so nothing you choose can lock you out.
+
+What the address says goes before what was kept. `?height=1440` draws fewer lines on a taller screen and upscales. `?at=cliff` begins the
+walk somewhere else: any name in [src/world/places.ts](src/world/places.ts), or three numbers, a direction from the middle of the world.
 `?room=2.5` gives the ground 2.5 times 1.5 GB (2 unless asked, at most 4.2, and less on a card whose buffers stop below 2 GB).
 Use `?scene=marbles&splats=20` to make 20 million splats of marbles.
 
@@ -294,8 +307,11 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.making(6)` | Milliseconds a frame spent making ground, at least, while ground on screen is too coarse. Less: smoother frames while moving, ground that comes later | 6 |
 | `mote.room(2)` | Size of the ground store, times 1.5 GB, at most what the card's buffers hold. The page starts again with it | 2 |
 | `mote.aspect(0.1)` | Static snow trial, also `?aspect=0.1`. Favour pole-facing slopes near the snow line, from 0 to 0.2. Restarts the page to rebuild both levels of colour. Stone placement stays the same | 0 |
-| `mote.height(1440)` | Lines drawn inside; the upscaler makes up the rest of the window's. 0 draws every pixel of the window | the window's |
-| `mote.upscale(true)` | Smoothing over time and the upscaler. Off: one frame, stretched | true |
+| `mote.quality('low')` | One of the sets `automatic`, `low`, `medium`, `high`, `ultra`, or single values: `mote.quality({ inside: 0.5, ground: 0.8, shadows: 'none', smooth: true })`, the first two a share of the usual. What the panel shows, and kept like it | high |
+| `mote.height(1440)` | Lines drawn inside; the upscaler makes up the rest of the window's. 0: as the quality says | the window's |
+| `mote.watch(true)` | Times each pass although no numbers are shown, for whoever reads `mote.renderer.timer` | false |
+| `mote.show({ pops: true })` | Switches for looking at the engine itself, below | |
+| `mote.upscale(true)` | Smoothing over time and the upscaler. Off: one frame, stretched. Kept, as with the key | true |
 | `mote.sharpen(0.5)` | How far the shown picture is sharpened, 0 to 1. 0 is off | 0.5 |
 | `mote.history(16)` | Frames the history holds at most. More: smoother at rest, slower to let go | 16 |
 | `mote.directHistory(false)` | Use filtered history even with the camera fixed. Turn back on with `true` to fetch one colour and depth at rest | true |
@@ -354,7 +370,7 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.sphere(true)` | Toggle the steel sphere and drop again when it changes | on |
 | `mote.runCloth(true)` | Run or pause the simulation. Grabbing the sheet resumes it | on |
 | `mote.fabric(0)` | Switch to velvet (0), light wool tartan (1) or heavy cotton denim (2). Keeps the folds and moisture | 0 |
-| `mote.highTide(true)` | Enable the sea and set its level to 1.39 m. False returns it to 0 m. Start high with `?cloth=1&wash=1` | off |
+| `mote.highTide(true)` | Enable the sea and set its level to 1.39 m, 0.96 m in the classic world. False returns it to 0 m. Start high with `?cloth=1&wash=1` | off |
 | `mote.clothWake(1)` | Strength of water displacement and local foam from cloth and drops, 0 to 2 | 1 |
 | `mote.clothSplash(1)` | Spray from cloth striking water, 0 to 2 | 1 |
 | `mote.drips(1)` | Visible drops from the water draining out of the fabric, 0 to 2 | 1 |
@@ -406,7 +422,7 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.fog(1)` | Fog in the valleys, 0 to 1.5 times what the hour brings: it gathers after sunset, is deepest at sunrise and gone by mid morning. Zero takes it away, and its cost. Also `?fog=0`. Seeded worlds only | 1 |
 | `mote.stars(1)` | How bright the stars are, 0 to 4. They are the real ones, each in its place for the hour and the latitude. Zero takes them away, the Milky Way as well. Also `?stars=0`. Seeded worlds only | 1 |
 | `mote.milkyWay(1)` | How bright the Milky Way is, 0 to 4 | 1 |
-| `mote.clouds(0.45)` | How much of the sky has clouds, 0 to 1. Zero takes them away, shadows and all. Also `?clouds=0` and the slider on the panel. Seeded worlds only, like the levers below | 0.45 |
+| `mote.clouds(0.45)` | How much of the sky has clouds, 0 to 1; from 1 to 2 the last gaps shut, until at 2 it is overcast: grey light from all of the sky and no shadow of the sun. Zero takes clouds away, shadows and all. Also `?clouds=2` and the slider on the panel. Seeded worlds only, like the levers below | 0.45 |
 | `mote.cloudShade(1)` | How dark their shadows are, 0 to 1 | 1 |
 | `mote.cloudBase(1.35)` | Height of their undersides in kilometres, 0.3 to 8 | 1.35 |
 | `mote.cloudDepth(1.9)` | How far they can tower above that in kilometres, 0.3 to 6 | 1.9 |
@@ -417,11 +433,27 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.cloudFrames(14)` | How many frames a cloud's picture is gathered over, 1 to 64. Fewer: grain. More: trails | 14 |
 | `mote.haze(1)` | Dust in the air, times what is usual. 0 is the clearest air there is | 1 |
 | `mote.bounce(1)` | Light thrown back by the ground, times what is true | 1 |
-| `mote.colouredBounce(true)` | That light takes on the colour of the ground around it (key Z) | true |
-| `mote.bands(true)` | Air worked out in twelve bands of light, and the AgX curve (key Y) | false |
+| `mote.colouredBounce(true)` | That light takes on the colour of the ground around it (key Z). Kept, as with the key | true |
+| `mote.bands(true)` | Air worked out in twelve bands of light, and the AgX curve (key Y). Kept, as with the key | false |
+| `mote.go('cliff')` | Begins the walk in another place, and R comes back to it: `start`, `valley`, `cliff`, `lowland`, `snowfield`, or a direction from the middle of the world as three numbers | `start` |
 | `mote.exposure(1)` | Brightness, on top of what the eye gets used to | 1 |
 | `mote.skyline(false)` | Lets every place see the whole sky, to see what the skyline does | true |
 | `mote.splats(20)` | Marbles only: builds the scene again with this many million splats | 10.5 |
+
+`mote.show({...})` turns these on or off, several at once, and tells how they stand:
+
+| Switch | Does | Starts at |
+| --- | --- | --- |
+| `everything` | Draws every page and every splat, needed or not | false |
+| `pages` | Colours by page | false |
+| `magenta` | A magenta sky, so that a hole in the ground cannot hide | false |
+| `slide` | Detail slides in. Off: it switches at once | true |
+| `pops` | Pop meter, among the numbers: how much the picture jumps when detail changes, in patches of 4 x 4 pixels and in single ones. Draws everything twice | false |
+| `gaps` | Closes gaps | true |
+| `blended` | Blends neighbouring splats | true |
+
+`mote.camera` is the camera: `flight` is `'free'` or `'level'`, `mouse` how far the gaze turns, `inverted` for a mouse that works like a stick.
+`mote.walker.gentle` says how softly a dive ends: the seconds that a fast one has to brake in, beyond the 0.3 of a slow one. It starts at 0.5.
 
 ## Check it
 
@@ -440,7 +472,7 @@ Run `npm run check -- "sand moves"` for shovel volume, slope settling, heel wash
   spheres and with rays marched through the same ground, pixel by pixel. It also turns round, falls, flies low at
   full speed, runs out of room, and starts the page itself, which must say nothing in the console. `npm run check -- flight`
   runs only the checks with that word in their name. A check that fails on a picture saves it in `scratch/`: the splats,
-  the exact picture, and where they differ. The full run takes about 8 minutes. One check, fast flight into rock, takes five
+  the exact picture, and where they differ. The full run takes about 10 minutes. One check, fast flight into rock, takes five
   minutes on its own and runs only when named: `npm run check -- "fast flight"`.
 - `npm run check -- trees` checks tree depth, shadows, the autumn palette, movement in the wind,
   stillness on pause and distant trees across the lake.
@@ -454,10 +486,12 @@ Run `npm run check -- "sand moves"` for shovel volume, slope settling, heel wash
 - `npm run check -- "sum of its waves"` adds up the waves of the open sea one by one in 64 bits and compares them with what the card makes of them, holds their height,
   steepness and white water to what was measured at sea, and asks that a place keeps its water while the eye moves.
 - `npm run check -- "real earth"` reads the ground under eleven places and seven seas from the picture and holds it against their heights in an atlas; the Sahara must be sand, the Congo green and Greenland white.
+- `npm run check -- "closed sky"` compares sand and grass under full cloud with a clear noon, and asks that the light is grey, that no sun throws a shadow and that the sky is much the same on every side.
 - `npm run check -- "fog lies|stars stand"` asks that fog covers the valley floor and not the hills or the desert, and is gone by day; and looks for thirteen well-known stars where
   a sailor's reckoning puts them, over two latitudes.
 - `npm run check -- "clouds hang"` asks under sixty skies whether each shadow has its cloud, whether the clouds hold still while
   the eye does, and whether they cover the sea seen from above.
+- `node scripts/hands.ts` runs the checks of flying, of the keys and of what is kept, in a minute and without a graphics card.
 - `npm run bench` times the passes. It refuses when the card is busy with something else.
   `npm run bench -- meadow` measures grass and the whole frame at 2560 × 1440 from the beach,
   the meadow and facing inland. Each view runs twice with grass and twice without, with the same waves.
@@ -518,19 +552,19 @@ Use `npm run dev` and open these paths on the development server.
   Use `mote.warmup()` to see why it stopped. Its times include waiting for the queue and browser scheduling.
   The experiment stays off by default. Use `/?water=1&warmup=1` to try it at the bay.
 - `/?water=1` starts 8 m above a rocky bay. Press **H** for Sea level, Swell, Foam, Breaking waves, Wave rebound, Spray and World volume.
-  Try **Swell** at 1.8× and watch a crest curl over the rocks. Pause with **Q** and compare **Breaking waves** at 0 and 1.
-  With the waves paused, press **Z** to see the shore and the submerged rocks together. Press **Q** again to let the waterline move across the lens.
-  From **Z**, turn left about 120 degrees, hold **Space** for eight seconds and look down through the water.
+  Try **Swell** at 1.8× and watch a crest curl over the rocks. Pause with **N** and compare **Breaking waves** at 0 and 1.
+  With the waves paused, press **,** (comma) to see the shore and the submerged rocks together. Press **N** again to let the waterline move across the lens.
+  From **,** (comma), turn left about 120 degrees, hold **Space** for eight seconds and look down through the water.
   Compare `mote.kelp(0)` and `mote.kelp(1)`. Hold **C** to dive through the same bed and look along it.
-  Pause with **Q** and compare `mote.clarity(0.25)`, `mote.clarity(1)` and `mote.clarity(4)` without moving.
+  Pause with **N** and compare `mote.clarity(0.25)`, `mote.clarity(1)` and `mote.clarity(4)` without moving.
   Look for distant leaves and rock losing contrast together. At 4, compare `mote.kelpRange(20)` and `mote.kelpRange(60)`.
-  Restore `mote.clarity(1)` and resume with **Q**.
+  Restore `mote.clarity(1)` and resume with **N**.
   Press **1** to swim. Pass close over the stones, look back at the disturbed water and let go of the controls.
   Press **1** again to hold a fixed view. Try `mote.silt(0)` and `mote.silt(1)` under a steep wave.
-  Press **Q** to freeze the blades, specks and light together. Compare `mote.lagoon(0)` and `mote.lagoon(1)`.
+  Press **N** to freeze the blades, specks and light together. Compare `mote.lagoon(0)` and `mote.lagoon(1)`.
   Rise a few metres with **Space** and look towards the open bay. Compare `mote.wind(0)` and `mote.wind(1)` while paused to see how gusts break up the rows of ripples.
   From the start turn left about 54 degrees and lift your gaze to the mountains across the bay. Compare `mote.offshore(0)`
-  and `mote.offshore(1)` as the swell rolls past, then pause with **Q** to check for flashes just below the skyline.
+  and `mote.offshore(1)` as the swell rolls past, then pause with **N** to check for flashes just below the skyline.
   Compare `mote.rollers(0)` with `mote.rollers(1)` to isolate the [long swell across the bay](docs/ocean-visibility.md).
   To fly offshore from the start instead, hold **W** for four seconds, then **A** for two seconds.
   Descend with **C**, look up and rise with **Space**. Listen for the high wash of the surf to fade and return.
