@@ -2,6 +2,10 @@
 
 # mote.gs
 
+> **An independent build, not the official version.** It builds on [mote](https://github.com/3merillon/mote) by
+> [@3merillon](https://x.com/3merillon) and adds forests, flowers, clouds, the real Earth and an open sea. The live demo
+> below is the original and has none of these; to see them, [run this build yourself](#run-it).
+
 mote.gs is a WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training,
 from orbit down to a pebble. It is written in TypeScript and WGSL, with no engine framework, no triangles for the ground and
 no sorting.
