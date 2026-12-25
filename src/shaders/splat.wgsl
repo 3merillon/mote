@@ -1,4 +1,4 @@
-//! uses nearest
+//! uses sand nearest
 // WHY: the heart of the engine. Each splat writes the pixels it covers, and the nearest one wins: `offer`, in
 // nearest64.wgsl or, on a card without 64-bit atomics, nearest32.wgsl.
 
@@ -7,8 +7,8 @@ struct Wide { corners : u32, count : atomic<u32>, first : u32, base : u32, ids :
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
 @group(0) @binding(2) var<storage, read> drawing : DrawingRead;      // also the dispatch of this pass
-@group(0) @binding(3) var<storage, read> place : array<u32>;          // and the parent's look, from elder_from(F)
-@group(0) @binding(4) var<storage, read> look : array<vec2u>;
+@group(0) @binding(3) var<storage, read> place : array<Splat>;
+@group(0) @binding(4) var<storage, read> look : array<u32>;
 @group(0) @binding(5) var<storage, read_write> seen : array<Pixel>;
 @group(0) @binding(6) var hull : texture_depth_2d;      // near / depth of the hidden solid
 @group(0) @binding(7) var<storage, read_write> wide : Wide;             // splats left to wide.wgsl
@@ -22,19 +22,53 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     let index = entry.x;
     let draw = drawing.list[index];
     let id = (entry.y & 0xffffffu) * CHUNK + i;
-    let word = place[id];
-    var rel = from_eye(F, pages[index].origin) + pages[index].size * unpack_place(word);
-    // On its way from its parent's surface to its own.
+    let disc = place[id];
+    let word = disc.at;
     let slide = bitcast<f32>(draw.y);
-    var normal = unpack_normal(look[id].x);
-    if (slide < 1.0) {
-        // It turns as it goes. Discs that already lean like the new stone stand on the ground like little walls.
-        let way = elder_normal(place[elder_from(F) + id], normal);
-        rel += way * (unpack_slide(word) * pages[index].spacing * (1.0 - slide));
-        normal = normalize(mix(way, normal, slide));
+    let page = pages[index];
+    let origin = from_eye(F, page.origin);
+    // Most pages lie far from any footprint or quarry cut: test the page sphere once so untouched
+    // pages skip reading look[id] and sampling the tread map.
+    let page_edited = (F.breaks > 0u || F.edits.z > F.edits.x)
+        && near_edits(F, origin + page.centre, page.reach + SLIDE * page.spacing + 0.5);
+    var rel = origin + page.size * unpack_place(word);
+    // On its way from its parent's surface to its own. Defer unpacking the normal for steady pages
+    // until after the hull and sub-pixel exits.
+    let has_normal = slide < 1.0 || (page_edited && F.breaks > 0u);
+    var normal = vec3f(0.0);
+    if (has_normal) {
+        normal = unpack_normal(disc.facing);
+        if (slide < 1.0) {
+            // It turns as it goes. Discs that already lean like the new stone stand on the ground like little walls.
+            let way = elder_normal(look[elder_from(F) + id], normal);
+            rel += way * (unpack_slide(word) * page.spacing * (1.0 - slide));
+            normal = normalize(mix(way, normal, slide));
+        }
+    }
+    var extra = 1.0;
+    var sand = vec4f(0.0);
+    var sand_changed = false;
+    if (page_edited) {
+        if (F.breaks > 0u) {
+            let chip = quarry(rel, normal, look[id]);
+            rel += chip.shift;
+            normal = chip.n;
+            extra += 0.53 * chip.fresh;
+        }
+        if (F.edits.z > F.edits.x) {
+            let s = sand_at(rel);
+            if ((s.w > 0.0 || any(s.yz != vec2f(0.0)) || s.x != 0.0) && (look[id] & STONE_BIT) == 0u) {
+                sand = s;
+                sand_changed = sand.w > 0.0 || any(sand.yz != vec2f(0.0));
+                if (sand_changed) {
+                    rel += F.tread_up * sand.x;
+                    extra *= stretch_sand(sand);
+                }
+            }
+        }
     }
     let z = dot(rel, F.ahead);
-    let footprint = bitcast<f32>(draw.x);
+    let footprint = bitcast<f32>(draw.x) * extra;
     // Ground that is still coarse may lie close: splats wider than the screen, or with their middle behind the
     // eye. A loop over their pixels would hold up everything, and leaving them out left holes at your feet.
     if (z < footprint || footprint * F.focal > F.widest * z) {
@@ -44,8 +78,11 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
         }
         return;
     }
+    let rel_x = dot(rel, F.right);
+    let rel_y = dot(rel, F.up);
     let scale = F.focal / z;
-    let at = axis_of(F) + vec2f(dot(rel, F.right), -dot(rel, F.up)) * scale;
+    let axis = axis_of(F);
+    let at = axis + vec2f(rel_x, -rel_y) * scale;
     let r = footprint * scale;
     let size = vec2i(i32(F.width), i32(F.height));
     let row = u32(size.x);
@@ -65,14 +102,16 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     // outline and the true depth at that pixel. There is no second, rounder shape for small splats:
     // one stood further out at the edge of a marble, and the marble shrank where the two met.
     // One that faces away is not seen, unless it is bent and lies just over the edge: then its near side is.
-    let bend = unpack_bend(look[id].y, slide) / pages[index].spacing;
+    if (!has_normal) { normal = unpack_normal(disc.facing); }
+    if (sand_changed) { normal = sand_normal(normal, sand); }
+    let bend = unpack_bend(disc.facing, slide) / page.spacing;
     let far2 = dot(rel, rel);
     let d = dot(normal, rel);
     if (d >= min(bend * footprint, 1.0) * sqrt(far2)) { return; }
 
     // The pixels it can reach. A disc lies in a plane: ground seen at a shallow angle covers a thin ellipse, a third of the
     // square round it. A bent one sinks below its plane, by up to half its bend times the square of its reach.
-    let side = vec2f(dot(rel, F.right), dot(rel, F.up));
+    let side = vec2f(rel_x, rel_y);
     let n = vec2f(dot(normal, F.right), dot(normal, F.up));
     let n_ahead = dot(normal, F.ahead);
     let tilt = side / z;

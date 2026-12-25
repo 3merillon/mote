@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- WHY: inspect one clearing at the same date before and after a tile leaves memory. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clearing study | mote.gs</title>
+<style>
+:root{color-scheme:dark;font:15px/1.5 system-ui,sans-serif;background:#111a19;color:#eaf3e8;accent-color:#f9c26d}
+body{max-width:1050px;margin:4vh auto;padding:0 5vw}header,section,footer{display:flex;gap:24px;align-items:center;justify-content:space-between}
+h1{font-weight:500;letter-spacing:-.035em;font-size:clamp(26px,4vw,46px);margin:0}
+p,small,figcaption{color:#adc1ba}small{text-transform:uppercase;letter-spacing:.14em;font-size:11px}
+figure{margin:0;flex:1}canvas{width:100%;display:block;border-radius:6px}figcaption{margin:6px 0 16px}
+label{display:flex;align-items:center;gap:14px;min-width:250px}input{flex:1}output{font-variant-numeric:tabular-nums;color:#ffd995}
+footer{border-top:1px solid #43514d;padding:16px 0;flex-wrap:wrap}select{padding:8px;color:inherit;background:#253532;border:1px solid #506860;border-radius:6px}
+@media(max-width:680px){header,section{display:block}}
+</style>
+</head>
+<body>
+<small>mote.gs · E6 · Population test</small>
+<header><h1>After the clearing</h1><label><output id="date"></output><input aria-label="Year" id="year" type="range" min="0" max="24" value="3"></label></header>
+<p>One tree falls in year 3. Follow the amber ring through the years. Lighter crowns are younger.
+Scrub the gust to see where the wind arrives. Both plots share one clock.</p>
+<section>
+<figure><canvas id="kept" width="768" height="768"></canvas><figcaption>Continuous growth · 128 m square</figcaption></figure>
+<figure><canvas id="other" width="768" height="768"></canvas><figcaption id="comparison"></figcaption></figure>
+</section>
+<footer>
+<output id="status"></output>
+<label>Gust <input aria-label="Gust time in seconds" id="wind" type="range" min="0" max="23" step="0.05" value="0"><output id="time"></output></label>
+<select id="control" aria-label="Comparison">
+<option value="return">Return after eviction</option>
+<option value="forget">Forget the removal</option>
+<option value="scatter">Static scatter at equal cover</option>
+</select>
+</footer>
+<small id="stats"></small>
+<script type="module" src="/src/check/grove-view.ts"></script>
+</body>
+</html>

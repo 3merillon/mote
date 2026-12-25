@@ -43,11 +43,11 @@ export function flightSection(camera: Camera, does: { home(): void; list(): void
     };
 }
 
-export function timeSection(day: Day, does: { readonly places: readonly string[]; place(): string; go(name: string): void; at(hours: number): void }): Section {
+export function timeSection(day: Day, does: { readonly places: readonly (readonly [id: string, title: string])[]; place(): string; go(name: string): void; at(hours: number): void }): Section {
     return {
         // In a low window two open sections would not fit.
         id: 'time', title: 'Place and time', open: window.innerHeight >= 900, items: [
-            { kind: 'choice', label: 'Place', options: does.places.map((name) => [name, name[0]!.toUpperCase() + name.slice(1)] as const), value: does.place, set: does.go },
+            { kind: 'choice', label: 'Place', options: does.places, value: does.place, set: does.go },
             { kind: 'slider', label: 'Time of day', least: 0, most: 24, step: 0.02, value: () => day.hours, said: () => day.clock, set: does.at },
             { kind: 'switch', label: 'Let the day run', key: 'day', state: () => day.running, act: () => { day.running = !day.running; } },
         ],

@@ -31,11 +31,67 @@ first. Read both before changing anything, and add to the log when a step ends.
   frame comes from its depth and the eye's step alone, so anything that moves on its own will need motion of its own. Only frames
   with a target are shifted and kept; the checks' frames are drawn as they are. While upscaling, ground and splats are made for the
   pixels shown (`shownDetail`), and every frame asks for the same, shown or not, or the ground would change between them.
+- **Near things first** (from the round of 2026-12-24 that made the frame faster). Trees draw wood first and leaves after it (`src/gpu/trees.ts`), into a picture of their
+  own, so `renderer.smoothed` is whichever picture comes last: whoever keeps a binding to it must bind again when it changes. Their depth counts from far to near (cleared to 0, `greater`): the other way round it told far trees apart only in steps of 7 m and left the rest to chance. An indirect dispatch or one more pass has a price
+  of its own, some hundredths of a millisecond of waiting: three ideas that saved work lost more than they saved. They are named in the log.
+- **A chart's picture does not lie at the chart's own number.** A record says which layer it is in: ask `level_of` for the chart and
+  `layer_of` for the picture (`chart.wgsl`), never `lies` itself. The rows that turn a place into the sun's charts are a small texture
+  (`sun-row.wgsl`), put in wherever `sun` is used. The water reads them from a uniform buffer instead (`rowBuffer` in `charts.ts`),
+  for with one texture more it has 17, and a shader may read 16.
 - **Light** (step 6) is worked out for each pixel in every frame, from pictures of the ground that are drawn a few at a time:
   `src/gpu/charts.ts` and `chart.wgsl`. The sun's charts give shadows (`sun.wgsl`), the charts from straight above give the skyline, and so
   sky light and bounce (`dome.wgsl`). Charts are nested around the eye, each twice as wide as the one before; a brick goes into the
   smallest that holds it. The air (`air.wgsl`, `sky.wgsl`, `src/gpu/air.ts`) gives the sky, the sun's colour and the haze. The marbles
   and the checks of shape and colour use plain light (`lit` in `light.wgsl`, `Look.plain`): a sun nothing hides and no air.
+- **Clouds** (`src/gpu/clouds.ts`, seeded worlds only). `cloud.wgsl` says where cloud is, and both that draw it ask there: `cloud-cast.wgsl`
+  makes the shadows, `cloud-draw.wgsl` the picture. The shadows know no "far", so nothing in the shape may fade with distance from the
+  eye except below a pixel: a fray that did left shadows with no cloud. The shadow map lies in the lower rows of the air's sunlight texture
+  (`SUN_SHEET`, `cloud_free` in `sky.wgsl`), so whatever already reads the sun gets it with no texture of its own. From above the layer
+  the clouds are laid over the finished picture (`cloud-over.wgsl`): put in by `shade`, the sea was drawn over them.
+  From space (`from_space`, `whole_at`) the small noise repeats every few pixels: larger ones take over, turned by whole-number matrices, for any other turn breaks the
+  phase the host counts. The cover must stay the same at every height; the check asks that from 40 to 1,200 km up.
+  The layer rises with the land as a whole: `cloud-floor.wgsl` keeps a map of it, 240 km wide, read from the charts from above, and writes the heights over the eye into the settings on the card, so nothing comes back. Whoever needs the layer's height asks that map, never `F.clouds.yz` alone.
+  Clear air has a distance too when the last picture is read again: that of the layer it is a gap in. Taken as far away, the last clouds smeared over the empty sky as the eye flew; past the globe's rim no last picture is read at all.
+- **A closed layer** (`mote.clouds` above 1, up to 2) is overcast: `closed` in `clouds.ts` goes to the card, `cloud_shut(F)` in `common.wgsl` reads it, `under_shut(F)` is how far that counts at the eye. All light then comes from the sky and none from
+  the sun, so whatever lights a thing must hand over by it: plants take `sky_upon` (the mean of the sky, for under cloud the horizon is its dimmest part), haze and open sky `light_under`, shadows of trees fade in `dark`. Leave one out and it stands blue, black or with a sun's shadow
+  in grey light. From 40 to 400 km up the layer opens again, or the whole planet is white. The check "closed sky" holds all of it.
+- **The far forest** (`src/gpu/far-trees.ts`, seeded worlds only). `stand.wgsl` alone says where trees stand, what kind they are and where grass
+  ripens; whoever draws them asks there. Three things draw a wood: models to `mote.treeCrowns` (`plant.wgsl`), a picture of each
+  tree on one splat out to `mote.farTrees` (`far-plant.wgsl`, `far-draw.wgsl`, pictures made once by `far-bake.wgsl`), and the colour of the
+  ground (`wooded` in `hills.wgsl`). Both plantings must draw the same numbers for a tree, or it changes place at the hand-over. The
+  ground's colour has come in whole before the last pictures go, and these go one by one: a shorter end is a line across the land. A far
+  tree's depth is `F.deep * p.w`: the builtin's `w` is one over the distance already.
+- **Flowers, ferns and bushes** (`src/gpu/flora.ts`, seeded worlds only). `src/world/flora.ts` alone says which kind may grow where: spans of
+  yearly warmth, rain, shade, and wet feet or not. A new plant is a row there and a count in `flora.wgsl`; a new climate goes into `climate_at`
+  (`flora-sow.wgsl`), never into a plant. They use the meadow's settings and are drawn in its pass after the blades, so its depth sorts them, and
+  trees stay behind them as behind grass. A place passes one of its four on to the next ring (`heir`), so a bush far off is the bush one walks up to. A
+  full list drops others in every frame, which flickers: the check fails at 95 % of its room. Leaves have their real size (`blade`) down to three
+  pixels, and a flower smaller than a pixel is drawn at a pixel with less of its colour, so a field keeps its tint. Look at photographs first.
+- **Bushes** (`sprig.wgsl`) are boughs from one root with side shoots, twigs and leaves, said once for the plant (`flora-draw.wgsl`) and for its shadow (`flora-cast.wgsl`), which goes into the trees' own shadow maps, so grass, ground and trees go dark by what they read already. With trees off (`?trees=0`) bushes
+  throw none. A bush's own shade is worked out in it (`within_bush`), so its caster is pushed a little down the sun's rays, or it would be dark twice. Rings go out to `mote.bushReach`; what has thinned out by then is in the ground's colour (`scrub_at` in `stand.wgsl`, `hills.wgsl`).
+- **Ground that stands for grass must be as bright as the grass on it** (`shade.wgsl` against `sow.wgsl` and `grass.wgsl`), at noon and against a low sun alike. It once took its light from the soil below: up to twice as bright, and far grass was dark dots on orange. The plant check holds it at noon.
+- **The open sea** (`src/gpu/open-sea.ts`, `open*.wgsl`, `src/world/spectrum.ts`) takes over from the shore's eight waves where the water is 2.5 to 9 m deep (`open_share` in `open-draw.wgsl`, from maps of the depth read from the charts from above). The shore's waves carry the breakers, the wash and the waterline, so they stay; where one comes in the other goes out, by the roots of
+  their shares. Four squares that repeat, each for its own span of wavelengths: a wave belongs to one square only, or it is counted twice. Each wave turns a whole number of times in 4,096 s, so its phase is exact in 32 bits. The squares travel with the eye by steps (`at`), never from a fixed point. What a pixel cannot show of the waves goes into the roughness, from the mean squares in
+  the second half of the layers: take that away and the far sea shines like glass. How much is white is set by the wind (`whiteShare`), not by a fixed fold; measure it again after any change to `open-foam.wgsl`. Within 2 m of the water the open sea eases out (`settled` in `water.ts`), for the waterline and the view from below know only the shore's waves. Rivers have none.
+- **The sea's mirror is rough** (`faces`, `mirrors` in `water.wgsl`): the waves too small to draw tilt it by what Cox and Munk measured, so it
+  throws back sky from higher up and less of it. As flat glass it was three times as bright as the sky after sunset. `cloud_mirrored` gives the
+  mean cloud near the horizon, where one tap of the map drew bright outlines. `NIGHT` (`air.wgsl`) is the light of a sky without sun: sky, haze, ground
+  and water must all have it, or the sea shines at night against whichever has not.
+- **Rays between clouds** (`rays` in `haze.wgsl`) are told against the mean of the shadow map, or the haze would only grow whiter. Air cannot lose more
+  than all its light, so the bright side wins: towards a low sun the sky gains some 20 %, away from it nothing. `added.a` holds them for the open sky, which is worked out elsewhere (`rays_before`).
+- **Leaf light** (`leaf_colour` in `leaves.wgsl`) is one function for the models (`timber.wgsl`) and the pictures of far trees (`far-draw.wgsl`): change one alone and a wood jumps at the hand-over. Light
+  through a leaf has the leaf's own colour, squared: that is why a crown against the sun glows yellow-green and is not merely brighter.
+- **Fog** (`src/gpu/mist.ts`, seeded worlds only). `mist-map.wgsl` says where it lies: the softly lowest ground or water within 900 m, plus a depth by how far the land rises around it, read from the charts from above, all of
+  it in every frame, each answer coming in slowly. `mist-draw.wgsl` lays it over the finished picture at each pixel's own distance. Put into the haze's solid picture instead, its steps of hundreds of metres would show on the ground. It
+  gives back another picture than it was handed, so whatever comes after must take what it returns. `fogAt` alone says at what hour there is any; with none, nothing runs.
+- **Stars** (`src/gpu/stars.ts`, seeded worlds only) are drawn after the filter and before grass and trees, only where the ground's depth is empty. The sky's place follows from the sun's: `sunAmongStars`. `src/world/stars.bin` is
+  made by `scripts/stars.ts` from Wikidata (CC0). Do not take the Bright Star Catalogue: its owner never gave leave to pass it on.
+- **The real Earth** (`?world=earth`, `mapped` in `atlas.ts`, `MAPPED` in the shaders; plan in `docs/earth.md`). `src/world/earth.bin` is made by `scripts/earth.py` from NOAA's maps: heights at 0.1 degrees as sign and root, how far the
+  land strays from them, and climate at half a degree. The card reads them through group 1, which nothing else uses: `src/gpu/earth.ts` sets it with each program that asks, so no pass lists it. In other worlds that file is never loaded and
+  `earth-none.wgsl` stands in. Cells of 65 to 2 km are set to the map outright (`earth_ground`), finer ones take their hills from the noise, as strong as the map says (`steepness`). Coarse sea floors are held lower and shores higher (`shore_push`), or shallow seas
+  show their floor from orbit. Climate has one source, `earth_climate`: ask `poleward`, `arid_at` or `snow_on`, never the latitude. World longitudes run west and are turned so that the home beach is a real one that looks south-west: go through `placeOf`. A site's own
+  ground reaches 60 to 160 km there (`REGION`), not 255 to 830. What grows and lies where is `src/world/rules.ts` (trees, grass, soils) and `flora.ts`, asked with one `Climate` (`climate_of` in `biome.wgsl`): add a row there, never a condition in a shader. The warmth map is mended over high plains when `earth.bin` is made: it had Tibet ten degrees too cold.
+- A plant's reach counts true distance, height as well: by distance along the ground alone, flowers below the eye shone from three kilometres up.
 - `src/gpu/governor.ts` paces the making of ground and nothing else: what a frame has left within a beat of the screen, and at
   least `seenMs` (6 ms, `mote.making`) while ground on screen is too coarse. It never changes how fine the ground is: it once did,
   and the owner saw ground sharpen, blur while walking and sharpen again; at 4K it stayed three times too coarse after a walk.
@@ -45,6 +101,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   1080 Ti) run mote, and 4 bytes a weight halved the store, since the fields must fit in one 2 GB buffer.
 - **The coarsest bricks must be rounded alike on every card** (`root_at` in `refine.wgsl`): the last bit of a weight there is worth up
   to 500 m. Never write it as a difference of radii in metres. A compiler may put a sum in another order, and the world is another.
+- Only bricks with grandchildren keep their field; the others let it go and have it made again. Whoever asks the kept fields (`leaf_at`, `stored_to`) so gets ground a level coarser than what is drawn, except under the walker and, from 8 km up, where the waterline
+  runs through (`at_the_coast` in `choose.wgsl`), for from there the sea takes its coast from them. Not lower down: at a beach most bricks touch the waterline, and keeping all their fields took 95 % of the store.
 - The store is `ROOM_SHARE` (2) times `ROOM`, 3 GB, a setting (`?room=`, `mote.room`); `largestRoom` caps it at 4.2, where
   the splats fill 2 GB buffers and `init` a whole dispatch. When it is nearly full (under 3 % free), ground out of view
   gives way first (`keep` up to `KEEP_MOST`, 2, choose.wgsl) and ground in view only below `KEEP_SEEN`; `control.strain`,
@@ -91,6 +149,15 @@ first. Read both before changing anything, and add to the log when a step ends.
   down, `cockpit.ts` keys, store and settings).
 - `src/shaders/field.wgsl` is what the ground is: shape, detail and colour. `stones.wgsl` is the rule for stones, `skin.wgsl` the
   colour of a splat with everything too small to show averaged in.
+- `src/shaders/grounds.wgsl` gives special grounds their shape and coat (columns, bedrock blocks, broken stone, pebbles, clay plates,
+  wind ridges, damp soil), only in the visitor's world; the classic world of the checks has none. Each kind is a constant set when
+  the shaders are made (`WITH_COLUMNS` and so on, from `src/world/grounds.ts`), so one that is off costs nothing: `?grounds=0` or a list
+  of names. `npm run bench -- kinds=clay sites=fen` prices one. Two things made them dear. A small array inside a function, walked
+  through by a loop, lies in slow memory: write it out. And ground whose faces point all ways asks for finer cells at shallow
+  angles, a few more bricks spill the making queue, and much more comes late: `relief_told` tells `choose` less of it.
+- `src/world/soils.ts` is how each ground gives way under a foot or the shovel; `soil_at` names the material on the card. The one 32 m
+  square of prints and cuts goes with the walker (`src/world/tread.ts`). Whatever applies it asks `F.tread_*`, never `BANK_*`: the
+  bank's frame is right on the home beach only.
 - Making a brick: `gather.wgsl` lists the stones that touch it, for all eight children of a brick at once. `refine.wgsl` makes its
   field from its parent's, two rows of weights a thread, and swallows the stones that have grown large. `emit.wgsl` makes the splats
   in three steps: `cells` finds where the surface passes, `splats` makes them, 64 at a time, and `page` adds the brick up.
@@ -99,6 +166,8 @@ first. Read both before changing anything, and add to the log when a step ends.
   back the same to the bit, or a child made later does not fit its siblings. So the stones that went into it are written down when it
   is first made (`Stock` in `stones.wgsl`, `keep` and `recall` in `gather.wgsl`), and are never looked up again: looked up in ground
   most of whose fields had gone, they made one field in nine come out different, and the ground had holes.
+  Any shape of the ground that keeps off swallowed stones (beds, ridges, clay, columns, sand) needs them written down at its levels (`keep`), or
+  it runs over the boulders of remade fields only. The special grounds have a check for it.
 - **In one frame a brick drops its family, lets its field go or gets it back, never two of these** (`choose.wgsl`). What it gives away
   goes to the next brick in the same frame: once two fields were made into one place, and a slab of other ground stood in the meadow.
 - `src/shaders/forest.wgsl` and `choose.wgsl` are which bricks exist and which are drawn. All of it runs on the card; the
@@ -108,7 +177,7 @@ first. Read both before changing anything, and add to the log when a step ends.
 - `src/gpu/layout.ts` reads record layouts out of the WGSL text. Never count a byte offset by hand.
 - `src/scene/` and `src/world/` make things out of splats. `src/check/` proves the passes, `src/bench/` prices them.
 - **The page** (`index.html`, `src/main.ts`, `src/loading.ts`, `src/panel.ts`). A loading screen covers the start in three steps: the card, the
-  shaders (counted as they are made, `compiling` in `programs.ts`, out of `PROGRAMS` at a ground start: change it when a
+  shaders (counted as they are made, `compiling` in `programs.ts`, out of `PROGRAMS`, 157 at a start of the classic world and 46 more in a seeded one: change it when a
   start makes more), and the first ground, done once no more than 0.2 % of the pages in view are late (`Stage.settled`) or after
   `LONGEST_START`. Only then is the panel shown and `dataset.ready` set, which the checks wait for. A browser or card that
   cannot run mote throws `NoGpu`, and the page shows the about card with its words instead of the canvas; that card also stands
@@ -180,6 +249,16 @@ first. Read both before changing anything, and add to the log when a step ends.
   The checks share one camera, and `stand()` turns from wherever the eye looks: a check sets `camera.heading` first, or it
   measures another view in the full run than alone (two light checks failed only in the full run). The sun's charts too keep the way they
   lie from one check to the next: a check that hangs on single texels lays them itself, several ways (`asChartsTurn` in `light.ts`).
+- `npm run check -- special` holds the special grounds to the exact picture, `"every soft ground"` holds the prints. Nothing else does:
+  all other ground checks stand on the classic world. Never edit `src/` while a check or a bench runs: the page loads again.
+- `npm run bench` draws no trees, no water, no clouds and asks for no feet, a third of a visitor's frame at the start. Price a change to those in the
+  live page. An optimisation that reads well can cost: time each alone, and beside one that cannot touch the pass in question.
+  Read whole frames only some five seconds after arriving: before that the ground is still being made, and the difference once
+  passed for 0.9 ms of water in no timed pass. There is none.
+- The feet have two programs in `feet.wgsl`: `walk`, a group for each question, and `main`, one group for all, only while the shovel digs.
+- A check that compares two pictures of the visitor's world sets `r.look.upscale = false` first: shifted frames differ by part of a pixel.
+- `renderer.smoothed` is one shifted frame BEFORE it is gathered: it differs in every frame at rest. To ask whether the picture
+  is still, read the upscaler's history.
 - Clamp a cosine before taking a power of it. Rounding makes it a hair more than 1, and the card turns the rest into a white dot.
 - Every constant that shapes the look has a lever on `window.mote`, in `src/main.ts`, and a line in the README.
 - With the numbers hidden, as they are at the start, only the whole frame is timed, for the governor, and no meters run. Only the rays that look for the ground and the

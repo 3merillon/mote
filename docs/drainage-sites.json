@@ -1,0 +1,10 @@
+[
+    {"name": "trainingEast", "kind": "eastern control", "role": "tuning", "place": [0.25,0.4,-0.9]},
+    {"name": "trainingSouth", "kind": "southern control", "role": "tuning", "place": [-0.15,-0.38,-0.94]},
+    {"name": "valley", "kind": "branching valley", "role": "held-out", "place": [-0.204349604,0.354171638,-0.912580786]},
+    {"name": "fan", "kind": "dry fan candidate", "role": "held-out", "place": [0.104829043,0.508750475,-0.854507944]},
+    {"name": "saddle", "kind": "saddle candidate", "role": "held-out", "place": [-0.787514347,0.574000529,0.224375902]},
+    {"name": "ridge", "kind": "snow ridge", "role": "held-out", "place": [0.191843448,0.591823427,-0.782905564]},
+    {"name": "bowl", "kind": "closed basin", "role": "held-out", "place": [-0.200523906,0.356086857,-0.912684126]},
+    {"name": "arch", "kind": "overhang", "role": "held-out", "place": [1230440.8,3758763.2,-5000556.1]}
+]

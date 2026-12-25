@@ -16,8 +16,8 @@ const AT_ONCE = 4u;             // chunks a group of `splats` fills
 @group(0) @binding(0) var<storage, read> lists : array<List>;          // each brick's job, and the stones that touch it
 @group(0) @binding(1) var<storage, read> field : array<u32>;      // halves, two to a word
 @group(0) @binding(2) var<storage, read_write> pages : array<Page>;
-@group(0) @binding(3) var<storage, read_write> place : array<u32>;     // and the parent's look, from elder_from(F). `cells` leaves each splat's cell in it
-@group(0) @binding(4) var<storage, read_write> look : array<vec2u>;
+@group(0) @binding(3) var<storage, read_write> place : array<Splat>;   // `cells` leaves each splat's cell in it
+@group(0) @binding(4) var<storage, read_write> look : array<u32>;      // and the parent's, from elder_from(F)
 @group(0) @binding(5) var<storage, read_write> table : array<u32>;     // the page of each chunk, the chunks of each page, its solid blocks
 @group(0) @binding(6) var<storage, read_write> nodes : array<Node>;
 @group(0) @binding(7) var<storage, read_write> control : Control;
@@ -126,6 +126,12 @@ fn kinds_between(list: u32, p: vec3f) -> vec4f {
 fn tints_between(list: u32, p: vec3f) -> vec4f {
     var sum = vec4f(0.0);
     for (var c = 0u; c < 8u; c++) { sum += share_of(p, c) * made[list].tints[c]; }
+    return sum;
+}
+fn patch_between(list: u32, p: vec3f, level: u32) -> f32 {        // of the special grounds
+    if (!EARTHLIKE || level < PATCH_SMOOTH) { return NO_PATCH; }
+    var sum = 0.0;
+    for (var c = 0u; c < 8u; c++) { sum += share_of(p, c) * made[list].patches[c]; }
     return sum;
 }
 // Of the shorter waves, those that may be long beside a brick, by its level: how long, in bits, and their seeds. Two of blotches, one of
@@ -394,7 +400,7 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
         let word = rank >> 5u;
         var i = before[word >> 3u] + countOneBits(atomicLoad(&mask[word]) & ((1u << (rank & 31u)) - 1u));
         for (var k = word & 0x78u; k < word; k++) { i += countOneBits(atomicLoad(&mask[k])); }
-        if (i < total) { place[chunks[i / CHUNK] * CHUNK + i % CHUNK] = start_in_cell(cell, seed); }
+        if (i < total) { place[chunks[i / CHUNK] * CHUNK + i % CHUNK].at = start_in_cell(cell, seed); }
     }
 }
 
@@ -435,7 +441,7 @@ fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
         let corner = corner_of(job.at, job.level);
         let near = lists[list].near;
         let splat = turn.y * CHUNK + l;
-        let id = place[splat];
+        let id = place[splat].at;
         let cell = vec3u(id & 15u, (id >> 4u) & 15u, (id >> 8u) & 15u);
         let c = vec3f(cell);
         let some = made[list].touching[block_of(cell)][0];
@@ -469,7 +475,7 @@ fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
         if (job.source != NONE) {
             // The way is kept in few bits, and it leans no further from the splat's own than they allow: how far to go is
             // measured along the way as it is kept.
-            let own_way = unpack_normal(pack_normal(n, 0.0));
+            let own_way = unpack_normal(pack_normal(n));
             var kept_way = own_way;
             for (var turn_ = 0u; turn_ < 5u; turn_++) {
                 let there = elder_at(list, some, near, job, q);
@@ -509,19 +515,34 @@ fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
         let tints = tints_between(list, p);
         land.blotch = tints.x; land.moss = tints.y; land.ripple = tints.z; land.patch_ = tints.w;
         let moss = moss_at(spot, h, land);
+        // Under a stone the ground has no colour to work out. Whether it is clay still matters: no grass grows there.
+        let here = patch_between(list, p, job.level);
+        let stony = EARTHLIKE && on >= 0 && (on_there >= 0 || job.source == NONE) && here != NO_PATCH;
+        land.special = select(here, COVERED, stony);
         let place_ = place_of(spot, h, land, high, grain, rock, moss, beds_in(list, spot, high, land, h));
         let bare = bare_of(place_, spot, land, job.level);
-        let ground = lie_of(place_, 0u, bare.x, n, job.level);
-        let ground_there = lie_of(place_, 1u, bare.y, way, max(job.level, 1u) - 1u);
+        let under = under_at(place_, 0u, bare.x, n, job.level);
+        let under_there = under_at(place_, 1u, bare.y, way, max(job.level, 1u) - 1u);
+        let grown = growth_at(place_, vec2f(dot(n, place_.up), dot(way, place_.up)), land.arid);
+        var clay = select(0.0, place_.coat.cover.x, place_.coat.kind == PLATE);
+        if (stony) { clay = clay_at(here, place_.up, place_.elevation); }
+        let grows = EARTHLIKE && place_.beach < 0.12 && clay <= 0.2;
+        let sandy = place_.beach > 0.0 || EARTHLIKE;
         let touching = vec2u(some, made[list].touching[block_of(cell)][1]);
-        let own = skin(list, touching, ground, p, n, job.level, on);
+        let own = skin(list, touching, under, p, n, job.level, on);
         var there = own;
-        if (job.source != NONE) { there = skin(list, touching, ground_there, q, way, job.level - 1u, on_there); }
-        let colour = pack_colour(own.colour);
-        let faces = pack_normals(n, own.rough, there.rough);
-        place[splat] = pack_place(p / 16.0, slide);
-        look[splat] = vec2u(faces, colour | bends);
-        place[elder_from(F) + splat] = pack_elder(unpack_normal(faces), unpack_colour(colour), way, there.colour);
+        if (job.source != NONE) { there = skin(list, touching, under_there, q, way, job.level - 1u, on_there); }
+        var colour = pack_colour(own.colour);
+        // Feet leave no print in a stone (`loose_at`).
+        if (sandy) { colour = (colour & ~STONE_BIT) | select(0u, STONE_BIT, own.solid); }
+        let facing = pack_normal(n);
+        place[splat] = Splat(pack_place(p / 16.0, slide), facing | bends);
+        var finish = pack_rough(own.rough, there.rough);
+        // Ordinary soil has roughness 14/15 at both levels. Either nibble below two is unused by the ground (at least 0.18).
+        // The colour under the grass is kept, for shadows and for the switch of how much there is.
+        if (grows && finish == 0xee000000u) { finish = canopy_at(grown, vec2<bool>(own.solid, there.solid)); }
+        look[splat] = colour | finish;
+        look[elder_from(F) + splat] = pack_elder(unpack_normal(facing), unpack_colour(colour), way, there.colour);
         leans[thread] = vec3i(n * 4096.0);
         spots[thread] = vec3i(p * 256.0);
     }
@@ -571,7 +592,7 @@ fn page(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     let axis = normalize(sum + vec3f(0.0, 1e-3, 0.0));
     var mine = 1 << 20u;
     for (var k = 0u; k * CHUNK + l < count; k++) {
-        mine = min(mine, i32(dot(unpack_normal(look[made[list].chunks[k] * CHUNK + l].x), axis) * 65536.0));
+        mine = min(mine, i32(dot(unpack_normal(place[made[list].chunks[k] * CHUNK + l].facing), axis) * 65536.0));
     }
     atomicMin(&least, mine);
     workgroupBarrier();
@@ -589,7 +610,7 @@ fn page(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             corner_of(job.at, job.level), 16.0 * h,
             middle * h, reach * h,
             axis, select(sqrt(max(0.0, 1.0 - close * close)), 2.0, close <= 0.05 || count == 0u),
-            h, count, job.level, sqrt(max(0.0, 1.0 - dot(sum, sum) / pow(4096.0 * f32(max(count, 1u)), 2.0))),
+            h, count, job.level, sqrt(max(0.0, 1.0 - dot(sum, sum) / pow(4096.0 * f32(max(count, 1u)), 2.0))) * relief_told(corner_of(job.at, job.level), job.level),
         );
     }
 }

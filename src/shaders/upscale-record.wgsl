@@ -19,6 +19,7 @@ struct Upscale {
     flags      : u32,
 }
 
+const UPSCALE_ROUND    = 4u;
 const UPSCALE_RESET    = 1u;    // no history: the first frame, a new size, a new world
 const UPSCALE_SHOW_AGE = 2u;    // red where the history is young, green where it is full
 
@@ -27,5 +28,16 @@ const UPSCALE_SHOW_AGE = 2u;    // red where the history is young, green where i
 fn squeeze(c: vec3f) -> vec3f { return c / (1.0 + max(max(c.r, c.g), max(c.b, 0.0))); }
 fn unsqueeze(c: vec3f) -> vec3f { return c / (1.0 - min(max(max(c.r, c.g), max(c.b, 0.0)), 0.999)); }
 
-// A NaN first, by asking whether it equals itself (min and max may pass one through), then the range of 16 bits.
-fn scrub(c: vec3f) -> vec3f { return min(max(select(c, vec3f(0.0), c != c), vec3f(0.0)), vec3f(65504.0)); }
+// Unsigned order rejects negative light and both signs of NaN and infinity.
+// A floating-point self comparison may be folded away under fast maths.
+fn scrub(c: vec3f) -> vec3f {
+    return min(select(vec3f(0.0), c, bitcast<vec3u>(c) < vec3u(0x7f800000u)), vec3f(65504.0));
+}
+
+// Only on truncating stores. Round to an exactly representable half, including
+// ties to even and the constant spacing below the smallest normal half.
+fn history_half(c: vec4f) -> vec4f {
+    let exponent = bitcast<vec4u>(max(abs(c), vec4f(0.00006103515625))) & vec4u(0x7f800000u);
+    let step = bitcast<vec4f>(exponent) / 1024.0;
+    return round(c / step) * step;
+}

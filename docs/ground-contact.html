@@ -1,0 +1,148 @@
+<!doctype html>
+<!-- WHY: test the shape of a persistent contact and exposed stones before editing live terrain bricks. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mote.gs | Sand contact study</title>
+<style>
+body { margin:0 auto; max-width:900px; font:14px/1.45 var(--font-sans,system-ui); color:var(--foreground,inherit) }
+canvas { display:block; width:100%; border-radius:var(--radius,10px); touch-action:none; cursor:crosshair }
+nav, label { display:flex; flex-wrap:wrap; gap:6px; align-items:center }
+nav { margin:10px 0 }
+button { font:inherit; padding:5px 12px; border:1px solid var(--border,#aaa); color:inherit; background:transparent; border-radius:var(--radius,8px); cursor:pointer }
+button:hover { background:var(--accent,#aaa4) }
+button[aria-pressed=true] { color:var(--primary-foreground,white); background:var(--primary,#324448); border-color:transparent }
+label { margin-left:auto }
+input { width:106px; accent-color:var(--primary,#324448) }
+p { font-size:13px; margin:0 0 6px; color:var(--muted-foreground,inherit) }
+@media (max-width:525px) { label { margin:3px 0 0; width:100% } }
+</style>
+<canvas width="800" height="368" aria-label="Top view of rippled sand and embedded stones. Drag to carve a groove."></canvas>
+<nav aria-label="Contact study">
+<button aria-pressed="true">Sphere</button><button aria-pressed="false">Box</button>
+<button>Clear</button><button>Example</button>
+<label>Sun angle <input type="range" min="10" max="165" value="38" aria-label="Sun angle"></label>
+</nav>
+<p>Drag across the sand to uncover stones. Change the light to check the shape of each track.</p>
+<p>Contact study · 1.6 m across · 12 cm tools · fixed stones · local height field</p>
+<script>
+const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
+const sun = document.querySelector('input'), buttons = document.querySelectorAll('button');
+const W = canvas.width, H = canvas.height, pixels = ctx.createImageData(W,H);
+const layer = () => new Float32Array(W*H);
+const base = layer(), sand = layer(), rock = layer(), tone = layer(), grain = layer(), surface = layer();
+const {sin,cos,min,max,sqrt,abs,floor} = Math;
+let seed = 139;
+function random() {
+    seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
+    return seed/4294967296;
+}
+
+// All distances are in samples of 2 mm. The phase bends the crests without moving them with the eye.
+rock.fill(-100);
+for (let y=0; y<H; y++) for (let x=0; x<W; x++) {
+    const i = x+y*W;
+    const phase = x*.098 + y*.035 + 1.37*sin(y*.026 + x*.009) + .34*cos(.043*x-.027*y);
+    grain[i] = random()-.5;
+    base[i] = (2.3+.8*sin(.024*y+.015*x)) * (sin(phase) + .24*sin(2*phase+.8))
+        + .48*cos(.042*y+.023*x) + .2*grain[i];
+}
+// Ellipsoid upper surfaces, partly buried. A cut can expose a new stone but cannot slice through it.
+function pebble(x,y,r) {
+    const a = random()*6.283, c = cos(a), s = sin(a), thin = .54+.4*random();
+    const tint = .38+.48*random(), z = -r*(.05+.29*random()) - 9*random() - max(0,10-r)*1.7;
+    for (let v=max(0,floor(y-r)); v<=min(H-1,y+r); v++) for (let u=max(0,floor(x-r)); u<=min(W-1,x+r); u++) {
+        const i = u+v*W, p = ((u-x)*c+(v-y)*s)/r, q = ((v-y)*c-(u-x)*s)/(r*thin);
+        const d = 1-p*p-q*q;
+        if (d<0) continue;
+        const band = sin(9*p+4*q+.7*sin(6*q));
+        const top = z+r*.71*sqrt(d)+.32*band+.28*grain[i];
+        if (top>rock[i]) {
+            rock[i] = top;
+            tone[i] = tint+.038*band+(band > .965 ? .085 : 0);
+        }
+    }
+}
+for (let i=0; i<940; i++) {
+    const x = random()*W, y = random()*H;
+    const bank = .5+.5*cos(x*.014-y*.016+.9*sin(.024*y));
+    pebble(x,y,1+random()**3*(5+bank*15));
+}
+pebble(662,100,42);
+pebble(709,142,28);
+pebble(128,264,35);
+
+// Lower halves of a sphere and a box with rounded edges, centred 14 samples above datum.
+// The minimum keeps repeated passes at the same depth. Interpolate the stroke to avoid gaps.
+function press(x,y,box) {
+    for (let v=max(0,Math.ceil(y-30)); v<=min(H-1,y+30); v++) for (let u=max(0,Math.ceil(x-30)); u<=min(W-1,x+30); u++) {
+        const i = u+v*W, core = box ? 25 : 0, radius = 30-core;
+        const d = radius**2 - max(0,abs(u-x)-core)**2 - max(0,abs(v-y)-core)**2;
+        if (d>=0) sand[i] = min(sand[i],14-core-sqrt(d));
+    }
+}
+function stroke(a,b,box) {
+    const steps = max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)));
+    for (let j=1; j<=steps; j++) press(a.x+(b.x-a.x)*j/steps,a.y+(b.y-a.y)*j/steps,box);
+}
+
+// A parallel light moving top to bottom. Scan each column from the sun to find the shadow.
+function draw() {
+    const angle = sun.value*Math.PI/180, dy = cos(angle), dz = sin(angle), direction = dy>0?1:-1;
+    for (let i=0; i<surface.length; i++) surface[i] = max(sand[i],rock[i]);
+    const drop = dz/max(.001,abs(dy));
+    for (let x=0; x<W; x++) {
+        let horizon = -100, distance = 0;
+        for (let j=0; j<H; j++) {
+            const y = direction===1?j:H-1-j, i = x+y*W, h = surface[i];
+            const sx = .5*(surface[x===W-1?i:i+1]-surface[x===0?i:i-1]);
+            const sy = .5*(surface[y===H-1?i:i+W]-surface[y===0?i:i-W]);
+            distance = h >= horizon-drop ? 0 : distance+1;
+            horizon = max(h,horizon-drop);
+            const light = max(0,dz+dy*sy)/sqrt(1+sx*sx+sy*sy) * max(0,1-(horizon-h)/(1.4+distance*.16));
+            const stone = rock[i]>=sand[i], cut = min(1,(base[i]-sand[i])*.12);
+            const pigment = stone ? tone[i] : 1-.09*cut;
+            const l = (pigment+grain[i]*(stone ? .18 : .13)) * (.58+.79*light);
+            pixels.data[4*i] = l*(stone?190:217);
+            pixels.data[4*i+1] = l*(stone?190:187);
+            pixels.data[4*i+2] = l*(stone?187:146)+12;
+            pixels.data[4*i+3] = 255;
+        }
+    }
+    ctx.putImageData(pixels,0,0);
+}
+
+let box = false, last;
+buttons[0].onclick = buttons[1].onclick = e => {
+    box = e.currentTarget===buttons[1];
+    buttons[0].setAttribute('aria-pressed',String(!box));
+    buttons[1].setAttribute('aria-pressed',String(box));
+};
+buttons[2].onclick = () => { sand.set(base); draw(); };
+buttons[3].onclick = () => {
+    sand.set(base);
+    for (let x=110; x<=650; x+=2) {
+        press(x,104+40*sin(x*.011-1),false);
+        press(x+40,252+36*sin(x*.012-2),true);
+    }
+    draw();
+};
+sun.oninput = draw;
+function move(e) {
+    const rect = canvas.getBoundingClientRect();
+    const p = {x:(e.clientX-rect.left)*W/rect.width,y:(e.clientY-rect.top)*H/rect.height};
+    stroke(last||p,p,box);
+    last = p;
+    draw();
+}
+canvas.onpointerdown = e => {
+    if (!e.isPrimary) return;
+    canvas.setPointerCapture(e.pointerId);
+    last = null;
+    move(e);
+};
+canvas.onpointermove = e => { if (canvas.hasPointerCapture(e.pointerId)) move(e); };
+canvas.onlostpointercapture = () => { last = null; };
+buttons[3].onclick();
+</script>
+</html>

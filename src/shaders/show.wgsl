@@ -23,8 +23,16 @@ fn eighth(o: u32) -> vec2u {
 }
 fn solid_of(e: u32) -> vec2u { return vec2u(table[hull_from(F) + 2u * e], table[hull_from(F) + 2u * e + 1u]); }
 
+// The solid was there before the visitor dug or broke off a piece: where that was done the overlapping discs stand alone, or the
+// hull would show through the hole.
+fn is_cut(e: u32) -> bool {
+    if (F.breaks == 0u && F.edits.z <= F.edits.x) { return false; }
+    let half_ = 0.5 * pages[e].size;
+    return near_edits(F, from_eye(F, pages[e].origin) + half_, 1.7322 * half_);
+}
 // What an open brick hangs itself: not the eighths whose child is open too, for that one hangs its own, finer hull.
 fn hung_by(e: u32) -> vec2u {
+    if (is_cut(e)) { return vec2u(0u); }
     let kin = nodes[e].kin;
     var keep = vec2u(0u);
     for (var o = 0u; o < 8u; o++) { if (((kin >> o) & 1u) == 0u) { keep |= eighth(o); } }
@@ -55,6 +63,7 @@ fn hung_beside(e: u32, at: vec3i, axis: u32, step: i32) -> vec2u {
     }
     if (open) { return hung_by(k); }
     // Coarser there, or solid all through and never made: then the blocks of its parent hang there.
+    if (is_cut(nodes[k].parent)) { return vec2u(0u); }
     let solid = solid_of(nodes[k].parent);
     var all_ = vec2u(0u);
     for (var o = 0u; o < 8u; o++) {
@@ -74,7 +83,7 @@ fn hang_hull(index: u32, page: Page, n: Node) {
     let low = from_eye(F, page.origin);
     if (!in_view(F, low + page.size * 0.5, page.size * 0.8661)) { return; }
     var solid = solid_of(index);
-    if ((n.state & OPEN) != 0u) { solid = hung_by(index); }
+    if ((n.state & OPEN) != 0u) { solid = hung_by(index); } else if (is_cut(index)) { return; }
     if ((solid.x | solid.y) == 0u) { return; }
     // Along each axis the first so many blocks lie before the eye, by their middles, and are met from their far side.
     let turn = vec3u(clamp(ceil(low * -4.0 / page.size - 0.5), vec3f(0.0), vec3f(4.0)));
@@ -168,11 +177,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let rel = from_eye(F, page.origin) + page.centre;
     let away = length(rel);
     if (parent != NONE) { raise(page, rel); }
+    let edited = (F.breaks > 0u || F.edits.z > F.edits.x) && near_edits(F, rel, page.reach);
     if ((F.flags & DRAW_EVERY_PAGE) == 0u) {
-        if (!in_view(F, rel, page.reach)) { return; }
+        if (!in_view(F, rel, page.reach + select(0.0, 0.5, edited))) { return; }
         // Every normal in the page points away from every place the page could be seen from. While it slides
         // its normals are still on their way, so it is not judged by them.
-        if (n.slide >= 1.0 && dot(rel, page.axis) > page.spread * away + page.reach) { return; }
+        if (!edited && n.slide >= 1.0 && dot(rel, page.axis) > page.spread * away + page.reach) { return; }
     }
 
     let large = too_large(n.at, n.level, vec3f(0.0), control.strain) * slope_allows(page, vec3f(0.0));
@@ -192,7 +202,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let footprint = F.radius * page.spacing * sqrt(f32(page.count) / f32(count));
     drawing.list[index] = vec2u(bitcast<u32>(footprint), bitcast<u32>(n.slide));
     // `reach` as emit.wgsl has it, less what it adds for the width of a splat, and for the slide as far as that is over.
-    let middles = page.reach - page.spacing * (1.0 + SLIDE * n.slide);
+    // Dug ground does not lie where its page says: no hull hides it whole.
+    let middles = select(page.reach - page.spacing * (1.0 + SLIDE * n.slide), 1e9, edited);
     in_picture.list[atomicAdd(&drawing.work.pages, 1u)] = pack_in_picture(index, count, middles);
     atomicAdd(&drawing.work.splats, count);
 }

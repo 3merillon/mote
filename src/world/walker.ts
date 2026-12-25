@@ -266,7 +266,7 @@ export class Walker {
         // The rays down start a little ahead, so that a walker is still over them when the answer comes.
         return {
             at: along(camera.eye, 1, t.course, t.level < 25 ? t.level * 0.04 : 0), down: along(t.up, -1, t.up, 0),
-            course: way.course, arc: Math.min(1.5, way.level / t.r), rise: t.rise, way,
+            course: way.course, arc: Math.min(1.5, way.level / t.r), rise: t.rise, way, tops: true,
         };
     }
 

@@ -1,4 +1,4 @@
-//! uses field forest stones
+//! uses field forest stones owner
 // WHY: lists the stones that touch a brick, before its field and splats are made. Looking them up for every
 // point would cost a hundred times more: a brick has thousands of points and meets a handful of stones.
 //
@@ -29,7 +29,7 @@ var<workgroup> gone : array<atomic<u32>, 24>;
 const ASKED = 677u;             // cells of all classes round a family, at most
 var<workgroup> asked : array<array<u32, 3>, ASKED>;
 var<workgroup> asks : atomic<u32>;
-var<workgroup> looks : array<f32, 2031>;        // the `first_look` at each
+var<workgroup> looks : array<Look, ASKED>;      // the `first_look` at each
 var<workgroup> close_ : array<u32, ASKED>;      // those with ground near them, by their place in `asked`
 var<workgroup> closes : atomic<u32>;
 
@@ -73,8 +73,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         let size = asked[i][0] & 31u;
         let c = cell_of(b, i);
         let look = first_look(field_of(i, c), c, size);
-        if (look.x == NO_STONE) { continue; }
-        looks[3u * i] = look.x; looks[3u * i + 1u] = look.y; looks[3u * i + 2u] = look.z;
+        if (look.far == NO_STONE) { continue; }
+        looks[i] = look;
         close_[atomicAdd(&closes, 1u)] = i;
     }
     workgroupBarrier();
@@ -82,7 +82,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         let i = close_[j];
         let c = cell_of(b, i);
         let size = asked[i][0] & 31u;
-        add(b, size, c, f32(1u << (b.level - size)), stand_at(field_of(i, c), c, size, vec3f(looks[3u * i], looks[3u * i + 1u], looks[3u * i + 2u])));
+        add(b, size, c, f32(1u << (b.level - size)), stand_at(field_of(i, c), c, size, looks[i]));
     }
     workgroupBarrier();
     if (l < b.count) {
@@ -151,91 +151,6 @@ fn field_of(i: u32, c: vec3i) -> Below {
     return Below(asked[i][1] & 0x7ffffffu, level, c >> vec3u(1u + (asked[i][0] & 31u) - level), asked[i][2], level + 1u);
 }
 
-// The finest field in the store, up to the level before the class's own, over a grid cell of the class. The
-// cell lies wholly within one brick of each of those levels. And the family of the finest split brick there, of level `last`:
-// it may have let its own field go.
-struct Below { field : u32, level : u32, at : vec3i, family : u32, last : u32 }
-fn below(c: vec3i, size: u32) -> Below {
-    var at = c >> vec3u(1u + size);
-    let r = at - ROOT_LOW;
-    var found = Below(NONE, 0u, at, NONE, 0u);
-    if (any(r < vec3i(0)) || any(r >= ROOTS)) { return found; }
-    var node = u32(r.x + ROOTS.x * (r.y + ROOTS.y * r.z));
-    for (var level = 0u; level < size; level++) {
-        let n = nodes[node];
-        if (n.kids == NONE) { break; }
-        // Split in this very frame: its field is not made yet when the splits look for their stones.
-        if (FOR_SPLITS && nodes[n.kids * 8u].born >= F.time) { break; }
-        if (n.field != NONE) { found.field = n.field; found.level = level; found.at = at; }
-        found.family = n.kids;
-        found.last = level;
-        let o = (c >> vec3u(size - level)) & vec3i(1);
-        node = n.kids * 8u + u32(o.x | (o.y << 1u) | (o.z << 2u));
-        at = at * 2 + o;
-    }
-    return found;
-}
-
-// Slope and height at q, in cells of the class from the corner of its grid cell.
-fn ground_at(b: Below, c: vec3i, size: u32, q: vec3f, relief: f32, rock: f32) -> vec4f {
-    let times = f32(1u << (size - b.level));
-    let p = clamp((vec3f(c * APART - b.at * (CELLS << (size - b.level))) + q) / times, vec3f(0.0), vec3f(16.0));
-    let k = min(vec3u(p), vec3u(15u));
-    let t = p - vec3f(k);
-    let x = spline(t.x); let y = spline(t.y); let z = spline(t.z);
-    let dx = spline_slope(t.x); let dy = spline_slope(t.y); let dz = spline_slope(t.z);
-    var r = vec4f(0.0);
-    for (var w = 0u; w < 4u; w++) {
-        for (var v = 0u; v < 4u; v++) {
-            let o = b.field * STRIDE + k.x + SIDE * (k.y + v + SIDE * (k.z + w));
-            let word = o >> 1u;
-            let row = four_at(field[word], field[word + 1u], field[word + 2u], o);
-            let s = dot(row, x);
-            r += vec4f(dot(row, dx) * y[v] * z[w], s * dy[v] * z[w], s * y[v] * dz[w], s * y[v] * z[w]);
-        }
-    }
-    r.w *= times;
-    // Where the ground has not been made that fine yet, its missing waves come from the recipe.
-    for (var level = b.level + 1u; level < size; level++) {
-        let h = f32(1u << (size - level));
-        let finer = size - level;
-        let g = (vec3f((c & vec3i((1 << finer) - 1)) * APART) + q) / (8.0 * h);
-        let f = floor(g);
-        r.w += h * octave(0.9 * noise((c >> vec3u(finer)) + vec3i(f), g - f, 200u + level), steepness(level, relief, rock, 0.0));
-        // And the ledges cut at that level (HYowshi, pull request 5). Without them a stone on bedded rock stood up to a
-        // cell and a half from where the brick next to it, whose ground was made that fine, had it.
-        let k = ledge_level(level);
-        if (k >= 0 && abs(r.w) < 4.0 * h) {
-            let spot = Spot(c << vec3u(ROOT_BITS - 1u - size), q * cell_size(size));
-            let kind = rock_kind(spot);
-            if (kind.x > 0.0) {
-                r.w -= h * ledge(spot, altitude(spot) - r.w * cell_size(size), folds(spot, 0u, 99u), kind, u32(k)) * mix(0.15, 1.0, relief);
-            }
-        }
-        if (level == b.last && b.family != NONE) { r = with_grown(b.family, level, c, size, q, r); }
-    }
-    return r;
-}
-
-// A split brick lets its field go while none of its children is split, and the ground there is guessed from one level further down. The
-// boulders that its field had taken in are written down with its family. Without them twice as many stones as on main, 8 in a
-// hundred, were not where the bricks next to them had them once the ground there was split; with them 5.3, main has 4.3.
-fn with_grown(family: u32, level: u32, c: vec3i, size: u32, q: vec3f, ground: vec4f) -> vec4f {
-    var r = ground;
-    let times = f32(1u << (size - level));
-    let at = c >> vec3u(1u + size - level);
-    let p = (vec3f(c * APART - at * (CELLS << (size - level))) + q) / times;
-    for (var k = 0u; k < stock[family].grown; k++) {
-        if (stock[family].stones[k].size + SWALLOWED != level) { continue; }
-        let off = p - stock[family].stones[k].at;
-        let most = stone_within(stock[family].stones[k].bound, r.w / times);
-        if (most <= 0.0 || dot(off, off) > most * most) { continue; }
-        let d = stone_at(stock[family].stones[k], p);
-        if (d.w * times < r.w) { r = vec4f(d.xyz, d.w * times); }
-    }
-    return r;
-}
-
 fn consider(b: Bricks, size: u32, c: vec3i, times: f32) {
     // Straight down, or up, to the ground. The brick one level coarser than the class looked its own stones up when it was
     // split, from its exact field, and every brick near it takes them from there. Only ground not made that fine is asked here.
@@ -245,7 +160,7 @@ fn consider(b: Bricks, size: u32, c: vec3i, times: f32) {
         let there = stock[ground.family].there;
         if ((there[i >> 5u] & (1u << (i & 31u))) == 0u) { return; }
         let k = before_in(there, i);
-        if (k < ON_IT) { add(b, size, c, times, stock[ground.family].stands[k]); }
+        if (k < ON_IT && !is_broken(c, size)) { add(b, size, c, times, stock[ground.family].stands[k]); }
     } else if (ground.field != NONE && size - ground.level <= 8u && may_reach(b, size, c, times)) {
         let d = vec3u(c - ((b.at * 2) >> vec3u(b.level - size)) + 2);
         asked[atomicAdd(&asks, 1u)] = array(size | (d.x << 5u) | (d.y << 9u) | (d.z << 13u), ground.field | (ground.level << 27u),
@@ -292,102 +207,6 @@ fn add(b: Bricks, size: u32, c: vec3i, times: f32, stands: Stand) {
         }
     }
 }
-fn before_in(there: vec2u, i: u32) -> u32 {
-    if (i < 32u) { return countOneBits(there.x & ((1u << i) - 1u)); }
-    return countOneBits(there.x) + countOneBits(there.y & ((1u << (i - 32u)) - 1u));
-}
-
-// The stone of one grid cell of a class starts at a place in it, and is let down onto the ground, or up, in three steps. The
-// first look: how far that is from the start, if there is a stone at all; and how mountainous and how rocky it is there.
-const NO_STONE = 1e9;
-struct Start { at : vec3f, up : vec3f, seed : u32, last : u32 }     // in cells of the class, from the grid cell's corner. And its first and last random number
-fn start_in(c: vec3i, size: u32) -> Start {
-    let seed = corner_hash(c, 700u + size);
-    let a = hash(seed); let b = hash(a); let d = hash(b);
-    let start = vec3f(unit(a), unit(b), unit(d)) * f32(APART);
-    return Start(start, normalize(metres(Spot(c << vec3u(ROOT_BITS - 1u - size), start * cell_size(size)))), seed, d);
-}
-fn first_look(ground: Below, c: vec3i, size: u32) -> vec3f {
-    let none = vec3f(NO_STONE, 0.0, 0.0);
-    let s = start_in(c, size);
-    let chance = unit(s.seed);
-    let spot = Spot(c << vec3u(ROOT_BITS - 1u - size), s.at * cell_size(size));
-    // Places are as many as grid cells, which lie closer where the grid stands askew.
-    let askew = abs(s.up.x) + abs(s.up.y) + abs(s.up.z);
-    // Most places stay empty, and it is cheapest to know that first: the kind of ground costs seven waves of noise, a
-    // patch one, and this nothing. No ground takes more than `most_share`, and no patch more than twice that.
-    let at_most = most_share(size) * askew;
-    if (chance > 2.0 * at_most) { return none; }
-    let in_patch = stone_patch(spot, size);
-    if (chance > in_patch * at_most) { return none; }
-    let relief = relief_at(spot);
-    let rock = rockiness(spot, relief);
-    let sand = arid_at(spot) * (1.0 - 0.8 * relief);
-    if (chance > stone_share(size, rock, sand, snow_on(s.up, altitude(spot))) * in_patch * askew) { return none; }
-    let g = ground_at(ground, c, size, s.at, relief, rock);
-    if (abs(g.w) > 2.5 * f32(APART)) { return none; }
-    return vec3f(g.w / max(dot(g.xyz, s.up), 0.4), relief, rock);
-}
-// Then where it stands. None: a radius of 0.
-fn stand_at(ground: Below, c: vec3i, size: u32, look: vec3f) -> Stand {
-    let none = Stand(vec3f(0.0), 0.0, vec3f(0.0), 0.0);
-    let s = start_in(c, size);
-    let up = s.up;
-    let rock = look.z;
-    // It must land in its own grid cell, so every stone has one owner.
-    var q = s.at - up * look.x;
-    var g = vec4f(0.0);
-    for (var step = 0u; step < 2u; step++) {
-        g = ground_at(ground, c, size, q, look.y, rock);
-        if (abs(g.w) > 2.5 * f32(APART)) { return none; }
-        q -= up * (g.w / max(dot(g.xyz, up), 0.4));
-    }
-    // Near the end of its grid cell, and on steep ground, a stone shrinks to nothing. So if two bricks see the
-    // ground a hair differently, they never disagree on whether there is a stone.
-    let rise = select((q - f32(APART)) / min(up, vec3f(-1e-4)), q / max(up, vec3f(1e-4)), up > vec3f(0.0));
-    let fall = select(q / -min(up, vec3f(-1e-4)), (f32(APART) - q) / max(up, vec3f(1e-4)), up > vec3f(0.0));
-    let spare = min(min(min(rise.x, rise.y), rise.z), min(min(fall.x, fall.y), fall.z));
-    let n = normalize(g.xyz);
-    let full = smoothstep(0.0, 0.6, spare) * smoothstep(0.60, 0.74, dot(n, up));
-    let e = hash(s.last); let f = hash(e); let m = hash(hash(hash(hash(f))));
-    let r = full * mix(LEAST_R, MOST_R, unit(e) * unit(f));        // more small ones than large
-    if (r < 0.5) { return none; }
-    let blocky = unit(hash(m + 2u));
-    return Stand(q, r, n, mix(2.0, 3.6, blocky * blocky * mix(0.5, 1.0, rock)));
-}
-
-// The stone itself, as a brick `times` finer sees it, its place from the corner of its grid cell: all but that and its size follow
-// from the cell's numbers.
-fn stone_of(on: Stand, c: vec3i, size: u32, times: f32) -> Stone {
-    let r = on.r;
-    let f = hash(hash(hash(hash(hash(corner_hash(c, 700u + size))))));
-    let i = hash(f); let j = hash(i); let k = hash(j); let m = hash(k);
-    var n = on.n;
-    let thin = mix(0.50, 0.80, unit(i));
-    let broad = mix(0.68, 0.98, unit(j));
-    let side = beside(n);
-    n = normalize(n + side * (vec2f(unit(k), unit(m)) - 0.5) * 0.7);
-    let frame = beside(n);
-    let angle = unit(hash(m)) * 6.2831853;
-    let along_ = frame[0] * cos(angle) + frame[1] * sin(angle);
-    let across = cross(n, along_);
-    let lean = (unit(hash(m + 1u)) - 0.5) * 0.7;
-    // Half sunk, more or less, and never so high that it would stand out of the bricks above the ground.
-    let sunk = min(mix(-0.45, 0.1, unit(hash(m + 3u))), 1.7 / (r * thin) - 1.0);
-
-    var s : Stone;
-    let scale = 1.0 / (r * times);
-    s.at = (on.at + n * (r * thin * sunk)) * times;
-    s.bound = r * times * 1.25;
-    s.x = (along_ + n * lean) * scale;
-    s.y = across * scale / broad;
-    s.z = (n + along_ * (0.3 * lean)) * scale / thin;
-    s.power = on.power;
-    s.tint = unit(hash(m + 4u));
-    s.size = size;
-    return s;
-}
-
 // The stones a field was made with, laid out as they were, so that it can be made again: the same to the bit, whatever the
 // ground around has become since. Looked up again they would stand on today's ground, and some would come or go.
 override RECALLED : u32 = 0u;       // the first of these lists
@@ -425,7 +244,7 @@ fn keep(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         let c = job.at * 4 + vec3i(vec3u(l & 3u, (l >> 2u) & 3u, l >> 4u));
         let own = Below(job.target_, job.level, job.at, family, job.level);
         let look = first_look(own, c, size);
-        if (look.x != NO_STONE) {
+        if (look.far != NO_STONE) {
             stood[l] = stand_at(own, c, size, look);
             if (stood[l].r > 0.0) { atomicOr(&there_[l >> 5u], 1u << (l & 31u)); }
         }
@@ -437,13 +256,20 @@ fn keep(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         if (k < ON_IT) { stock[family].stands[k] = stood[l]; }
     }
     if (l != 0u) { return; }
-    // Of the list, those that refine.wgsl made part of the ground, and at a level where beds are cut those it kept them off.
-    let beds = ledge_level(job.level) >= 0;
+    // Of the list, those that refine.wgsl made part of the ground, and those it kept shapes of the ground's own off: beds, at a level
+    // where they are cut, and in the visitor's world ridges, columns, clay and sand at every fine one (`clear_of_stones`). Left
+    // out, wind ridges ran over the boulders of every field that was made again, and stopped where the next brick's was not.
+    let shapes = ledge_level(job.level) >= 0 || (EARTHLIKE && job.level >= FIRST_RELIEF);
     var grown = 0u;
     let near = lists[slot].near;
     for (var j = 0u; j < near + lists[slot].far; j++) {
         let s = lists[slot].stones[select(ROOM_ - 1u - (j - near), j, j < near)];
-        if (s.size + SWALLOWED > job.level || (s.size + SWALLOWED < job.level && !beds)) { continue; }
+        if (s.size + SWALLOWED > job.level) { continue; }
+        if (s.size + SWALLOWED < job.level) {
+            let gap = s.at - clamp(s.at, vec3f(-1.0), vec3f(17.0));     // the same question as in refine.wgsl
+            let most = s.bound + 4.01;
+            if (!shapes || dot(gap, gap) >= most * most) { continue; }
+        }
         if (grown < GROWN) { stock[family].stones[grown] = s; }
         grown++;
     }

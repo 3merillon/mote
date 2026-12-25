@@ -2,6 +2,20 @@
 // from this text (src/gpu/layout.ts), so no offset is ever counted by hand.
 
 struct Frame {
+    // The four most recent impact sites and their fixed tangent planes.
+    scar0 : vec4f, scar1 : vec4f, scar2 : vec4f, scar3 : vec4f,
+    face0 : vec4f, face1 : vec4f, face2 : vec4f, face3 : vec4f,
+    breaks : u32, rock_dt : f32, destroyed : u32,
+    owner0: vec4f, owner1: vec4f, owner2: vec4f, owner3: vec4f,
+    mass0: vec4f, mass1: vec4f, mass2: vec4f, mass3: vec4f,
+    long0: vec4f, long1: vec4f, long2: vec4f, long3: vec4f,
+    short0: vec4f, short1: vec4f, short2: vec4f, short3: vec4f,
+    cut0 : vec4f, cut1 : vec4f, cut2 : vec4f, cut3 : vec4f,
+    cut4 : vec4f, cut5 : vec4f, cut6 : vec4f, cut7 : vec4f,
+    axis0 : vec4f, axis1 : vec4f, axis2 : vec4f, axis3 : vec4f,
+    axis4 : vec4f, axis5 : vec4f, axis6 : vec4f, axis7 : vec4f,
+    edits : vec4f,       // bay bounds of the loose surface, empty if inverted
+    deposit : vec4f,     // grid corner, cells per metre and tool state
     eye_at  : vec3i,    // where the eye is: whole steps of `unit` metres from the world's middle
     focal   : f32,      // pixels per unit of tangent
     eye_rest : vec3f,   // and what is left over, metres
@@ -40,10 +54,27 @@ struct Frame {
     haze_near : f32,    // the stretch the haze is worked out for, kilometres from the eye
     haze_far : f32,
     exposure : f32,     // the eye gets used to the dark
+    beams : f32,        // how much the damp air under clouds shows the sun's rays
     sky_charts : u32,   // 0: so far away that the skyline does not matter
     bounce  : f32,      // light thrown back by the ground, times what is true
     shift   : vec2f,    // the picture is moved by under a pixel each frame, for the upscaler: pixels
+    pasture : vec4f,    // density, straw, blade height and ground flag
     chunks  : u32,      // the scene's chunks of 64 splats: where the second part of a shared store begins
+    // Where the layer that feet and the shovel shape lies: src/world/tread.ts.
+    tread_root : vec3i,
+    tread_reach : f32,  // it is asked for no further above and below its plane than this
+    tread_x : vec3f,
+    tread_dark : f32,   // light lost where it is pressed down
+    tread_up : vec3f,
+    tread_rough : f32,  // and how rough it is there
+    tread_z : vec3f,
+    tread_rest : vec3f,
+    // Clouds between a place and the sun: `cloud_free` in sky.wgsl. Two rows give the place on the map of their shadows.
+    cloud_s : vec4f,
+    cloud_t : vec4f,
+    woods   : vec4f,    // density of the trees, autumn, how far out they are drawn in metres (0: no far forest), and how many bushes there are
+    clouds  : vec4f,    // strength of their shadows (0: no clouds), the layer's floor and ceiling over the eye in km, light left beyond the map
+    cloud_least : f32,  // the lowest floor the layer has anywhere near. All three heights are filled in on the card: cloud-floor.wgsl
     // Of the charts, a bit for each: reading a record by its index costs as much as a sample of a picture.
     tops_sure : u32,    // from above: it is there, and the eye within a fifth of its half from its middle
     tops_new  : u32,    // from above: still coming in
@@ -62,6 +93,9 @@ struct Frame {
     tops_towards : vec3f,
 }
 
+const CLOUD_MAP = vec2f(768.0, 768.0);     // texels of the map of cloud shadows
+const CLOUD_ROW = 64.0;                    // and the first of its rows in the sheet it shares: sky.wgsl
+
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift
 // (src/gpu/upscaler.ts). Every pass that goes between a pixel and a direction asks here, or the passes would draw
 // one frame at two places.
@@ -78,15 +112,20 @@ const PLAIN_LIGHT      = 256u;  // a sun that nothing hides, and no air: light.w
 const NO_SHADOWS       = 512u;
 const COLOURED_BOUNCE  = 1024u; // real terrain albedo bounce and two-surface multi-bounce sky ambient
 const TWELVE_BANDS     = 2048u; // air worked out for twelve bands of light, not for red, green and blue alone (air.wgsl), and the AgX curve (tone.wgsl)
+const ASK_TOPS         = 4096u; // the feet also tell how high the land is along the way: only a free flight asks (feet.wgsl)
 
 // Splats are stored in chunks of 64. A splat's number is its chunk times 64 plus its place there.
 const CHUNK = 64u;
 const NUMBER = 0x7fffffffu;     // a splat's number in the picture, without the mark nearest32.wgsl puts on it
+const FRAGMENT = 0x20000000u;   // not a splat but a chip of rock (shard-splat.wgsl). The largest store holds half as many splats
 
-// No pass binds more than eight storage buffers, which every card offers, so things that are read together share a
-// store, each in a part of its own that starts at a fixed place. Where it lies by splat or chunk comes first, so the
-// passes that read only that part read it as before.
-// The place store: where each splat lies (`pack_place`), from 0, then how its parent looked (`pack_elder`).
+// Stores read together share a buffer to stay within eight storage bindings per pass.
+// Rasterisation needs only these two words once a splat has finished sliding.
+// The look store holds colour and roughness, then the parent's look (`pack_elder`).
+struct Splat {
+    at : u32,        // position and slide
+    facing : u32,    // normal and both bends
+}
 fn elder_from(f: Frame) -> u32 { return f.chunks * CHUNK; }
 // The chunk table: the page of each chunk, from 0. The ground keeps two more parts after it: the chunks of each page,
 // eight a page, and its solid blocks, a bit for each, two words a page.
@@ -172,14 +211,13 @@ fn unpack_place(w: u32) -> vec3f {
     return (vec3f(f32(w & 255u), f32((w >> 8u) & 255u), f32((w >> 16u) & 255u)) + 0.5) / 256.0;
 }
 
-// Normal: octahedral, 12 bits an axis. Above it the roughness, 4 bits, and the parent's, 4 bits.
-fn pack_normal(n: vec3f, rough: f32) -> u32 { return pack_normals(n, rough, rough); }
-fn pack_normals(n: vec3f, rough: f32, elder: f32) -> u32 {
+// Normal: octahedral, 12 bits an axis. The two bends share the remaining byte.
+fn pack_normal(n: vec3f) -> u32 {
     let m = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
     let flip = (1.0 - abs(m.yx)) * select(vec2f(-1.0), vec2f(1.0), m >= vec2f(0.0));
     let o = select(m, flip, n.z < 0.0) * 0.5 + 0.5;
     let q = vec2u(round(clamp(o, vec2f(0.0), vec2f(1.0)) * 4095.0));
-    return q.x | (q.y << 12u) | (u32(round(clamp(rough, 0.0, 1.0) * 15.0)) << 24u) | (u32(round(clamp(elder, 0.0, 1.0) * 15.0)) << 28u);
+    return q.x | (q.y << 12u);
 }
 fn unpack_normal(w: u32) -> vec3f {
     let o = vec2f(f32(w & 4095u), f32((w >> 12u) & 4095u)) / 4095.0 * 2.0 - 1.0;
@@ -187,13 +225,20 @@ fn unpack_normal(w: u32) -> vec3f {
     let t = max(-z, 0.0);
     return normalize(vec3f(o + select(vec2f(t), vec2f(-t), o >= vec2f(0.0)), z));
 }
-fn unpack_rough(w: u32, slide: f32) -> f32 { return mix(f32(w >> 28u), f32((w >> 24u) & 15u), slide) / 15.0; }
 
 // Colour: linear light stored as its square root, which spends the 8 bits where the eye needs them.
+// In the editable bay the low blue bit marks rigid stone. Keep all
+// four bits of each roughness, including at a change of level.
+const STONE_BIT = 0x10000u;
 fn pack_colour(c: vec3f) -> u32 { return pack4x8unorm(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), 0.0)); }
 fn unpack_colour(w: u32) -> vec3f { let c = unpack4x8unorm(w).rgb; return c * c; }
+// Above the colour: roughness, four bits each for the splat and its parent.
+fn pack_rough(rough: f32, elder: f32) -> u32 {
+    return (u32(round(clamp(rough, 0.0, 1.0) * 15.0)) << 24u) | (u32(round(clamp(elder, 0.0, 1.0) * 15.0)) << 28u);
+}
+fn unpack_rough(w: u32, slide: f32) -> f32 { return mix(f32(w >> 28u), f32((w >> 24u) & 15u), slide) / 15.0; }
 
-// Above the colour: how much the splat bends, as 1 / radius in its own cells, 4 bits, and as its parent had it, 4 bits.
+// Above the normal: how much the splat bends, as 1 / radius in its own cells, 4 bits, and as its parent had it, 4 bits.
 fn pack_bend(own: f32, elder: f32) -> u32 {
     let q = vec2u(round(sqrt(clamp(vec2f(own, elder), vec2f(0.0), vec2f(1.0))) * 15.0));
     return (q.x << 24u) | (q.y << 28u);
@@ -265,3 +310,55 @@ fn hash(x: u32) -> u32 {
 }
 fn hash2(a: u32, b: u32) -> u32 { return hash(a ^ (hash(b) + 0x9e3779b9u)); }
 fn unit(h: u32) -> f32 { return f32(h >> 8u) / 16777216.0; }
+
+// The fixed tangent frame of the pocket beach. Subtract before converting
+// to metres so a footprint cannot drift when the camera moves.
+const BANK_X = vec3f(0.3166643,0.9058044,0.2814998);
+const BANK_UP = vec3f(-0.20453335,0.35499702,-0.91221885);
+const BANK_Z = vec3f(0.9262234,-0.231291,-0.2976821);
+const BANK_ROOT = vec3i(-333588986, 578991624, -1487807044);
+fn bank_point(f: Frame, p: vec3f) -> vec3f {
+    let v = vec3f(f.eye_at-BANK_ROOT)*f.unit + (f.eye_rest+p);
+    return vec3f(dot(v,BANK_X),dot(v,BANK_UP),dot(v,BANK_Z));
+}
+fn bank_vector(p: vec3f) -> vec3f {
+    return p.x*BANK_X+p.y*BANK_UP+p.z*BANK_Z;
+}
+fn bank_local(p: vec3f) -> vec3f {
+    return vec3f(dot(p,BANK_X),dot(p,BANK_UP),dot(p,BANK_Z));
+}
+// The same for the loose layer, which follows the walker to other grounds. On the beach the two frames are one.
+fn tread_point(f: Frame, p: vec3f) -> vec3f {
+    let v = vec3f(f.eye_at-f.tread_root)*f.unit + (f.eye_rest-f.tread_rest+p);
+    return vec3f(dot(v,f.tread_x),dot(v,f.tread_up),dot(v,f.tread_z));
+}
+// The field's slope with the slope of that layer taken off.
+fn tread_slope(f: Frame, bed: vec3f, edit: vec4f) -> vec3f {
+    return bed-dot(bed,f.tread_up)*(f.tread_x*edit.y+f.tread_z*edit.z);
+}
+fn removed(f:Frame,i:u32) -> vec4f { return array(f.owner0,f.owner1,f.owner2,f.owner3)[i]; }
+fn boulder(f:Frame,i:u32) -> vec4f { return array(f.mass0,f.mass1,f.mass2,f.mass3)[i]; }
+fn major(f:Frame,i:u32) -> vec4f { return array(f.long0,f.long1,f.long2,f.long3)[i]; }
+fn minor(f:Frame,i:u32) -> vec4f { return array(f.short0,f.short1,f.short2,f.short3)[i]; }
+fn cut_at(f: Frame,i: u32) -> vec4f {
+    return array(f.cut0,f.cut1,f.cut2,f.cut3,f.cut4,f.cut5,f.cut6,f.cut7)[i];
+}
+fn cut_axis(f: Frame,i: u32) -> vec4f {
+    return array(f.axis0,f.axis1,f.axis2,f.axis3,f.axis4,f.axis5,f.axis6,f.axis7)[i];
+}
+fn near_edits(f: Frame, p: vec3f, r: f32) -> bool {
+    if (f.breaks>0u) {
+        let here = bank_point(f,p);
+        for (var i=0u;i<f.breaks;i++) {
+            if (distance(here,cut_at(f,i).xyz)<r+0.33) { return true; }
+        }
+    }
+    if (f.edits.z<=f.edits.x) { return false; }
+    let q = tread_point(f,p);
+    return abs(q.y)<f.tread_reach+r && all(q.xz+r>=f.edits.xy) && all(q.xz-r<=f.edits.zw);
+}
+
+// How far the layer is closed, 0 to 1: clouds.ts, `closed`. Broken cloud never leaves less than 0.58 of the sun on the whole.
+fn cloud_shut(f: Frame) -> f32 { return select(0.0, clamp((0.58 - f.clouds.w) / 0.399, 0.0, 1.0), f.clouds.y > 0.0); }
+// And for an eye below it: from above, the sun shines on it as ever.
+fn under_shut(f: Frame) -> f32 { return cloud_shut(f) * (1.0 - smoothstep(f.clouds.y, f.clouds.z, f.high)); }

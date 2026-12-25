@@ -16,6 +16,41 @@ import { bind, computeProgram, drawProgram, shaderText } from './programs.ts';
 
 export const UPSCALE_RESET = 1;
 export const UPSCALE_SHOW_AGE = 2;
+const UPSCALE_ROUND = 4;
+
+const equal = (a: Vec3, b: Vec3) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+
+// Normalising a stationary heading can change the last bit of a double.
+// Only the axes narrow to floats. The eye must still match in full precision.
+const sameAxis = (a: Vec3, b: Vec3) => Math.fround(a[0]) === Math.fround(b[0]) &&
+    Math.fround(a[1]) === Math.fround(b[1]) && Math.fround(a[2]) === Math.fround(b[2]);
+
+// Test the storage write itself. pack2x16float can round differently on the same GPU.
+async function truncatesHistory(gpu: Gpu): Promise<boolean> {
+    const pipeline = await computeProgram(gpu, 'history-round');
+    const { device } = gpu;
+    const input = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const pixel = device.createTexture({ size: [1, 1], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC });
+    const back = device.createBuffer({ size: 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+        device.queue.writeBuffer(input, 0, new Float32Array([1 + 0.25 / 1024, 1 + 0.75 / 1024, 0, 1]));
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bind(gpu, pipeline, input, pixel.createView()));
+        pass.dispatchWorkgroups(1);
+        pass.end();
+        encoder.copyTextureToBuffer({ texture: pixel }, { buffer: back }, [1, 1]);
+        device.queue.submit([encoder.finish()]);
+        await back.mapAsync(GPUMapMode.READ);
+        const values = new Float16Array(back.getMappedRange());
+        return values[0] === 1 && values[1] === 1 && values[3] === 1;
+    } finally {
+        input.destroy();
+        pixel.destroy();
+        back.destroy();
+    }
+}
 
 /** Shifts before the sequence repeats: 8 times the square of how much larger the picture is shown than drawn. */
 export function shiftPhases(shownWidth: number, drawnWidth: number): number {
@@ -45,6 +80,11 @@ interface Was { eye: Vec3; right: Vec3; up: Vec3; ahead: Vec3; focal: number; wi
 export class Upscaler {
     /** 0 to 1: how far the shown picture is sharpened. 0 is off. */
     sharpness = 0.5;
+    /** Read the same pixel only when the whole camera and projection match. */
+    direct = true;
+    rounding = true;
+    truncates = false;
+    usingDirect = false;
     /** Frames the history holds at most. */
     most = 16;
     /** 0 to 1: how far a pixel with little history is softened instead of sharpened. */
@@ -60,6 +100,8 @@ export class Upscaler {
     private readonly uniform: GPUBuffer;
     private readonly sampler: GPUSampler;
     private program: GPUComputePipeline | null = null;
+    private stationary: GPUComputePipeline | null = null;
+    private inputs: readonly GPUBuffer[] = [];
     private shower: GPURenderPipeline | null = null;
     private histories: GPUTexture[] = [];
     private fars: GPUBuffer[] = [];
@@ -80,11 +122,15 @@ export class Upscaler {
         this.sampler = gpu.device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     }
 
-    async load(): Promise<void> {
+    /** The motion check supplies its own gather pipeline and two extra inputs before setScene. */
+    async load(trial?: { program: GPUComputePipeline; inputs: readonly GPUBuffer[] }): Promise<void> {
         if (this.program) return;
-        [this.program, this.shower] = await Promise.all([
-            computeProgram(this.gpu, 'upscale'),
+        if (trial) this.inputs = trial.inputs;
+        [this.program, this.shower, this.truncates, this.stationary] = await Promise.all([
+            trial?.program ?? computeProgram(this.gpu, 'upscale'),
             drawProgram(this.gpu, 'sharpen', [], (module) => ({ fragment: { module, entryPoint: 'show', targets: [{ format: this.format }] } })),
+            truncatesHistory(this.gpu),
+            trial ? null : computeProgram(this.gpu, 'upscale', { constants: { DIRECT: 1 } }),
         ]);
     }
 
@@ -140,15 +186,22 @@ export class Upscaler {
         r.set('sharpness', this.sharpness);
         r.set('young', this.young);
         r.set('exposure_was', was?.exposure ?? exposure);
-        r.set('flags', (was ? 0 : UPSCALE_RESET) | (this.showAge ? UPSCALE_SHOW_AGE : 0));
+        // The motion inspector can move a surface independently of the eye.
+        this.usingDirect = this.direct && this.stationary !== null && was !== null &&
+            was.width === width && was.height === height && was.focal === focal &&
+            equal(view.eye, was.eye) && sameAxis(view.right, was.right) && sameAxis(view.up, was.up) && sameAxis(view.ahead, was.ahead);
+        r.set('flags', (was ? 0 : UPSCALE_RESET) | (this.showAge ? UPSCALE_SHOW_AGE : 0) |
+            (this.truncates && this.rounding ? UPSCALE_ROUND : 0));
         this.gpu.device.queue.writeBuffer(this.uniform, 0, r.bytes);
 
         const i = this.flip;
-        this.groups[i] ??= bind(this.gpu, this.program, frame, this.uniform, picture.createView(), this.histories[i ^ 1]!.createView(), this.sampler,
-            this.fars[i ^ 1]!, this.histories[i]!.createView(), this.fars[i]!);
+        const pipeline = this.usingDirect ? this.stationary! : this.program;
+        const group = this.usingDirect ? i + 2 : i;
+        this.groups[group] ??= bind(this.gpu, pipeline, frame, this.uniform, picture.createView(), this.histories[i ^ 1]!.createView(), this.sampler,
+            this.fars[i ^ 1]!, this.histories[i]!.createView(), this.fars[i]!, ...this.inputs);
         const compute = encoder.beginComputePass(pass);
-        compute.setPipeline(this.program);
-        compute.setBindGroup(0, this.groups[i]!);
+        compute.setPipeline(pipeline);
+        compute.setBindGroup(0, this.groups[group]!);
         compute.dispatchWorkgroups(Math.ceil(this.shown[0] / 8), Math.ceil(this.shown[1] / 8));
         compute.end();
         this.flip ^= 1;

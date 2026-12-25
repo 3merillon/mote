@@ -5,11 +5,10 @@
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
 @group(0) @binding(2) var<storage, read> nodes : array<Node>;
-@group(0) @binding(3) var<storage, read> table : array<u32>;            // the chunks of each page, from chunks_from(F)
 @group(0) @binding(4) var<uniform> charts : array<Chart, ON_HAND>;
-@group(0) @binding(5) var<storage, read_write> batches : array<vec2u>;      // page (26 bits) and chart, chunk and count
+@group(0) @binding(5) var<storage, read_write> batches : array<vec2u>;      // page (26 bits) and chart, number of splats (16 bits) and slide
 @group(0) @binding(6) var<storage, read_write> work : ChartWork;
-struct ChartWork { x : u32, y : u32, z : u32, batches : atomic<u32>, splats : atomic<u32>, bricks : atomic<u32> }
+struct ChartWork { x : u32, y : u32, z : u32, batches : atomic<u32> }
 
 // Measured from the chart's middle, which stays on its grid while the eye moves. Measured from the eye, bricks at a
 // chart's edge went in and out with every step, and the light trembled.
@@ -17,39 +16,35 @@ fn holds(c: Chart, rel: vec3f, reach: f32, share: f32) -> bool {
     return c.half_ > 0.0 && length(rel + c.offset) + reach <= share * c.half_;
 }
 
+// At most four levels for each kind, plus one chart of each for coarse ground. Each lane keeps its
+// choices until the whole subgroup can reserve one stretch of the batch list.
+var<private> chosen : array<vec2u, 10>;
+var<private> used : u32;
+
 fn put(index: u32, page: Page, slide: f32, which: u32, chart: Chart) {
     // What faces away from the one who looks lies behind something that does not.
-    if (slide >= 1.0 && dot(chart.towards, page.axis) < -page.spread) { return; }
+    if (slide >= 1.0 && dot(chart.towards, page.axis) < -page.spread
+        && !near_edits(F,from_eye(F,page.origin)+page.centre,page.reach)) { return; }
     // Thinned to a texel. Craggy ground on the sun's charts of less than a kilometre keeps more, or its steep splats leave
     // pinholes that let the sun through.
     let near_sun = which < SUN_CHARTS && chart.half_ < 768.0;
     let texels = page.spacing / chart.texel;
     let dense = select(1.0, mix(1.0, 1.45, smoothstep(0.45, 0.75, page.spread)), near_sun);
     let count = clamp(u32(ceil(min(dense * texels * texels, 1.0) * f32(page.count))), 1u, page.count);
-    let groups = (count + CHUNK - 1u) / CHUNK;
-    let first = atomicAdd(&work.batches, groups);
-    // charts.ts makes the list long enough for a whole store. A brick left out here would have no shadow until its chart
-    // is drawn again, and which bricks are left out changes from frame to frame: shadows flash.
-    if (first + groups > arrayLength(&batches)) { return; }
-    for (var j = 0u; j < groups; j++) {
-        batches[first + j] = vec2u(index | (which << 26u), table[chunks_from(F) + index * 8u + j] | ((min(CHUNK, count - j * CHUNK) - 1u) << 24u));
-    }
-    atomicAdd(&work.splats, count);
-    atomicAdd(&work.bricks, 1u);
+    chosen[used] = vec2u(index | (which << 26u), count | (u32(round(clamp(slide, 0.0, 1.0) * 65535.0)) << 16u));
+    used++;
 }
 
 fn chart_of(kind: u32, level: u32) -> u32 { return select(SUN_CHARTS + level % TOP_CHARTS, level % SUN_CHARTS, kind == 0u); }
 
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) id: vec3u) {
-    let index = id.x;
+fn choose(index: u32) {
     if (index >= F.pages) { return; }
     let state = nodes[index].state;
     if ((state & BUILT) == 0u || (state & OPEN) != 0u) { return; }
     let parent = nodes[index].parent;
     if (parent != NONE && (nodes[parent].state & OPEN) == 0u) { return; }
+    if (pages[index].count == 0u) { return; }
     let page = pages[index];
-    if (page.count == 0u) { return; }
     let rel = from_eye(F, page.origin) + page.centre;
     let guess = i32(ceil(log2(max(length(rel) + page.reach, 1e-6) / FIRST_HALF)));
     // A brick goes into the smallest chart that holds it, and into the next one too while it is near that one's edge.
@@ -83,6 +78,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             }
         }
     }
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    choose(id.x);
+    // Even lanes with no page take part. The first active lane gets the base for everyone.
+    let offset = subgroupExclusiveAdd(used);
+    let count = subgroupAdd(used);
+    var base = 0u;
+    if (subgroupElect() && count > 0u) { base = atomicAdd(&work.batches, count); }
+    let first = subgroupBroadcastFirst(base) + offset;
+    if (first + used > arrayLength(&batches)) { return; }
+    for (var i = 0u; i < used; i++) { batches[first + i] = chosen[i]; }
 }
 
 @compute @workgroup_size(1)

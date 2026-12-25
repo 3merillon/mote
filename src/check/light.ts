@@ -5,7 +5,9 @@
 import type { Camera, Vec3 } from '../camera.ts';
 import type { Gpu } from '../gpu/device.ts';
 import type { Renderer } from '../gpu/frame.ts';
-import { bind, computeProgram } from '../gpu/programs.ts';
+import { structLayout } from '../gpu/layout.ts';
+import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
+import { chartHeights } from './chart.ts';
 import { Day } from '../world/day.ts';
 import type { Ground } from '../world/ground.ts';
 import { wholeNodes } from './again.ts';
@@ -175,6 +177,53 @@ export async function lightChecks(t: Tools): Promise<void> {
     /** Every chart anew, for the sun and the eye as they are now. */
     const afresh = async (): Promise<void> => { renderer.charts.hurry = 99; await frames(8); renderer.charts.hurry = 0; };
 
+    await check('Chart batches keep the highest splat inside and outside the shared square', () => chartHeights(t));
+    await check('A sunlit roof casts no bounce on the wall below', async () => {
+        const { device } = t.gpu;
+        const program = await computeProgram(t.gpu, 'check-shade', { entry: 'bounce' });
+        const none = (n: number): null[] => Array<null>(n).fill(null);
+        const patch = new Float32Array(32 * 32 * 4);
+        // Three pairs of ground samples, one pair missing. A roof covers one sunny
+        // sample, another sunny sample is itself high, and a roof alone has no glow.
+        patch.set([0, 1, 1, -0.5], (15 * 32 + 18) * 4);
+        patch.set([0, 1, 1, 0.25], (16 * 32 + 18) * 4);
+        patch.set([0, 0, 0, 0.25], (15 * 32 + 13) * 4);
+        patch.set([0, 1, 0, -0.5, 0, 1, 0.5, -0.5], (18 * 32 + 15) * 4);
+        patch.set([0.25, 1, 1, -0.5, 0, 1, 0.25, -0.5], (13 * 32 + 15) * 4);
+        // The corner of a chart of the real size and kind: the ring is read through a sampler first, by its share of the whole.
+        const half = new Uint16Array(patch.length);
+        const halves = new Map([[0, 0], [0.25, 0x3400], [0.5, 0x3800], [1, 0x3c00], [-0.5, 0xb800]]);
+        patch.forEach((v, i) => { half[i] = halves.get(v)!; });
+        const size = Number(shaderText('chart').match(/const TOP_SIZE\s*= (\d+)u/)![1]);
+        const top = device.createTexture({ size: [size, size], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+        const level = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+        const out = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+        // The one record: the level whose texels are a metre wide, the eye over the middle, no lean, layer 0.
+        const chart = structLayout(shaderText('chart'), 'Chart');
+        const many = Number(shaderText('chart').match(/const ON_HAND\s*= (\d+)u/)![1]);
+        const record = device.createBuffer({ size: chart.size * many, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        try {
+            device.queue.writeBuffer(record, chart.fields['top']!.offset, new Uint32Array([Math.log2(size)]));
+            device.queue.writeTexture({ texture: top }, half, { bytesPerRow: 32 * 8 }, [32, 32]);
+            const encoder = device.createCommandEncoder();
+            const pass = encoder.beginComputePass();
+            pass.setPipeline(program);
+            pass.setBindGroup(0, bind(t.gpu, program, ...none(3), record, ...none(2), top.createView({ dimension: '2d-array' }), null, level, ...none(4), out));
+            pass.dispatchWorkgroups(1);
+            pass.end();
+            device.queue.submit([encoder.finish()]);
+            const got = new Float32Array(await t.read(out));
+            // Each of the eight samples has equal weight. Four contribute below, six above.
+            const expected = [1.75, 4, 3.75, 6];
+            must(expected.every((n, i) => got[i]! * 8 === n), `glow and weight below and above were ${got}`);
+            return 'four of eight samples below, six above';
+        } finally {
+            top.destroy();
+            out.destroy();
+            record.destroy();
+        }
+    });
+
     /** The same for `turns` ways the charts of the sun may lie, through a quarter turn. How a texel lies on the ground decides what light
      * finds its way past it. The charts keep the way they lie while the sun moves, so from one look alone the answer hung on
      * where the sun had been in the checks before. */
@@ -201,6 +250,7 @@ export async function lightChecks(t: Tools): Promise<void> {
     for (const [name, above, hours, pitch] of [['mountains in the evening', 700, 17.6, -0.2], ['hills in the evening', 60, 17.7, -0.25], ['a range from far up', 12000, 17.5, -0.6]] as const) {
         await check(`Shadows fall where rays to the sun say, ${name}`, async () => {
             renderer.resize(1600, 900);
+            camera.heading = [0, 0, 1];   // stand turns from here, even after another check has turned the eye
             await stand(PLACE, above, 0.5, pitch);
             look.sun = new Day(PLACE, hours).sun;
             await settle();
@@ -838,6 +888,36 @@ export async function lightChecks(t: Tools): Promise<void> {
             must(wrong < 0.02 && mean < 0.025 && unsure < 0.001, said.join('; '));
         }
         return said.join('; ');
+    });
+    await check('Idle light charts take turns', async () => {
+        renderer.resize(800, 450);
+        camera.heading = [0, 0, 1];
+        await stand(PLACE, 1.7, 0.5, -0.25);
+        look.sun = new Day(PLACE, 15.5).sun;
+        await settle();
+        // Hold the ground still through a complete round. A cap per frame alone
+        // would pass if the charts stopped refreshing, or all came in a row.
+        const { prepare } = t.ground;
+        t.ground.prepare = undefined;
+        try {
+            await frames(300);
+            let sun = 0, top = 0, last = -200, gap = 200;
+            for (let i = 0; i < 200; i++) {
+                await frames(1);
+                const due = renderer.charts.due;
+                sun += due.sun;
+                top += due.top;
+                if (due.sun + due.top > 0) {
+                    gap = Math.min(gap, due.sun + due.top > 1 ? 0 : i - last);
+                    last = i;
+                }
+            }
+            const report = `${sun} sun and ${top} top charts in 200 frames, at least ${gap} frames apart`;
+            must(sun === 20 && top === 18 && gap >= 5, report);
+            return report;
+        } finally {
+            t.ground.prepare = prepare;
+        }
     });
     await check('Coloured bounce reflects terrain colour and keeps boulder contact shade dark', async () => {
         renderer.resize(1600, 900);

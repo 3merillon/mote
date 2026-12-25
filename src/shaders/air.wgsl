@@ -6,6 +6,7 @@ const SEA = 6371.0;             // from the middle of the world to the sea
 const AIR = 100.0;              // above it there is none
 const SUN_POWER = vec3f(3.75, 3.55, 3.25);
 const PI = 3.14159265;
+const NIGHT = vec3f(0.00072, 0.00096, 0.00155);    // starlight and the glow of the high air, from all sides: it is never quite dark
 
 // The air is worked out for red, green and blue alone, or for twelve bands of light (`mote.bands`, key Y): all that is different is asked here.
 fn three_colours() -> bool { return (F.flags & TWELVE_BANDS) == 0u; }

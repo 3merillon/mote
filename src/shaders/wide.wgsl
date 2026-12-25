@@ -1,4 +1,4 @@
-//! uses nearest
+//! uses sand nearest
 // WHY: splats many pixels wide, drawn by the triangle hardware instead of a loop. They appear when ground is
 // close and still coarse. Each is a square around the disc; the pixels inside write to the same
 // picture as all others (`offer`), so the nearest still wins.
@@ -9,8 +9,8 @@ struct Wide { corners : u32, count : u32, first : u32, base : u32, ids : array<u
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
 @group(0) @binding(2) var<storage, read> drawing : DrawingRead;
 @group(0) @binding(3) var<storage, read> owners : array<u32>;         // the page of each chunk, from 0
-@group(0) @binding(4) var<storage, read> place : array<u32>;          // and the parent's look, from elder_from(F)
-@group(0) @binding(5) var<storage, read> look : array<vec2u>;
+@group(0) @binding(4) var<storage, read> place : array<Splat>;
+@group(0) @binding(5) var<storage, read> look : array<u32>;
 @group(0) @binding(6) var<storage, read> wide : Wide;
 @group(0) @binding(7) var<storage, read_write> seen : array<Pixel>;
 @group(0) @binding(8) var hull : texture_depth_2d;
@@ -29,13 +29,27 @@ fn corner(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Dis
     let id = wide.ids[i];
     let index = owners[id / CHUNK];
     let page = pages[index];
-    let word = place[id];
+    let disc = place[id];
+    let word = disc.at;
     let slide = bitcast<f32>(drawing.list[index].y);
-    let own = unpack_normal(look[id].x);
-    let way = elder_normal(place[elder_from(F) + id], own);
-    let normal = normalize(mix(way, own, slide));
-    let rel = from_eye(F, page.origin) + page.size * unpack_place(word) + way * (unpack_slide(word) * page.spacing * (1.0 - slide));
-    let radius = bitcast<f32>(drawing.list[index].x);
+    let own = unpack_normal(disc.facing);
+    let way = elder_normal(look[elder_from(F) + id], own);
+    var normal = normalize(mix(way, own, slide));
+    var rel = from_eye(F, page.origin) + page.size * unpack_place(word) + way * (unpack_slide(word) * page.spacing * (1.0 - slide));
+    var extra = 1.0;
+    if (F.breaks>0u) {
+        let chip = quarry(rel,normal,look[id]);
+        rel += chip.shift;
+        normal = chip.n;
+        extra += 0.53*chip.fresh;
+    }
+    var sand = vec4f(0);
+    if (F.edits.z>F.edits.x) { sand = loose_at(rel,look[id]); }
+    if (sand.w>0.0 || any(sand.yz!=vec2f(0))) {
+        rel += F.tread_up*sand.x;
+        normal = sand_normal(normal,sand);
+    }
+    let radius = bitcast<f32>(drawing.list[index].x) * stretch_sand(sand)*extra;
     let q = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0))[v];
 
     var low = vec2f(-1.0);
@@ -52,7 +66,7 @@ fn corner(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Dis
     }
     var out: Disc;
     if (i >= arrayLength(&wide.ids)) { out.at = vec4f(2.0, 2.0, 2.0, 1.0); return out; }
-    out.bend = unpack_bend(look[id].y, slide) / page.spacing;
+    out.bend = unpack_bend(disc.facing, slide) / page.spacing;
     out.at = vec4f(mix(low, high, q * 0.5 + 0.5), 0.5, 1.0);
     if (dot(normal, rel) >= min(out.bend * radius, 1.0) * length(rel) || any(low >= high)) { out.at = vec4f(2.0, 2.0, 2.0, 1.0); }      // faces away, or out of sight
     out.rel = rel;

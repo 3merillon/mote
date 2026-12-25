@@ -1,0 +1,123 @@
+// WHY: where there is cloud, and how thick. The picture of the sky and the shadows on the ground both ask here, so a shadow
+// always lies under the cloud that throws it. Lengths are kilometres from the eye. Whoever uses this file declares `C`,
+// `noise_` and `again` (a sampler that repeats).
+
+struct Clouds {
+    // Where the eye stands in each size of the noise, already without its whole periods: worked out by the host, which
+    // counts in 64 bits (src/gpu/clouds.ts). Taken from the world's middle here, clouds would creep in steps of half a metre.
+    body : vec3f, amount : f32,     // share of the sky, 0 to 1
+    curl : vec3f, thick : f32,      // sunlight lost for each kilometre of dense cloud
+    near_patch : vec3f, low : f32,  // the layer's floor and ceiling above the sea
+    far_patch : vec3f, high : f32,
+    high_at : vec3f, wisps : f32,   // the thin ice clouds far above
+    drift : vec3f, wisp_height : f32,
+    was_right : vec3f, was_focal : f32,
+    was_up : vec3f, was_width : f32,
+    was_ahead : vec3f, was_height : f32,
+    moved : vec3f, fresh : u32,     // the eye's step since the last frame, km. fresh: nothing to go on from
+    map_x : vec3f, map_half : f32,  // the map of shadows: its axes on the ground, and half its width
+    map_z : vec3f, turn : u32,
+    map_up : vec3f, most : f32,     // frames gathered
+    land_patch : vec3f,
+    map_off : vec2f,                // from the eye to the map's middle, km: it moves by whole texels
+    // How high the land under the clouds lies (cloud-floor.wgsl): the map's middle seen from the eye, on the same axes, and as it was.
+    floor_off : vec2f,
+    floor_was_x : vec3f, floor_share : f32,     // 1: the layer follows the land. From space it does not
+    floor_was_z : vec3f, land_least : f32,      // the least and the most of it on the map, km
+    floor_was_off : vec2f, land_most : f32,
+}
+const FLOOR_SIDE = 48.0;    // texels of that map
+const FLOOR_HALF = 120.0;   // and km from its middle to its rim
+
+const BODY_WIDE = 11.0;     // kilometres after which each reading of the noise repeats
+const CURL_WIDE = 1.7;
+const NEAR_WIDE = 47.0;
+const FAR_WIDE = 390.0;
+const LAND_WIDE = 4300.0;
+const NOISE_SIZE = 128.0;
+
+// Where on the map of the land under the clouds a place lies.
+fn floor_uv(p: vec3f) -> vec2f {
+    let at = (vec2f(dot(p, C.map_x), dot(p, C.map_z)) - C.floor_off) / FLOOR_HALF;
+    return clamp(at * 0.5 + 0.5, vec2f(0.5 / FLOOR_SIDE), vec2f(1.0 - 0.5 / FLOOR_SIDE));
+}
+
+fn level_for(cell: f32, wide: f32) -> f32 { return clamp(log2(max(cell * NOISE_SIZE / wide, 1e-6)), 0.0, 6.0); }
+
+// Turned readings of the noise: along the world's own axes the repeats of all sizes line up, and the clouds stand in columns over the globe.
+// Rows of whole numbers at right angles to each other, 3 and 7 long: a whole period stays whole, so what the host counts holds.
+fn turned3(q: vec3f) -> vec3f { return vec3f(dot(q, vec3f(2.0, -2.0, 1.0)), dot(q, vec3f(1.0, 2.0, 2.0)), dot(q, vec3f(-2.0, -1.0, 2.0))); }
+fn turned7(q: vec3f) -> vec3f { return vec3f(dot(q, vec3f(2.0, 3.0, 6.0)), dot(q, vec3f(3.0, -6.0, 2.0)), dot(q, vec3f(6.0, 2.0, -3.0))); }
+
+// Where dozens of repeats of a small pattern are in view at once, it draws a grid over the globe. Four larger ones take its place, each
+// turned its own way.
+fn from_space(p: vec3f, cell: f32) -> f32 {
+    let land = C.land_patch + p / LAND_WIDE;
+    let third = turned3(land);
+    let seventh = turned7(land);
+    return 0.27 * textureSampleLevel(noise_, again, turned3(seventh.yzx), level_for(cell, LAND_WIDE / 21.0)).a
+        + 0.16 * textureSampleLevel(noise_, again, turned3(third.zxy), level_for(cell, LAND_WIDE / 9.0)).a
+        + 0.33 * textureSampleLevel(noise_, again, seventh, level_for(cell, LAND_WIDE / 7.0)).a
+        + 0.24 * textureSampleLevel(noise_, again, third, level_for(cell, LAND_WIDE / 3.0)).a;
+}
+// What breaks up the edges of clouds too small to see one by one.
+fn ragged(p: vec3f, cell: f32) -> f32 { return textureSampleLevel(noise_, again, turned3(C.far_patch + p / FAR_WIDE), level_for(cell, FAR_WIDE / 3.0)).a - 0.5; }
+
+// How much of the sky is taken around here, 0 to 1. `cell`: what a pixel covers.
+fn patch_at(p: vec3f, cell: f32) -> f32 {
+    // Whole countries of cloud and of clear sky: from space the smaller sizes alone show their pattern.
+    let land = textureSampleLevel(noise_, again, C.land_patch + p / LAND_WIDE, level_for(cell, LAND_WIDE)).a;
+    let high = smoothstep(0.35, 1.6, cell);
+    var w = 0.0;
+    if (high < 1.0) {
+        let near_ = textureSampleLevel(noise_, again, C.near_patch + p / NEAR_WIDE, level_for(cell, NEAR_WIDE)).a;
+        let far = textureSampleLevel(noise_, again, C.far_patch + p / FAR_WIDE, level_for(cell, FAR_WIDE)).a;
+        w = 0.50 * near_ + 0.26 * far + 0.24 * land;
+    }
+    if (high > 0.0) { w = mix(w, 0.76 * from_space(p, cell) + 0.24 * land, high); }
+    let clear = 1.0 - min(C.amount, 1.0);
+    return max(smoothstep(clear - 0.17, clear + 0.21, w) * min(1.0, C.amount * 12.0), 0.9 * closed());
+}
+// Past an amount of 1 the gaps between the clouds shut as well; at 2 it is overcast.
+fn closed() -> f32 { return clamp(C.amount - 1.0, 0.0, 1.0); }
+// Flat below, where the damp air turns to drops, and domed above. The fuller the patch, the taller its clouds.
+fn dome_at(h: f32, full: f32, bulge: f32) -> f32 {
+    let top = mix(0.30, 1.0, full);
+    let floor_ = (0.13 + 0.55 * closed()) * bulge;     // a closed layer hangs down in folds: flat, it had no shape at all
+    return smoothstep(floor_, floor_ + 0.085, h) * (1.0 - smoothstep(0.35 * top, top, h));
+}
+// From space a pixel holds whole clouds, and they are given by what they come to on the whole: how far that has come in.
+fn whole_at(cell: f32) -> f32 { return smoothstep(0.22, 0.75, cell); }
+// `h`: height within the layer, 0 to 1.
+fn body_at(p: vec3f, h: f32, full: f32, cell: f32, plain: bool) -> f32 {
+    // Above the top of its dome there is nothing: said before the noise is read.
+    if (full <= 0.002 || h <= 0.0 || h >= mix(0.30, 1.0, full)) { return 0.0; }
+    // The small noise repeats every few pixels there and would show as a weave, so what breaks them up comes from a larger one.
+    let whole_ = whole_at(cell);
+    var whole_cloud = 0.0;
+    if (whole_ > 0.0) { whole_cloud = 0.015 * smoothstep(0.2, 1.0, full + 0.5 * ragged(p, cell)) * dome_at(h, full, 0.0); }
+    if (whole_ >= 1.0) { return whole_cloud; }
+    let n = textureSampleLevel(noise_, again, C.body + p / BODY_WIDE, level_for(cell, BODY_WIDE));
+    let least = 1.0 - 0.80 * full;
+    let grain = select(n.r, n.g, plain);
+    let d = clamp((mix(grain, 0.50 + 0.50 * grain, closed()) * dome_at(h, full, n.b) - 0.34 * least) / (1.0 - 0.34 * least) - 0.30 * least, 0.0, 1.0);
+    return mix(d, whole_cloud, whole_);
+}
+// Far off the noise comes down to its mean, so a cloud loses as much of its rim there as close by.
+fn curled(d: f32, p: vec3f, h: f32, cell: f32) -> f32 {
+    if (d <= 0.0 || whole_at(cell) >= 1.0) { return d; }
+    var c = textureSampleLevel(noise_, again, C.curl + p / CURL_WIDE, level_for(cell, CURL_WIDE)).b;
+    // Close by, the heads carry smaller heads.
+    let close = 1.0 - smoothstep(0.004, 0.018, cell);
+    if (close > 0.0) {
+        let small = textureSampleLevel(noise_, again, (C.curl + p / CURL_WIDE).yzx * 5.0, level_for(cell, CURL_WIDE / 5.0)).b;
+        c = mix(c, 0.74 * c + 0.26 * small, close);
+    }
+    // Wisps below, where the cloud frays, and round heads above.
+    // The two are opposites: blended over a wide band, as at first, they came to nothing just where small clouds lie.
+    let bite = clamp(mix(c, 1.0 - c, smoothstep(0.03, 0.10, h)) * 2.2 - 0.62, 0.0, 1.0) * 0.40;
+    // What stands for whole clouds has lost its rims already: bitten once more, nothing was left of it above 300 km.
+    return mix(clamp((d - bite * (1.0 - 0.8 * d)) / (1.0 - 0.7 * bite), 0.0, 1.0), d, whole_at(cell));
+}
+// From how full of drops it is to how fast light is lost: an edge a few tens of metres deep, not a fog.
+fn loss_at(d: f32) -> f32 { return C.thick * smoothstep(0.0, 0.22, d); }

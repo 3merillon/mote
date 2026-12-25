@@ -80,10 +80,10 @@ export async function buildMarbles(gpu: Gpu, specs: readonly MarbleSpec[]): Prom
     const marbleBuffer = filled('marbles', marbles.bytes);
     const patchBuffer = filled('patches', new Uint32Array(patches));
     const pages = own('pages', pageCount * structLayout(COMMON, 'Page').size);
-    // Marbles never slide from a parent, so nothing lies behind the places. Shade still reads there once a pixel,
+    const place = own('place', splatCount * structLayout(COMMON, 'Splat').size);
+    // Marbles never slide from a parent, so nothing lies behind the colours. Shade still reads there once a pixel,
     // scaled by zero: past the end that reads some word of the buffer (WebGPU's bounds rule), and any word is safe.
-    const place = own('place', splatCount * 4);
-    const look = own('look', splatCount * 8);
+    const look = own('look', splatCount * 4);
     // The four chunks of each page lie side by side. First the page of each, then the chunks of each page, with room for eight.
     const owners = filled('owners', Uint32Array.from({ length: pageCount * 12 }, (_, i) => {
         const at = i - pageCount * 4;

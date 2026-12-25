@@ -1,8 +1,9 @@
 /**
  * WHY: decides when each chart is drawn anew, and draws it. A chart is the ground as seen by the sun, or from
- * straight above: see src/shaders/chart.wgsl. Only a few are drawn in a frame, the ones that need it most, so the
- * cost is the same whether the sun stands still or is dragged across the sky.
+ * straight above: see src/shaders/chart.wgsl. Draw the ones that need it most, up to a fixed number per
+ * frame. Dragging the sun can use the whole allowance. A still view needs only an occasional update.
  */
+import { sandBindings } from './sand.ts';
 import type { Vec3 } from '../camera.ts';
 import type { Scene } from '../scene/scene.ts';
 import type { Gpu } from './device.ts';
@@ -13,6 +14,7 @@ const text = shaderText('chart');
 const constant = (name: string): number => Number(new RegExp(`const ${name}\\s*=\\s*([\\d.]+)`).exec(text)![1]);
 const SUN = constant('SUN_CHARTS'), TOP = constant('TOP_CHARTS'), ALL = constant('ALL_CHARTS'), ON_HAND = constant('ON_HAND');
 const SUN_SIZE = constant('SUN_SIZE'), TOP_SIZE = constant('TOP_SIZE'), TILE = constant('TILE');
+export { ON_HAND, SUN_SIZE };
 const KEPT = { sun: constant('SUN_KEPT'), top: constant('TOP_KEPT') };
 const FIRST_HALF = constant('FIRST_HALF'), HELD = constant('HELD'), HELD_BY_NEXT = constant('HELD_BY_NEXT'), DRIFT_UNIT = constant('DRIFT_UNIT');
 const NO_TOP = constant('NO_TOP'), MOST_LEAN = constant('MOST_LEAN');
@@ -25,9 +27,11 @@ const NOT_DUE = 0xffffffff;
 const ROOMS = { sun: 6, top: 4 };   // charts drawn in one frame, at most: all of the sun's in a few frames while it is dragged
 const USUAL = { sun: 2, top: 1 };
 const FEWEST_BATCHES = 1 << 19;     // room in the list of what the charts of one frame draw, at the least: see `attach`
-const WORK_BYTES = 32;
+const WORK_BYTES = structLayout(shaderText('chart-cut'), 'ChartWork').size;
 const ANCHORED = 5000;              // metres the eye may go before the grid is counted from a new point
 const STILL = 60;                   // frames without new ground or a step of the eye, after which charts are drawn anew by age only now and then
+const IDLE_STEP = 10;               // frames between sun charts at rest, with a top chart halfway between
+const IDLE_ROUND = IDLE_STEP * Math.max(SUN, TOP);
 const FADE = 8;                     // frames over which a chart drawn anew comes in from the one before
 const AGED = 3;                     // a chart is drawn anew by age once in this many rounds of all of them
 const LATE = 1.5;                   // what the need of one from above must come to before it is drawn after two of the sun's
@@ -81,7 +85,7 @@ export interface ChartPrograms {
 /** Asked for by themselves, long before the charts take their room. */
 export async function chartPrograms(gpu: Gpu): Promise<ChartPrograms> {
     const [cut, finish, splat, depth, each, spread, fill, skyline] = await Promise.all([
-        computeProgram(gpu, 'chart-cut'), computeProgram(gpu, 'chart-cut', { entry: 'finish' }), computeProgram(gpu, 'chart-splat'),
+        computeProgram(gpu, 'chart-cut', { enable: ['subgroups'] }), computeProgram(gpu, 'chart-cut', { enable: ['subgroups'], entry: 'finish' }), computeProgram(gpu, 'chart-splat'),
         drawProgram(gpu, 'chart-sun', [], (module) => ({
             fragment: { module, entryPoint: 'depth', targets: [] },
             depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'always' },
@@ -190,14 +194,14 @@ export class Charts {
     readonly looks: (GPUBuffer | GPUTextureView | GPUSampler)[];
     /** And after the air's: what the charts of the sun are looked up with, `SunRow` in chart.wgsl. */
     readonly rows: GPUTextureView;
+    /** The same in a buffer, for the sea: sun-row.wgsl. */
+    readonly rowBuffer: GPUBuffer;
     /** 256x256 sqrt terrain albedo charts for coloured ground bounce. */
     readonly tintsView: GPUTextureView;
     /** Level of the smallest chart. */
     from = 0;
     /** Whether the charts from above are of any use from here. */
     sky = false;
-    /** Splats drawn onto charts, and how many charts, in the last frame. Only for the checks. */
-    readonly work: GPUBuffer;
     /** How many charts of each kind were drawn in this frame. */
     due = { sun: 0, top: 0 };
 
@@ -211,6 +215,8 @@ export class Charts {
     private readonly before: GPUBuffer;
     private readonly textures: GPUTexture[];
     private readonly buffers: GPUBuffer[];
+    /** Indirect dispatch and the number of batches. Only the batch count needs an atomic add. */
+    private readonly work: GPUBuffer;
     private readonly heights: GPUBuffer;
     private readonly topHits: GPUBuffer;
     private batches: GPUBuffer | null = null;
@@ -263,6 +269,14 @@ export class Charts {
     private madeAt = -ARRIVING;
     /** What the shaders know of the charts without reading their records, a bit for each: the fields of Frame by these names. */
     known = { ...NOTHING };
+    // A cut exposes ground below the old shadow caster immediately.
+    // Refresh the local charts without blending the removed surface back in.
+    private local = 0;
+    disturb(strike:boolean, rebuild:boolean): void {
+        this.madeAt = this.turn;
+        if (strike) this.local = Math.max(this.local, rebuild ? 22 : 1);
+    }
+    get rebuilding() { return this.local > 1; }
     /** Added to how much every chart is needed: the checks have all of them drawn anew with it. */
     hurry = 0;
     private last: { eye: Vec3; sun: Vec3 } | null = null;
@@ -279,7 +293,7 @@ export class Charts {
         this.gpu = gpu;
         this.programs = programs;
         const real = programs !== null;
-        const { STORAGE, COPY_DST, COPY_SRC, INDIRECT, UNIFORM } = GPUBufferUsage;
+        const { STORAGE, COPY_DST, INDIRECT, UNIFORM } = GPUBufferUsage;
         const { STORAGE_BINDING, TEXTURE_BINDING, RENDER_ATTACHMENT, COPY_DST: INTO } = GPUTextureUsage;
         const own = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
         const picture = (label: string, size: number, layers: number, format: GPUTextureFormat, usage: number): GPUTexture => device.createTexture({
@@ -291,10 +305,11 @@ export class Charts {
         this.heights = own('chart heights', some(ROOMS.sun * SUN_SIZE ** 2 * 4), STORAGE | COPY_DST);
         this.topHits = own('chart top hits', some(ROOMS.top * TOP_SIZE ** 2 * 8), STORAGE | COPY_DST);
         this.rough = own('chart tiles', some(ROOMS.sun * (SUN_SIZE / TILE) ** 2 * 4), STORAGE);
-        this.work = own('chart work', WORK_BYTES, STORAGE | INDIRECT | COPY_DST | COPY_SRC);
+        this.work = own('chart work', WORK_BYTES, STORAGE | INDIRECT | COPY_DST);
         this.dueList = own('charts due', 32, STORAGE | COPY_DST);
         this.which = Array.from({ length: TOP }, () => own('chart level', 16, UNIFORM | COPY_DST));
-        this.buffers = [this.uniform, this.before, this.heights, this.topHits, this.rough, this.work, this.dueList, ...this.which];
+        this.rowBuffer = own('sun chart rows', this.row.bytes.byteLength, UNIFORM | COPY_DST);
+        this.buffers = [this.uniform, this.rowBuffer, this.before, this.heights, this.topHits, this.rough, this.work, this.dueList, ...this.which];
         // A few more layers than charts: they hold the ones going out, while new ones come in.
         const depths = picture('sun charts', SUN_SIZE, SUN + KEPT.sun, 'depth16unorm', RENDER_ATTACHMENT);
         const tiles = picture('sun tiles', SUN_SIZE / TILE, SUN + KEPT.sun, 'rgba16float', STORAGE_BINDING);
@@ -314,12 +329,9 @@ export class Charts {
     attach(scene: Scene, frame: GPUBuffer): void {
         const { gpu, programs: p, uniform, work, heights, rough, dueList } = this;
         if (!p || !scene.ground) throw new Error('charts need a ground and their programs');
-        // Every brick the charts of a frame take must find a place in this list: one that does not is left out of its
-        // chart, and its shadow is missing until the chart is drawn again. Twelve charts in one frame, as while the sun
-        // is dragged or all are drawn anew, asked for 400,000 to 880,000 batches with a full store, at 1440 and 2160 lines,
-        // and a list of 524,288 left out other bricks in every frame: shadows flashed, and charts drawn twice in a row
-        // with nothing changed disagreed on 1 % of points. So the list holds a batch for every chunk the store holds,
-        // twice the most seen.
+        // A batch now draws a page on one chart, however many chunks it holds. Keep room for a
+        // batch per chunk in the store as a page can enter several charts. Dropping batches made
+        // shadows flash as different bricks went missing each frame.
         const wanted = Math.max(FEWEST_BATCHES, scene.chunkCount) * 8;
         if (!this.batches || this.batches.size < wanted) {
             if (this.batches) this.outgrown.push(this.batches);
@@ -336,9 +348,9 @@ export class Charts {
         // The layer of the chart from above beside one, a level down or up, if there is any.
         const beside = (k: number, by: number): number => this.layer[SUN + (k + by + TOP) % TOP]!;
         this.groups = {
-            cut: bind(gpu, p.cut, frame, scene.pages, nodes, scene.table, uniform, batches, work),
+            cut: bind(gpu, p.cut, frame, scene.pages, nodes, null, uniform, batches, work),
             finish: bind(gpu, p.finish, null, null, null, null, null, batches, work),
-            splat: bind(gpu, p.splat, frame, scene.pages, nodes, batches, work, scene.place, scene.look, uniform, heights, this.topHits),
+            splat: bind(gpu, p.splat, frame, scene.pages, scene.table, batches, work, scene.place, scene.look, uniform, heights, this.topHits, ...sandBindings(gpu, 10)),
             depth: bind(gpu, p.depth, uniform, heights),
             each: bind(gpu, p.each, uniform, null, rough, null, dueList, depthsAll, gpu.device.createSampler()),
             spread: bind(gpu, p.spread, uniform, null, rough, tilesAll, dueList),
@@ -481,6 +493,7 @@ export class Charts {
         for (const i of suns) known.suns_due |= 1 << i;
         for (const i of tops) known.tops_due |= 1 << (i - SUN);
         this.known = known;
+        if (this.local) this.local--;
         const { queue } = this.gpu.device;
         // Each chart from above that is drawn asks what the next larger one held before this frame.
         if (tops.length > 0) {
@@ -506,6 +519,7 @@ export class Charts {
         suns.forEach((i, k) => { r.u32[i * r.words + ROOM!] = place(k); });
         tops.forEach((i, k) => { r.u32[i * r.words + ROOM!] = place(ROOMS.sun + k); });
         queue.writeBuffer(this.uniform, 0, r.bytes);
+        queue.writeBuffer(this.rowBuffer, 0, row.bytes);
         queue.writeTexture({ texture: this.rowsPicture }, row.bytes, { bytesPerRow: 48 }, [3, 2 * SUN]);
     }
 
@@ -513,13 +527,17 @@ export class Charts {
      * `usual` number only those that press. */
     private pick(first: number, count: number, eye: Vec3, towards: Vec3, right: Vec3, sun: Vec3, most: number, usual: number, already: number, stride: number): number[] {
         const turning = Math.hypot(...this.swing);
-        const wants: { i: number; level: number; need: number; pressing: number; must: boolean }[] = [];
+        const wants: { i: number; level: number; need: number; pressing: number; must: boolean; edited?: boolean }[] = [];
         let hadAny = false;
         for (let i = first; i < first + count; i++) hadAny ||= this.charts[i] !== null;
         for (let level = this.from; level < this.from + count && level <= HIGHEST; level++) {
             const i = first + level % count;
             const c = this.charts[i];
             const half = halfOf(level);
+            if (this.local && level < this.from + (this.rebuilding ? 3 : 2)) {
+                wants.push({ i, level, need: 1100 - level, pressing: 1, must: true, edited: true });
+                continue;
+            }
             let need = 1000 - level;
             let pressing = need;
             let must = true;
@@ -551,7 +569,12 @@ export class Charts {
                 const ring = level - this.from;
                 const arriving = this.turn - this.madeAt < ARRIVING;
                 const span = first === 0 && arriving ? (ring > 9 ? 80 : (ring < 6 ? 14 : 28) * (stride > 0 ? 2 : 1)) : AGED * count / usual;
-                const aged = (this.turn - c.turn) * (1 + this.hurry) / (this.settled > STILL ? 200 : span);
+                // At rest charts used to grow old together. Up to 27 then had to be read twice per pixel.
+                // Give each ring a turn in the same 200 frames. Movement and new ground still take priority.
+                const idle = this.settled > STILL;
+                const aged = idle && pressing === 0 && this.hurry === 0
+                    ? Number(this.turn % IDLE_ROUND === ring * IDLE_STEP + (first === 0 ? 0 : IDLE_STEP / 2))
+                    : (this.turn - c.turn) * (1 + this.hurry) / (idle ? IDLE_ROUND : span);
                 need = (this.hurry > 0 ? aged : Math.min(aged, 2)) + pressing;
                 // Not by age: after a long stand all are old at once, and the first step had six and four of them drawn.
                 must = fillHole || went > MUST;
@@ -581,14 +604,14 @@ export class Charts {
         chosen.sort((a, b) => a.level - b.level);
         const up = cross(towards, right);
         const drawn: number[] = [];
-        for (const { i, level, pressing } of chosen) {
+        for (const { i, level, pressing, edited } of chosen) {
             const old = this.charts[i];
             const sunTurned = old ? gap(sun, old.sun) : 0;
             const room = this.freeSlot(first, count);
             // Drawn again though little of the last drawing shows yet: the one going out stays, and the new one takes the place of
             // the last.
             const before = this.was[i];
-            const goesOn = before !== null && old?.level === before.level && this.shown(i) < (old.level < this.from ? KEPT_BEFORE : 0.5)
+            const goesOn = !edited && before !== null && old?.level === before.level && this.shown(i) < (old.level < this.from ? KEPT_BEFORE : 0.5)
                 && (old.level === level || old.level < this.from) && this.hurry === 0
                 && gap(sun, before.sun) < SNAP;
             // Unless the eye has gone too far for it, it waits for a layer to come in from: shown at once, a stone's shadow came all
@@ -610,7 +633,7 @@ export class Charts {
             // that have all drawn anew at once want them as they are.
             // And only while a layer is free to keep it in; else the new one shows at once, as when flying fast.
             if (!goesOn) {
-                this.was[i] = old && (old.level === level || (first === 0 && old.level < this.from)) && sunTurned < SNAP && this.hurry === 0 && room >= 0 ? old : null;
+                this.was[i] = !edited && old && (old.level === level || (first === 0 && old.level < this.from)) && sunTurned < SNAP && this.hurry === 0 && room >= 0 ? old : null;
                 if (this.was[i]) { this.slot[i] = this.layer[i]!; this.layer[i] = room; }
                 this.bornFade[i] = this.was[i] === null && (!old || old.level > level) && hadAny && this.hurry === 0;
                 // Drawn before movement demands it, only new ground has changed: a stone that came since grows its shadow, rather

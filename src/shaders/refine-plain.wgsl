@@ -32,6 +32,13 @@ fn route(@builtin(global_invocation_id) id: vec3u) {
             if (lists[list].stones[i].size + SWALLOWED == job.level) { plain = false; break; }
         }
     }
+    // Ground with a shape of its own goes through the full one. Cracked rock may lie nearly anywhere, so where the corners say for
+    // certain that there is none the brick is plain: with that left out, all fine ground of the visitor's world took the slow way.
+    if (plain && EARTHLIKE) {
+        if (!WITH_WIND && job.level == 23u) { plain = false; }      // `shores_row` draws the ripples of the dunes there
+        let special = specials_of(job);
+        if (special != 0u) { plain = plain && job.level >= PATCH_SMOOTH && left_here(job, special) == 0u; }
+    }
     let step = select(1u, 2u, HALVES);
     let shift = select(0u, 1u, HALVES);
     if (plain) {
@@ -41,6 +48,24 @@ fn route(@builtin(global_invocation_id) id: vec3u) {
         let slot = atomicAdd(&full_q.x, step) >> shift;
         full_q.list[slot] = list;
     }
+}
+
+// `still_special` (refine.wgsl), before anything of the brick has been worked out.
+fn left_here(job: Job, special: u32) -> u32 {
+    if ((special & ~(MAY_LAVA | MAY_CRACK)) != 0u) { return special; }
+    var least = vec2f(9.0);
+    var most = vec2f(-9.0);
+    for (var c = 0u; c < 8u; c++) {
+        let spot = Spot(corner_of(job.at + vec3i(vec3u(c & 1u, (c >> 1u) & 1u, c >> 2u)), job.level), vec3f(0.0));
+        var v = vec2f(patch_at(spot), 1.0);
+        if ((special & MAY_CRACK) != 0u) {
+            let relief = relief_of(spot, vec3f(noise_in(spot, WIDE[0].x, WIDE[0].y), noise_in(spot, WIDE[1].x, WIDE[1].y), noise_in(spot, WIDE[2].x, WIDE[2].y)));
+            v.y = rockiness_of(vec2f(noise_in(spot, WIDE[9].x, WIDE[9].y), noise_in(spot, WIDE[10].x, WIDE[10].y)), relief);
+        }
+        least = min(least, v);
+        most = max(most, v);
+    }
+    return left_of(job, special, least, most);
 }
 
 // Workgroup memory for `main`: 3.9 KiB (HALVES=false) / 4.6 KiB (HALVES=true) vs 22.8 KiB in `refine.wgsl`.
@@ -245,11 +270,11 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     workgroupBarrier();
     if (busy || need_land) {
         if (l < 8u) {
-            let relief = relief_of(vec3f(wide[l], wide[8u + l], wide[16u + l]));
+            let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
+            let relief = relief_of(spot, vec3f(wide[l], wide[8u + l], wide[16u + l]));
             corners[l] = vec2f(relief, select(0.0, rockiness_of(vec2f(wide[72u + l], wide[80u + l]), relief), !rocky || need_land));
             if (need_land) {
                 let kind = kind_of(vec4f(wide[40u + l], wide[48u + l], wide[56u + l], wide[64u + l]));
-                let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
                 let least = land_from(job.level);
                 var tone = 0.0;
                 for (var j = 0u; j < 6u; j++) { if (WIDE[15u + j].x >= least) { tone += wide[120u + 8u * j + l]; } }
@@ -258,6 +283,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
                 let rocky_sum = select(0.0, wide[72u + l], WIDE[9].x >= least) + 0.4 * select(0.0, wide[80u + l], WIDE[10].x >= least);
                 made[list].lands[l] = vec4f(relief, arid_of(spot, vec2f(wide[24u + l], wide[32u + l])), tone, fold);
                 made[list].kinds[l] = vec4f(kind, rocky_sum);
+                if (EARTHLIKE && job.level >= PATCH_SMOOTH) { made[list].patches[l] = patch_at(spot); }
             }
         }
         if (need_land && l == 97u) {

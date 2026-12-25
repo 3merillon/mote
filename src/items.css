@@ -1,0 +1,35 @@
+/* A quiet sight while walking. Keep the world visible behind the selected item. */
+#items { font: 500 13px var(--sans); }
+html:not([data-ready="true"]) #items, main:has(#drapery:not([hidden])) :is(#aim, #inventory),
+main:has(#panel:not(.shut)) #inventory, #items:has(#wheel:not([hidden])) :is(#aim,#inventory) { display:none; }
+#aim, #choice, #sectors, #inventory, #wheel footer { position:fixed; left:50%; transform:translate(-50%,-50%); }
+#aim { top:50%; width:4px; height:4px; border-radius:50%; background:white; box-shadow:0 0 0 1px #1117,0 1px 4px #1118; pointer-events:none; }
+#inventory { bottom:20px; transform:translateX(-50%); background:#0b141dd4; color:white; font:inherit; border:1px solid #ffffff35;
+    border-radius:28px; padding:8px 14px 8px 9px; white-space:nowrap; cursor:pointer; }
+#inventory kbd { font:600 12px var(--sans); border-radius:6px; background:#ffffff22; padding:3px 7px; margin-right:4px; }
+#inventory span:not(:empty) { border-left:1px solid #ffffff45; margin-left:8px; padding-left:10px; color:#e2e6ec; }
+#inventory:hover kbd { color:#152333; background:var(--mark); }
+#wheel { position:fixed; inset:0; z-index:5; background:radial-gradient(circle,#0c101622,#090e16a8); backdrop-filter:blur(3px);
+    --diameter:min(80vh,96vw,506px); color:white; user-select:none; }
+#sectors { width:var(--diameter); aspect-ratio:1; top:50%; filter:drop-shadow(0 8px 18px #0004); }
+#sectors button { position:absolute; inset:0; padding:0; border:0; background:none; color:#f9fbfd;
+    font:550 clamp(11px,calc(var(--diameter) * .029),15px) var(--sans); pointer-events:none; }
+#sectors button > svg { position:absolute; inset:0; width:100%; fill:#0b141dea; stroke:#ffffff40; }
+#sectors button > svg path { pointer-events:fill; cursor:pointer; }
+#sectors button[aria-pressed=true] > svg { fill:var(--mark); stroke:#fff1cc; }
+#sectors button[aria-pressed=true] { color:#211709; }
+#sectors span { position:absolute; left:var(--x); top:var(--y); transform:translate(-50%,-50%); display:grid; justify-items:center; gap:5px; }
+#sectors span svg { width:calc(var(--diameter)*.075); fill:none; stroke:currentColor; stroke-width:1.65; stroke-linejoin:round; stroke-linecap:round; }
+.sample { width:calc(var(--diameter)*.084); aspect-ratio:1.18; border-radius:4px 10px 4px 4px; transform:rotate(-10deg);
+    box-shadow:inset 0 0 0 1px #fff5,0 2px 4px #0004; }
+.velvet { background:linear-gradient(115deg,#5b071b,#e43a5d 28%,#7d0928 44%,#b32440 75%,#65091b); }
+.tartan { background:repeating-linear-gradient(90deg,#0a1e33aa 0 26%,#f9cd8588 26% 30%,transparent 30% 49%),
+    repeating-linear-gradient(#12211acc 0 24%,#edc17d 24% 28%,#c94829 28% 49%); }
+.denim { background:repeating-linear-gradient(125deg,#9bbde1 0 1px,#39638e 1px 3px); border-bottom:2px dashed #e7bc85; }
+#choice { top:50%; width:calc(.47 * var(--diameter)); aspect-ratio:1; border-radius:50%; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; background:#08121cf2; cursor:pointer;
+    box-shadow:inset 0 0 0 1px #fff4; font-size:clamp(10px,calc(var(--diameter)*.028),15px); color:#d4dfea; }
+#choice small { text-transform:uppercase; letter-spacing:.16em; color:var(--mark); font-weight:650; }
+#choice strong { font-size:2em; font-weight:550; color:white; margin:4% 0; }
+#wheel footer { top:calc(50% + var(--diameter)*.55 + 8px); text-align:center; white-space:nowrap;
+    font-size:clamp(10px,2.9vw,14px); text-shadow:0 1px 5px #000; }

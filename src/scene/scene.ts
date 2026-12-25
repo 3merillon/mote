@@ -20,9 +20,9 @@ export interface Scene {
     readonly splatCount: number;
     readonly chunkCount: number;
     readonly pages: GPUBuffer;
-    /** Where each splat lies; behind all of them, from `chunkCount` x 64, how each looked as part of its parent
-     * (a scene whose pages never slide leaves that out). */
+    /** Two words of shape per splat (`Splat` in common.wgsl). */
     readonly place: GPUBuffer;
+    /** Colour and roughness, then the parent's look from `chunkCount` x 64 for scenes that slide. */
     readonly look: GPUBuffer;
     /** The page of each chunk, then the chunks of each page. A scene that makes its own pages keeps more behind it: `table`, common.wgsl. */
     readonly table: GPUBuffer;

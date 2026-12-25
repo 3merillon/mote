@@ -6,7 +6,8 @@
 // ground costs little: it changes its shape only where the row passes into the next cell of the wave's lattice (`Run`). Asked for
 // each weight by itself, as once, the waves took more than half of this pass. What only some bricks need has a loop of its own:
 // in one loop for all, the plain ones waited for it at every weight. The coarse bricks, where a wave can be as short as a cell, are
-// few and go through `rough_row`; the others through `ground_row`. Then come the beds, if the rock has any here, then the stones.
+// few and go through `rough_row`; the others through `ground_row`. Bricks that may hold sand of the bay, columns, clay, cracked rock or
+// wind ridges go through `special_row`. Then come the beds, if the rock has any here, then coasts and dunes (`shores_row`), then the stones.
 
 override LIST_BASE : u32 = 0u;
 // Two groups a brick, each with half its rows. Of the bricks being split, and of the fields made again, a frame has too few to
@@ -38,6 +39,13 @@ var<workgroup> in_beds : array<atomic<u32>, 3>;     // by their turn: from the f
 // Its waves are 8 cells long. From level `SMOOTH` on all other waves are as long at least, and the same is kept of those of `RUNS`:
 // how rocky it is, then the folds and the ripples of the beds. How long they are, in bits, and their seeds.
 var<workgroup> waves : array<u32, 175>;
+
+var<workgroup> patches : array<f32, 8>;         // `patch_at` at the corners, from `PATCH_SMOOTH` on
+// Basalt columns that a brick of level 20 to 25 can meet: the middle of each and how far it is off the mean height, worked out once.
+const MOST_TILES = 361u;
+var<workgroup> tiles : array<array<f32, 3>, MOST_TILES>;
+struct TileGrid { low : vec2i, span : vec2i, home : vec2i, g0 : vec2f, x : vec2f, y : vec2f, z : vec2f }
+var<workgroup> grid : TileGrid;
 
 @compute @workgroup_size(GROUP)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
@@ -74,6 +82,10 @@ fn refine_brick(list: u32, gx: u32, l: u32) {
             }
             wide[l] = noise_in(Spot(at, vec3f(0.0)), WIDE[wave].x, WIDE[wave].y);
         }
+    }
+    if (EARTHLIKE && job.level >= PATCH_SMOOTH && l >= 176u && l < 184u) {
+        let c = l - 176u;
+        patches[c] = patch_at(Spot(corner_of(job.at + vec3i(vec3u(c & 1u, (c >> 1u) & 1u, c >> 2u)), job.level), vec3f(0.0)));
     }
     if (l < 175u) {
         let wave = l / 25u;
@@ -128,8 +140,18 @@ fn refine_brick(list: u32, gx: u32, l: u32) {
             made[list].rock = rock_of(0u);
             made[list].deep = deep_of(job);
         }
+        if (KEEP_LAND && EARTHLIKE && job.level >= PATCH_SMOOTH && l >= 176u && l < 184u) { made[list].patches[l - 176u] = patches[l - 176u]; }
+    }
+    let special = specials_of(job);
+    let columns = (special & MAY_LAVA) != 0u && WITH_COLUMNS && job.level > FIRST_RELIEF && job.level <= 25u;
+    if (columns) {
+        if (l == 98u) { lay_grid(job, origin); }
+        workgroupBarrier();
+        for (var i = l; i < min(MOST_TILES, u32(grid.span.x * grid.span.y)); i += GROUP) { lay_tile(i); }
     }
     workgroupBarrier();
+    // The corners say for certain that there is none: a wave between them is a mean of theirs.
+    let ground = still_special(job, special);
 
     // A weight is a mean of its parent's: if those are all far off on one side, so is it.
     let busy = job.source != NONE && (job.level < 14u || atomicLoad(&meets) == 3u);
@@ -139,7 +161,7 @@ fn refine_brick(list: u32, gx: u32, l: u32) {
         let above = HALF * (gx & 1u);
         let row = above + l;
         let mine = l < HALF && row < ROWS;
-        if (mine) { row_of(list, job, origin, first, row, busy, k); }
+        if (mine) { row_of(list, job, origin, first, row, busy, k, ground); }
         workgroupBarrier();
         for (var o = row * SIDE + (row & 1u); mine && o < (row + 1u) * SIDE; o += 2u) {
             let i = o - above * SIDE;
@@ -152,7 +174,7 @@ fn refine_brick(list: u32, gx: u32, l: u32) {
     for (var turn = 0u; turn < 2u; turn++) {
         let row = 2u * l + turn;
         if (row == ROWS) { field[job.target_ * WORDS + WORDS - 1u] = pack2x16float(vec2f(held, 0.0)); break; }
-        row_of(list, job, origin, first, row, busy, k);
+        row_of(list, job, origin, first, row, busy, k, ground);
         for (var x = 0u; x < SIDE; x++) {
             let v = nearest_half(clamp(line[first + x], -60.0, 60.0));
             if (((x + turn) & 1u) == 0u) { held = v; }
@@ -163,17 +185,19 @@ fn refine_brick(list: u32, gx: u32, l: u32) {
 
 // Makes a row of weights in `line`. All threads stand at the same x at any time, so they pass from one cell of a wave to the next
 // together.
-fn row_of(list: u32, job: Job, origin: vec3i, first: u32, row: u32, busy: bool, k: i32) {
+fn row_of(list: u32, job: Job, origin: vec3i, first: u32, row: u32, busy: bool, k: i32, special: u32) {
     let yz = vec2u(row % SIDE, row / SIDE);
     var close = 0u;             // a bit for each weight near the surface
     if (job.source == NONE) { for (var x = 0u; x < SIDE; x++) { line[first + x] = root_at(job, vec3i(vec3u(x, yz)) - 1); } }
     else if (job.level < SMOOTH) { close = rough_row(job, origin, first, yz, busy); }
+    else if (EARTHLIKE && busy && special != 0u) { close = special_row(list, job, origin, first, yz, special); }
     else if (busy && job.level < ROCK_SMOOTH) { close = ground_row(job, origin, first, yz, true, true); }
     else { close = ground_row(job, origin, first, yz, busy, false); }
     if (close != 0u && k >= 0 && (rock & 1u) != 0u) {
         if (job.level < SMOOTH || (rock & 2u) != 0u) { beds_row(list, job, origin, first, yz, close, u32(k)); }
         else { smooth_beds_row(list, job, origin, first, yz, close, u32(k)); }
     }
+    if (EARTHLIKE && close != 0u && (job.level <= 16u || (job.level == 23u && !WITH_WIND))) { shores_row(job, origin, first, yz, close); }
     // The stones that have grown large enough become ground.
     let yz_f = vec2f(vec2i(yz) - 1);
     for (var word = 0u; word < 2u; word++) {
@@ -321,6 +345,8 @@ fn rough_row(job: Job, origin: vec3i, first: u32, yz: vec2u, busy: bool) -> u32 
         if (busy) {
             own_step(&own, x);
             let at = origin + (vec3i(vec3u(x, yz)) - 1) * steps;
+            let as_parent = value;
+            if (MAPPED) { value = earth_ground(Spot(at, vec3f(0.0)), value, job.level, cell_size(job.level)); }
             var u = vec2f(0.0);
             if (rocky) { u = vec2f(run_on(&rock_a, at, 12u, 91u), run_on(&rock_b, at, 11u, 92u)); }
             if (abs(value) < 2.0 * NEAR || job.level < 14u) {
@@ -328,7 +354,7 @@ fn rough_row(job: Job, origin: vec3i, first: u32, yz: vec2u, busy: bool) -> u32 
                 var land = mix(land_a, land_b, (f32(x) - 1.0) / 16.0);
                 var high = 0.0;
                 if (job.level < LAND_SMOOTH) { land = vec2f(relief_at(Spot(at, vec3f(0.0))), 0.0); }
-                if (job.level < 14u) { high = altitude(Spot(at, vec3f(0.0))) - value * cell_size(job.level); }
+                if (job.level < 14u) { high = altitude(Spot(at, vec3f(0.0))) - as_parent * cell_size(job.level); }
                 if (rocky) { land.y = rockiness_of(vec2f(between(rock_a.run, u.x), between(rock_b.run, u.y)), land.x); }
                 value += octave(own_at(own, x), steepness(job.level, land.x, land.y, high));
                 if (job.level == LIFTED) { value -= lift(land.x) / cell_size(LIFTED); }
@@ -337,6 +363,191 @@ fn rough_row(job: Job, origin: vec3i, first: u32, yz: vec2u, busy: bool) -> u32 
         line[first + x] = value;
     }
     return close;
+}
+
+// ---- The special grounds --------------------------------------------------------------------------------------------
+
+fn still_special(job: Job, special: u32) -> u32 {
+    if ((special & (MAY_LAVA | MAY_CRACK)) == 0u || job.level < PATCH_SMOOTH) { return special; }
+    var least = vec2f(9.0);
+    var most = vec2f(-9.0);
+    for (var c = 0u; c < 8u; c++) {
+        let v = vec2f(patches[c], corners[c].y);
+        least = min(least, v);
+        most = max(most, v);
+    }
+    return left_of(job, special, least, most);
+}
+
+// The columns: a grid of tiles on a plane, as in `tiles_near` (grounds.wgsl). Which of them the brick meets, and where weight 0 lies.
+fn lay_grid(job: Job, origin: vec3i) {
+    let size = f32(1u << COLUMN_BITS) * STEP;
+    let f = flat_at(Spot(origin, vec3f(0.0)), AXES_BASALT);
+    let per = cell_size(job.level) / (1024.0 * size);
+    let x = vec2f(f32(AXES_BASALT[0].x), f32(AXES_BASALT[1].x)) * per;
+    let y = vec2f(f32(AXES_BASALT[0].y), f32(AXES_BASALT[1].y)) * per;
+    let z = vec2f(f32(AXES_BASALT[0].z), f32(AXES_BASALT[1].z)) * per;
+    let g0 = (vec2f(f.at & vec2i((1 << COLUMN_BITS) - 1)) * STEP + f.rest) / size;
+    let least = g0 + min(-x, 17.0 * x) + min(-y, 17.0 * y) + min(-z, 17.0 * z);
+    let most = g0 + max(-x, 17.0 * x) + max(-y, 17.0 * y) + max(-z, 17.0 * z);
+    let low = vec2i(floor(least - 1e-3)) - 1;
+    grid = TileGrid(low, vec2i(floor(most + 1e-3)) + 2 - low, f.at >> vec2u(COLUMN_BITS), g0, x, y, z);
+}
+fn lay_tile(i: u32) {
+    let at = grid.low + vec2i(i32(i) % grid.span.x, i32(i) / grid.span.x);
+    let c = grid.home + at;
+    let h = tile_hash(c, COLUMN * 910u);
+    let middle = vec2f(at) + way_to(vec2f(0.0), h, c.y, vec2f(0.0));
+    tiles[i] = array(middle.x, middle.y, tile_offset(c, h, COLUMN * 910u, COLUMN_STEP));
+}
+// `ground_relief` on the lava, from there.
+fn cached_columns(i: vec3i, level: u32, patch_: f32) -> vec2f {
+    if (outcrop_at(patch_) <= -COLUMN_STEP) { return vec2f(0.0, 1.0); }
+    let h = cell_size(level);
+    let soft = vec2f(0.55 * h, 1.1 * h);
+    let size = f32(1u << COLUMN_BITS) * STEP;
+    let gp = grid.g0 + f32(i.x) * grid.x + f32(i.y) * grid.y + f32(i.z) * grid.z;
+    let home = vec2i(floor(gp)) - grid.low;
+    let span_x = u32(grid.span.x);
+    var least = 99.0;
+    var best = 0u;
+    var there = vec2f(0.0);
+    var best_off = 0.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        let row = span_x * u32(home.y + dy);
+        for (var dx = -1; dx <= 1; dx++) {
+            let idx = u32(home.x + dx) + row;
+            let t = tiles[idx];
+            let way = vec2f(t[0], t[1]) - gp;
+            let d = dot(way, way);
+            if (d < least) { least = d; best = idx; there = way; best_off = t[2]; }
+        }
+    }
+    let bias = clamp(outcrop_at(patch_), -0.35, 0.16);
+    var sum = vec2f(clamp(bias + best_off, 0.0, COLUMN_MOST));
+    var total = vec2f(1.0);
+    var edge = 9.0;
+    let cut_w = 4.51 * soft.y;
+    let need_e = max(max(0.075 + soft.y, 0.040 + 2.0 * soft.y), cut_w);
+    let need2 = need_e * need_e;
+    for (var dy = -1; dy <= 1; dy++) {
+        let row = span_x * u32(home.y + dy);
+        for (var dx = -1; dx <= 1; dx++) {
+            let idx = u32(home.x + dx) + row;
+            if (idx == best) { continue; }
+            let t = tiles[idx];
+            let way = vec2f(t[0], t[1]) - gp;
+            let de = size * 0.5 * (dot(way, way) - least);
+            let diff = way - there;
+            let dist2 = max(dot(diff, diff), 0.0025);
+            if (de * de >= need2 * dist2) { continue; }
+            let e = de / sqrt(dist2);
+            edge = min(edge, e);
+            if (e < cut_w) {
+                let w = max(exp(-e / soft) - FAINT, vec2f(0.0)) / (1.0 - FAINT);
+                if (w.y > 0.0) {
+                    sum += w * clamp(bias + t[2], 0.0, COLUMN_MOST);
+                    total += w;
+                }
+            }
+        }
+    }
+    let high = column_height(Tiles(sum / total, edge, 0u), soft);
+    let plain = mix(1.0, 0.45, smoothstep(0.0, 0.05, high.x));
+    return vec2f(clamp((high.x - high.y) / h, -MOST_ADDED, MOST_ADDED), plain);
+}
+
+// How far the ground's own shapes keep off the stones that have become part of it: they end at the foot of those.
+fn clear_of_stones(list: u32, i: vec3f, from_: f32, to: f32) -> f32 {
+    let near = lists[list].near;
+    var apart = 1.0;
+    for (var word = 0u; word < 3u; word++) {
+        for (var bits = atomicLoad(&in_beds[word]); bits != 0u; bits &= bits - 1u) {
+            let j = 32u * word + firstTrailingBit(bits);
+            let s = lists[list].stones[select(ROOM_ - 1u - (j - near), j, j < near)];
+            let off = i - s.at;
+            let most = s.bound + 4.0;
+            if (dot(off, off) < most * most) { apart = min(apart, smoothstep(from_, to, stone_at(s, i).w)); }
+        }
+    }
+    return apart;
+}
+
+// `ground_row` where one of these grounds may lie. It is a loop of its own, so that all other ground is made as fast as ever.
+fn special_row(list: u32, job: Job, origin: vec3i, first: u32, yz: vec2u, special: u32) -> u32 {
+    let h = cell_size(job.level);
+    let f = (vec2f(yz) - 1.0) / 16.0;
+    let land_a = mix(mix(corners[0], corners[2], f.x), mix(corners[4], corners[6], f.x), f.y);
+    let land_b = mix(mix(corners[1], corners[3], f.x), mix(corners[5], corners[7], f.x), f.y);
+    let patch_a = mix(mix(patches[0], patches[2], f.x), mix(patches[4], patches[6], f.x), f.y);
+    let patch_b = mix(mix(patches[1], patches[3], f.x), mix(patches[5], patches[7], f.x), f.y);
+    let rocky = job.level < ROCK_SMOOTH;
+    let relief = job.level <= LAST_RELIEF && (special & (MAY_LAVA | MAY_CLAY | MAY_CRACK | MAY_RIDGE)) != 0u;
+    let cached = (special & MAY_LAVA) != 0u && job.level > FIRST_RELIEF && job.level <= 25u && u32(grid.span.x * grid.span.y) <= MOST_TILES;
+    var rock_a = Walk(Run(vec2f(0.0), vec2f(0.0)), NOWHERE);
+    var rock_b = rock_a;
+    var own = own_begin(yz);
+    var p = parents_begin(yz);
+    var close = 0u;
+    for (var x = 0u; x < SIDE; x++) {
+        let value = parent_step(&p, x, yz);
+        own_step(&own, x);
+        line[first + x] = value;
+        let i = vec3i(vec3u(x, yz)) - 1;
+        var u = vec2f(0.0);
+        if (rocky) {
+            let at = origin + i * (1 << (ROOT_BITS - 4u - job.level));
+            u = vec2f(run_on(&rock_a, at, 12u, 91u), run_on(&rock_b, at, 11u, 92u));
+        }
+        if (abs(value) >= 2.0 * NEAR) { continue; }
+        close |= 1u << x;
+        let t = f32(i.x) / 16.0;
+        var land = mix(land_a, land_b, t);
+        if (rocky) { land.y = rockiness_of(vec2f(between(rock_a.run, u.x), between(rock_b.run, u.y)), land.x); }
+        var fine = octave(own_at(own, x), steepness(job.level, land.x, land.y, 0.0));
+        let spot = Spot(origin, vec3f(i) * h);
+        if ((special & MAY_SAND) != 0u) {
+            let bay = bay_local(spot);
+            var cover = sand_cover(bay);
+            if (cover > 0.0) { cover *= clear_of_stones(list, vec3f(i), 1.0, 3.5); }
+            if (cover > 0.0) { fine = sand_detail(bay, job.level, fine, cover); }
+        }
+        if (relief && abs(value) < 3.5 && ((special & ~(MAY_CRACK | MAY_SAND)) != 0u || land.y >= 0.60)) {
+            var patch_ = mix(patch_a, patch_b, t);
+            if (job.level < PATCH_SMOOTH) { patch_ = 0.0; if ((special & (MAY_LAVA | MAY_CLAY | MAY_CRACK)) != 0u) { patch_ = patch_at(spot); } }
+            var shape : vec2f;
+            if (WITH_COLUMNS && cached) { shape = cached_columns(i, job.level, patch_); }
+            else { shape = ground_relief(spot, job.level, land.y, patch_, value); }
+            if (shape.x != 0.0 || shape.y != 1.0) {
+                let apart = clear_of_stones(list, vec3f(i), 0.3, 2.0);
+                fine = fine * mix(1.0, shape.y, apart) - shape.x * apart;
+            }
+        }
+        line[first + x] = value + fine;
+    }
+    return close;
+}
+
+// Continents, lakes and coasts, and the long dunes: at the few levels that can hold them, and over the beds.
+fn shores_row(job: Job, origin: vec3i, first: u32, yz: vec2u, close: u32) {
+    let h = cell_size(job.level);
+    for (var bits = close; bits != 0u; bits &= bits - 1u) {
+        let x = firstTrailingBit(bits);
+        let s = Spot(origin, vec3f(vec3i(vec3u(x, yz)) - 1) * h);
+        var value = line[first + x];
+        if (!MAPPED && job.level == 2u) { value -= continents(s) / h; }
+        if (job.level == LIFTED) { value = landmarks(s, value, h); }
+        if (job.level >= select(6u, 8u, MAPPED) && job.level <= 16u) { value = shelf_at(s, value, h); }
+        if (job.level == 14u || job.level == 23u) {
+            let sand = region(normalize(metres(s)), SITE_DUNES);
+            if (sand > 0.0 && job.level == 14u) { value -= 0.43 * sand * dune_wave(s); }
+            else if (sand > 0.0) {
+                let local = vec3f(s.at & vec3i(255)) * STEP + s.rest;
+                value -= 0.23 * sand * sin(dot(local, vec3f(6.0, 3.0, 0.0)) * 6.2831853 + 2.1 * noise_in(s, 9u, 991u));
+            }
+        }
+        line[first + x] = value;
+    }
 }
 
 // The beds of the rock, cut in at the first level that can hold them: in any brick, coarse or with a fault through it.
@@ -521,14 +732,14 @@ fn ledge_here(d: f32, share: f32, k: u32, low: vec3i) -> f32 {
 
 // What the wide waves make of a corner.
 fn corner(list: u32, job: Job, l: u32) {
-    let relief = relief_of(vec3f(wide[l], wide[8u + l], wide[16u + l]));
+    let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
+    let relief = relief_of(spot, vec3f(wide[l], wide[8u + l], wide[16u + l]));
     let kind = kind_of(vec4f(wide[40u + l], wide[48u + l], wide[56u + l], wide[64u + l]));
     var fold = 0.0;
     for (var j = 0u; j < 4u; j++) { if (u32(FOLDS[j].x) >= FOLD_BITS - job.level) { fold += FOLDS[j].y * wide[88u + 8u * j + l]; } }
     corners[l] = vec2f(relief, rockiness_of(vec2f(wide[72u + l], wide[80u + l]), relief));
     kinds[l] = vec4f(kind, fold);
     if (KEEP_LAND) {
-        let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
         let least = land_from(job.level);
         var tone = 0.0;
         for (var j = 0u; j < 6u; j++) { if (WIDE[15u + j].x >= least) { tone += wide[120u + 8u * j + l]; } }

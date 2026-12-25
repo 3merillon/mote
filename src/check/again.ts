@@ -20,7 +20,7 @@ export const refineElsewhere = (gpu: Gpu, constants: Record<string, number> = {}
     return changed;
 } });
 
-export interface Again { bricks: number; words: number; wrong: number; lost: number; most: number; levels: number[] }
+export interface Again { bricks: number; words: number; wrong: number; lost: number; most: number; levels: number[]; steps: number }
 
 /** `bare`: leaves the stones out they were made with. Then many must differ, or this proves nothing. */
 export async function makeAgain(gpu: Gpu, ground: Ground, bare = false): Promise<Again> {
@@ -65,7 +65,7 @@ export async function makeAgain(gpu: Gpu, ground: Ground, bare = false): Promise
     await back.mapAsync(GPUMapMode.READ);
     const w = new Uint32Array(back.getMappedRange().slice(0));
     for (const buffer of [which, found, tally, lists, again, order, back, nobody, made]) buffer.destroy();
-    return { bricks: w[3]!, words: w[4]!, wrong: w[5]!, lost: w[7]!, most: w[6]!, levels: [...w.subarray(8, 40)] };
+    return { bricks: w[3]!, words: w[4]!, wrong: w[5]!, lost: w[7]!, most: w[6]!, levels: [...w.subarray(8, 40)], steps: w[40]! };
 }
 
 /** Asked after each frame, counts the fields that were made into one place at once: `twins`, check-again.wgsl. */

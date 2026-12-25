@@ -59,7 +59,7 @@ export class Camera {
     /** May bend the wanted motion before each step: keeps the eye out of the ground. It has to put `lift` to it. */
     guide: ((camera: Camera, wish: Vec3) => Vec3) | null = null;
     /** The last word on the motion itself, for rock that is about to be hit. */
-    halt: ((camera: Camera) => void) | null = null;
+    halt: ((camera: Camera, seconds: number) => void) | null = null;
 
     /** Keys held down, by their place on the keyboard; what each stands for is in `keys`. */
     readonly held = new Set<string>();
@@ -189,6 +189,14 @@ export class Camera {
         return { way: unit(along(top, rise > 0 ? -1 : 1, top, 0)), rise };
     }
 
+    /** Opening the wheel should let the hand choose without drifting past a target. */
+    haltInput(): void {
+        this.held.clear();
+        this.motion.fill(0);
+        this.drive.fill(0);
+        this.lift = 0;
+    }
+
     /** Turns to the right, and up, radians. Freely, that is about the camera's own axes, and nothing ends it. */
     turn(right: number, up = 0): void {
         if (this.free) { this.turned = after(after(this.turned, about([0, -1, 0], right)), about([1, 0, 0], up)); return; }
@@ -240,7 +248,7 @@ export class Camera {
         const bent = this.guide?.(this, [...this.drive]) ?? this.drive;
         const follow = this.guide ? 1 - Math.exp(-seconds * 16) : 1;
         for (let k = 0; k < 3; k++) this.motion[k]! += (bent[k]! - this.motion[k]!) * follow;
-        this.halt?.(this);
+        this.halt?.(this, seconds);
         for (let k = 0; k < 3; k++) this.eye[k]! += this.motion[k]! * seconds;
         this.settle();
         this.swings(seconds);
@@ -291,7 +299,7 @@ export class Camera {
         const prompt = PROMPT[1] + (PROMPT[0] - PROMPT[1]) / (1 + (Math.hypot(...this.motion) / 400) ** 2);
         const more = dot(off, this.up) * (Math.abs(this.lift) > 0.05 && follow < 1 ? 1 - Math.exp(-seconds * prompt) - follow : 0);
         for (let k = 0; k < 3; k++) this.motion[k]! += off[k]! * follow + this.up[k]! * more;
-        this.halt?.(this);
+        this.halt?.(this, seconds);
         const under = this.round && this.out < 1 ? unit(this.eye) : null;
         for (let k = 0; k < 3; k++) this.eye[k]! += this.motion[k]! * seconds;
         this.settle();

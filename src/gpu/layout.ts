@@ -7,6 +7,7 @@ const TYPES: Readonly<Record<string, { size: number; align: number; whole: boole
     f32: { size: 4, align: 4, whole: false },
     u32: { size: 4, align: 4, whole: true },
     'atomic<u32>': { size: 4, align: 4, whole: true },
+    'atomic<i32>': { size: 4, align: 4, whole: true },
     vec2f: { size: 8, align: 8, whole: false },
     vec2u: { size: 8, align: 8, whole: true },
     vec3f: { size: 12, align: 16, whole: false },

@@ -51,6 +51,7 @@ const NO_TOP = 31u;
 const MOST_LEAN = 0.25;             // radians, the most those 11 bits say: 1600 km of flight. Only the two widest charts serve for
                                     // longer, and on them all that is ever looked up lies within three texels of the eye
 fn level_of(c: Chart) -> u32 { return c.lies & 0xffu; }
+fn layer_of(c: Chart) -> u32 { return c.lies >> 8u; }       // among the pictures of its kind: not its place among the charts
 
 // What the sun's charts are looked up with (sun.wgsl): each axis over the chart's edge, and beside it what to add, so a place on
 // the chart is one sum. The third axis follows from the other two. These lie in a small picture, a row of three texels for each

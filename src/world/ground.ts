@@ -9,15 +9,19 @@ import type { Scene } from '../scene/scene.ts';
 
 /** Of the world, metres. The shaders say it once. */
 export const RADIUS = Number(/const RADIUS\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
-const STEP = Number(/const STEP\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
+export const STEP = Number(/const STEP\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
 /** A brick's weights: 16-bit floats, two to a word, on every card (field.wgsl). */
 export const FIELD_BYTES = Number(/const WORDS\s*=\s*(\d+)/.exec(shaderText('field'))![1]) * 4;
+/** `List`, stones.wgsl, shared with the exact picture: one job, four words, then the stones. */
+const stones = shaderText('stones');
+const stoneCount = Number(/const ROOM_\s*=\s*(\d+)/.exec(stones)![1]);
+export const LIST_BYTES = structLayout(shaderText('forest'), 'Job').size + 4 * Uint32Array.BYTES_PER_ELEMENT + stoneCount * structLayout(stones, 'Stone').size;
 const CHUNK = 64;
 export const MOST_FAMILIES = 384;   // made in one frame, at most
 const ROOT_COUNT = 64;
 const CONTROL_BYTES = 48 + 64 * 4 + 16;  // Control before its stacks, forest.wgsl
 const ORDERS_BYTES = 96;            // the orders before the plans, choose.wgsl
-export const MADE_BYTES = 1808;     // `Made`, stones.wgsl
+export const MADE_BYTES = 1840;     // `Made`, stones.wgsl
 const WAYS = 512;                   // of the skyline, choose.wgsl
 
 /** Room on the card, in families of eight bricks, kept fields, and chunks of 64 splats. */
@@ -67,14 +71,14 @@ export interface Ground extends Scene {
     readonly spare: { from: number; places: number };
 }
 
-export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SHARE, largestRoom(gpu.device.limits))), whole = false): Promise<Ground> {
+export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SHARE, largestRoom(gpu.device.limits))),
+    { aspect = 0, beach = 1, outcrops = 1, measureEmission = false, whole = false } = {}): Promise<Ground> {
     // `whole`: with room for the field of every brick. The checks make those there that were let go.
     const { device } = gpu;
     const { families, fields, chunks } = room;
     const spare = { from: fields + MOST_FAMILIES * 9, places: whole ? Math.round(families * 0.75) : 0 };
     const nodeCount = families * 8;
     const splats = chunks * CHUNK;
-    const stones = shaderText('stones');
     const size = (file: string, name: string): number => structLayout(file === 'common' ? COMMON : shaderText(file), name).size;
     let bytes = 0;
     const own = (label: string, length: number, usage = 0): GPUBuffer => {
@@ -83,7 +87,6 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     };
     const { COPY_SRC, COPY_DST, INDIRECT } = GPUBufferUsage;
     const stone = structLayout(stones, 'Stone').size;
-    const list = size('forest', 'Job') + 16 + stone * 80;      // List, stones.wgsl
     const room_ = (name: string): number => Number(new RegExp(`const ${name}\\s*=\\s*(\\d+)u`).exec(stones)![1]);
     const stockBytes = 16 + structLayout(stones, 'Stand').size * room_('ON_IT') + stone * room_('GROWN');
     // A card without room for the store says so here, rather than as a lost device later.
@@ -103,11 +106,11 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
         skyline: own('skyline', 2 * WAYS * 64 * 4 + Math.ceil(families / 16) * 4, COPY_DST),
         // For each brick being made, then each being split, then each whose field is made again: its job, and the stones that
         // touch it.
-        lists: own('lists', MOST_FAMILIES * 11 * list),
+        lists: own('lists', MOST_FAMILIES * 11 * LIST_BYTES),
         // What the steps that make a brick leave for each other: `Made`, stones.wgsl.
         made: own('bricks being made', MOST_FAMILIES * 8 * MADE_BYTES),
-        // Where each splat lies, then how its parent looked.
-        place: own('place', splats * 8),
+        place: own('place', splats * structLayout(COMMON, 'Splat').size),
+        // One word of colour and roughness per splat, then one for the parent's look.
         look: own('look', splats * 8),
         // Behind the kept fields lies room for those of the bricks being made and split.
         field: own('field', (spare.from + spare.places) * FIELD_BYTES),
@@ -123,18 +126,21 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
     });
     const layout = device.createPipelineLayout({ label: 'choose', bindGroupLayouts: [shared] });
     const step = (entry: string): Promise<GPUComputePipeline> => computeProgram(gpu, 'choose', { entry, constants, layout });
-    const splitting = { constants: { ...constants, ONE: 1, FOR_SPLITS: 1 } };
-    const refining = (how: Record<string, number>): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine', { entry: 'main_queued', constants: { ...constants, ...how } });
-    const routing = (how: Record<string, number>): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine-plain', { entry: 'route', constants: { ...constants, ...how } });
-    const refiningPlain = (how: Record<string, number>): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine-plain', { constants: { ...constants, ...how } });
+    // What the shape and the colour of the ground hang on: src/main.ts.
+    const land = { BEACH: beach, OUTCROPS: outcrops };
+    const terrain = { ...constants, ...land };
+    const splitting = { constants: { ...terrain, ONE: 1, FOR_SPLITS: 1 } };
+    const refining = (how: Record<string, number>): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine', { entry: 'main_queued', constants: { ...terrain, ...how } });
+    const routing = (how: Record<string, number>): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine-plain', { entry: 'route', constants: { ...terrain, ...how } });
+    const refiningPlain = (how: Record<string, number>): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine-plain', { constants: { ...terrain, ...how } });
     // Asked for before the card has said whether the store fits, those that take longest to compile first.
     const making = Promise.all([
         refining({ KEEP_LAND: 1 }), refining({ HALVES: 1 }), refining({ HALVES: 1 }),
         refiningPlain({ KEEP_LAND: 1 }), refiningPlain({ HALVES: 1 }),
         routing({ LIST_BASE: 0, ORDER_INDEX: 3, HALVES: 0 }), routing({ LIST_BASE: MOST_FAMILIES * 8, ORDER_INDEX: 9, HALVES: 1 }), routing({ LIST_BASE: MOST_FAMILIES * 9, ORDER_INDEX: 12, HALVES: 1 }),
-        computeProgram(gpu, 'gather', { constants }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'gather', { entry: 'keep', constants }),
+        computeProgram(gpu, 'gather', { constants: terrain }), computeProgram(gpu, 'gather', splitting), computeProgram(gpu, 'gather', { entry: 'keep', constants }),
         computeProgram(gpu, 'gather', { entry: 'recall', constants: { ...constants, RECALLED: MOST_FAMILIES * 9 } }),
-        computeProgram(gpu, 'emit', { entry: 'cells', constants }), computeProgram(gpu, 'emit', { entry: 'splats' }), computeProgram(gpu, 'emit', { entry: 'page' }),
+        computeProgram(gpu, 'emit', { entry: 'cells', constants }), computeProgram(gpu, 'emit', { entry: 'splats', constants: { ...land, SNOW_ASPECT: aspect } }), computeProgram(gpu, 'emit', { entry: 'page' }),
         step('init'), step('skyline_out'), step('choose'), step('govern'), step('retire'), step('accept'), step('resolve'), step('order'), step('commit'),
         computeProgram(gpu, 'show', { constants }),
     ]);
@@ -182,7 +188,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
                 }),
                 gather: bind(gpu, gather, b.lists, b.nodes, b.field, desk.uniform, b.stock),
                 gatherSplits: bind(gpu, gatherSplits, b.lists, b.nodes, b.field, desk.uniform, b.stock),
-                keep: bind(gpu, keep, b.lists, b.nodes, b.field, null, b.stock),
+                keep: bind(gpu, keep, b.lists, b.nodes, b.field, desk.uniform, b.stock),
                 recall: bind(gpu, recall, b.lists, b.nodes, null, null, b.stock),
                 routeKids: bind(gpu, routeKids, b.lists, null, b.plans, null, plainQ, fullQ),
                 routeSplits: bind(gpu, routeSplits, b.lists, null, b.plans, null, plainQ, fullQ),
@@ -194,7 +200,7 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
                 kids: bind(gpu, refine, b.lists, b.field, null, b.made, null, fullQ),
                 cells: bind(gpu, cells, b.lists, b.field, null, b.place, null, b.table, b.nodes, b.control, desk.uniform, b.made, queue),
                 splatter: bind(gpu, splatter, b.lists, b.field, null, b.place, b.look, null, null, null, desk.uniform, b.made, queue),
-                page: bind(gpu, page, b.lists, null, b.pages, null, b.look, null, null, null, null, b.made),
+                page: bind(gpu, page, b.lists, null, b.pages, b.place, null, null, null, null, null, b.made),
             };
             return {
                 program: show,
@@ -264,7 +270,8 @@ export async function buildGround(gpu: Gpu, room: Room = roomOf(Math.min(ROOM_SH
             kidsGather.end();
             routedRefine(routeKids, groups.routeKids, MOST_FAMILIES * 8, refinePlainKids, groups.plainKids, refine, groups.kids);
 
-            const made = encoder.beginComputePass(describe('build'));
+            // The bench can price emission separately. It counts as building on the page.
+            const made = encoder.beginComputePass(describe(measureEmission ? 'emit' : 'build'));
             made.setPipeline(cells);
             made.setBindGroup(0, groups.cells);
             made.dispatchWorkgroupsIndirect(b.plans, 24);

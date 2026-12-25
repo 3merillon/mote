@@ -1,6 +1,7 @@
 /**
  * WHY: where the sun stands at what time. The world turns under it once in 24 hours, a whole day in 24 minutes
- * when it is let run. The time is that of the place where the walk begins.
+ * when it is let run. The time is that of the place where the walk begins, or on the real Earth of the place last
+ * travelled to.
  */
 import type { Vec3 } from '../camera.ts';
 
@@ -20,6 +21,7 @@ export class Day {
         this.home = Math.atan2(place[2], place[0]);
         this.hours = hours;
     }
+
     /** The clock of another place: there it is as late as it was here. */
     move(place: Vec3): void { this.home = Math.atan2(place[2], place[0]); }
 

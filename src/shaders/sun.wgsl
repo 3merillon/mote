@@ -80,12 +80,6 @@ fn sure_beside(level: u32, rel: vec3f, cell: f32) -> vec2f {
     return sure;
 }
 
-// `k`: a chart of the sun, or with SUN_CHARTS added the one before it.
-fn sun_row(k: u32) -> SunRow {
-    let last = textureLoad(sun_rows, vec2u(2u, k), 0);
-    return SunRow(bitcast<vec4f>(textureLoad(sun_rows, vec2u(0u, k), 0)), bitcast<vec4f>(textureLoad(sun_rows, vec2u(1u, k), 0)),
-        last.x, last.y, bitcast<f32>(last.z), last.w);
-}
 // The level of a chart of the sun, known without its record: they are kept by level, round and round.
 fn sun_level(k: u32) -> u32 {
     let first = F.charts_from % SUN_CHARTS;

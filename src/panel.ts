@@ -80,11 +80,12 @@ export class Panel {
     private shown = false;
     private rateShown: boolean;
 
-    constructor(keys: Keys, kept: Kept, sections: readonly Section[]) {
+    /** `usually`: whether it is open on the first visit. */
+    constructor(keys: Keys, kept: Kept, sections: readonly Section[], usually = true) {
         this.keys = keys;
         this.kept = kept;
         const page = group(kept.get('page'));
-        this.open = page['shut'] !== true;
+        this.open = typeof page['shut'] === 'boolean' ? !page['shut'] : usually;
         this.rateShown = page['rate'] !== false;
         const box = byId('controls');
         for (const section of sections) box.append(this.section(section));

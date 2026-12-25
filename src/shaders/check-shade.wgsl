@@ -1,4 +1,4 @@
-//! uses field forest march chart sun dome
+//! uses field forest stored march chart sun dome
 // WHY: for `npm run check` only. Shadows come from charts, pictures of the ground as the sun sees it. Here the same
 // question is asked of the ground itself, by marching a ray to the sun. And points on the ground are remembered, so
 // that the light on them can be followed while the eye or the sun moves.
@@ -21,6 +21,15 @@ const TALLEST = 0.0;
 const PATIENCE = 3000u;
 fn exact(leaf: Leaf, p: vec3f) -> vec4f { return coarse(leaf, p); }
 const APART = 8u;       // pixels between points
+
+// A patch of a chart around (16,16) in texels, one metre each: record 0 says no more than its level. With the eye over the
+// intersection of four texels each compass step lands halfway between two texels. Ask again above the roof.
+@compute @workgroup_size(1)
+fn bounce() {
+    let half_ = 0.5 * f32(TOP_SIZE);
+    let centre = vec2f(16.0 - half_);
+    answers[0] = vec4f(glow_ring(0u, vec3f(centre, 0.0)), glow_ring(0u, vec3f(centre, half_)));
+}
 
 // The ground a pixel shows.
 fn shown_at(p: vec2u) -> Point {

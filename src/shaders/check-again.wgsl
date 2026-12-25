@@ -6,7 +6,7 @@
 
 override MISSING : bool = false;
 struct Which { first : u32, count : u32, room : u32, places : u32 }     // MISSING: where the room for them begins, and how many it holds
-struct Tally { order : vec3u, bricks : atomic<u32>, words : atomic<u32>, wrong : atomic<u32>, most : atomic<u32>, lost : atomic<u32>, levels : array<atomic<u32>, 32> }
+struct Tally { order : vec3u, bricks : atomic<u32>, words : atomic<u32>, wrong : atomic<u32>, most : atomic<u32>, lost : atomic<u32>, levels : array<atomic<u32>, 32>, steps : atomic<u32> }
 @group(0) @binding(0) var<uniform> which : Which;                       // the nodes looked at this time
 @group(0) @binding(1) var<storage, read> nodes : array<Node>;
 @group(0) @binding(2) var<storage, read_write> lists : array<List>;
@@ -71,6 +71,11 @@ fn compare(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
     for (var i = l; i < WORDS; i += 64u) {
         if (field[kept + i] == again[job.target_ * WORDS + i]) { continue; }
         atomicAdd(&tally.words, 1u);
+        // How far off, in steps of 16-bit halves: one is what another order of the same sum may cost.
+        let a = vec2i(vec2u(field[kept + i], field[kept + i] >> 16u) & vec2u(0xffffu));
+        let b = vec2i(vec2u(again[job.target_ * WORDS + i], again[job.target_ * WORDS + i] >> 16u) & vec2u(0xffffu));
+        let off = abs(a - b);
+        atomicMax(&tally.steps, u32(max(off.x, off.y)));
         if (atomicOr(&differs, 1u) == 0u) {
             atomicAdd(&tally.wrong, 1u);
             atomicAdd(&tally.levels[job.level], 1u);

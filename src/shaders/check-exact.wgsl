@@ -1,4 +1,4 @@
-//! uses field forest stones skin light march
+//! uses field forest stones skin light stored march
 // WHY: for `npm run check` only, never for the screen: a picture of the ground worked out another way, one
 // ray a pixel, so the checks can tell whether the splats leave holes or put anything in the wrong place.
 
@@ -71,11 +71,11 @@ fn main(@builtin(global_invocation_id) place: vec3u) {
             let bare = bare_of(place, spot, land_at(spot), leaf.level);
             let count = vec2u(lists[slot - 1u].near, lists[slot - 1u].far);
             let all = select((vec2u(1u) << (count & vec2u(31u))) - 1u, vec2u(0xffffffffu), count > vec2u(31u));
-            let s = skin(slot - 1u, all, lie_of(place, 0u, bare.x, hit.n, leaf.level), q, hit.n, leaf.level, stone_on(slot - 1u, q, leaf.level));
+            let s = skin(slot - 1u, all, under_at(place, 0u, bare.x, hit.n, leaf.level), q, hit.n, leaf.level, stone_on(slot - 1u, q, leaf.level));
             colour = s.colour;
             rough = s.rough;
             if (hit.slide < 1.0 && leaf.level > 0u) {
-                colour = mix(skin(slot - 1u, all, lie_of(place, 1u, bare.y, hit.n, leaf.level - 1u), q, hit.n, leaf.level - 1u, stone_on(slot - 1u, q, leaf.level - 1u)).colour, colour, hit.slide);
+                colour = mix(skin(slot - 1u, all, under_at(place, 1u, bare.y, hit.n, leaf.level - 1u), q, hit.n, leaf.level - 1u, stone_on(slot - 1u, q, leaf.level - 1u)).colour, colour, hit.slide);
             }
         }
         light = vec4f(lit(colour, hit.n, rough, normalize(ray), normalize(p - F.middle)), F.deep / hit.t);

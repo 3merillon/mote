@@ -53,6 +53,16 @@ fn under_foot(centre: vec3f, half_: f32) -> bool {
     return length(max(abs(near_ - centre) - half_, vec3f(0.0))) < 0.2 + next;
 }
 
+// Does the waterline run through this brick? From 12 km up the water asks the kept fields where the coast is (`far` in water.wgsl). With those
+// let go it asked ground a level coarser, and from orbit straight-edged pieces of land lay under the sea and pieces of its floor stood out.
+// Only from a little below that height: at a beach most bricks touch the waterline, and all their fields together overfill the store.
+const COAST_FROM = 8.0;         // kilometres
+fn at_the_coast(n: Node, h: f32) -> bool {
+    if (!EARTHLIKE || F.high < COAST_FROM) { return false; }
+    let middle = Spot(corner_of(n.at, n.level), vec3f(8.0 * h));
+    return abs(altitude(middle) - lake_level(normalize(metres(middle)))) < 13.9 * h;
+}
+
 // A place for the field of `e`, which is made again there. All it needs is kept: a brick with children has a parent that keeps
 // its field. `most` lists are free for this.
 fn again(e: u32, most: u32) {
@@ -218,6 +228,25 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     let kid_open = n.kids != NONE && (n.kin & 0xffu) != 0u;
     let grandkids = n.kids != NONE && (n.kin >> 8u) != 0u;
     let was_open = (n.state & OPEN) != 0u;
+    // A swallowed stone is part of a stored field, and of what its family wrote down (`Stock`). When one is broken to pieces, whole
+    // families go, below the last brick that has nothing of it. Those made in their place are marked with how many had been
+    // broken by then, so none goes twice for the same blow.
+    if (F.destroyed > 0u && n.level >= BIGGEST - 1u) {
+        var epoch = n.spare;
+        if (n.kids != NONE) { epoch = nodes[n.kids * 8u].spare; }
+        for (var j = epoch; j < F.destroyed; j++) {
+            let level = u32(removed(F, j).w) - 1u;
+            if (n.level < level || (n.level == level && n.kids == NONE)) { continue; }
+            let low = from_eye(F, corner_of(n.at >> vec3u(n.level - level), level));
+            let body = bank_vector(boulder(F, j).xyz - bank_point(F, vec3f(0.0)));
+            let away = length(body - clamp(body, low, low + 16.0 * cell_size(level)));
+            if (away > 1.45 * length(major(F, j).xyz) + cell_size(level)) { continue; }
+            // From the leaves up: all levels at once would change the surface beneath the whole local shadow map.
+            if (grandkids) { plans.each[e] = select(0u, PLAN_OPEN, was_open); }
+            else { plans.each[e] = select(0u, PLAN_DROP | PLAN_NEWS, n.kids != NONE); }
+            return;
+        }
+    }
     var open = was_open;
     if (was_open) {
         // What is in sight is not shut by `keep` or the skyline, so pages do not pop back after stopping; but it must
@@ -226,7 +255,7 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     } else if (n.kids != NONE && now > 1.0 && need >= keep && n.slide >= 0.999) {
         open = n.parent == NONE || (nodes[n.parent].state & OPEN) != 0u;
     }
-    let foot = under_foot(centre, 8.0 * h);
+    let foot = under_foot(centre, 8.0 * h) || at_the_coast(n, h);
     let hidden = need < before;
     var plan = select(0u, PLAN_OPEN, open) | select(0u, PLAN_HIDDEN, hidden) | select(0u, PLAN_FOOT, foot)
         | select(0u, PLAN_READY, now > 1.0 && n.slide >= 0.999 && !hidden)
@@ -380,7 +409,7 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
         pages[kid].count = 0u;
         atomicStore(&sight[kid], atomicLoad(&sight[e]));
         let made = ((worth >> o) & 1u) != 0u;
-        nodes[kid] = Node(at, n.level + 1u, e, NONE, NONE, select(BUILT, 0u, made), F.time, select(0.0, 1.0, (F.flags & NO_SLIDING) != 0u), 0u, 0u);
+        nodes[kid] = Node(at, n.level + 1u, e, NONE, NONE, select(BUILT, 0u, made), F.time, select(0.0, 1.0, (F.flags & NO_SLIDING) != 0u), 0u, F.destroyed);
         plans.each[kid] = 0u;       // it was of the brick that had this place before
         if (made) {
             lists[i].job = Job(FIELDS + i, field, o, n.level + 1u, at, kid);

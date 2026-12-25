@@ -8,7 +8,7 @@ import { group } from './store.ts';
 
 /** `hold`: does something for as long as it is down. `press`: once. */
 interface Action { readonly label: string; readonly kind: 'hold' | 'press'; readonly group: Group; readonly keys: readonly [string?, string?] }
-export const GROUPS = ['Moving', 'Flying', 'World', 'Picture', 'Page'] as const;
+export const GROUPS = ['Moving', 'Flying', 'World', 'Water', 'Things', 'Picture', 'Page'] as const;
 type Group = typeof GROUPS[number];
 
 export const ACTIONS = {
@@ -28,6 +28,20 @@ export const ACTIONS = {
     home: { label: 'Back to the start', kind: 'press', group: 'Flying', keys: ['KeyR'] },
     sun: { label: 'Hold and move the mouse: drags the sun', kind: 'hold', group: 'World', keys: ['KeyL'] },
     day: { label: 'Let the day run', kind: 'press', group: 'World', keys: ['KeyT'] },
+    sound: { label: 'World sound', kind: 'press', group: 'World', keys: ['KeyM'] },
+    meadow: { label: 'Go to the meadow', kind: 'press', group: 'World', keys: ['Digit0'] },
+    water: { label: 'Water', kind: 'press', group: 'Water', keys: ['KeyJ'] },
+    waterline: { label: 'Go to the waterline', kind: 'press', group: 'Water', keys: ['Comma'] },
+    swim: { label: 'Swim', kind: 'press', group: 'Water', keys: ['Digit1'] },
+    waves: { label: 'Run waves and wind', kind: 'press', group: 'Water', keys: ['KeyN'] },
+    tide: { label: 'High tide', kind: 'press', group: 'Water', keys: ['Digit7'] },
+    calm: { label: 'Still water', kind: 'press', group: 'Water', keys: ['Digit8'] },
+    items: { label: 'Item wheel (Tab does it too)', kind: 'press', group: 'Things', keys: ['Digit6'] },
+    shovel: { label: 'Shovel', kind: 'press', group: 'Things', keys: ['Digit9'] },
+    drop: { label: 'Drop cloth', kind: 'press', group: 'Things', keys: ['Digit2'] },
+    sphere: { label: 'Sphere under the cloth', kind: 'press', group: 'Things', keys: ['Digit3'] },
+    fabric: { label: 'Change fabric', kind: 'press', group: 'Things', keys: ['Digit4'] },
+    drape: { label: 'Run cloth', kind: 'press', group: 'Things', keys: ['Digit5'] },
     bands: { label: 'Light in twelve bands', kind: 'press', group: 'Picture', keys: ['KeyY'] },
     bounce: { label: 'Coloured light from the ground', kind: 'press', group: 'Picture', keys: ['KeyZ'] },
     shadows: { label: 'Shadows', kind: 'press', group: 'Picture', keys: ['KeyX'] },
