@@ -3,7 +3,7 @@
  * something else changes places with it, and the list says so, for nothing on the page may be left without its key unnoticed.
  */
 import { ACTIONS, GROUPS, NAMES, called, hearLayout, mayBeKey, type ActionName, type Keys } from './keys.ts';
-import { byId, letGo } from './panel.ts';
+import { askConfirm, byId, letGo } from './panel.ts';
 
 interface Row { readonly name: ActionName; readonly caps: readonly HTMLButtonElement[]; readonly usual: HTMLButtonElement }
 
@@ -29,11 +29,20 @@ export class KeyList {
             for (const name of NAMES) if (ACTIONS[name].group === title) part.append(this.row(name));
             list.append(part);
         }
-        this.all.addEventListener('click', () => { this.stop(); keys.reset(); this.tell('All keys are the usual ones again.'); });
+        this.all.addEventListener('click', () => {
+            this.stop();
+            askConfirm({
+                title: 'Reset all key bindings?',
+                lead: 'This clears all custom key assignments and restores:',
+                clears: ['Every action in the table of keys returned to its usual key'],
+                keeps: 'Your mouse sensitivity, graphics quality, lighting and camera stay untouched.',
+                action: 'Reset all keys',
+            }, () => { keys.reset(); this.tell('All keys are the usual ones again.'); });
+        });
         byId('keys-shut').addEventListener('click', () => this.box.close());
         // Before anybody else: a key that is being chosen must not do what it did so far, and Escape only ends the choosing.
         window.addEventListener('keydown', (event) => {
-            if (!this.box.open) return;
+            if (!this.box.open || document.getElementById('confirm')?.hasAttribute('open')) return;
             if (this.waiting) {
                 // Ctrl + R is still the browser's; Ctrl alone is told that it cannot be given.
                 if ((event.ctrlKey || event.metaKey || event.altKey) && mayBeKey(event.code)) return;

@@ -49,11 +49,11 @@ fn shrink(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) group
 
 // `reach`: of the ball round the middles of its splats. Only by its middle does a splat ask whether it is hidden. One too wide for
 // that loop does not: wide.wgsl asks at each of its pixels, and part of it may stand clear.
-fn hidden(page: Page, reach: f32) -> bool {
+fn hidden(page: Page, reach: f32, footprint: f32) -> bool {
     let rel = from_eye(F, page.origin) + page.centre;
     let z = dot(rel, F.ahead);
     let nearest = z - reach;
-    if (nearest <= F.near || F.radius * page.spacing * F.focal > F.widest * nearest) { return false; }
+    if (nearest <= F.near || footprint * F.focal > F.widest * nearest) { return false; }
     // Where on the picture the cube round that ball lies. One that reaches over the edge is drawn: a splat with its middle out
     // there does not ask.
     let side = vec2f(dot(rel, F.right), -dot(rel, F.up));
@@ -83,7 +83,7 @@ fn pick(@builtin(global_invocation_id) id: vec3u) {
     let entry = in_picture.list[id.x];
     let index = entry.x & 0x3fffffu;
     let count = (entry.x >> 22u) + 1u;
-    if ((F.flags & DRAW_EVERY_PAGE) == 0u && hidden(pages[index], bitcast<f32>(entry.y))) { return; }
+    if ((F.flags & DRAW_EVERY_PAGE) == 0u && hidden(pages[index], bitcast<f32>(entry.y), bitcast<f32>(drawing.list[index].x))) { return; }
     let groups = (count + CHUNK - 1u) / CHUNK;
     let first = F.pages + atomicAdd(&drawing.work.batches, groups);
     for (var k = 0u; k < groups; k++) {

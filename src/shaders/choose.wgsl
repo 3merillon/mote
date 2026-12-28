@@ -7,8 +7,8 @@
 // before both. It is measured from where the eye is and from where it is about to be.
 
 // A plan is one word: how badly the brick wants children (its bucket + 1, or 0), and flags.
-// The bricks are made by dispatches whose sizes are written here by `order` and read straight from here. Nothing that
-// makes bricks binds this store: a dispatch may not be read from a store that the same dispatch writes to.
+// The bricks are made by dispatches whose sizes are written here by `order` and read straight from here. So none of those may
+// write to this store: a dispatch may not be sized from one that it writes to itself. `route`, refine-plain.wgsl, reads how many there are.
 struct Plans { orders : array<u32, 24>, each : array<u32> }
 const PLAN_WISH = 127u;
 const PLAN_OPEN = 256u;
@@ -41,9 +41,10 @@ const KEEP_MOST  = 2.0;         // and ground out of view below this, at most, b
                                 // coarse, and holes at rest. Where the store is short for good, it wants more room
 const SEEN_FIRST = 24u;         // buckets ground in view is served before ground out of view: 16 times its need
 
-// Will a walker ask for the ground here (feet.wgsl)? It looks down round the feet, and along the way for the next 0.8 s. Its
+// Will a walker ask for the ground here (feet.wgsl)? It looks in a bubble round the eye, down round the feet, and along the way for the next 0.8 s. Its
 // answers come from the field of the bricks whose children are drawn, so those bricks keep it.
 fn under_foot(centre: vec3f, half_: f32) -> bool {
+    if (half_ >= 2.0 && dot(F.speed, F.speed) < 400.0 && length(max(abs(centre) - half_, vec3f(0.0))) < 3.5) { return true; }
     let below = F.feet + F.down * max(0.0, dot(centre - F.feet, F.down));
     let way = 0.8 * (F.course * F.arc * length(F.middle) - F.down * F.rise);
     let along = dot(way, way);
@@ -163,18 +164,26 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
 
     // From three places: here, there, and half way, so that passing by close is not missed.
     let half_way = 0.5 * F.soon;
-    let large = vec3f(too_large(n.at, n.level, vec3f(0.0), control.strain), too_large(n.at, n.level, F.soon, control.strain),
-        too_large(n.at, n.level, half_way, control.strain));
+    // When the eye only turns all three places coincide. The two directions below can still differ.
+    let moving = any(F.soon != vec3f(0.0));
+    var large = vec3f(too_large(n.at, n.level, vec3f(0.0), control.strain));
+    if (moving) {
+        large.y = too_large(n.at, n.level, F.soon, control.strain);
+        large.z = too_large(n.at, n.level, half_way, control.strain);
+    }
+    let most_large = max(large.x, max(large.y, large.z));
     // Most bricks have no children and look fine enough from everywhere. They want nothing, and their page is not read: all
-    // that follows only makes a need smaller.
-    if (n.kids == NONE && max(large.x, max(large.y, large.z)) * AHEAD <= 1.0) {
+    // that follows only makes a need smaller, save on the levels where rocky strata ask for detail sooner (`CRAG_NEED`).
+    let crag_most = select(1.0, CRAG_NEED, n.level >= 11u && n.level <= 18u);
+    if (n.kids == NONE && most_large * crag_most * AHEAD <= 1.0) {
         plans.each[e] = select(0u, PLAN_NEWS, (n.state & HIDDEN) != 0u);
         return;
     }
 
     let page = pages[e];
     let now = large.x * slope_allows(page, vec3f(0.0));
-    let soon = max(large.y * slope_allows(page, F.soon), large.z * slope_allows(page, half_way));
+    var soon = now;
+    if (moving) { soon = max(large.y * slope_allows(page, F.soon), large.z * slope_allows(page, half_way)); }
     let h = cell_size(n.level);
     let centre = from_eye(F, corner_of(n.at, n.level)) + 8.0 * h;
     let reach = 13.9 * h;
@@ -183,17 +192,36 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     // by one and not by the other.
     var ball = vec4f(centre, reach);
     if (page.count > 0u) { ball = vec4f(from_eye(F, page.origin) + page.centre, max(page.reach, reach)); }
+    // On a quick turn in place the predicted cone sweeps over a lot of ground.
+    // Serve the rectangle on screen first among bricks within one level of need.
+    let turning = dot(F.soon, F.soon) < 1.0 && dot(F.ahead, F.soon_ahead) < 0.998;
+    let on_screen = turning && in_view(F, ball.xyz, ball.w);
     let seen_now = in_sight(ball.xyz, ball.w, F.ahead);
     let in_view = seen_now || in_sight(ball.xyz - F.soon, ball.w, F.soon_ahead);
     let bubble = clamp(F.deep * 6.0, 10.0, 25.0);
+    let up_here = normalize(-F.middle);
+    let sun_up = dot(F.sun, up_here) > -0.05;
     let away_ball = length(ball.xyz);
+    let sun_focus = ball.xyz - F.ahead * min(2.0 * bubble, 0.45 * away_ball);
+    let speed2 = dot(F.speed, F.speed);
+    let fast_hold = 1.0 - 0.35 * smoothstep(3600.0, 560000.0, speed2);
+    let sun_corridor = (F.flags & (PLAIN_LIGHT | NO_SHADOWS)) == 0u && sun_up && speed2 < 900000.0 && dot(sun_focus, F.sun) + ball.w > 0.0;
+    let casts_shade = sun_corridor && away_ball < 16.0 * bubble;
+    // A ledge sees light from the floor below, even before the eye has seen
+    // it. Give the coarse ground under a slow eye its turn with what shows.
+    let height = dot(ball.xyz, up_here);
+    let lights_rock = F.sky_charts != 0u && F.bounce > 0.0 && sun_up && speed2 < 3600.0 && n.level <= 17u
+        && height > -512.0 - ball.w && height < -bubble + ball.w && length(ball.xyz - height * up_here) < 2.0 * bubble + ball.w;
+    let far_caster = sun_corridor && n.level <= 17u && away_ball < min(4500.0, 24.0 * F.deep + 650.0 / max(dot(F.sun, up_here), 0.12));
     // A full store takes its room from ground out of view first: `keep` rises to `KEEP_MOST` for that, but never past
-    // `KEEP_SEEN` for what is in view. Taken from both alike, the whole store filled, and then the ground on screen
-    // grew coarser again, a second or two after it had come.
+    // `KEEP_SEEN` for what is in view, and terrain sunward of the nearby view keeps shadow-grade detail too so off-screen
+    // ridges and boulders never cast huge coarse-splat disc shadows onto the ground before the eye.
     // Close round the eye counts as in view: let go there, it came back coarse enough to leave holes at a runner's feet.
-    let keep = select(control.keep, min(control.keep, KEEP_SEEN), in_view || away_ball < 2.2 * bubble);
+    let close_by = away_ball < 2.2 * bubble;
+    let keep = select(control.keep, min(control.keep, KEEP_SEEN), in_view || close_by);
     if (!in_view) {
-        need *= mix(1.0, OUT, smoothstep(bubble, 2.2 * bubble, away_ball));
+        let out_floor = select(OUT, 0.82 * fast_hold, casts_shade);
+        need *= mix(1.0, out_floor, smoothstep(bubble, select(2.2, 5.0, casts_shade) * bubble, away_ball));
     }
     // What was on screen a moment ago is not hidden, whatever the skyline says: that is an estimate, and caves and
     // arches fool it. Close round the eye stays ready too, so turning your head never waits on nearby stones or their
@@ -204,13 +232,13 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
         atomicStore(&sight[e], last);
     }
     let before = need;
-    if (need > 0.12 && away_ball > 2.2 * bubble && F.clock - atomicLoad(&sight[e]) > 40u) {
+    if (!casts_shade && !lights_rock && need > 0.12 && away_ball > 2.2 * bubble && F.clock - atomicLoad(&sight[e]) > 40u) {
+        let caster_floor = select(0.0, min(before, 0.42 * fast_hold), far_caster);
         if (page.count > 0u) {
-            let patch_ = from_eye(F, page.origin) + page.centre;
-            need *= in_the_open(patch_, page.reach, highest(page, patch_));
+            need = max(caster_floor, need * in_the_open(ball.xyz, page.reach, highest(page, ball.xyz)));
         } else {
             let b = bearing(centre);
-            need *= in_the_open(centre, reach, b.slope + 0.62 * reach / b.away);       // half the height of the brick, and a little
+            need = max(caster_floor, need * in_the_open(centre, reach, b.slope + 0.62 * reach / b.away));       // half the height of the brick, and a little
         }
     }
     let can_split = n.level < DEEPEST && (n.state >> 8u) != 0u;
@@ -226,13 +254,21 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     } else if (n.kids != NONE && now > 1.0 && need >= keep && n.slide >= 0.999) {
         open = n.parent == NONE || (nodes[n.parent].state & OPEN) != 0u;
     }
-    let foot = under_foot(centre, 8.0 * h);
+    let wants = n.kids == NONE && can_split && need > max(1.0, keep);
+    let foot = (n.kids != NONE || wants) && under_foot(centre, 8.0 * h);
     let hidden = need < before;
     var plan = select(0u, PLAN_OPEN, open) | select(0u, PLAN_HIDDEN, hidden) | select(0u, PLAN_FOOT, foot)
         | select(0u, PLAN_READY, now > 1.0 && n.slide >= 0.999 && !hidden)
         | select(0u, PLAN_NEWS, open != was_open || hidden != ((n.state & HIDDEN) != 0u));
     if (n.kids != NONE) {
-        let unwanted = !open && !was_open && need < keep;
+        // On reversal the same families can be wanted again within half a
+        // second. Keep their splats, still letting go of their fields as usual.
+        // Release them immediately when the store comes under pressure.
+        var unwanted = !open && !was_open && need < keep;
+        if (unwanted && turning && control.keep < KEEP_MOST - 0.1) {
+            let last = atomicLoad(&sight[e]);
+            if (last != 0u && F.clock - last < 70u) { unwanted = false; }
+        }
         if (unwanted) { atomicAdd(&control.dropping, 1u); }
         // Its family goes, or its field comes back, or its field goes: never two of them. A place taken for the field of a brick that
         // `retire` lets go in the same frame went straight to the next one, and two bricks were made into it at once: slabs of
@@ -243,10 +279,12 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     }
 
     // Only children that would be kept: with `keep` above 1, ground out of view was made and let go again in every frame.
-    if (n.kids == NONE && can_split && need > max(1.0, keep)) {
+    if (wants) {
         // Worst first, but what is in view before what is not: served by need alone, the ground on screen waited
         // until the store was full of ground behind the eye, and rocks came in for seconds.
-        let bucket = min(63u, u32(log2(need) * 6.0) + select(0u, SEEN_FIRST, in_view));
+        let off_bucket = min(SEEN_FIRST - 1u, u32(log2(need) * 6.0) + select(0u, SEEN_FIRST - 2u, close_by));
+        let priority = SEEN_FIRST + select(0u, 6u, on_screen);
+        let bucket = select(off_bucket, min(63u, u32(log2(need) * 6.0) + priority), in_view || lights_rock);
         atomicAdd(&control.wish[bucket], 1u);
         plan |= bucket + 1u;
     }
@@ -264,11 +302,11 @@ fn govern(@builtin(local_invocation_index) i: u32) {
     var seen = 0;
     for (var b = 0u; b < 64u; b++) {
         all += wished[b];
-        if (b >= SEEN_FIRST) { seen += wished[b]; }
+        if (b >= SEEN_FIRST - 2u) { seen += wished[b]; }
     }
 
     // How full is the fullest store, counting what is waiting to be made and what is already on its way out?
-    // Lowering `keep` or `strain` while a long queue was building, or raising `strain` while old trees were still
+    // Lowering `keep` or `strain` while a long queue was building, or raising `strain` while old families were still
     // peeling off one level a frame, bounced detail back a second after stopping.
     let dropping = i32(atomicLoad(&control.dropping));
     let room = min(f32(atomicLoad(&control.families)) / f32(FAMILIES),
@@ -289,7 +327,7 @@ fn govern(@builtin(local_invocation_index) i: u32) {
     // Back to finer cells only when the queue is clear and there is room to hold them without bouncing back.
     if (all == 0 && room > 0.08) { control.strain = max(1.0, control.strain * 0.997); }
 
-    // Half speed in the last four per cent while old off-screen trees are still peeling off one level a frame;
+    // Half speed in the last four per cent while old off-screen families are still peeling off one level a frame;
     // full speed once they are gone so settling finishes promptly.
     // A split may take two fields: its parent's, made again, and its own where a walker comes.
     let spare = max(0, min(atomicLoad(&control.families), min(atomicLoad(&control.fields) / 2, atomicLoad(&control.chunks) / 64)));
@@ -339,6 +377,7 @@ fn retire(@builtin(global_invocation_id) id: vec3u) {
         let chunks = (pages[kid].count + CHUNK - 1u) / CHUNK;
         for (var k = 0u; k < chunks; k++) { give_back(atomicAdd(&control.chunks, 1), FAMILIES + FIELDS, table[chunks_from(F) + kid * 8u + k]); }
         pages[kid].count = 0u;
+        pages[kid].owner = 0u;
         nodes[kid].state = 0u;
     }
     give_back(atomicAdd(&control.families, 1), 0u, family);
@@ -378,6 +417,7 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
         let kid = family * 8u + o;
         let at = n.at * 2 + vec3i(vec3u(o & 1u, (o >> 1u) & 1u, o >> 2u));
         pages[kid].count = 0u;
+        pages[kid].owner = 0u;
         atomicStore(&sight[kid], atomicLoad(&sight[e]));
         let made = ((worth >> o) & 1u) != 0u;
         nodes[kid] = Node(at, n.level + 1u, e, NONE, NONE, select(BUILT, 0u, made), F.time, select(0.0, 1.0, (F.flags & NO_SLIDING) != 0u), 0u, 0u);
@@ -405,8 +445,6 @@ fn order() {
     plans.orders[6] = kids_now; plans.orders[7] = 1u; plans.orders[8] = 1u;
     plans.orders[9] = splits_now; plans.orders[10] = 1u; plans.orders[11] = 1u;
     plans.orders[12] = min(atomicLoad(&control.again), 2u * MOST_SPLITS); plans.orders[13] = 1u; plans.orders[14] = 1u;
-    plans.orders[15] = 2u * splits_now; plans.orders[16] = 1u; plans.orders[17] = 1u;
-    plans.orders[18] = 2u * plans.orders[12]; plans.orders[19] = 1u; plans.orders[20] = 1u;
     atomicStore(&control.again, 0u);
     control.made += splits_now;
     atomicStore(&control.dropping, 0u);

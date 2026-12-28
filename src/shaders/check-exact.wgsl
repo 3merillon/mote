@@ -1,4 +1,4 @@
-//! uses field forest stones skin light march
+//! uses field curve forest stones blocks bands rocks scree lichen pans gravel cover skin light march
 // WHY: for `npm run check` only, never for the screen: a picture of the ground worked out another way, one
 // ray a pixel, so the checks can tell whether the splats leave holes or put anything in the wrong place.
 
@@ -7,6 +7,7 @@
 @group(0) @binding(5) var<storage, read> fresh : array<u32>;        // fields of the bricks on screen, halves two to a word
 @group(0) @binding(6) var<storage, read> lists : array<List>;
 @group(0) @binding(7) var<uniform> top : vec4u;     // first row of this strip of the picture
+@group(0) @binding(9) var<uniform> R : Rocks;
 
 const TALLEST = HIGHEST;
 const PATIENCE = 6000u;         // a ray that passes low over kilometres of ground needs thousands
@@ -21,6 +22,7 @@ fn stones_on(list: u32, ground: vec4f, p: vec3f, level: u32) -> vec4f {
     return r;
 }
 
+// `curve_at`, over the fields that this check has made itself.
 fn own_field(slot: u32, q: vec3f) -> vec4f {
     let c = min(vec3u(q), vec3u(15u));
     let t = q - vec3f(c);
@@ -67,15 +69,18 @@ fn main(@builtin(global_invocation_id) place: vec3u) {
             let h = leaf.edge / 16.0;
             let q = (p - leaf.low) / h;
             let spot = Spot(corner_of(leaf.at, leaf.level), q * h);
-            let place = place_at(spot, h, altitude(spot) - exact(leaf, p).w * h);
-            let bare = bare_of(place, spot, land_at(spot), leaf.level);
+            var place = place_at(spot, h, altitude(spot) - exact(leaf, p).w * h, hit.n);
+            place.fans += fans_shown(place, hollow_in(elders_of(spot), spot), spot, h);
+            let stuff = stuff_of(lies_in(place, 0u));
+            let elder_stuff = stuff_of(lies_in(place, 1u));
+            let bare = bare_of(place, vec4f(stuff.breaks, elder_stuff.breaks), spot, land_at(spot), leaf.level);
             let count = vec2u(lists[slot - 1u].near, lists[slot - 1u].far);
             let all = select((vec2u(1u) << (count & vec2u(31u))) - 1u, vec2u(0xffffffffu), count > vec2u(31u));
-            let s = skin(slot - 1u, all, lie_of(place, 0u, bare.x, hit.n, leaf.level), q, hit.n, leaf.level, stone_on(slot - 1u, q, leaf.level));
+            let s = skin(slot - 1u, all, lie_of(place, stuff, 0u, bare.x, hit.n, leaf.level), q, hit.n, leaf.level, stone_on(slot - 1u, q, leaf.level));
             colour = s.colour;
             rough = s.rough;
             if (hit.slide < 1.0 && leaf.level > 0u) {
-                colour = mix(skin(slot - 1u, all, lie_of(place, 1u, bare.y, hit.n, leaf.level - 1u), q, hit.n, leaf.level - 1u, stone_on(slot - 1u, q, leaf.level - 1u)).colour, colour, hit.slide);
+                colour = mix(skin(slot - 1u, all, lie_of(place, elder_stuff, 1u, bare.y, hit.n, leaf.level - 1u), q, hit.n, leaf.level - 1u, stone_on(slot - 1u, q, leaf.level - 1u)).colour, colour, hit.slide);
             }
         }
         light = vec4f(lit(colour, hit.n, rough, normalize(ray), normalize(p - F.middle)), F.deep / hit.t);

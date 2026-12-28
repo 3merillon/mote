@@ -10,9 +10,24 @@ struct Found { families : u32, fields : u32, chunks : u32, splits : u32, kids : 
 @group(0) @binding(4) var<storage, read_write> slots : array<u32>;      // of each node: its place in the list, from 1
 @group(0) @binding(5) var<storage, read_write> orders : array<u32>;
 @group(0) @binding(6) var<storage, read> pages : array<Page>;
+@group(0) @binding(7) var<storage, read> field : array<u32>;       // halves, two to a word
 
 // Bricks in the first part. The second is bound PART lists further on, which keeps its offset on a 256-byte line.
 const PART = 65520u;
+
+// Does the parent's surface come into that eighth of it? The surface lies between the least and the most of the weights round it.
+fn met(source: u32, octant: u32) -> bool {
+    let from_ = vec3u(octant & 1u, (octant >> 1u) & 1u, octant >> 2u) * 8u;
+    var low = 1e9;
+    var high = -1e9;
+    for (var p = 0u; p < 1331u; p++) {
+        let o = source * STRIDE + from_.x + p % 11u + SIDE * (from_.y + (p / 11u) % 11u + SIDE * (from_.z + p / 121u));
+        let v = half_at(field[o >> 1u], o);
+        low = min(low, v);
+        high = max(high, v);
+    }
+    return low < 0.0 && high > 0.0;
+}
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -28,11 +43,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     let edge = 16.0 * cell_size(n.level);
     if (!in_view(F, from_eye(F, corner_of(n.at, n.level)) + 0.5 * edge, 0.87 * edge)) { return; }
-    // Empty ones are only searched in small pictures: in large ones they would not fit.
-    if (F.width > 1000.0 && pages[e].count == 0u) { return; }
+    let octant = u32(n.at.x & 1) | (u32(n.at.y & 1) << 1u) | (u32(n.at.z & 1) << 2u);
+    // Empty ones are all searched in small pictures only: in large ones they would not fit. There it is those that the parent's surface comes into. Where a block has fallen out it is not there any more, and the rays
+    // went by the parent's as long as they had none of the brick's own: so a flight over broken rock had holes by the thousand that nobody could see.
+    if (F.width > 1000.0 && pages[e].count == 0u && (source == NONE || !met(source, octant))) { return; }
     let i = atomicAdd(&found.kids, 1u);
     if (i >= arrayLength(&lists)) { return; }
-    let octant = u32(n.at.x & 1) | (u32(n.at.y & 1) << 1u) | (u32(n.at.z & 1) << 2u);
     lists[i].job = Job(i, source, octant, n.level, n.at, e);
     slots[e] = i + 1u;
 }

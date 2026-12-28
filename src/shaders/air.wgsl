@@ -7,8 +7,8 @@ const AIR = 100.0;              // above it there is none
 const SUN_POWER = vec3f(3.75, 3.55, 3.25);
 const PI = 3.14159265;
 
-// The air is worked out for red, green and blue alone, or for twelve bands of light (`mote.bands`, key Y): all that is different is asked here.
-fn three_colours() -> bool { return (F.flags & TWELVE_BANDS) == 0u; }
+// The air can also be worked out as it was before, for red, green and blue alone (`mote.air`), to compare the two by hand: all that is different is asked here.
+fn three_colours() -> bool { return (F.flags & THREE_COLOURS) != 0u; }
 fn high_dust() -> f32 { return select(0.025, 0.0, three_colours()); }      // a thin veil far above the clouds, which lights up after sunset
 fn dust_profile(h: f32) -> f32 { return (exp(-h / 1.2) + high_dust() * exp(-h / 14.0)) * F.haze; }
 
@@ -40,13 +40,11 @@ fn dust_phase(nu: f32) -> f32 {
     return 0.65 * hg_phase(nu, 0.82) + 0.35 * draine_phase(nu, 0.55, 1.0);
 }
 
-// What scatters and swallows red, green and blue alone.
+// 12 bin-integrated spectral bands across [380, 740] nm (30 nm bins, 3 x vec4f SIMD) with 2nd-order Rayleigh cumulant
+// variance (<= 0.32 % max RGB error vs 1 nm continuous reference across airmass 1..38).
 const THREE_GAS = vec3f(0.005802, 0.013558, 0.0331);
 const THREE_DUST = 0.003996;
 const THREE_OZONE = vec3f(0.00065, 0.001881, 0.000085);
-
-// 12 bin-integrated spectral bands across [380, 740] nm (30 nm bins, 3 x vec4f SIMD) with 2nd-order Rayleigh cumulant
-// variance (<= 0.32 % max RGB error vs 1 nm continuous reference across airmass 1..38).
 const SIG_R = array<vec4f, 3>(
     vec4f(0.041804, 0.032081, 0.025507, 0.020002),
     vec4f(0.015108, 0.012052, 0.009735, 0.007971),

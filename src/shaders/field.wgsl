@@ -32,9 +32,9 @@ const NONE = 0xffffffffu;
 // packing rounds. Without it, on an RTX 3080 under D3D12 the ground came out different from the one made with f16,
 // a little more at each level.
 fn nearest_half(v: f32) -> f32 {
-    let e = max(i32((bitcast<u32>(v) >> 23u) & 0xffu) - 127, -14);     // halves below 2^-14 are spaced as there
-    let step = bitcast<f32>(u32(e - 10 + 127) << 23u);                // 10 bits after the point
-    return round(v / step) * step;
+    // The exponent of the grid spacing and its exact reciprocal. Subnormals share the spacing at 2^-14.
+    let e = max((bitcast<u32>(v) >> 23u) & 255u, 113u);
+    return round(v * bitcast<f32>((264u - e) << 23u)) * bitcast<f32>((e - 10u) << 23u);
 }
 fn half_at(a: u32, o: u32) -> f32 { return unpack2x16float(a)[o & 1u]; }
 fn three_at(a: u32, b: u32, o: u32) -> vec3f {
@@ -95,6 +95,22 @@ fn noise(c: vec3i, f: vec3f, seed: u32) -> f32 {
     }
     return mix(mix(v[0], v[1], w.y), mix(v[2], v[3], w.y), w.z);
 }
+// The same in `w`, and in `xyz` how it rises along each axis from cell to cell.
+fn noise_rising(c: vec3i, f: vec3f, seed: u32) -> vec4f {
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let by = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    var r = vec4f(0.0);
+    for (var k = 0u; k < 8u; k++) {
+        let o = (vec3u(k, k >> 1u, k >> 2u) & vec3u(1u)) == vec3u(1u);
+        let way = slope_of(c + vec3i(select(vec3u(0u), vec3u(1u), o)), seed);
+        let v = along_slope(way, f - select(vec3f(0.0), vec3f(1.0), o));
+        let on = select(1.0 - w, w, o);
+        let more = select(-by, by, o);
+        let rises = vec3f(along_slope(way, vec3f(1.0, 0.0, 0.0)), along_slope(way, vec3f(0.0, 1.0, 0.0)), along_slope(way, vec3f(0.0, 0.0, 1.0)));
+        r += vec4f(on.x * on.y * on.z * rises + v * vec3f(more.x * on.y * on.z, on.x * more.y * on.z, on.x * on.y * more.z), on.x * on.y * on.z * v);
+    }
+    return r;
+}
 // Noise whose waves are 2^bits steps long, so 2^(bits - 8) metres. Each seed is shifted, or the waves of all
 // sizes would have their zeros in the same places.
 fn noise_in(s: Spot, bits: u32, seed: u32) -> f32 {
@@ -103,19 +119,39 @@ fn noise_in(s: Spot, bits: u32, seed: u32) -> f32 {
     let whole = floor(f);
     return noise((s.at >> vec3u(bits)) + vec3i(whole), f - whole, seed);
 }
+// Up to four waves, one after the other: with `noise_in` written out for each, waves were a quarter of the text of all programs that make ground and stones,
+// and a first visit waits until all of it is compiled. Where fewer are asked for the last ones are 0 bits.
+fn waves_in(s: Spot, bits: vec4u, seeds: vec4u) -> vec4f {
+    var r = vec4f(0.0);
+    var wave = bits;
+    var seed = seeds;
+    for (var k = 0u; k < 4u; k++) {
+        var n = 0.0;
+        if (wave.x != 0u) { n = noise_in(s, wave.x, seed.x); }
+        r = vec4f(r.yzw, n);
+        wave = wave.yzwx;
+        seed = seed.yzwx;
+    }
+    return r;
+}
 
 // The lie of the land, in waves of 33 km and more: where mountains are, and where it is dry. Each of these comes in two: what is
 // made of the waves, and the same with the waves asked for. A small brick asks for the wide ones at its corners only (`WIDE`).
 fn relief_of(n: vec3f) -> f32 { return smoothstep(0.02, 0.40, n.x + 0.5 * n.y + 0.35 * n.z + 0.04); }
-fn relief_at(s: Spot) -> f32 { return relief_of(vec3f(noise_in(s, 27u, 11u), noise_in(s, 25u, 12u), noise_in(s, 23u, 15u))); }
+fn relief_at(s: Spot) -> f32 { return relief_of(waves_in(s, vec4u(27u, 25u, 23u, 0u), vec4u(11u, 12u, 15u, 0u)).xyz); }
 fn arid_of(s: Spot, n: vec2f) -> f32 {
     let belt = (abs(normalize(metres(s)).y) - 0.40) / 0.22;
-    return smoothstep(0.0, 0.3, n.x + 0.5 * n.y + 0.35 * exp(-belt * belt) - 0.12);
+    return n.x + 0.5 * n.y + 0.35 * exp(-belt * belt) - 0.12;
 }
-fn arid_at(s: Spot) -> f32 { return arid_of(s, vec2f(noise_in(s, 28u, 13u), noise_in(s, 24u, 14u))); }
+fn sand_from(arid: f32) -> f32 { return smoothstep(0.0, 0.3, arid); }
+fn arid_in(s: Spot) -> f32 { return arid_of(s, waves_in(s, vec4u(28u, 24u, 0u, 0u), vec4u(13u, 14u, 0u, 0u)).xy); }
+fn arid_at(s: Spot) -> f32 { return sand_from(arid_in(s)); }
+// Where a meadow closes, 0 to 1: on gentle, moist land, soil lies deep over the rock, so turf leaves little of it bare and few stones come through. That
+// a place is steep it does not say: who asks knows the slope. It follows from what is known of a
+// place already, and costs no wave of its own. `arid`: `arid_of`.
+fn deep_soil(relief: f32, arid: f32) -> f32 { return smoothstep(0.80, 0.42, relief) * smoothstep(0.03, -0.11, arid); }
 // How rocky a place is, 0 to 1, in waves of 16 and 8 m, and more so in the mountains.
 fn rockiness_of(n: vec2f, relief: f32) -> f32 { return smoothstep(-0.05, 0.30, n.x + 0.4 * n.y + 0.4 * (relief - 0.4)); }
-fn rockiness(s: Spot, relief: f32) -> f32 { return rockiness_of(vec2f(noise_in(s, 12u, 91u), noise_in(s, 11u, 92u)), relief); }
 // The same, for cells too large to show it.
 fn rocky_on_the_whole(relief: f32) -> f32 { return smoothstep(-0.35, 0.60, 0.4 * (relief - 0.4)); }
 
@@ -125,8 +161,14 @@ fn base_height(p: vec3f) -> f32 { return length(p) - RADIUS; }
 // How steep the waves are that a level adds, and how much they are ridges instead of hills. From 130 km down to
 // 250 m the mountains and the plains differ; below that it is rock that matters.
 // `high` is how high the ground lies there: valleys fill up and are smooth, peaks are rough.
+const CRAGS = 0.040;            // and how much steeper there, down to waves of a metre
 fn steepness(level: u32, relief: f32, rock: f32, high: f32) -> vec2f {
-    if (level >= 14u) { return vec2f(mix(0.034, 0.088, rock), 0.75 * rock); }
+    if (level >= 14u) {
+        // In the mountains the ground is rock whether it crops out or not: under a hand of rubble a face is as craggy as beside it. With `rock` alone, which comes in patches of 16 m, half of every
+        // mountainside was as smooth as a meadow.
+        let crag = smoothstep(0.40, 0.85, relief);
+        return vec2f(mix(0.034, 0.088 + CRAGS * crag * f32(level < 20u), max(rock, 0.70 * crag)), 0.75 * max(rock, 0.70 * crag));
+    }
     let e = f32(level);
     if (level <= 3u) { return vec2f(0.0015, 0.0); }
     let wild = select(clamp((high - 100.0) / 1900.0, 0.25, 1.5), 1.0, level < 7u);
@@ -143,6 +185,59 @@ fn octave(n: f32, steep: vec2f) -> f32 {
     let ridge = 0.34 - abs(n) * 1.5;
     return 8.0 * steep.x * mix(n, ridge, steep.y);
 }
+// How far the land leans on the whole, whatever has been broken out of it: by its waves from 32 km down to 128 m. A mountainside that has come to be a flight of stairs is steep on its treads as well.
+const LAND_LEANS_FROM = 6u;
+const LAND_LEANS = 9u;               // levels from there on
+fn lean_wave(at: vec3i, k: u32) -> vec4f {
+    let bits = ROOT_BITS - 1u - (LAND_LEANS_FROM + k);
+    return noise_rising(at >> vec3u(bits), vec3f(at & vec3i((1 << bits) - 1)) / f32(1u << bits), 200u + LAND_LEANS_FROM + k);
+}
+fn lean_in(wave: vec4f, k: u32, relief: f32, high: f32) -> vec3f {
+    let steep = steepness(LAND_LEANS_FROM + k, relief, 0.0, high);
+    return 0.9 * steep.x * mix(1.0, select(1.5, -1.5, wave.w > 0.0), steep.y) * wave.xyz;
+}
+fn tilt_of(face: vec3f, up: vec3f) -> f32 { return 1.0 - dot(face, up) / max(length(face), 1e-3); }     // 1 less the cosine of the slope
+fn land_face(s: Spot, relief: f32) -> vec3f {
+    let up = normalize(metres(s));
+    let high = altitude(s);
+    var face = up;
+    for (var k = 0u; k < LAND_LEANS; k++) { face += lean_in(lean_wave(s.at, k), k, relief, high); }
+    return face;
+}
+// How high the land lies in one direction from the middle of the world, out of the waves themselves: what `refine` adds level by level, but for one place and
+// whatever level is drawn there. Of the waves only those that are long enough for cells of h show, and those little by little, so nothing changes in steps as the eye goes away. Of the
+// others what they come to on the whole: ridges are no even waves, and without that the highest ranges stood 300 m higher from orbit than from the air, and were whiter.
+// A weight of the lattice is a mean of what lies round it, which takes a tenth off a wave of eight cells. And what stands on a slope is moved along with it, so mountains come out
+// higher than the sum of their waves: by 200 m, measured against the ground as drawn from 300 to 1200 km up. The two then differ by 70 m on the whole, in cells of any size.
+const RIDGE_MEAN = 0.043;       // of `ridge` in `octave`, over all of the noise
+fn land_height(up: vec3f, relief: f32, h: f32) -> f32 {
+    var high = 0.0;
+    for (var level = 1u; level <= 11u; level++) {
+        let bits = ROOT_BITS - 1u - level;
+        let keep = smoothstep(3.0, 7.0, f32(1u << bits) * STEP / h);
+        let steep = steepness(level, relief, 0.0, high);
+        var wave = 8.0 * steep.x * steep.y * RIDGE_MEAN;
+        if (keep > 0.0) {
+            let p = up * (RADIUS + high) / STEP;
+            let at = vec3i(floor(p));
+            let f = vec3f(at & vec3i((1 << bits) - 1)) / f32(1u << bits);
+            wave = mix(wave, octave(0.9 * noise(at >> vec3u(bits), f, 200u + level), steep), keep);
+        }
+        high -= cell_size(level) * wave;
+        if (level == LIFTED) { high += lift(relief); }
+    }
+    return high + 200.0 * relief;
+}
+// How high a place lies whose own cells are h wide and give it `high`: for them, and for cells twice as large. Small ones are right about it. Of large ones see `high_at` (snow-far.wgsl).
+const LAND_FROM = vec2f(120.0, 600.0);      // metres a pixel is wide, or a cell nearly so
+const A_PIXEL = 0.9;                        // of a cell: cells are 0.75 to 1.5 pixels wide
+fn high_in(up: vec3f, relief: f32, high: f32, h: f32) -> vec2f {
+    let wide = A_PIXEL * vec2f(h, 2.0 * h);
+    let far = smoothstep(vec2f(LAND_FROM.x), vec2f(LAND_FROM.y), wide);
+    var r = vec2f(high);
+    for (var k = 0u; k < 2u; k++) { if (far[k] > 0.0) { r[k] = mix(high, land_height(up, relief, wide[k]), far[k]); } }
+    return r;
+}
 // The octave a level adds is worked out in refine.wgsl. Its waves are 8 cells long: shorter ones would not survive on its lattice.
 const DETAIL_REACH = 1.60;      // cells: no octave moves the surface further
 
@@ -151,20 +246,13 @@ fn kept(wave: f32, h: f32) -> vec2f {       // for cells of h, and of 2 h
     return clamp((wave / vec2f(h, 2.0 * h) - KEEP) / KEEP, vec2f(0.0), vec2f(1.0));
 }
 
-// All that a colour depends on but the slope. A splat and its parent's look share it: the noise is what costs.
-// Where there are two numbers, the second is for the parent.
-struct Place {
-    up    : vec3f,
-    relief : f32,
-    sand  : f32,
-    snow  : f32,
-    alpine : f32,       // too high for moss
-    peaks : vec2f,      // how much the snow line is blurred by peaks and valleys too small to show
-    rock  : vec2f,
-    beds  : vec2f,      // layers in the rock, dark to light, -1 to 1
-    rust  : vec2f,      // and grey to rust
-    moss  : vec2f,      // light or dark
-    grain : vec2f,
+// Where a thing lies of which there is `share`: 0 or 1 at a point, as a sum of waves is higher there than all but so much of itself.
+// `z`: those waves that are long enough for these cells, in parts of the whole sum's spread; `unseen`: the spread of the others, in the same
+// parts. What comes out is the share within the cell, so its mean is `share` in cells of every size, and nothing jumps: it comes into focus.
+// `soft`: how wide its edge is where nothing is unseen. Let no one wave lead in the sum, or it draws round spots, all of one size.
+fn parted(share: f32, z: f32, unseen: f32, soft: f32) -> f32 {
+    let p = clamp(share, 0.001, 0.999);
+    return 1.0 / (1.0 + exp(-(log(p / (1.0 - p)) + 1.702 * z) / max(unseen, soft)));
 }
 
 // The wide waves of the colour, from 16 km to 16 m, each a quarter of the one before. In steps, as the power of two.
@@ -189,15 +277,42 @@ fn folds(s: Spot, least: u32, most: u32) -> f32 {
 // Of the rock at large: how far it has layers, 0 to 1, in waves of 8 and 1 km; and two smooth numbers whose
 // zeros are faults, where one side has slipped against the other.
 fn kind_of(n: vec4f) -> vec3f { return vec3f(smoothstep(-0.02, 0.16, n.x + 0.55 * n.y), n.z - 0.06, n.w + 0.05); }
-fn rock_kind(s: Spot) -> vec3f { return kind_of(vec4f(noise_in(s, 21u, 71u), noise_in(s, 18u, 72u), noise_in(s, 19u, 73u), noise_in(s, 17u, 74u))); }
+fn rock_kind(s: Spot) -> vec3f { return kind_of(waves_in(s, vec4u(21u, 18u, 19u, 17u), vec4u(71u, 72u, 73u, 74u))); }
 // From this level on a brick is small beside all waves of the land, and asks for them at its corners only.
 const LAND_SMOOTH = 10u;        // it is 4 km wide, the shortest wave 33
+const KINDS_SMOOTH = 14u;       // the same for the kind of rock: 256 m and 512 m, so only just
 // Every wave a brick may ask for at its corners: how long it is, in bits, and its seed. In this order: relief, dryness, the kind of
-// rock, how rocky, the folds, the wide tones.
-const WIDE = array<vec2u, 21>(vec2u(27u, 11u), vec2u(25u, 12u), vec2u(23u, 15u), vec2u(28u, 13u), vec2u(24u, 14u),
+// rock, how rocky, the folds, the wide tones, the provinces of rock.
+const WIDE = array<vec2u, 23>(vec2u(27u, 11u), vec2u(25u, 12u), vec2u(23u, 15u), vec2u(28u, 13u), vec2u(24u, 14u),
     vec2u(21u, 71u), vec2u(18u, 72u), vec2u(19u, 73u), vec2u(17u, 74u), vec2u(12u, 91u), vec2u(11u, 92u),
     vec2u(20u, 60u), vec2u(17u, 61u), vec2u(14u, 62u), vec2u(12u, 63u),
-    vec2u(22u, 322u), vec2u(20u, 320u), vec2u(18u, 318u), vec2u(16u, 316u), vec2u(14u, 314u), vec2u(12u, 312u));
+    vec2u(22u, 322u), vec2u(20u, 320u), vec2u(18u, 318u), vec2u(16u, 316u), vec2u(14u, 314u), vec2u(12u, 312u),
+    vec2u(25u, 75u), vec2u(23u, 76u));
+// What these waves say of the land, for who wants more than one thing of it at a place: through one loop, for `noise_in` is long and the compiler writes it out wherever it is called. What was not asked
+// for says nothing. `dry`: `arid_of`; `kind`: `rock_kind`; `rocky`: for `rockiness_of`; `province`: `province_in`, rocks.wgsl.
+struct LandThere { relief : f32, dry : f32, kind : vec3f, rocky : vec2f, province : f32 }
+const HOW_HIGH    = 0x0007u;    // the bits of the waves, as they stand in `WIDE`; the last two of that are its bits 11 and 12
+const HOW_DRY     = 0x0018u;
+const WHICH_KIND  = 0x01e0u;
+const HOW_ROCKY   = 0x0600u;
+const WHICH_ROCKS = 0x1800u;
+fn land_there(s: Spot, asked: u32) -> LandThere {
+    // Handed on from place to place: written to by number, they would lie in the card's slow memory.
+    var a = vec4f(0.0);
+    var b = a;
+    var c = a;
+    var last = 0.0;
+    for (var k = 0u; k < 13u; k++) {
+        let wave = WIDE[select(k, k + 10u, k > 10u)];
+        var n = 0.0;
+        if (((asked >> k) & 1u) != 0u) { n = noise_in(s, wave.x, wave.y); }
+        a = vec4f(a.yzw, b.x);
+        b = vec4f(b.yzw, c.x);
+        c = vec4f(c.yzw, last);
+        last = n;
+    }
+    return LandThere(relief_of(a.xyz), arid_of(s, vec2f(a.w, b.x)), kind_of(vec4f(b.yzw, c.x)), c.yz, dot(vec2f(c.w, last), vec2f(1.0, 0.5)));
+}
 // Across a fault the beds of one side are not pushed through the slip, metres in a few: that crowded them to a cell
 // apart, the field grew five times steeper than a distance, and bricks with ground in them were taken for empty (holes
 // along the fault, a ragged edge against the sky). The beds of either side fade into each other instead, over a zone
@@ -233,7 +348,8 @@ fn bed(d: f32, seed: u32, soft: f32) -> vec2f {
 fn bed_of(i: i32, seed: u32) -> vec3f {         // where it ends, and the two numbers
     let h = hash2(bitcast<u32>(i), seed);
     let tone = unit(hash(h + 1u)) * 2.0 - 1.0;
-    return vec3f(0.12 + 0.76 * unit(h), sign(tone) * sqrt(abs(tone)), unit(hash(h + 2u)));
+    // Rounded as the tables of refine.wgsl and emit.wgsl keep them. A brick with a fault in it asks here and the one beside it there, and both must come to the same ground: a hair apart, one had a block that the other had not.
+    return vec3f(round((0.12 + 0.76 * unit(h)) * 4095.0) / 4095.0, 2.0 * round((0.5 + 0.5 * sign(tone) * sqrt(abs(tone))) * 1023.0) / 1023.0 - 1.0, round(unit(hash(h + 2u)) * 1023.0) / 1023.0);
 }
 fn between_beds(here: vec3f, there: vec3f, f: f32, soft: f32) -> vec2f {
     return mix(here.yz, there.yz, smoothstep(here.x - soft, here.x + soft, f));
@@ -246,27 +362,34 @@ fn banded(d: f32, k: u32) -> f32 {
 }
 
 // The beds in the colours. `depth`: see `folds`. Small ripples along every line, or the thin ones look ruled.
-struct Beds { tone : vec2f, rust : vec2f }
+// `deep`: how deep in them the place lies, metres; `ripple` and `blotch`: how its lines are bent, for the marks of the rock (rocks.wgsl).
+struct Beds { tone : vec2f, rust : vec2f, deep : f32, ripple : f32, blotch : f32 }
 fn blotch_at(s: Spot, land: Land) -> f32 { return land.blotch + rest(s, land, 15u, 38u) + 0.6 * rest(s, land, 13u, 37u); }
-fn depth_at(s: Spot, high: f32, land: Land, h: f32) -> f32 {
-    var d = high + land.fold + folds(s, 0u, land.folds_from) + land.ripple;
+fn ripple_at(s: Spot, land: Land, h: f32) -> f32 {
+    var d = land.ripple;
     if (10u <= land.from_) { d += RIPPLE * noise_in(s, 10u, 33u); }
     if (7u <= land.from_ && h < 0.1) { d += RIPPLE_FINE * noise_in(s, 7u, 35u); }
     return d;
 }
+fn depth_at(s: Spot, high: f32, land: Land, ripple: f32) -> f32 { return high + land.fold + folds(s, 0u, land.folds_from) + ripple; }
+fn unstained(bedded: f32) -> f32 { return -0.44 * (1.0 - bedded); }     // so rust is rare there, in cells of any size
 fn blotched(blotch: f32, bedded: f32, h: f32) -> Beds {        // rock of one piece is blotched, not banded
     let whole = kept(32.0, h) * (1.0 - bedded);
-    return Beds(whole * 0.55 * blotch, whole * 1.1 * (blotch - 0.4));
+    return Beds(whole * 0.55 * blotch, whole * 1.1 * blotch + unstained(bedded), 0.0, 0.0, blotch);
 }
 // They show where the rock was laid bare lately, and drown in dust and cracks elsewhere.
 fn laid_bare(blotch: f32, bedded: f32) -> f32 { return bedded * mix(0.35, 1.0, smoothstep(-0.35, 0.20, blotch)); }
 fn beds_kept(k: u32, h: f32) -> vec2f { return kept(1.6 * thickness(k), h); }
 fn beds_at(s: Spot, high: f32, land: Land, h: f32) -> Beds {
-    if (h > 16.0) { return Beds(vec2f(0.0), vec2f(0.0)); }
-    let blotch = blotch_at(s, land);
+    if (h > 16.0) { return Beds(vec2f(0.0), vec2f(unstained(land.kind.x)), select(0.0, depth_at(s, high, land, 0.0), h < BANDS_TO), 0.0, 0.0); }
+    let ripple = ripple_at(s, land, h);
+    return beds_of(blotch_at(s, land), ripple, depth_at(s, high, land, ripple), land, h);
+}
+fn beds_of(blotch: f32, ripple: f32, d: f32, land: Land, h: f32) -> Beds {
     var r = blotched(blotch, land.kind.x, h);
+    r.ripple = ripple;
+    r.deep = d;
     if (land.kind.x <= 0.0) { return r; }
-    let d = depth_at(s, high, land, h);
     var weight = 0.50 * laid_bare(blotch, land.kind.x);
     for (var k = 0u; k < BEDS; k++) {
         let thick = thickness(k);
@@ -287,12 +410,13 @@ fn beds_at(s: Spot, high: f32, land: Land, h: f32) -> Beds {
     }
     return r;
 }
+const BANDS_TO = 128.0;          // metres: in larger cells not even bands of rock show (`LIME_SHOWS`, cover.wgsl)
 const RUST_LAG = 7.3;           // beds
 // How far the beds stand out of the rock at one level, in its cells. Each size of bed is cut into the rock
 // once, at the first level whose cells can hold it.
 fn ledge_level(level: u32) -> i32 {
-    for (var k = 0u; k < BEDS; k++) { if (level == 16u + 2u * k) { return i32(k); } }
-    return -1;
+    let d = level - 16u;
+    return select(-1, i32(d >> 1u), d < 2u * BEDS && (d & 1u) == 0u);
 }
 fn ledge(s: Spot, high: f32, bent: f32, kind: vec3f, k: u32) -> f32 {
     var d = high + bent;
@@ -309,6 +433,8 @@ fn ledge_at(d: f32, kind: vec3f, k: u32) -> f32 {
     return kind.x * sum * LEDGES[k];
 }
 const LEDGES = array<f32, 5>(0.85, 0.80, 0.70, 0.60, 0.50);
+// Wind and water work on steep rock in the mountains; under moss the beds lie as they were. And in the mountains the thickest beds stand as walls already (bands.wgsl).
+fn ledges_show(relief: f32, k: u32) -> f32 { return mix(0.15, 1.0, relief) * select(1.0, 1.0 - smoothstep(0.40, 0.50, relief), k == 0u); }
 const RIPPLE = 0.30;            // metres
 const RIPPLE_FINE = 0.05;
 
@@ -316,7 +442,7 @@ const RIPPLE_FINE = 0.05;
 // all of at least 2^from_ steps, the folds from 2^folds_from. The shorter ones are added where they are needed (`rest`).
 struct Land {
     relief : f32,
-    arid   : f32,
+    arid   : f32,               // `arid_of`: sand lies where it is more than 0
     kind   : vec3f,             // of rock: `rock_kind`
     tone   : f32,
     fold   : f32,
@@ -325,10 +451,13 @@ struct Land {
     moss   : f32,
     ripple : f32,               // metres, only of those twice as long
     patch_ : f32,               // of the stones of the brick's own class
+    province : f32,             // which rocks there are: `province_in`, rocks.wgsl. All of it, not a sum
+    crust  : vec2f,             // the two sums that lichen follows, and the wide waves of `tone` alone
+    wander : f32,
+    clump  : f32,               // and the sum that tussocks follow
     from_  : u32,
     folds_from : u32,
 }
-fn land_at(s: Spot) -> Land { return Land(relief_at(s), arid_at(s), rock_kind(s), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 99u, 99u); }
 fn rest(s: Spot, land: Land, bits: u32, seed: u32) -> f32 {
     if (bits >= land.from_) { return 0.0; }
     return noise_in(s, bits, seed);
@@ -339,82 +468,76 @@ fn land_from(level: u32) -> u32 { return ROOT_BITS + 2u - level; }
 const LEAST_TONE = 5u;
 fn folds_from(level: u32) -> u32 { return ROOT_BITS + 4u - level; }
 
-fn snow_on(up: vec3f, high: f32) -> f32 {
-    return high / 3200.0 + 1.5 * smoothstep(0.60, 1.0, abs(up.y));     // more than 1: all white
+// How far a slope turns from the noon sun, -1 to 1: snow stays longer there.
+fn from_noon(n: vec3f, up: vec3f) -> f32 { return dot(n, vec3f(0.0, 1.0, 0.0) - up * up.y) * sign(up.y) * smoothstep(0.05, 0.4, abs(up.y)); }
+// How cold it is on the whole over the year, in heights of 3200 m. Where snow lies, and when: snow.wgsl.
+fn snow_on(up: vec3f, high: f32) -> f32 { return high / 3200.0 + polar_at(up); }    // more than 1: all white
+fn polar_at(up: vec3f) -> f32 {
+    var front = 0.0;            // `polar` asks for it only there
+    if (abs(up.y) > 0.71) { front = front_at(up); }
+    return polar(up, front);
+}
+// The part of it that comes from how far north or south a place lies. `front`: `front_at`, two dozen sines, for who needs it twice.
+fn polar(up: vec3f, front: f32) -> f32 {
+    let lat = abs(up.y);
+    // Its edge on low land runs in tongues (`front_at`). Not in the mountains nearer the middle of the world, where the ground alone draws it.
+    let ahead = select(0.0, front * smoothstep(0.71, 0.80, lat), lat > 0.71);
+    return 1.5 * smoothstep(0.60, 1.0, lat + ahead);
 }
 
 // Every wave keeps its strength whatever the size of the cells, or the contrast would change on the way.
 //
 // A place is worked out in steps, each from the waves it needs and no others: a splat asks for them one after the other (emit.wgsl).
-fn grain_at(s: Spot, h: f32, land: Land) -> vec2f {
+//
+// The same waves say more than how light the rock is: what of it is as fine as crystals (`speck`), and where lichen grows, by two sums
+// that have little to do with each other. A wave costs, a sum of waves does not. What each of the short ones, from 4 mm to 2 m, counts for:
+struct Grains { grain : vec2f, speck : vec2f, crust_a : vec2f, crust_b : vec2f, wander : vec2f, clump : vec2f }
+const COUNTS = array<vec4f, 10>(vec4f(0.0, 0.0, 0.8, 0.0), vec4f(0.0, 0.0, 0.9, 0.0), vec4f(0.20, 0.0, 0.9, 0.0), vec4f(0.35, 0.45, 0.8, 0.15), vec4f(0.50, -0.45, 0.45, 0.25),
+    vec4f(0.75, 0.60, 0.0, 0.40), vec4f(0.70, -0.45, 0.0, 0.60), vec4f(0.0, 0.60, 0.0, 0.90), vec4f(0.35, -0.30, 0.0, 0.80), vec4f(0.0, 0.0, 0.0, 0.55));
+// And the wide ones, from 16 km to 16 m, in what makes one stretch of land differ from the next and bends the lines on it: the shorter, the less.
+// With all of them alike a line ran in circles 16 m wide.
+const WANDERS = array<f32, 6>(1.0, 1.0, 0.7, 0.35, 0.13, 0.045);
+fn grain_at(s: Spot, h: f32, land: Land) -> Grains {
+    var r = Grains(vec2f(0.0), vec2f(0.0), vec2f(land.crust.x), vec2f(land.crust.y), vec2f(land.wander), vec2f(land.clump));
     var grain = vec2f(land.tone);
-    for (var bits = WIDEST_TONE; bits >= LAST_TONE; bits -= 2u) {
-        if (bits >= land.from_) { continue; }
-        let keep = kept(f32(1u << bits) * STEP, h);
-        if (keep.x <= 0.0) { break; }
-        grain += keep * noise_in(s, bits, 300u + bits);
-    }
-    // 2 m down to 4 mm. After 0 it wraps round. The sums hold none shorter than 2^5 steps (`FINE`, emit.wgsl), though at the two finest
+    // From 16 km down to 16 m, and from 2 m to 4 mm. The sums hold none shorter than 2^5 steps (`FINE`, emit.wgsl), though at the two finest
     // levels one or two more are long beside a brick: those were in neither, and a sixth of the rock's pattern went out as you knelt.
-    for (var bits = min(9u, max(land.from_, LEAST_TONE) - 1u); bits < 10u; bits--) {
-        let keep = kept(f32(1u << bits) * STEP, h);
-        if (keep.x <= 0.0) { break; }
-        grain += keep * noise_in(s, bits, 300u + bits);
+    let fine = min(9u, max(land.from_, LEAST_TONE) - 1u);
+    for (var bits = WIDEST_TONE; ;) {
+        if (bits < LAST_TONE || bits < land.from_) {
+            let keep = kept(f32(1u << bits) * STEP, h);
+            if (keep.x <= 0.0) { break; }
+            let own = keep * noise_in(s, bits, 300u + bits);
+            grain += own;
+            if (bits >= LAST_TONE) { r.wander += WANDERS[(WIDEST_TONE - bits) >> 1u] * own; }
+            else {
+                r.crust_a += COUNTS[bits].x * own;
+                r.crust_b += COUNTS[bits].y * own;
+                r.speck += COUNTS[bits].z * own;
+                r.clump += COUNTS[bits].w * own;
+            }
+        }
+        if (bits == 0u) { break; }
+        bits = select(select(bits - 1u, fine, bits == LAST_TONE), bits - 2u, bits > LAST_TONE);
     }
-    return clamp(grain * 0.28, vec2f(-1.0), vec2f(1.0));
+    r.grain = clamp(grain * 0.28, vec2f(-1.0), vec2f(1.0));
+    return r;
 }
-fn bareness_at(s: Spot, h: f32, land: Land) -> vec2f {
-    let rock = vec2f(rocky_on_the_whole(land.relief));
+// The mean of `rockiness_of` over its waves, measured. The guess above, which shapes the ground, is half of that on the plains, and as a colour
+// it showed: rectangles of another tint where the cells become small enough for the patches.
+fn bare_on_the_whole(relief: f32) -> f32 { return 0.179 + relief * (0.36 + 0.10 * relief); }
+// The two waves that say where rock comes through, in one sum: `rockiness_of`.
+fn rock_waves(s: Spot, land: Land) -> f32 { return land.rock + rest(s, land, 12u, 91u) + 0.4 * rest(s, land, 11u, 92u); }
+fn bareness_at(waves: f32, h: f32, land: Land) -> vec2f {
+    let rock = vec2f(bare_on_the_whole(land.relief));
     let keep = kept(16.0, h);
     if (keep.x <= 0.0) { return rock; }
-    return mix(rock, vec2f(rockiness_of(vec2f(land.rock + rest(s, land, 12u, 91u), rest(s, land, 11u, 92u)), land.relief)), keep);
+    return mix(rock, vec2f(rockiness_of(vec2f(waves, 0.0), land.relief)), keep);
 }
 fn moss_at(s: Spot, h: f32, land: Land) -> vec2f {
     let keep = kept(3.0, h);
     if (keep.x <= 0.0) { return vec2f(0.5); }
     return 0.5 + keep * 0.5 * (land.moss + rest(s, land, 10u, 34u));
-}
-// `high`: how high the ground lies at the spot, in metres. Not the spot itself, which may miss the ground by a part of its cell: from
-// orbit that is kilometres, and such splats shone white, in dotted rings where bricks meet.
-fn place_of(s: Spot, h: f32, land: Land, high: f32, grain: vec2f, rock: vec2f, moss: vec2f, beds: Beds) -> Place {
-    var r : Place;
-    r.up = normalize(metres(s));
-    r.relief = land.relief;
-    r.grain = grain;
-    r.rock = rock;
-    r.moss = moss;
-    r.beds = beds.tone;
-    r.rust = beds.rust;
-    r.sand = land.arid * (1.0 - 0.8 * land.relief);
-    // Where cells are too large for the ranges to stand on lifted land, they lie lower than they will. The snow
-    // knows better. Splat and parent are asked at the splat's own place, so this is one answer for both: with two,
-    // the parents of one single level had the lift twice, and a white ring went round the eye.
-    r.snow = snow_on(r.up, high + select(0.0, lift(land.relief), h > 1.01 * cell_size(LIFTED)));
-    r.alpine = smoothstep(1300.0, 2600.0, high);
-    r.peaks = land.relief * 9.5 * sqrt(vec2f(h, 2.0 * h)) / 3200.0;
-    return r;
-}
-// All of it, from the waves themselves.
-fn place_at(s: Spot, h: f32, high: f32) -> Place {
-    let land = land_at(s);
-    return place_of(s, h, land, high, grain_at(s, h, land), bareness_at(s, h, land), moss_at(s, h, land), beds_at(s, high, land, h));
-}
-
-// Colour in linear light, for the splat itself (0) or for its parent (1).
-fn ground_colour(s: Place, n: vec3f, k: u32) -> vec3f {
-    let grain = s.grain[k];
-    let rock = s.rock[k];
-    let sort = mix(vec3f(0.262, 0.248, 0.232), vec3f(0.318, 0.238, 0.166), 0.5 + 0.5 * clamp(s.rust[k], -1.0, 1.0));
-    let stone = sort * (1.0 + 0.58 * clamp(s.beds[k], -1.3, 1.5)) * (1.0 + 0.55 * grain);
-    let soil = vec3f(0.155, 0.100, 0.060) * (1.0 + 0.6 * grain);
-    let moss = mix(vec3f(0.085, 0.130, 0.035), vec3f(0.175, 0.190, 0.060), s.moss[k]) * (1.0 + 0.7 * grain);
-    let level = dot(n, s.up);
-    let flat_ = smoothstep(0.62, 0.86, level + 0.12 * grain) * (1.0 - 0.75 * s.alpine);
-    let ground = mix(mix(stone, soil, 0.35 * (1.0 - rock)), moss, flat_ * (1.0 - 0.8 * rock));
-    let snow = smoothstep(0.80 - s.peaks[k], 1.05 + s.peaks[k], s.snow - 0.25 * s.peaks[k] + 0.15 * grain) * smoothstep(0.5, 0.75, level);
-    let sand = vec3f(0.46, 0.35, 0.21) * (1.0 + 0.25 * grain);
-    let all = mix(mix(ground, sand, s.sand * smoothstep(0.55, 0.8, level)), vec3f(0.80, 0.83, 0.88), snow);
-    return clamp(all, vec3f(0.0), vec3f(1.0));
 }
 
 fn spline(t: f32) -> vec4f {

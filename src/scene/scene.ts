@@ -1,4 +1,5 @@
 /** WHY: what the renderer needs to know of anything made of splats, and nothing more. */
+import type { RockRule } from '../world/rocks.ts';
 
 /** The renderer's own buffers, for scenes that decide themselves what to draw. */
 export interface Desk {
@@ -34,9 +35,9 @@ export interface Scene {
     readonly counts?: { readonly buffer: GPUBuffer; readonly bytes: number };
     /** They have come, a few frames late: `bytes` of them, from `at` on. Gone when the call ends. */
     hear?(counts: ArrayBuffer, at: number): void;
-    /** What the scene heard, as far as others ask for it: bricks made since the start. */
-    readonly stats?: { readonly made: number };
+    /** What the scene heard, as far as others ask for it: families of bricks made since the start, those still to be made, and how many bricks there are. */
+    readonly stats?: { readonly made: number; readonly waiting: number; readonly bricks: number };
     /** What a ray marches through to find the ground under the eye, and what the charts are drawn from. */
-    readonly ground?: { readonly nodes: GPUBuffer; readonly field: GPUBuffer; readonly stock: GPUBuffer; readonly lists: GPUBuffer; readonly plans: GPUBuffer };
+    readonly ground?: { readonly nodes: GPUBuffer; readonly field: GPUBuffer; readonly stock: GPUBuffer; readonly lists: GPUBuffer; readonly plans: GPUBuffer; readonly rocks: GPUBuffer; rule(): RockRule };
     destroy(): void;
 }

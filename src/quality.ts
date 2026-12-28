@@ -1,9 +1,10 @@
 /**
- * WHY: how much is drawn, in the few values a person can judge by eye, and four sets of them to begin with. Each is a share of what the
+ * WHY: how much is drawn, in the few values a person can judge by eye, and five sets of them to begin with. Each is a share of what the
  * engine is made for, so 1 is always the usual, whatever figure stands behind it. Only what changes the time a frame takes on the card
- * is here. All the other figures are levers on `window.mote`.
+ * is here. Other
+ * figures are levers on `window.mote`.
  */
-import { DEFAULT_LOOK, type Look } from './gpu/frame.ts';
+import { DEFAULT_LOOK, type Look } from './gpu/look.ts';
 import { group, oneOf, within, type Kept } from './store.ts';
 
 export interface Quality {
@@ -60,7 +61,13 @@ export class Settings {
         this.kept.set('quality', this.preset ?? this.now);
         this.onChange?.();
     }
+
+    reset(): void {
+        this.now = USUAL;
+        this.kept.set('quality', undefined);
+        this.onChange?.();
+    }
 }
 
-/** What the renderer is told. */
+/** What the renderer is told for the ground. */
 export const lookOf = (q: Quality): Pick<Look, 'detail' | 'shadows' | 'upscale'> => ({ detail: DEFAULT_LOOK.detail / q.ground, shadows: q.shadows !== 'none', upscale: q.smooth });

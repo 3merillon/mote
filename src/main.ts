@@ -1,285 +1,46 @@
 /**
- * WHY: the page. It opens the card, builds the scene, and runs the loop, behind a start-up screen until the first
- * ground is in (loading.ts). `window.mote` holds the levers: every constant that shapes the look can be changed there
- * while the picture runs. What stands in the panel is in sections.ts, and what of it a person set is kept (store.ts).
+ * WHY: the page. It opens the card, builds the scene (stage-ground.ts), and runs the loop, behind a start-up screen until the first
+ * ground is in (loading.ts). `window.mote` holds the levers (levers.ts). What stands in the panel is in sections.ts, and what of it
+ * a person set is kept (store.ts, visit.ts).
  *
  * Address options: ?scene=marbles (step 1), ?splats=20 (millions, marbles only), ?height=1440 (lines drawn
  * inside; the upscaler makes up the window's own, or with smoothing off a stretch; without it every pixel of the window is
- * drawn), ?room=2 (times 1.5 GB the ground may use: 2 unless asked, 4.2 at most), ?at=cliff (where the walk begins: a name
- * from src/world/places.ts, or three numbers). They go before what was kept.
+ * drawn), ?room=2 (terrain memory in units of 1.5 GB), ?at=granite (a name from world/places.ts or three numbers).
  */
-import { Camera, type Vec3 } from './camera.ts';
-import { NoGpu, openGpu, type Gpu } from './gpu/device.ts';
+import { BenchDialog } from './bench/profile.ts';
+import { Camera } from './camera.ts';
+import { NoGpu, openGpu } from './gpu/device.ts';
 import { Renderer } from './gpu/frame.ts';
-import { Governor } from './gpu/governor.ts';
 import { KeyList } from './keylist.ts';
 import { Keys, hearLayout, learn, learned, recall } from './keys.ts';
+import { leversOf } from './levers.ts';
 import { Lighting } from './lighting.ts';
 import { Loading } from './loading.ts';
 import { Pace } from './pace.ts';
-import { Panel, showTrouble, type Section } from './panel.ts';
-import { Settings, lookOf, type Preset, type Quality } from './quality.ts';
-import { flightSection, handsSection, lightSection, qualitySection, timeSection } from './sections.ts';
-import { buildMarbles, marbleField, type Marbles } from './scene/marbles.ts';
-import { Day, sunHeight } from './world/day.ts';
-import { MOST_FAMILIES, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf } from './world/ground.ts';
-import { PLACES, gaze, placeOf, type Place } from './world/places.ts';
+import { Panel, showTrouble } from './panel.ts';
+import { lookOf } from './quality.ts';
+import { handsSection, lightSection, qualitySection } from './sections.ts';
+import { ground } from './stage-ground.ts';
+import { marbles } from './stage-marbles.ts';
 import { Steady } from './steady.ts';
-import { Kept, within } from './store.ts';
-import { Walker } from './world/walker.ts';
+import { failed, keepFlight, kept, number, options, settings } from './visit.ts';
 
 // The engine's code has been read and runs: from here on it says itself what went wrong (index.html).
 document.documentElement.dataset.running = 'true';
 
-const options = new URLSearchParams(location.search);
-const number = (name: string, fallback: number): number => {
-    const value = Number(options.get(name) ?? fallback);
-    return Number.isFinite(value) && value > 0 ? value : fallback;
-};
-const millions = (n: number): string => `${(n / 1e6).toFixed(2)} M`;
-const count = (n: number): string => n.toLocaleString('en-GB');
-
-/** What a scene adds to the page. */
-interface Stage {
-    readonly sections: readonly Section[];
-    readonly levers: Readonly<Record<string, unknown>>;
-    home(): void;
-    /** How much of the first ground is in, 0 to 1, a few frames late. 1: the start-up screen may go. */
-    settled(): number;
-    /** Optional fast build-only startup phase before 4 warm-up render frames. */
-    readonly buildOnly?: boolean;
-    landed?(): boolean;
-    /** Before each frame. */
-    step(seconds: number, gap: number): void;
-    rows(panel: Panel): void;
-    /** Room for the ground: what it has, and how to begin with another. */
-    readonly room?: { readonly now: number; readonly most: number; begin(times: number): void };
-    /** Ms the card had to do in the last frame, without what can wait. */
-    load?(): number;
-    /** The passes have to be timed for a while, though nobody reads the numbers. */
-    learning?(): boolean;
-}
-
-/** What was kept from the last visit; and what of it this one goes by: if a start with it did not come to its end, not the settings,
- * nor the room on the card: one of them may have been too much. */
-const kept = new Kept();
-const failed = kept.get('starting') === true;
-const settings = new Settings(kept, failed);
-// The second time in a row they are let go: whichever was too much would be too much for ever, and every other start failed. Not the first time, for a second page
-// that opens while the first one still starts looks the same.
-if (failed && kept.get('fell') === true) for (const name of ['quality', 'light', 'room', 'fell'] as const) kept.set(name, undefined);
-else if (failed) kept.set('fell', true);
-const keepFlight = (camera: Camera): void => kept.set('flight', camera.habits);
+/** The passes of a frame in the order in which their times are shown. What is not among them comes last: the rows have to add up to the frame. */
+const PASSES: readonly string[] = ['choose', 'build', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'ties', 'snow', 'shade', 'filter', 'upscale', 'feet', 'pop meter', 'present'];
 /** The card gave up while the page started. */
 let gaveUp = false;
 
-async function marbles(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => void): Promise<Stage> {
-    let scene: Marbles | null = null;
-    const home = (): void => {
-        const away = scene!.extent;
-        camera.look([away * 0.18, away * 0.34, -away * 1.06], [0, 0.6, away * 0.04]);
-    };
-    const build = async (wanted: number): Promise<string> => {
-        const next = await buildMarbles(gpu, marbleField(wanted * 1e6));
-        await renderer.setScene(next);
-        scene?.destroy();
-        scene = next;
-        home();
-        return `${(next.splatCount / 1e6).toFixed(1)} million splats in ${next.spheres.length} marbles`;
-    };
-    await build(number('splats', 10.5));
-    return {
-        sections: [flightSection(camera, { home, list, keep: () => keepFlight(camera) })], levers: { splats: build }, home, step: () => undefined, settled: () => 1,
-        rows: (panel) => {
-            panel.row('Splats in scene', millions(scene!.splatCount), true);
-            panel.row('Splats drawn', millions(renderer.drawn.splats));
-            panel.row('Pages drawn', `${count(renderer.drawn.pages)} of ${count(scene!.pageCount)}`);
-        },
-    };
-}
-
-const HOURS = 15.5;                         // when the walk begins; where: src/world/places.ts
-const STAND = 8;                            // seconds on the ground before taking off, at most
-const DRAG = 0.008;                         // hours for each pixel of mouse travel, with L held
-
-async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => void): Promise<Stage> {
-    const { look } = renderer;
-    // The store's size is a setting: more room on the card, more ground held at full detail. A buffer may be 2 GB at most.
-    const largest = largestRoom(gpu.device.limits);
-    const share = Math.min(number('room', failed ? ROOM_SHARE : within(kept.get('room'), 0.5, 4.2, ROOM_SHARE)), largest);
-    // Compile all pipelines uncontended first (avoiding GPU-process IPC stalls during FXC/Tint compilation),
-    // then run fast buildStep() ticks (skipping Shade/Charts/Splat/Filter/Upscale) until ground settles.
-    const frame = renderer.prepare(false);
-    const [scene] = await Promise.all([buildGround(gpu, roomOf(share)), renderer.prepare(true), frame]);
-    await renderer.setScene(scene);
-    camera.round = true;
-    renderer.round = true;
-    let place: Place = placeOf(options.get('at') ?? 'start') ?? PLACES.start;
-    const walker = new Walker();
-    const day = new Day(place.at, HOURS);
-    look.sun = day.sun;
-    const at_ = (hours: number): void => { day.set(hours); look.sun = day.sun; };
-    let dragging = false;
-    window.addEventListener('keydown', (event) => { if (camera.keys.of(event.code) === 'sun' && !event.ctrlKey && !event.metaKey && !event.altKey) dragging = true; });
-    window.addEventListener('keyup', (event) => { if (camera.keys.of(event.code) === 'sun') dragging = false; });
-    window.addEventListener('blur', () => { dragging = false; });
-    camera.grab = (x) => { if (dragging) at_(day.hours + x * DRAG); return dragging; };
-    renderer.onFeet = (from, heights, probes) => walker.hear(from, heights, probes);
-    camera.guide = (_, wish) => walker.guide(camera, wish);
-    camera.halt = () => walker.halt(camera);
-    // The ground on screen is fine enough once no more than 0.2 % of its bricks are too coarse: the mark the log
-    // measured cold starts by (2026-12-18, "Ground that settles").
-    const settled = (): number => {
-        const { pages, late } = renderer.drawn;
-        return pages === 0 ? 0 : late <= pages * 0.002 ? 1 : Math.min(0.99, 1 - late / pages);
-    };
-    // Visitors expect to fly. The eye is set down on the ground first, by walking, and takes off once the screen has
-    // settled and the ground under it has held it still for a second: taken off at the first touch, it hung 9.5 m up once
-    // the coarse ground below grew fine, and with the screen settled alone, 3 m (the ground underfoot is out of view).
-    // A card that never settles takes off after `STAND` seconds on the ground all the same.
-    let landing = false;
-    let stood = 0;
-    let still = 0;
-    let height = 0;
-    // Each way to move has its own speed, set with the wheel, and comes back to it.
-    const speeds = { foot: 3, air: 40 };
-    const walk = (on: boolean): void => {
-        landing = false;
-        if (on !== camera.walking) speeds[camera.walking ? 'foot' : 'air'] = camera.speed;
-        camera.walking = on;
-        camera.speed = speeds[on ? 'foot' : 'air'];
-    };
-    const at = (away: number): Vec3 => place.at.map((v) => v / Math.hypot(...place.at) * away) as Vec3;
-    const home = (): void => {
-        const eye = at(RADIUS + 15000);
-        const ahead = gaze(place);
-        camera.look(eye, eye.map((v, k) => v + ahead[k]!) as Vec3);
-        walk(true);
-        [speeds.foot, speeds.air] = [3, 40];
-        camera.speed = speeds.foot;
-        landing = true;
-        stood = still = height = 0;
-        walker.forget();
-    };
-    const orbit = (): void => {
-        walk(false);
-        walker.forget();
-        camera.look(at(RADIUS * 2.9), [0, 0, 0]);
-    };
-    const go = (where: string): boolean => {
-        const next = placeOf(where);
-        if (!next) return false;
-        if (next !== place) {
-            place = next;
-            day.move(place.at);
-            look.sun = day.sun;
-            home();
-        }
-        return true;
-    };
-    home();
-    // Paces the making of ground: see governor.ts. `mote.govern(false)` lets it rest, to see what it does.
-    const governor = new Governor(MOST_FAMILIES);
-    let governed = true;
-    renderer.timer.onWhole = (ms) => {
-        // Each pass is timed only while the readouts are shown, or for the first ground made in view. What was measured last says nothing of the ground made since.
-        const making = renderer.watch ? renderer.timer.mean.get('build') : undefined;
-        if (governed) governor.hear(ms, MOST_FAMILIES, scene.stats.waiting > 0, renderer.drawn.late / Math.max(1, renderer.drawn.pages), making);
-        renderer.share = governed ? governor.families / MOST_FAMILIES : 1;
-        whole = Math.max(whole, ms);
-        last = ms;
-    };
-    let whole = 0, last = 0;
-    let lastMade = 0;
-    let lastAt = performance.now();
-    let worst = 0;
-    return {
-        sections: [
-            flightSection(camera, { home, list, orbit, walk, clearance: () => walker.clearance, keep: () => keepFlight(camera) }),
-            timeSection(day, { places: Object.keys(PLACES), place: () => Object.entries(PLACES).find(([, p]) => p === place)?.[0] ?? '', go, at: at_ }),
-        ],
-        room: {
-            now: share, most: largest,
-            begin: (times) => {
-                kept.set('room', times);
-                const address = new URL(location.href);
-                // In a browser that keeps nothing the address says it.
-                if (kept.get('room') === times) address.searchParams.delete('room'); else address.searchParams.set('room', String(times));
-                if (address.href === location.href) location.reload(); else location.href = address.href;
-            },
-        },
-        load: () => (governed ? governor.rest : last),
-        learning: () => governed && !governor.learned && scene.stats.waiting > 0,
-        levers: {
-            time: (hours?: number) => { if (hours !== undefined) at_(hours); return day.hours; },
-            ground: scene, walker, governor,
-            /** To another place, by its name in places.ts or as three numbers. R comes back to it, and the clock is that of the new place. */
-            go: (...where: [string] | [number, number, number] | []) => (where.length === 0 || go(where.join()) ? place.at.join(', ')
-                : `No such place. There are ${Object.keys(PLACES).join(', ')}; or three numbers, a direction from the middle of the world`),
-            govern: (on?: boolean) => { governed = on ?? governed; return governed; },
-            making: (ms?: number) => { if (ms !== undefined && ms >= 0) governor.seenMs = ms; return governor.seenMs; },
-            // A new size of store means a new store: the page starts again with it.
-            room: (times?: number) => {
-                if (times !== undefined && times > 0 && times !== share) {
-                    const address = new URL(location.href);
-                    address.searchParams.set('room', String(Math.min(times, largestRoom(gpu.device.limits))));
-                    location.href = address.href;
-                }
-                return share;
-            },
-        },
-        home,
-        settled,
-        buildOnly: true,
-        // Whoever goes to orbit or takes off behind the start-up screen is not waited for: that eye never comes down.
-        landed: () => !landing || walker.clearance < 5,
-        step: (seconds, gap) => {
-            governor.tick(gap * 1000);
-            walker.step(camera, renderer, seconds);
-            if (landing && walker.clearance < 3) {
-                const r = Math.hypot(...camera.eye);
-                still = Math.abs(r - height) < 0.01 ? still + seconds : 0;
-                height = r;
-                stood += seconds;
-                if (stood > STAND || (still > 1 && settled() === 1)) walk(false);
-            }
-            if (day.running) { day.step(seconds); look.sun = day.sun; }
-            worst = Math.max(worst, renderer.drawn.worst);
-        },
-        rows: (panel) => {
-            const now = performance.now();
-            const { drawn, meter, popped } = renderer;
-            const { stats } = scene;
-            const rate = (stats.made - lastMade) / Math.max(1, now - lastAt) * 1000;
-            lastMade = stats.made;
-            lastAt = now;
-            panel.row('Splats drawn', millions(drawn.splats), true);
-            panel.row('Bricks drawn', count(drawn.pages));
-            panel.row('Store in use', `${(100 * stats.full).toFixed(0)} % of ${(scene.bytes / 2 ** 30).toFixed(1)} GB`);
-            panel.row('Families made a second', count(Math.round(rate)));
-            panel.row('Families waiting', count(stats.waiting));
-            panel.row('Too coarse on screen', drawn.late === 0 ? 'none' : `${count(drawn.late)}, worst ${worst.toFixed(1)} x`);
-            worst = 0;
-            panel.row('Cells at most', `${(look.detail * stats.strain).toFixed(1)} px`);
-            panel.row('Longest on the card', `${whole.toFixed(1)} ms`);
-            whole = 0;
-            panel.row('Gaps closed, left', `${count(meter.gaps - meter.open)}, ${count(meter.open)}`);
-            panel.row('Pops, limit 3', look.pops ? `${popped.patch} of 255, single pixels ${popped.p999}` : 'off');
-            panel.row('Sun above the horizon', `${sunHeight(look.sun, camera.eye).toFixed(1)}\u00b0`);
-        },
-    };
-}
-
-/** What `mote.show` calls things, and what they are in the renderer: every splat drawn whether needed or not, colour by page, a sky that cannot be
- * mistaken for ground, detail that slides in rather than switches, the pop meter (draws everything twice), gaps closed, splats blended. */
-const SHOWN = { everything: 'everything', pages: 'showPages', magenta: 'magenta', slide: 'slide', pops: 'pops', gaps: 'closing', blended: 'filter' } as const;
-
-/** Longest the start-up screen waits for the first ground, ms. A slow card gets the world as it comes. */
+/** Longest the start-up screen waits for the first ground once their programs are made, ms. A slow card gets the world as it comes. */
 const LONGEST_START = 30000;
 /** Frames drawn behind the start-up screen once the ground is there, with every chart drawn over and over. A chart from above
  * takes what lies far off from the next larger one, so what is known of the far skyline comes down one chart at a time: after 4
  * frames the charts round the eye knew of hills no further than 0.2 m off, and shade there grew darker for many seconds. */
-const WARM_UP = 24;
+const WARM = 24;
+/** From one look at the first ground to the next while all of it is there and programs are still being compiled, ms. */
+const IDLE = 40;
 
 async function start(loading: Loading): Promise<void> {
     // The keys first: the start-up screen names a few, as they are printed on this keyboard and as they were changed.
@@ -296,6 +57,12 @@ async function start(loading: Loading): Promise<void> {
         named();
     }, { capture: true });
 
+    // Pressed while the programs are still being compiled, a key the start-up screen names is kept until there is somebody to do it.
+    // All of them, in turn: with the last one alone, a W after it, which people press while they wait, took the wish to orbit away.
+    const early: string[] = [];
+    const keep = (event: KeyboardEvent): void => { if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) early.push(event.code); };
+    window.addEventListener('keydown', keep);
+
     const canvas = document.getElementById('view') as HTMLCanvasElement;
     const context = canvas.getContext('webgpu');
     const gpu = await openGpu(showTrouble);
@@ -303,7 +70,12 @@ async function start(loading: Loading): Promise<void> {
     loading.detail('card', gpu.card);
     loading.begin('shaders');
     const format = navigator.gpu.getPreferredCanvasFormat();
-    context.configure({ device: gpu.device, format, alphaMode: 'opaque' });
+    const configure = (): void => context.configure({ device: gpu.device, format, alphaMode: 'opaque' });
+    const reconfigure = (): void => {
+        try { context.unconfigure(); } catch { /* not configured yet */ }
+        configure();
+    };
+    configure();
 
     const renderer = new Renderer(gpu, format);
     const { look } = renderer;
@@ -313,35 +85,111 @@ async function start(loading: Loading): Promise<void> {
     camera.habits = kept.get('flight');
     camera.attach(canvas);
     const list = new KeyList(keys, () => named());
-    const listed = (): void => { camera.held.clear(); list.open(); };
+    const listed = (): void => { camera.releaseKeys(); list.open(); };
     const stage = await (options.get('scene') === 'marbles' ? marbles : ground)(gpu, renderer, camera, listed);
-    loading.begin('ground');
+    let started = false;
 
     // Every pixel of the window is drawn unless fewer lines are asked for: the owner times the real 4K picture, and a
     // picture drawn smaller and stretched hid what 4K costs. 0 means the share of the window's own lines that the settings say.
     let lines = options.has('height') ? Math.round(number('height', 0)) : 0;
     let pace = new Pace();
+    // In the screen's own pixels. A size of the page times its scale is a rounding off at 125 or 150 %, and a window moved to a screen of another scale never heard of it.
+    let shown: readonly [number, number] = [canvas.clientWidth * (window.devicePixelRatio || 1), canvas.clientHeight * (window.devicePixelRatio || 1)];
+    // When the picture is to be made to fit, or null. A new size empties the canvas: done where the browser tells of it, which is after the frame was drawn, the window was black as long
+    // as its edge was dragged. So it is done right before a frame. And while it goes on changing, the old picture is stretched until it rests: all that is of the picture's size is made anew.
+    let due: number | null = null, changed = -Infinity;
     const fit = (): void => {
-        const ratio = window.devicePixelRatio || 1;
-        canvas.width = Math.max(1, Math.round(canvas.clientWidth * ratio));
-        canvas.height = Math.max(1, Math.round(canvas.clientHeight * ratio));
-        const drawn = lines > 0 ? Math.min(lines, canvas.height) : Math.round(canvas.height * (settings.now.inside || pace.share));
+        const [width, height] = shown.map((v) => Math.max(8, Math.round(v))) as [number, number];
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        const drawn = Math.max(8, lines > 0 ? Math.min(lines, canvas.height) : Math.round(canvas.height * (settings.now.inside || pace.share)));
         renderer.resize(Math.max(8, Math.round(drawn * canvas.width / canvas.height)), drawn, canvas.width, canvas.height);
     };
-    new ResizeObserver(fit).observe(canvas);
+    new ResizeObserver(([entry]) => {
+        const size = entry!.devicePixelContentBoxSize?.[0], now = performance.now();
+        const next: readonly [number, number] = size ? [size.inlineSize, size.blockSize] : [canvas.clientWidth * devicePixelRatio, canvas.clientHeight * devicePixelRatio];
+        if (!(next[0] > 0 && next[1] > 0)) return;
+        shown = next;
+        due = now - changed < 250 ? now + 150 : 0;
+        changed = now;
+    }).observe(canvas, { box: 'device-pixel-content-box' });
     fit();
 
     let watched = false;
+    let benching = false;
+    let schedule = (): void => undefined;
+    const currentView = (): GPUTextureView | null => {
+        if (document.hidden) return null;
+        try { return context.getCurrentTexture().createView(); }
+        catch { reconfigure(); return context.getCurrentTexture().createView(); }
+    };
+    const cacheBox = document.getElementById('cache') as HTMLDialogElement | null;
+    const openCacheBrief = (): void => {
+        camera.releaseKeys();
+        document.exitPointerLock?.();
+        const said = document.getElementById('cache-said');
+        if (said) said.textContent = '';
+        if (cacheBox && !cacheBox.open) cacheBox.showModal();
+    };
+    if (cacheBox) {
+        for (const id of ['cache-shut', 'cache-done']) document.getElementById(id)?.addEventListener('click', () => cacheBox.close());
+        for (const button of cacheBox.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
+            button.addEventListener('click', () => {
+                const targetId = button.dataset.copy ?? '';
+                const text = document.getElementById(targetId)?.textContent?.trim() ?? '';
+                const said = document.getElementById('cache-said');
+                const message = button.dataset.copied ?? 'Copied to the clipboard.';
+                void navigator.clipboard?.writeText?.(text).then(
+                    () => { if (said) said.textContent = message; },
+                    () => { if (said) said.textContent = 'Select the text above and press Ctrl+C to copy.'; },
+                );
+            });
+        }
+    }
+    const benchDialog = stage.bench ? new BenchDialog({
+        gpu, renderer, camera, settings, format, benchStage: stage.bench,
+        currentView,
+        getLines: () => lines,
+        setLines: (v) => { lines = v; },
+        fit,
+        setPaused: (on) => {
+            benching = on;
+            camera.releaseKeys();
+            if (!on) {
+                last = performance.now() - 1000 / 60;
+                counted = performance.now();
+                frames = 0;
+                schedule();
+            }
+        },
+    }) : null;
+    const resetDefaults = (): void => {
+        kept.clear();
+        const address = new URL(location.href);
+        for (const param of ['room', 'height', 'at']) address.searchParams.delete(param);
+        if (address.href === location.href) location.reload();
+        else location.href = address.href;
+    };
     const panel = new Panel(keys, kept, [
         ...stage.sections,
         lightSection(light),
-        qualitySection(settings, { size: () => `${renderer.width} x ${renderer.height}`, lines: () => lines > 0, share: () => { lines = 0; }, room: stage.room }),
+        qualitySection(settings, {
+            size: () => `${renderer.width} x ${renderer.height}`,
+            lines: () => lines > 0,
+            share: () => { lines = 0; },
+            room: stage.room,
+            ...(benchDialog ? { bench: () => { camera.releaseKeys(); void benchDialog.openAndRun(); } } : {}),
+            ...(cacheBox ? { cacheBrief: openCacheBrief } : {}),
+        }),
         handsSection(camera, { list: listed, keep: () => keepFlight(camera) }),
-    ]);
+    ], resetDefaults);
     named = () => { keys.follow(); loading.name(keys); panel.name(); list.name(); };
     named();
+    window.removeEventListener('keydown', keep);
+    for (const code of early) panel.press(code);
     keys.onChange = () => { kept.set('keys', keys.kept()); named(); };
-    panel.note(failed ? 'The last start did not come to its end, so this one began with the usual settings.' : gpu.hint, failed);
+    const note = failed ? 'The last start did not come to its end, so this one began with the usual settings.' : gpu.hint;
+    panel.note(note, failed);
 
     let before = settings.now;
     settings.onChange = () => {
@@ -358,102 +206,94 @@ async function start(loading: Loading): Promise<void> {
         if (started && lines === 0 && settings.now.inside === 0 && pace.hear(stage.load?.() ?? ms)) fit();
     };
 
-    const lever = <K extends 'radius' | 'spacing' | 'widest' | 'blend' | 'detail' | 'build' | 'bounce' | 'exposure'>(name: K) => (value?: number): number => {
-        if (value !== undefined && value > 0) look[name] = value;
-        return look[name];
-    };
-    window.mote = {
-        radius: lever('radius'),
-        spacing: lever('spacing'),
-        widest: lever('widest'),
-        blend: lever('blend'),
-        detail: lever('detail'),
-        build: lever('build'),
-        bounce: lever('bounce'),
-        colouredBounce: (on?: boolean) => { if (on !== undefined) light.set({ colouredBounce: on }); return look.colouredBounce; },
-        bands: (on?: boolean) => { if (on !== undefined) light.set({ bands: on }); return look.bands; },
-        exposure: lever('exposure'),
-        /** Switches for looking at the engine itself. What is given is changed. */
-        show: (wanted: Partial<Record<keyof typeof SHOWN, boolean>> = {}) => {
-            for (const [name, on] of Object.entries(wanted)) { const at = SHOWN[name as keyof typeof SHOWN]; if (at && typeof on === 'boolean') look[at] = on; }
-            return Object.fromEntries(Object.entries(SHOWN).map(([name, at]) => [name, look[at]]));
-        },
-        haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
-        skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },
-        upscale: (on?: boolean) => { if (on !== undefined) settings.set({ smooth: on }); return look.upscale; },
-        /** One of the sets, or any of the values that make one: src/quality.ts. */
-        quality: (wanted?: Preset | Partial<Quality>) => { if (wanted !== undefined) settings.set(wanted); return { set: settings.preset ?? 'own', ...settings.now }; },
-        /** Has each pass timed although no numbers are shown, for whoever reads `renderer.timer`. */
-        watch: (on?: boolean) => { watched = on ?? watched; return watched; },
-        sharpen: (value?: number) => { if (value !== undefined && value >= 0 && value <= 1) renderer.upscaler.sharpness = value; return renderer.upscaler.sharpness; },
-        history: (frames?: number) => { if (frames !== undefined && frames >= 1) renderer.upscaler.most = frames; return renderer.upscaler.most; },
-        ages: (on?: boolean) => { renderer.upscaler.showAge = on ?? renderer.upscaler.showAge; return renderer.upscaler.showAge; },
-        shownDetail: (share?: number) => { if (share !== undefined && share >= 0 && share <= 1) look.shownDetail = share; return look.shownDetail; },
-        height: (value?: number) => { if (value === 0 || (value && value >= 90)) { lines = Math.round(value); fit(); } return renderer.height; },
-        sun: (x?: number, y?: number, z?: number) => {
-            if (x !== undefined && y !== undefined && z !== undefined) look.sun = [x, y, z];
-            return look.sun;
-        },
-        ...stage.levers,
-        errors: gpu.errors,
-        camera, renderer, gpu,
-    };
+    window.mote = { ...leversOf({ gpu, renderer, camera, light, settings,
+        watch: (on) => { watched = on ?? watched; return watched; },
+        height: (value) => { if (value === 0 || (value && value >= 90)) { lines = Math.round(value); fit(); } return renderer.height; },
+        benchmark: (opts) => (benchDialog ? benchDialog.openAndRun(opts) : Promise.resolve(null)),
+        reset: resetDefaults,
+    }), ...stage.levers };
 
     const steady = new Steady();
     let last = performance.now();
     let frames = 0;
     let counted = last;
-    const began = last;
-    let started = false;
-    let settled = 0;
+    let began = last;           // whole frames could be drawn from here on
+    let settled = 0, laid = false;
     let building = !!stage.buildOnly;
-    let warmup = 0;
+    let whole = !stage.rest;    // all that a bare frame needs is there
+    let readyToWarm = false;
+    let failing = false;
+    const complete = (): void => {
+        if (!lost) kept.set('starting', false);
+        if (!lost && !failed) kept.set('fell', undefined);
+        document.documentElement.dataset.ready = 'true';
+    };
+    let warm = 0;
     let done: Promise<unknown> = Promise.resolve();     // the card's work up to the last frame, until `started`
     let lost = false;           // a card that is gone is always done at once: the page would run round and never show why
+    let asleep = false;         // hidden or suspended: the canvas swapchain may be let go by the browser while nobody sees it
+    let queued = false;         // one animation frame at most on its way
     // Lost before the start has come to its end: that start has failed, whatever the visitor does next, and the next one goes without the settings.
     void gpu.device.lost.then(() => { lost = true; gaveUp ||= !started; });
-    const loop = (now: number): void => {
-        const gap = Math.min(0.1, Math.max(0, (now - last) / 1000));
+    const reawaken = (now: number, swapchain: boolean): void => {
+        asleep = false;
+        camera.releaseKeys();
+        if (swapchain) reconfigure();
+        renderer.upscaler.forget();
+        if (due !== null) { due = null; fit(); }
+        counted = now;
+        last = now - 1000 / 60;
+        frames = 0;
+    };
+    const draw = (now: number): void => {
+        if (benching) return;
+        if (started && !lost && (asleep || now - last > 2000)) reawaken(now, asleep);
+        const gap = Math.min(0.1, Math.max(1e-4, (now - last) / 1000));
         const seconds = steady.next(gap);
         last = now;
         // Who holds a key behind the start-up screen would have gone somewhere by the time it is gone. Still held then, it counts from there.
-        if (!started) camera.held.clear();
+        if (!started) camera.releaseKeys();
+        if (due !== null && performance.now() >= due) { due = null; fit(); }
         camera.step(seconds);
-        // Behind the start-up screen frames follow the card's pace: the governor must not take that for the screen's.
+        // Loading runs at the pace of the GPU, independent of the display.
         stage.step(seconds, started ? gap : 0);
         renderer.watch = watched || panel.measuring || renderer.timer.onFrame !== null || (started && (stage.learning?.() ?? false));
         if (!started && building) {
             renderer.buildStep(camera.view());
         } else {
-            renderer.frame(camera.view(), context.getCurrentTexture().createView());
+            renderer.frame(camera.view(), currentView());
         }
 
         frames++;
         if (!started) {
+            if (whole && !readyToWarm) {
+                readyToWarm = true;
+                began = now;
+                loading.begin('ground');
+            }
             // Readbacks come a few frames late and may go back a little as finer bricks are asked for: show the best yet.
             settled = Math.max(settled, stage.settled());
-            const bricks = renderer.drawn.pages > 0 ? ` · ${count(renderer.drawn.pages)} bricks` : '';
-            if (building) {
-                loading.share(settled * 0.9);
-                loading.detail('ground', `${Math.floor(100 * settled)} %${bricks}`);
-                const groundDone = settled >= 1 && (stage.landed?.() ?? true);
-                if (groundDone || now - began > LONGEST_START) {
-                    building = false;
-                    renderer.charts.hurry = 99;
+            const late = readyToWarm && now - began > LONGEST_START;
+            loading.detail('ground', `${Math.floor(100 * settled)} %`);
+            if (readyToWarm && building) loading.share(0.75 * settled);
+            laid = settled >= 1 && (stage.landed?.() ?? true);
+            const drew = !building;
+            if (building && readyToWarm && (laid || late)) {
+                building = false;
+                renderer.fastForward(1.6);
+                renderer.charts.hurry = 99;
+            }
+            if (drew) {
+                warm++;
+                if (stage.buildOnly) {
+                    loading.share(0.75 + 0.25 * Math.min(1, warm / WARM));
                 }
-            } else {
-                warmup++;
-                loading.share(0.9 + 0.1 * Math.min(1, warmup / WARM_UP));
-                loading.detail('ground', `${Math.floor(100 * settled)} %${bricks}`);
-                // The warm-up has five seconds of its own: a card that took the whole 30 for the ground still has its shadows first.
-                if (stage.buildOnly ? warmup >= WARM_UP || now - began > LONGEST_START + 5000 : settled >= 1 || now - began > LONGEST_START) {
+                if (stage.buildOnly ? warm >= WARM || now - began > LONGEST_START + 5000 : settled >= 1 || late) {
                     renderer.charts.hurry = 0;
                     started = true;
-                    if (!lost) kept.set('starting', false);
-                    if (!lost && !failed) kept.set('fell', undefined);
                     void loading.finish().then(() => {
                         panel.show();
-                        document.documentElement.dataset.ready = 'true';
+                        complete();
                     });
                 }
             }
@@ -466,27 +306,61 @@ async function start(loading: Loading): Promise<void> {
                 panel.row('Drawn inside', `${renderer.width} x ${renderer.height}`);
                 panel.row('Shown at', `${canvas.width} x ${canvas.height}`);
                 stage.rows(panel);
-                const names = ['choose', 'build', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter', 'upscale', 'present'];
-                names.forEach((name, i) => {
-                    const t = renderer.timer.mean.get(name);
+                const { mean } = renderer.timer;
+                [...PASSES, ...[...mean.keys()].filter((name) => !PASSES.includes(name))].forEach((name, i) => {
+                    const t = mean.get(name);
                     if (t !== undefined) panel.row(name[0]!.toUpperCase() + name.slice(1), `${t.toFixed(2)} ms`, i === 0);
                 });
             }
             frames = 0;
             counted = now;
         }
+    };
+    schedule = (): void => {
+        if (queued || failing || benching) return;
+        queued = true;
+        requestAnimationFrame((now) => {
+            queued = false;
+            loop(now);
+        });
+    };
+    const loop = (now: number): void => {
+        if (failing || benching) return;
+        if (started && !lost && document.hidden) { asleep = true; return; }
+        // What goes wrong in a frame nobody else would hear of: the start-up screen stood for ever, or the picture did, without a word.
+        try { draw(now); } catch (error) {
+            failing = true;
+            if (started) showTrouble(`The picture has stopped: ${error instanceof Error ? error.message : String(error)}. Reload the page to go on.`); else fail(error);
+            return;
+        }
         // Behind the start-up screen nobody sees how the frames follow each other: the card gets the next as soon as it has
         // done the one before the last, and so never waits. At the pace of the display the first ground took half as long again.
         if (started || lost) {
-            requestAnimationFrame(loop);
+            if (!document.hidden || lost) schedule();
+            else asleep = true;
         } else {
             const before = done;
             done = gpu.device.queue.onSubmittedWorkDone();
-            void before.then(() => { loop(performance.now()); });
+            // The ground is there, and programs are still being compiled: those get the processor.
+            void before.then(() => { if (laid && !readyToWarm) setTimeout(() => { loop(performance.now()); }, IDLE); else loop(performance.now()); });
         }
     };
+    const wake = (): void => {
+        if (failing || lost || document.hidden) return;
+        reawaken(performance.now(), true);
+        if (started) schedule();
+    };
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) { asleep = true; camera.releaseKeys(); }
+        else wake();
+    });
+    document.addEventListener('resume', wake);
+    window.addEventListener('pageshow', (event) => { if (event.persisted || asleep) wake(); });
     // At once, seen or not: a page opened in the background has its ground when somebody turns to it.
     loop(last);
+    try { await stage.rest; } catch (error) { failing = true; throw error; }
+    if (failing) return;
+    whole = true;
 }
 
 declare global {
@@ -498,7 +372,10 @@ declare global {
 kept.set('starting', true);
 window.addEventListener('pagehide', () => { if (!gaveUp && document.documentElement.dataset.ready !== 'failed') kept.set('starting', false); });
 const loading = new Loading();
-start(loading).catch((error: unknown) => {
+start(loading).catch(fail);
+function fail(error: unknown): void {
+    // A browser without a card is no fault of the settings: they stay as they were. Three visits like that wiped them.
+    if (error instanceof NoGpu && !error.roomy) kept.set('starting', failed);
     loading.fail(error);
     document.documentElement.dataset.ready = 'failed';
-});
+}

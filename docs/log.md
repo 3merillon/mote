@@ -3,6 +3,204 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-28 · Mote 1.1, keeping the GPU busy
+
+### Where the time went
+
+The reference is the integrated terrain build flown immediately before this pass, including its rocks, controls,
+painted snow and glints. It is preserved locally in `scratch/pre-deep-pass`. The older public revision differs
+in both geometry and light. This pass leaves the store, split budget, page selection, chart schedule, view
+distances, samples, filters, history and drawing resolution alone. There is no new readback, device buffer, texture or dispatch.
+
+- The long jobs on arrival and zoom were usually making new ground. In `refine.wgsl` a brick known to
+  be wholly away from the surface takes the parent interpolation directly. Stones still join afterwards.
+  For the rest, adjacent lanes visit nearby rows on the face of the brick. The row test intersects a stone's
+  influence sphere with the row before walking x. The young stones use their actual rounded centres.
+  Older ones rely on the lower bound in `stone_at`. The original per-weight test remains inside the interval.
+  Marked weights, shared edges and the final stores keep their order.
+- On screen the long pass was lighting. Shade and filter visit patches of eight by four pixels inside
+  16 × 16 and 16 × 8 groups. Fixed bounds on the shadow and filter loops keep the original variable
+  sample counts and accumulation order. Fully expanding all twelve depth gathers cost more in flight.
+- `snow-find.wgsl` keeps the same last ground pixel in each tile for relief. Three lanes evaluate its three
+  waves together. Each of the 64 lanes also supplies one corner gradient for the eight longer waves of the
+  snow line and hollows. Each pixel interpolates at its own position and goes back to the full calculation
+  outside the shared cell. The wind waves crossed cells too often for sharing to pay off.
+- A land chart's coarser splats used to hold a lane for every texel of a large ellipse. Four neighbours
+  now take alternate columns in groups of four, with the same surface and depth test. One lane still
+  handles a fine splat. A group can take 32 short batches. On charts from above the sixteen readers of
+  4 × 4 patches sit together after the barrier and compute the reflected colour in the same order.
+  These changes also help when several charts are due on arrival. The rapidly moving sun is a stress test.
+
+
+- A quick turn with less than a metre of predicted travel favours the actual view rectangle by six
+  priority buckets (one level) over equally urgent work in the predicted cone. A family seen within the
+  last 70 ticks of the sight clock can stay resident through that turn unless the store is under pressure.
+  Fields can still be released. The same maximum of 384 families can split per frame. An experiment copying
+  discarded fields from the previous frame's temporary slots had too few hits and was removed.
+
+### Matched runs
+
+Installed headless Chrome 159 on Windows, RTX 3080, WebGPU timestamp queries, 64-bit atomics enabled,
+1920 × 1080. Replayed the same start, ridge, sun, flight and cliff route as the preceding terrain release with
+`node scratch/compare.mjs scratch/pre-deep-pass` and `node scratch/compare.mjs .`. Both found the same
+ground radius of 6,372,324.358 m. The GPU figures include all passes. They measure GPU work, independent
+of the display's refresh interval. Each run started only after the idle guard passed.
+
+| GPU ms | Before median | After median | Before p95 | After p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Start | 4.38 | 4.08 | 6.40 | 5.96 |
+| Ridge | 4.73 | 4.50 | 7.85 | 6.91 |
+| Moving sun | 12.25 | 10.53 | 15.76 | 12.25 |
+| Fast flight | 8.00 | 7.42 | 10.79 | 9.82 |
+| Cliff | 5.72 | 4.85 | 7.40 | 6.38 |
+
+The flight made 17,876 and 17,872 families, ending on 7.34 and 7.35 million splats. Both had a median
+of zero late visible bricks. At the start both counts were 11.65 million. Small variations
+occur as equal-priority jobs compete. Encoding on the CPU took 0.1–0.2 ms at the median in both runs.
+Flight shading went from 2.25 to 1.93 ms, snow from 0.44 to 0.29, filtering from 0.36 to 0.35.
+Drawing the visible splats was unchanged at 0.48 ms. At the cliff, shading went from 2.28 to 1.92 ms
+and snow from 0.65 to 0.46. During the moving sun, all chart work went from 7.46 to 6.39 ms.
+Separating chart dispatches for diagnosis put the splat draw near 3.1 ms from 3.94, and filling the
+overhead charts near 1.17 from 1.44. These isolated measurements change pass boundaries. There are no
+hardware cache-miss or occupancy counters in this run.
+
+The longer replay, measured before the final invalid-light guard (`scratch/extendedtest11.mjs`) continued into a leap under the leaning rock,
+a full turn, a paced canvas flight and an abrupt eightfold zoom into the ground. The zoom and arrival
+include filling the view. The second cliff window shows it after the light settles.
+
+| GPU ms | Before median / p95 | After median / p95 | Families before / after |
+| --- | ---: | ---: | ---: |
+| Settled cliff | 4.43 / 5.18 | 3.90 / 4.65 | 0 / 0 |
+| Arrival, first 90 frames | 11.02 / 14.93 | 10.37 / 12.48 | 34,338 / 34,309 |
+| Under rock | 2.60 / 4.82 | 2.31 / 4.03 | 0 / 0 |
+| Full turn, 120 frames | 5.76 / 8.30 | 5.59 / 8.35 | 23,344 / 23,345 |
+| Paced flight | 10.07 / 13.49 | 9.10 / 12.26 | 31,097 / 31,092 |
+| Zoom, first 90 frames | 15.84 / 17.51 | 14.57 / 16.61 | 34,560 / 34,560 |
+| Zoom after 310 more frames | 4.17 / 6.12 | 3.77 / 5.34 | 0 / 0 |
+
+With a real WebGPU canvas and requestAnimationFrame, the stationary median / p95 interval stayed at
+8.3 / 8.6 ms. In motion it fell from 9.8 / 13.5 to 8.8 / 11.7 ms (roughly 102 to 114 frames/s by the
+median interval). These are browser submission intervals in headless Chrome. The 135-frame paced runs
+returned 121 GPU samples apiece. CPU encoding was 0.2 ms median and 0.3 / 0.5 ms p95 respectively.
+Both runs held 5,097,989,880 bytes of live GPU resources, 3,102,854,560 for terrain, excluding driver overhead.
+
+Making terrain still dominates a sudden zoom. Its median / p95 there fell from 9.58 / 10.91 to
+9.12 / 10.47 ms. Peak late counts were 4,676 and 4,679. Both eventually reached zero visible late
+bricks and stopped splitting, with about 165,000 requests still waiting in the fixed store at the
+310-frame cutoff. Ordinary flight build costs varied. The short replay went from 2.30 to 2.32 ms,
+the longer replay's first flight from 2.34 to 2.62 (whole-frame p95 there rose 10.29 to 10.41 ms),
+and paced flight from 3.77 to 3.54. The gain in the short flight came from lighting.
+
+### Checks and remaining limits
+
+On the same GPU inputs, a local diagnostic ran the original and revised kernels into separate outputs.
+With 64-bit atomics it found zero different words across the sampled land and beam heights, overhead hits,
+filled charts, tints, snow, shaded and filtered pixels. All 23,005 fields checked at the start and 14,487
+at the cliff matched the reference. This compares shader outputs at fixed inputs. The order in which
+bricks arrive during a fast reversal intentionally changes.
+
+The 32-bit fallback ran in Chrome with the extension disabled. The sampled screen outputs and heights
+agreed. In a second comparison of raw chart hits, 1,218 colour words differed in the moving-sun frame,
+with zero differing heights. Repeating the original shader against itself gave 1,352 colour differences
+and zero height differences. The two-word fallback can resolve equal-height colours in different orders.
+
+The production build and binding checks passed for the shared pipeline. The test that injects invalid light
+found 6,724 bad half values on both builds before the output guard. Checking the exponent once at the store
+brought that to zero. The flight filter measured 0.346 ms before the guard and 0.351 after.
+Workgroup storage stayed within 25,600 bytes across 84 programs. Field regeneration matched 5,990 stored and 96,676 moving fields.
+The plain path matched on 1,586 bricks. The weather test saw 272 glints and zero depth changes. The
+startup page reached level flight at 1.7 m with Physical snow disabled. The moving sunset edge, cliff
+approach, post-leap light, chart scheduling, fast-flight shadow and reversed sun drag checks passed.
+
+These existing checks did not all pass on the reference. Their limits are unchanged.
+
+- In the 2560 × 1440 right-round-and-back check the new scheduling brought late bricks from 8.85%
+  to 4.02%, with no open gaps and strain 1.00. The worst brick was still 4.21 times too coarse (was 4.58,
+  target below 2.2). Final store use was 81% against 78%. The test runs two half-turns and reversals
+  of 60 frames each way. The separate 1080p full turn above does not supply a predicted gaze.
+- The overhang flight cleared rock by at least 0.54 m with no jump beyond commanded speed. Both builds
+  missed the required close ceiling pass at 2.71 m. Below the snowy shelf both only found 224 ray-lit
+  points and measured 27.12% shade at p95, missing the sampling and shade thresholds.
+- The neighbouring-field check varied in the boulder view, 13 pairs outside agreement on the reference,
+  11 in an earlier run here and 3 of 12,020 in the final check, within its allowance of eight. None
+  differed at the other three sites. These checks are sensitive to the order of arrival of stone support.
+
+### Hand flight
+
+Start with `npm run dev`, press V and fly low along a wall with Shift and W. Stop and sweep left and
+right quickly. Watch the time to fine detail, the contact of loose stones and any holes or changes of
+shade after stopping. Approach a shelf and hold L while dragging the sun across its lip. In the Alps
+(`?at=alps`) move the season through the snow line. Check for stripes, sparkle that jumps between tiles
+and changes in clearance. Physical snow stays disabled.
+
+## 2026-12-28 · Rock geology, painted snow and movement
+
+The six rocks now shape the cliffs, their loose stones and the ground colour. See [Working on terrain](terrain.md)
+for the connections between field generation, shading, movement and the checks. Snow changes colour, sparkle and
+indirect light. The disabled Physical snow row has no state or code to alter the surface. Walking uses gravity,
+jumping, crouching and support on slopes. Flight momentum carries into a fall. The camera checks clearance after
+movement and stance changes, including when changing mode.
+
+### Where the time went
+
+- Gather shares stone support across each family. The largest case needs at most 115 walks through the hierarchy,
+  down from 677. Sharing the walks alone made little difference to frame time.
+- In refinement, both kinds of workgroup now write consecutive pairs across an even number of rows in the first
+  half of a brick. The last odd sample has a zero partner. The rock orientation is shared. The derivative and
+  the weighted height use the same three parent samples along x. This keeps the original smoothing stencil.
+  On the 1080p flight, the three full refinement passes went from 0.20, 0.40 and 1.41 ms to 0.14, 0.29 and
+  1.02 ms in a run timed by pass. An alternative calculation of the gradient noise cost more in snow and was dropped.
+- Short shadow batches share a group. One sweep handles a pair of rows and reduces four texels together. The
+  final read from one row and the first write of the next use opposite banks. Six extra boundary rows replace
+  the full-size scratch texture, saving 15.95 MiB. The filter still follows both generations of a moving shadow.
+- The sky integral uses the same plane angle for opposite directions. Steep walls go straight to the individual
+  height tests. Only a tap under a roof needs its floor light. The sky table is independent of camera orientation.
+  Haze still follows every shifted view ray. Tone mapping skips the unused curve at either end of the blend.
+- A 32-bit texel holds snow cover and freshness. After clearing the last snow, a dry scene skips that pass.
+  Changes to sparkle alone leave the reflected colour charts alone.
+
+### Comparison
+
+Installed Chrome 159 on Windows, RTX 3080, WebGPU 64-bit atomics. Whole-frame GPU timestamps at 1920 x 1080,
+native resolution, normal detail, full shadows and temporal smoothing. The earlier column is the development
+build with the same geology and colour settings, optional scenery and displacement disabled. Public main
+at `fedd041` has different ground, light and material work. The launch view draws 9.61 million splats there
+and 11.65 million here. The heights above the local surface match. These are frame costs, not display rates.
+
+| Median GPU ms | Public main | Earlier build | Terrain | Terrain p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Start | 2.82 | 5.66 | 4.41 | 6.66 |
+| Ridge at 60 m | 3.14 | 5.91 | 4.85 | 7.31 |
+| Ridge with sun moving | 5.74 | 14.22 | 12.20 | 15.90 |
+| Flight | 4.32 | 9.74 | 8.32 | 10.70 |
+| Late light on a cliff | 2.89 | 6.39 | 5.72 | 7.66 |
+
+The local replay starts over the direction (0.2, 0.6, −0.8), 15.5 hours. After terrain settles, each stationary
+view has 99 frames. The sun advances one simulated minute per frame. The flight has 135 frames at 3 m forward
+and 0.65 m upward per frame. Both geology runs built about 17,875 families during that flight. The median
+building time fell from 2.93 to 2.38 ms. The moving sun still costs the most, with 7.40 ms in chart updates.
+In a second window at the cliff the median was 4.38 ms after the charts settled.
+
+In `npm run bench`, the two full-resolution 4K views took 11.76 and 15.36 ms, against 8.68 and 11.03 on
+public main. The store and the visible set differ, particularly at the start. The card was 13% busy before
+and 11% after. The 1080p replay allocated 5.10 GB of live WebGPU buffers and textures including 3.10 GB for
+terrain. This count excludes driver overhead and other applications.
+
+### Verification and hand flight
+
+The earlier full refinement shader agreed with 6,591 regenerated fields and 99,810 compared in motion.
+The plain and full paths agreed on 1,576 plain bricks on the 1280 x 720 route. The separate neighbour check
+reported four differing pairs among 36,668 pairs, all in the boulder view. The largest shared sample difference
+was 1.14 cells. The check tolerates eight pairs because nearby stone support can refine at different times.
+Paint and weather checks found 223 glints and zero depth changes. The boulder and both moving sunset edge
+checks passed. The loading screen reached level flight 1.7 m up. The production build, binding checks on both
+atomic paths, workgroup storage checks and chart scheduling checks passed.
+
+For the hand flight, follow the base of a sandstone cliff at speed and reverse. Move the sun low across its ledges.
+Check a boulder seat for light leaks, then crouch-sprint along a face and stand under a shelf. In the Alps, vary
+the year and painted cover while watching the same edge. Look for a hole, a shifted contact, a sudden step in
+colour or a single frame of sky. Owner review is pending.
+
 ## 2026-12-24: straight down with C, a panel in sections, and keys that can be changed
 
 The panel, the keys, the settings and the free flight (B) come over from the branch with the woods, without anything of the woods.

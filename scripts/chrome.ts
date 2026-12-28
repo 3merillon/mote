@@ -24,6 +24,8 @@ export interface PageOptions {
     readonly height?: number;
     /** Exact pass times instead of steps of 0.1 ms. Only for measuring. */
     readonly exactTimes?: boolean;
+    /** Runs in the page before anything of its own. */
+    readonly first?: string;
 }
 
 function findChrome(): string {
@@ -101,8 +103,14 @@ export async function openPage(url: string, options: PageOptions = {}): Promise<
         'about:blank',
     ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
-    const stop = async (): Promise<void> => {
+    const stop = async (tools?: DevTools): Promise<void> => {
         const gone = new Promise<void>((done) => { chrome.once('exit', () => done()); });
+        // Give this private Chrome instance time to stop its GPU process and release the device.
+        if (tools) {
+            await tools.send('Browser.close', {}, 1500).catch(() => undefined);
+            tools.close();
+            if (chrome.exitCode === null) await Promise.race([gone, pause(2000)]);
+        }
         if (chrome.exitCode === null) { chrome.kill(); await Promise.race([gone, pause(4000)]); }
         fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 });
     };
@@ -143,6 +151,7 @@ export async function openPage(url: string, options: PageOptions = {}): Promise<
         await tools.send('Log.enable');
         await tools.send('Page.enable');
         await tools.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        if (options.first) await tools.send('Page.addScriptToEvaluateOnNewDocument', { source: options.first });
         await tools.send('Page.navigate', { url });
 
         const evaluate = async <T>(expression: string, timeoutMs = 120_000): Promise<T> => {
@@ -159,7 +168,7 @@ export async function openPage(url: string, options: PageOptions = {}): Promise<
                 fs.mkdirSync(path.dirname(file), { recursive: true });
                 fs.writeFileSync(file, Buffer.from(shot.data, 'base64'));
             },
-            close: async () => { tools.close(); await stop(); },
+            close: () => stop(tools),
         };
     } catch (error) {
         await stop();

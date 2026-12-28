@@ -52,26 +52,13 @@ fn coarse(leaf: Leaf, p: vec3f) -> vec4f {
     let times = f32(1u << up);
     let part = vec3f(leaf.at & vec3i((1 << up) - 1)) * 16.0 / times;
     let q = clamp(part + (p - leaf.low) / (times * h), vec3f(0.0), vec3f(16.0));
-    let c = min(vec3u(q), vec3u(15u));
-    let t = q - vec3f(c);
-    let x = spline(t.x); let y = spline(t.y); let z = spline(t.z);
-    let dx = spline_slope(t.x); let dy = spline_slope(t.y); let dz = spline_slope(t.z);
     let base = leaf.source * STRIDE;
-    var r = vec4f(0.0);
-    for (var k = 0u; k < 4u; k++) {
-        for (var j = 0u; j < 4u; j++) {
-            let o = base + c.x + SIDE * (c.y + j + SIDE * (c.z + k));
-            let word = o >> 1u;
-            let row = four_at(field[word], field[word + 1u], field[word + 2u], o);
-            let s = dot(row, x);
-            r += vec4f(dot(row, dx) * y[j] * z[k], s * dy[j] * z[k], s * y[j] * dz[k], s * y[j] * z[k]);
-        }
-    }
+    let r = curve_at(base, q);
     return vec4f(r.xyz, r.w * times);     // the slope is the same in either unit
 }
 
-struct Hit { t : f32, n : vec3f, cell : f32, slide : f32 }
-const SKY = Hit(-1.0, vec3f(0.0), 0.0, 1.0);
+struct Hit { t : f32, n : vec3f, slide : f32 }
+const SKY = Hit(-1.0, vec3f(0.0), 1.0);
 
 // `side` is 1 to march through air to the ground, and -1 to march through the ground to the air.
 fn march(from_: vec3f, ray: vec3f, first: f32, last: f32, side: f32) -> Hit {
@@ -106,7 +93,7 @@ fn march(from_: vec3f, ray: vec3f, first: f32, last: f32, side: f32) -> Hit {
             }
             let m = from_ + ray * hi;
             if (!holds(leaf, m)) { leaf = leaf_at(m); }
-            return Hit(hi, normalize(exact(leaf, m).xyz + vec3f(0.0, 1e-5, 0.0)), leaf.edge / 16.0, leaf.slide);
+            return Hit(hi, normalize(exact(leaf, m).xyz + vec3f(0.0, 1e-5, 0.0)), leaf.slide);
         }
         old = t;
         // Never further than the brick's far side plus a little, where the ground may be finer.

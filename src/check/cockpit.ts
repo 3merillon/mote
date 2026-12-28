@@ -6,14 +6,14 @@
  */
 import { Camera } from '../camera.ts';
 import { ACTIONS, Keys, NAMES, called, learn, learned, mayBeKey, recall, type ActionName } from '../keys.ts';
-import { DEFAULT_LOOK, type Look } from '../gpu/frame.ts';
+import { DEFAULT_LOOK, type Look } from '../gpu/look.ts';
 import { Lighting, readLight } from '../lighting.ts';
 import { Pace } from '../pace.ts';
 import { INSIDE, PRESETS, SPAN, Settings, readQuality, type Preset } from '../quality.ts';
 import { Kept, type Shelf } from '../store.ts';
 import type { Check } from './hands.ts';
+import { dice, must } from './tools.ts';
 
-const must = (ok: boolean, otherwise: string): void => { if (!ok) throw new Error(otherwise); };
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const table = (keys: Keys): (string | null)[][] => NAMES.map((name) => [...keys.keys(name)]);
 class Memory implements Shelf {
@@ -26,7 +26,7 @@ class Memory implements Shelf {
 /** The camera listens on a window and asks the document what lies open. Where there is no browser these stand in for both, for as long as `run` takes. */
 async function onPage<T>(run: () => Promise<T>): Promise<T> {
     if ('window' in globalThis) return run();
-    const stand = { window: new EventTarget(), document: { querySelector: () => null, pointerLockElement: null }, HTMLElement: class {}, HTMLInputElement: class {}, HTMLSelectElement: class {} };
+    const stand = { window: new EventTarget(), document: Object.assign(new EventTarget(), { querySelector: () => null, pointerLockElement: null as unknown }), HTMLElement: class {}, HTMLInputElement: class {}, HTMLSelectElement: class {} };
     Object.assign(globalThis, stand);
     try { return await run(); } finally { for (const name of Object.keys(stand)) Reflect.deleteProperty(globalThis, name); }
 }
@@ -68,7 +68,51 @@ export async function cockpitChecks(check: Check): Promise<void> {
             must(taken === steers && held === steers && !camera.does(name) && camera.held.size === 0, `${ACTIONS[name].label}, ${code}: the camera ${held ? 'holds it' : 'does not hold it'}, the browser ${taken ? 'does not get it' : 'gets it'}`);
         }
         for (const other of ['ctrlKey', 'altKey', 'metaKey']) must(!press('keydown', 'KeyW', { [other]: true }) && camera.held.size === 0, `W with ${other} moves the eye`);
-        return `${STEERING.length} actions, each with every key it has, in both ways to fly; up and down in a second: ${said.join(', ')}, and nothing aside`;
+        camera.keys.give('up', 0, 'KeyP');
+        press('keydown', 'KeyP');
+        camera.walking = true;
+        camera.step(1 / 60);
+        press('keydown', 'KeyP', { repeat: true });
+        must(camera.jump === 0, 'Up held in flight became a jump');
+        press('keyup', 'KeyP');
+        press('keydown', 'KeyP');
+        press('keyup', 'KeyP');
+        camera.step(1 / 60);
+        must(camera.jump > 0, 'lost a remapped jump between pictures');
+        window.dispatchEvent(new Event('blur'));
+        must(camera.jump === 0, 'jump survived losing focus');
+        press('keydown', 'KeyP', { ctrlKey: true });
+        press('keydown', 'KeyP', { repeat: true });
+        camera.step(1 / 60);
+        must(camera.jump === 0, 'modified or repeated key requested a jump');
+        // Exiting pointer lock on Escape (even when the OS cursor unwarps right before pointerlockchange) leaves the gaze and eye untouched.
+        for (const flight of ['level', 'free'] as const) {
+            const cam = new Camera();
+            cam.flight = flight;
+            cam.look([0, 0, 0], [0, 0, 1]);
+            const canvas = new EventTarget() as HTMLCanvasElement;
+            cam.attach(canvas);
+            (document as unknown as { pointerLockElement: unknown }).pointerLockElement = canvas;
+            const move = (dx: number, dy: number, cx = 960, cy = 540): void => {
+                canvas.dispatchEvent(Object.assign(new Event('pointermove'), { movementX: dx, movementY: dy, clientX: cx, clientY: cy, buttons: 0 }));
+            };
+            // Wait past initial lock mute, then perform normal mouse movement.
+            await new Promise((done) => { setTimeout(done, 100); });
+            for (let i = 0; i < 6; i++) move(12, -8);
+            const aimed = cam.view().ahead;
+            must(Math.hypot(aimed[0] - 0, aimed[1] - 0, aimed[2] - 1) > 0.05, `${flight}: normal pointer-lock mouse motion did not turn the gaze`);
+            await new Promise((done) => { setTimeout(done, 80); });
+            const steady = cam.view().ahead;
+            // Synthetic OS cursor-unwarp spike right before pointerlockchange clears pointerLockElement (both huge and moderate).
+            move(-740, 380, 960, 540);
+            move(-95, 62, 220, 180);
+            (document as unknown as { pointerLockElement: unknown }).pointerLockElement = null;
+            document.dispatchEvent(new Event('pointerlockchange'));
+            const afterUnlock = cam.view().ahead;
+            const drift = Math.hypot(afterUnlock[0] - steady[0], afterUnlock[1] - steady[1], afterUnlock[2] - steady[2]);
+            must(drift < 1e-7, `${flight}: exiting pointer lock popped the gaze by ${drift}`);
+        }
+        return `${STEERING.length} actions, each with every key it has, in both ways to fly; up and down in a second: ${said.join(', ')}, and nothing aside; Escape unlock keeps the gaze still`;
     }));
 
     await check('A key belongs to one action, whatever is changed, and all of it is there after a reload', async () => {
@@ -76,10 +120,10 @@ export async function cockpitChecks(check: Check): Promise<void> {
         keys.onChange = () => new Kept(shelf).set('keys', keys.kept());
         // The plainest table: a row of places, two for each action, and a key in some of them. Giving a key swaps two places of the row, or fills one.
         const row = NAMES.flatMap((name) => [ACTIONS[name].keys[0] as string ?? null, (ACTIONS[name].keys as readonly string[])[1] ?? null]);
-        let s = 7, swaps = 0, refused = 0;
-        const dice = (n: number): number => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return Math.floor(s / 4294967296 * n); };
+        let swaps = 0, refused = 0;
+        const roll = dice(7), below = (n: number): number => Math.floor(roll() * n);
         for (let n = 0; n < 3000; n++) {
-            const at = dice(row.length), code = codes[dice(codes.length)]!, name = NAMES[at >> 1]!, was = row.indexOf(code), told = keys.give(name, (at & 1) as 0 | 1, code);
+            const at = below(row.length), code = codes[below(codes.length)]!, name = NAMES[at >> 1]!, was = row.indexOf(code), told = keys.give(name, (at & 1) as 0 | 1, code);
             if (/^(Escape|Tab|F5|Control)/.test(code)) { must(!told.given, `${code} was given away, which the browser needs`); refused++; } else {
                 if (was >= 0) row[was] = row[at]!;
                 row[at] = code;
@@ -110,7 +154,7 @@ export async function cockpitChecks(check: Check): Promise<void> {
             American: plain, German: { ...plain, KeyY: 'z', KeyZ: 'y', Semicolon: '\u00f6' },
             French: { ...plain, KeyQ: 'a', KeyA: 'q', KeyW: 'z', KeyZ: 'w', KeyM: ',', Semicolon: 'm' },
         };
-        const bare = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }, first = (keys: Keys, name: 'bands' | 'bounce' | 'forward'): string => called(keys.keys(name)[0]);
+        const bare = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }, first = (keys: Keys, name: 'year' | 'forward'): string => called(keys.keys(name)[0]);
         let pressed = 0;
         try {
             for (const [country, board] of Object.entries(boards)) for (let round = 0; round < 20; round++) {
@@ -125,14 +169,14 @@ export async function cockpitChecks(check: Check): Promise<void> {
                     if (learn({ ...bare, code, key })) { new Kept(shelf).set('letters', learned()); keys.follow(); }
                     pressed++;
                     // At the very press: what the key does is what goes with its letter.
-                    if (country !== 'French' && /^[yz]$/.test(key)) must(keys.of(code) === (key === 'y' ? 'bands' : 'bounce'), `${country}: the key with ${key} on it does ${keys.of(code)}`);
+                    if (country !== 'French' && /^y$/.test(key)) must(keys.of(code) === 'year', `${country}: the key with ${key} on it does ${keys.of(code)}`);
                     if (/^\p{L}$/u.test(key)) must(called(code) === key.toUpperCase(), `${country}: ${code} is called ${called(code)}, and ${key} is printed on it`);
                 }
                 const names = codes.filter((code) => /^\p{L}$/u.test(board[code]!)).map((code) => [code, called(code), board[code]!.toUpperCase()] as const), wrong = names.find(([, says, is]) => says !== is);
                 must(!wrong, `${country}: in the end ${wrong?.[0]} is called ${wrong?.[1]}, and it is ${wrong?.[2]}`);
                 must(new Set(names.map(([, says]) => says)).size === names.length, `${country}: two keys are called the same`);
                 must(keys.of('KeyP') === 'sun' && !keys.of('KeyL') && first(keys, 'forward') === board['KeyW']!.toUpperCase(), `${country}: what was chosen did not stay, or forwards is called ${first(keys, 'forward')}`);
-                if (country === 'German') must(first(keys, 'bands') === 'Y' && first(keys, 'bounce') === 'Z' && keys.isUsual('bands') && same(Object.keys(keys.kept()), ['sun']), `German: twelve bands are on ${first(keys, 'bands')}, and ${Object.keys(keys.kept())} count as chosen`);
+                if (country === 'German') must(first(keys, 'year') === 'Y' && keys.isUsual('year') && same(Object.keys(keys.kept()), ['sun']), `German: the year is on ${first(keys, 'year')}, and ${Object.keys(keys.kept())} count as chosen`);
                 // The next visit knows it before the first key.
                 const were = codes.map(called);
                 recall(null);
@@ -141,14 +185,14 @@ export async function cockpitChecks(check: Check): Promise<void> {
             }
             for (const junk of [null, 7, 'KeyY', ['z'], { KeyY: 7, KeyZ: 'long', Escape: 'y', KeyA: ' ' }]) { recall(junk); must(['KeyY', 'KeyZ', 'KeyA'].map(called).join('') === 'YZA', `${JSON.stringify(junk)} in the store changed what keys are called`); }
         } finally { recall(null); }
-        return `three countries, their letters pressed in twenty orders each, ${pressed} presses: every letter is shown where it is printed from the first press on, the key with a Y on it turns the twelve bands of light on where only Y and Z change places, a key that was chosen stays, and all of it is there after a reload`;
+        return `three countries, their letters pressed in twenty orders each, ${pressed} presses: every letter is shown where it is printed from the first press on, the key with a Y on it lets the year run where only Y and Z change places, a key that was chosen stays, and all of it is there after a reload`;
     });
 
     await check('A broken store never breaks the page: keys and settings are the usual ones then', async () => {
         const all = (keys: unknown, quality: unknown = null, version: unknown = 1): string => JSON.stringify({ version, keys, quality });
         const usual = table(new Keys()), junk: [string, Shelf, boolean][] = [
             ['nothing', new Memory(), true], ['no JSON', new Memory('{"version":1,"ke'), true], ['a number', new Memory('7'), true], ['a list', new Memory('[1,2]'), true], ['another version', new Memory(all({ forward: ['KeyP', null] }, 'low', 2)), true],
-            ['keys that are none', new Memory(all({ forward: [3, {}], back: 'KeyS', left: ['Escape', '<b>'], nonsense: ['KeyP', null] }, { ground: 'fine', smooth: null, shadows: 7 })), true],
+            ['keys that are none', new Memory(all({ forward: [3, {}], back: 'KeyS', left: ['Escape', '<b>'], nonsense: ['KeyP', null] }, { ground: 'fine', shadows: 7 })), true],
             ['one key for all', new Memory(all(Object.fromEntries(NAMES.map((n) => [n, ['KeyW', 'KeyW']])))), false],
             ['a store that throws', { getItem: () => { throw new Error('shut'); }, setItem: () => { throw new Error('full'); } }, true],
         ];
@@ -174,11 +218,18 @@ export async function cockpitChecks(check: Check): Promise<void> {
         const shelf = new Memory(), settings = new Settings(new Kept(shelf));
         for (const name of Object.keys(PRESETS) as Preset[]) { settings.set(name); must(settings.preset === name && new Settings(new Kept(shelf)).preset === name, `${name} did not come back`); }
         const look: Look = { ...DEFAULT_LOOK }, light = new Lighting(look, new Kept(shelf));
-        light.set({ bands: !look.bands });
-        must(same(readLight(new Kept(shelf).get('light')), light.now) && light.now.bands !== DEFAULT_LOOK.bands && light.now.colouredBounce === DEFAULT_LOOK.colouredBounce, `the light came back as ${JSON.stringify(readLight(new Kept(shelf).get('light')))}`);
-        must(same(readLight({ bands: 'yes', colouredBounce: null }), { bands: DEFAULT_LOOK.bands, colouredBounce: DEFAULT_LOOK.colouredBounce }), 'nonsense about the light was believed');
+        light.set({ bands: !look.bands, tone: 0.25, softness: 2 });
+        must(same(readLight(new Kept(shelf).get('light')), light.now) && look.tone === 0.25 && look.softness === 2 && light.now.bands !== DEFAULT_LOOK.bands && light.now.colouredBounce === DEFAULT_LOOK.colouredBounce, `the light came back as ${JSON.stringify(readLight(new Kept(shelf).get('light')))}`);
+        must(same(readLight({ bands: 'yes', tone: 7, colouredBounce: null, softness: 'very' }), { ...readLight(null), tone: 1 }), 'nonsense about the light was believed');
         settings.set({ inside: INSIDE[2], shadows: 'none' });
         must(settings.preset === undefined && same(new Settings(new Kept(shelf)).now, settings.now), 'a set of one\'s own did not come back');
+        const cleared = new Kept(shelf);
+        cleared.set('room', 2);
+        settings.reset();
+        light.reset();
+        must(settings.preset === 'high' && same(light.now, readLight(null)) && cleared.get('room') === 2, 'resetting quality and light disturbed other kept settings');
+        cleared.clear();
+        must(cleared.get('room') === undefined && new Settings(cleared).preset === 'high', 'clearing the store did not bring the usual settings back');
         return `${junk.length} broken stores, one that throws among them: every action has its key, the settings are the usual ones, and both can be changed; ${Object.keys(PRESETS).length} sets and one's own come back`;
     });
 
@@ -187,24 +238,24 @@ export async function cockpitChecks(check: Check): Promise<void> {
         const old = (flight: unknown): Shelf => new Memory(JSON.stringify({ version: 1, flight }));
         for (const [name, shelf] of [['a first visit', new Memory()], ['the mouse set in days of free flight', old({ way: 'free', mouse: 2, inverted: true })], ['a list', old(['free'])], ['a word', old('free')], ['a way there is not', old({ flies: 'sideways', mouse: 'fast' })]] as const) {
             const camera = opened(shelf);
-            must(camera.flight === 'level' && !camera.free && camera.mouse >= 0.25 && camera.mouse <= 3, `${name}: it opens in ${camera.flight} flight, the mouse at ${camera.mouse}`);
+            must(camera.flight === 'level' && !camera.free && camera.mouse >= 0.25 && camera.mouse <= 3 && camera.glide === 0, `${name}: it opens in ${camera.flight} flight, the mouse at ${camera.mouse}, the glide at ${camera.glide}`);
         }
         const shelf = new Memory();
         for (const chosen of ['free', 'level', 'free'] as const) {
             const before = opened(shelf);
             before.flight = chosen;
             before.mouse = 1.5;
+            before.glide = 0.4;
             new Kept(shelf).set('flight', before.habits);
             const after = opened(shelf);
-            must(after.flight === chosen && after.mouse === 1.5 && !after.inverted, `${chosen} was chosen, and after a reload it is ${after.flight}, the mouse at ${after.mouse}`);
+            must(after.flight === chosen && after.mouse === 1.5 && after.glide === 0.4 && !after.inverted, `${chosen} was chosen, and after a reload it is ${after.flight}, the mouse at ${after.mouse}, the glide at ${after.glide}`);
         }
         return 'level on a first visit, with whatever may lie in the store, and with what was kept while the page still opened in free flight; free or level after a reload as it was chosen';
     });
 
     await check('Automatic lines come to rest, on slow cards and fast ones, and come back when the load goes', async () => {
         const said: string[] = [];
-        let s = 5;
-        const shake = (): number => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return 0.85 + 0.3 * s / 4294967296; };
+        const roll = dice(5), shake = (): number => 0.85 + 0.3 * roll();
         /** Ms: some for what is the same whatever is drawn, some for all pixels; `minutes` at sixty frames a second. */
         const fly = (pace: Pace, fixed: number, pixels: number, minutes: number): { changes: number; ms: number } => {
             let changes = 0, sum = 0, last = 0;

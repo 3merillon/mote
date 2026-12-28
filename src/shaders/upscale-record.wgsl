@@ -27,5 +27,8 @@ const UPSCALE_SHOW_AGE = 2u;    // red where the history is young, green where i
 fn squeeze(c: vec3f) -> vec3f { return c / (1.0 + max(max(c.r, c.g), max(c.b, 0.0))); }
 fn unsqueeze(c: vec3f) -> vec3f { return c / (1.0 - min(max(max(c.r, c.g), max(c.b, 0.0)), 0.999)); }
 
-// A NaN first, by asking whether it equals itself (min and max may pass one through), then the range of 16 bits.
-fn scrub(c: vec3f) -> vec3f { return min(max(select(c, vec3f(0.0), c != c), vec3f(0.0)), vec3f(65504.0)); }
+// Neither NaN nor infinity, by their exponent bits (a compiler may fold `c != c` away, and `min` turned infinity into 65504), then the range of 16 bits.
+fn bad3(c: vec3f) -> vec3<bool> { return (bitcast<vec3u>(c) & vec3u(0x7f800000u)) == vec3u(0x7f800000u); }
+fn bad1(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u; }
+fn scrub(c: vec3f) -> vec3f { return min(max(select(c, vec3f(0.0), bad3(c)), vec3f(0.0)), vec3f(65504.0)); }
+fn scrub1(x: f32) -> f32 { return select(x, 0.0, bad1(x)); }

@@ -10,12 +10,20 @@
 @group(0) @binding(2) var offsets : texture_2d<u32>;
 @group(0) @binding(3) var smoothed : texture_storage_2d<rgba16float, write>;
 
-@compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) id: vec3u) {
+// Check once at the store, outside the neighbourhood loop. As in upscale-record.wgsl,
+// test the bits so the compiler cannot assume away NaNs or infinities.
+fn filtered(c: vec4f) -> vec4f {
+    let invalid = (bitcast<vec4u>(c) & vec4u(0x7f800000u)) == vec4u(0x7f800000u);
+    return select(c, vec4f(0.0), invalid);
+}
+
+@compute @workgroup_size(16, 8)
+fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i: u32) {
+    let id = vec3u(group.xy * vec2u(16u, 8u) + pixel_in_group(i), 0u);
     if (id.x >= u32(F.width) || id.y >= u32(F.height)) { return; }
     let p = vec2i(id.xy);
     let own = textureLoad(picture, p, 0);
-    if (own.w == 0.0 || (F.flags & NO_FILTER) != 0u) { textureStore(smoothed, id.xy, own); return; }
+    if (own.w == 0.0 || (F.flags & NO_FILTER) != 0u) { textureStore(smoothed, id.xy, filtered(own)); return; }
     let last = vec2i(i32(F.width), i32(F.height)) - 1;
     var sum = vec3f(0.0);
     var weights = 0.0;
@@ -32,8 +40,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let facing = unpack4x8snorm(here.y).xyz;
     let wide = select(1, 2, apart > 1.15);
     let reach = max(F.blend, 0.42 * min(apart, 2.2));
-    for (var y = -wide; y <= wide; y++) {
-        for (var x = -wide; x <= wide; x++) {
+    for (var y = -2; y <= 2; y++) {
+        if (abs(y) > wide) { continue; }
+        for (var x = -2; x <= 2; x++) {
+            if (abs(x) > wide) { continue; }
             let step = vec2i(x, y);
             let q = clamp(p + step, vec2i(0), last);
             let c = textureLoad(picture, q, 0);
@@ -61,5 +71,5 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let cy = along_y / weights - mean * m.y;
     let d = 1.0 / (v.x * v.z - v.y * v.y);
     let plane = mean - (cx * v.z - cy * v.y) * d * m.x - (cy * v.x - cx * v.y) * d * m.y;
-    textureStore(smoothed, id.xy, vec4f(clamp(plane, lowest, highest), own.w));
+    textureStore(smoothed, id.xy, filtered(vec4f(clamp(plane, lowest, highest), own.w)));
 }

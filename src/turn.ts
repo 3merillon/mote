@@ -4,13 +4,9 @@
  * (a quaternion). The camera's own axes are x to the right, y up, z backwards.
  */
 import type { Vec3 } from './camera.ts';
+import { cross, dot } from './vectors.ts';
 
 export type Turn = readonly [number, number, number, number];
-
-export const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-export const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-export const unit = (a: Vec3): Vec3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-export const along = (a: Vec3, s: number, b: Vec3, t: number): Vec3 => [a[0] * s + b[0] * t, a[1] * s + b[1] * t, a[2] * s + b[2] * t];
 
 /** Every sum of turns drifts off length one by a rounding; kept there, a million of them still turn and never stretch. */
 const whole = (q: Turn): Turn => { const l = Math.hypot(...q); return l > 0 && Number.isFinite(l) ? [q[0] / l, q[1] / l, q[2] / l, q[3] / l] : [0, 0, 0, 1]; };

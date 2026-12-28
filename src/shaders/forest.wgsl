@@ -61,14 +61,22 @@ struct Control {
     stacks   : array<u32>,      // the free places: families, then fields from FAMILIES, then chunks from FAMILIES + FIELDS
 }
 
+const CRAG_NEED = 1.20;         // strata walls and benches move a cell by three of its widths, smooth soil by a seventh: they enter sooner
+
 // Ground seen at a shallow angle is pressed flat: its cells are far thinner on screen than wide. They may
-// be wider then, down to about half the detail. `slope_allows` says by how much, from the brick's normals.
-// `spot` is where it is seen from, as seen from the eye.
+// be wider then, down to about half the detail. `slope_allows` says by how much, from the brick's normals:
+// where two faces meet at a bedded ledge (`uneven > 0.38`), the bench top is never blurred for the wall beside it;
+// and rocky strata ask for their detail sooner, before and across the levels that cut them.
 fn slope_allows(page: Page, spot: vec3f) -> f32 {
     let rel = spot - from_eye(F, page.origin) - page.centre;
     let away = length(rel);
     if (page.count == 0u || away < 2.0 * page.reach) { return 1.0; }
-    return pow(clamp(dot(rel, page.axis) / away + 0.8 * page.uneven, 0.12, 1.0), 0.3);
+    let bedded = f32((page.owner >> 24u) & 15u) / 15.0;
+    let crag = (f32(page.owner >> 28u) / 15.0) * smoothstep(2.0 * page.reach, 4.0 * page.reach, away);
+    let boost = 1.0 + (CRAG_NEED - 1.0) * crag;
+    let bench = 0.50 * bedded * smoothstep(0.32, 0.65, page.uneven);
+    let facing = clamp(dot(rel, page.axis) / away + 0.8 * page.uneven + bench + 0.15 * crag, 0.12, 1.0);
+    return boost * pow(facing, 0.3);
 }
 
 // How many times too large a brick's cells look from `spot`, before the slope. Above 1 it should be split.

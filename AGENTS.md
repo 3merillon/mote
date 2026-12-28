@@ -56,15 +56,15 @@ first. Read both before changing anything, and add to the log when a step ends.
   free. A check of late ground must hold at a high `keep` too, or it passes or fails by the checks run before it (forced to 1.8,
   "Turning right round" reads 1.93). `commit` opens a brick in the frame its family comes if `choose` would open it in the next and
   it is in sight: waiting that frame drew far bricks once at their whole coarseness after a turn.
-- Where a turning head will look is `lookingSoon` (walker.ts), a quarter of a second ahead; ground there counts as in view.
+- Where a turning head will look is `lookingSoon` (src/world/looking.ts). Ground there counts as in view.
   A check that turns the eye must ask the same, or it tests a game that does not exist.
 - `src/world/walker.ts` is the only thing that keeps the eye out of the ground. Each frame it asks (`feet.wgsl`) for 25 heights under
   the eye, and at 39 points along the way the keys want to go for the distance to the nearest rock, the way out and how high the ground lies
   there. The answers are a few frames old. Motion is bent before it is made; being pushed out afterwards is the last resort. **The ground is
   not always below:** there are arches, and nothing here or in the skyline may assume it. Speed must not follow the ground or the nearest
   rock: near the ground the wheel alone sets it, and along slopes motion is turned, not slowed (`npm run check -- smooth`).
-- **Level flight and walking have a walker of their own** (`src/world/level-walker.ts`, and `plainly` in camera.ts): the one they have had from the start. `walker.ts` hands over to it
-  whenever the flight is not a free one, and passes it every answer. The rules below are the free flight's. They were tried for level flight too, and did not feel right there yet.
+- **Level flight, free flight and walking** share clearance checks in `src/world/walker.ts`. Walking uses `foot.ts` and `footing.ts`.
+  Keep the final clearance check after stance, gravity, steps and sliding. See [Working on terrain](docs/terrain.md).
 - **What bends a free flight never moves it by itself** (`src/world/approach.ts`): ground and ceilings change only how fast it rises or sinks, walls only how
   fast it goes along the ground, never sideways out of a slope. Pushed along the way out of the rock, C slid down every hillside and boulders threw the
   eye up. Space and C are `camera.lift`, straight up and down however the camera is turned, and no part of the wish that is bent. The points of the
@@ -195,34 +195,12 @@ first. Read both before changing anything, and add to the log when a step ends.
   marched through the bricks. The march knows the parents' field and no loose stones: near the ground it misses their shadows. To judge
   the light alone the ground is frozen (no `prepare`): while it changes, stones slide in and throw new shadows, which is the pop meter's
   business. Look at a map of which points change before blaming either.
-- A shadow test lifts the point off its own surface (`shut_in` in `sun.wgsl`): by `SUN_BIAS` texels in the charts that hold the ground
-  there, by at least `OWN_CELLS` of its own cells, and further the more the light grazes. Too little: a stone shades its own lit rim, and
-  ground that has become finer or coarser since a chart was drawn shades itself in patches. Too much: spots of light stand in shadows
-  (four times as many with 2 texels as with 1.6), and in a coarse chart stones rise out of the thin end of a hill's shadow and shine.
-  Whatever switches between charts must fade, or shadows jump as the eye moves.
-- The lift goes straight towards the sun. Lifted the way the ground faces, the point also moves across the light, by nearly all of the
-  lift where the light grazes: at dusk the thin end of a hill's shadow showed bright streaks. (Every place was once asked both ways. The
-  second look took as long again and brought shadows no nearer to those of charts twice as fine.) The check's own rays to the sun
-  (`march_there`) are lifted both ways: the march knows the ground to a cell or two only.
-- **Most charts have nothing in the way of the sun for any of 64 neighbouring pixels.** So a group of pixels asks each chart once, for a
-  box round all they show (`asked.wgsl`), and a pixel only those that said yes. That answer, `may_shade`, may say no only where `shut_in`
-  would say 0 for every place in the box: change the two together, or whole squares of shade go missing.
-- **The charts as they are, and as they were before the new ones came in, are each put together for themselves and then blended**
-  (`sun_free_of`). Blended chart by chart, two neighbours each held half of a shadow and half the sun came through: zooming out to orbit,
-  shadows flickered. How sure a chart is of what stands close to a place (`sure_of`) hangs on where it lies itself, never on where its
-  neighbour lies now, or it changes its mind in the frame in which that one is drawn anew.
-- A shadow is looked up smoothly (`cubic_shut` in `sun.wgsl`): two texels alone leave a kink at each texel's edge, and far shadows
-  show the squares. Near the hole in a sun chart the next smaller one holds every brick at twice the detail, while bricks that split
-  across the edge of the hole tear the surface the larger one has, and open ground shades itself. So there only what stands beyond
-  `HELD_BY_NEXT` shuts the light out, and what stands close fades in from `LEFT_TO_NEXT`. At its rim a chart holds only the bricks that
-  fit in it whole: a place there can miss its own ground while the bricks beside it stand over it, and shadows flashed in fast flight. So
-  from `RIM_FROM` to `RIM_TO` what stands close is handed on to the next chart, and beyond that this one answers only for what stands in
-  that one's hole (`not_its_own`). Keep one call to `shut_in`, so that the shading program stays small.
-- On a chart a splat on a steep side is narrower than a texel and slips between texel centres: a pinhole, and a speck of sun inside a
-  shadow. On the sun's charts of less than a kilometre it reaches a texel inward (`chart-splat.wgsl`), and craggy bricks are thinned
-  less (`chart-cut.wgsl`). Charts of whole mountains do neither: it would cost time and widen their ridges. What is left on any of them,
-  one texel far under all eight round it, is closed up to the lowest of the eight (`depth` in `chart-sun.wgsl`): up to 600 on one chart,
-  and each a spot of light in a hill's shadow.
+- **Sunlight over terrain.** `chart-cut.wgsl` selects pages, then `chart-splat.wgsl` projects them into height charts and a second view along the light.
+  In `chart-land.wgsl`, fill gaps from finer charts, gather the sunward boundary from larger ones and sweep two rows per workgroup.
+  Keep the final neighbour read of one row away from the first write of the next. Four texels contribute to each reduced height.
+- **A chart fades at the receiver.** `lit_on` in `sun.wgsl` reads both generations when present. Both need the same filter.
+  The beam view tests the receiver plane under arches. Check fast travel and the moving sun at low angles as well as a settled view.
+  The same views feed the reflected light in `chart-top.wgsl`. Snow and weather change colour without moving a caster.
 - Light thrown back by the ground (`glow_around` in `dome.wgsl`) is never more than the sun on the ground close by. The ground that hides
   the sky from a place lies close to it, and is in the same shadow. "Close by" is read at the place's own level, never one raised for a
   roof; ground seen from above that stands over the place is passed over (its sunny top faces away); where none is left, a sun test just

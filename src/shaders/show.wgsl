@@ -1,6 +1,6 @@
 //! uses field forest skyline
 // WHY: the cut of the ground. A brick is drawn when its family is open and its own children are not. Like
-// the choice itself this needs no walk down a tree: every brick looks at itself and its parent.
+// the choice itself this needs no walk down the octree: every brick looks at itself and its parent.
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> pages : array<Page>;

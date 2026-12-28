@@ -1,6 +1,5 @@
 /**
- * WHY: where a walk may begin. The first is the one a visitor sees. The others are ground of another kind each, for a planet the size of the
- * Earth has far too much of it to come upon them by chance: `?at=cliff`, or `mote.go('snowfield')`.
+ * WHY: starting positions for different climates and rock types. Use ?at=granite or mote.go("granite").
  */
 import type { Vec3 } from '../camera.ts';
 
@@ -9,13 +8,25 @@ export interface Place { readonly at: Vec3; readonly look?: number }
 
 export const PLACES = {
     start: { at: [0.2, 0.6, -0.8] },
-    /** A green hillside with boulders taller than a man. */
     valley: { at: [0.20238846, 0.58954248, -0.78197095], look: -74 },
-    /** A steep, stony slope, 2,000 m up. */
     cliff: { at: [-0.60213249, -0.27416419, -0.74984696], look: 200 },
-    /** Open grass, with mountains far off. */
     lowland: { at: [0.03669054, -0.5839467, -0.81096242], look: 170 },
-    /** Boulders in the snow, 3,360 m up. */
+    dry: { at: [-0.13512302, 0.59875745, 0.78944999], look: -52 },
+    rainforest: { at: [-0.84649404, 0.03150679, -0.53146511], look: 5 },
+    desert: { at: [-0.76021058, 0.32751266, -0.56108406], look: 100 },
+    alps: { at: [0.01790111, 0.70770679, -0.70627945], look: 135 },
+    /** Six kinds of rock (rocks.ts), each where it stands bare. Granite: a slab under map lichen, split along its joints. */
+    granite: { at: [0.87933946, 0.45802882, 0.13027556], look: -90 },
+    /** Folded bands, light and dark. */
+    gneiss: { at: [-0.71628302, -0.66048713, 0.22515637], look: 180 },
+    /** Scree of flat, sharp pieces, a few strangers among them. */
+    slate: { at: [0.87372, -0.15996, -0.45938], look: 60 },
+    /** Pale and pitted, with orange lichen on it. */
+    limestone: { at: [0.72434923, -0.05607199, 0.68714927], look: 180 },
+    /** A bedded wall with snow at its foot. */
+    sandstone: { at: [-0.09201737, -0.14396982, -0.98529462], look: -90 },
+    basalt: { at: [-0.38461329, 0.20894975, -0.89911769], look: 180 },
+    /** Granite boulders with caps of snow, 3,360 m up. */
     snowfield: { at: [-0.54391, -0.68065, 0.49078], look: 60 },
 } satisfies Record<string, Place>;
 

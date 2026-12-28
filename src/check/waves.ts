@@ -3,10 +3,11 @@
  * all its waves together, so the share of each comes from a fit over thousands of splats: the least squares, solved here.
  */
 import type { Gpu } from '../gpu/device.ts';
-import { bind, computeProgram } from '../gpu/programs.ts';
+import { constant } from '../gpu/layout.ts';
+import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import type { Ground } from '../world/ground.ts';
 
-const FIRST = 22, LEVELS = 8, MOST = 65536, WAVES = 10, WORDS = WAVES + 1;
+const SHADER = shaderText('check-waves'), FIRST = constant(SHADER, 'FIRST'), MOST = constant(SHADER, 'MOST_OF_EACH'), LEVELS = 8, WAVES = 10, WORDS = WAVES + 1;
 
 /** `shares`: of each wave from 4 mm up. Null where it cannot be told: too short to show there, or too long for the little ground of a fine level. */
 export interface LevelWaves { level: number; splats: number; shares: (number | null)[] }

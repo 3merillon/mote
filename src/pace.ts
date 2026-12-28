@@ -1,6 +1,6 @@
 /**
  * WHY: "automatic" in the settings: how many lines are drawn inside follows what the card manages, so that it keeps sixty pictures a second.
- * Only the lines. The upscaler makes up the rest and the ground stays the same, while a ground that grew coarser with the
+ * Only the lines. The upscaler makes up the rest and the ground stays the same, while terrain that grew coarser with the
  * load would be seen changing at every turn of the head: that was tried once (gpu/governor.ts).
  *
  * It goes by the card's own time without what was spent on making ground, which only fills what is left over. Fewer lines come soon, more

@@ -34,7 +34,8 @@ try {
     try {
         await ready(page, 900);      // an M1 Max takes some 4 minutes
         const report = await page.evaluate<Report>('window.report');
-        console.log(`${report.card}, ${report.size}, ${new Date().toLocaleDateString('sv-SE')}\n`);
+        console.log(`${report.card}, ${report.atomicsBits}-bit atomics, ${report.size}, ${new Date().toLocaleDateString('sv-SE')}\n`);
+        console.log(report.browser + '\n');
         console.log('| View | Splats | Cut ms | Splat ms | M splats / ms | Shade ms |\n| --- | ---: | ---: | ---: | ---: | ---: |');
         for (const r of report.rows) {
             console.log(`| ${r.name} | ${(r.splats / 1e6).toFixed(2)} M | ${r.cut.toFixed(2)} | ${r.splat.toFixed(2)} | ${(r.splats / 1e6 / r.splat).toFixed(1)} | ${r.shade.toFixed(2)} |`);

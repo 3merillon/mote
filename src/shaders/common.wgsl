@@ -47,19 +47,29 @@ struct Frame {
     // Of the charts, a bit for each: reading a record by its index costs as much as a sample of a picture.
     tops_sure : u32,    // from above: it is there, and the eye within a fifth of its half from its middle
     tops_new  : u32,    // from above: still coming in
-    suns_held : u32,    // the sun's: there is one, or one is still going out with none in its place
-    suns_new  : u32,    // still coming in, or going out
+    suns_held : u32,    // of the land: there is one
     suns_two  : u32,    // the one before is still there, going out
-    suns_gone : u32,    // and that one alone counts
-    suns_apart : u32,   // it lies so far off the next smaller one that some places are near the rim of both (`are_apart`, sun.wgsl)
-    suns_hollow : u32,  // its middle was left out for a smaller chart
-    suns_were_hollow : u32,     // the same of the one before
     suns_due  : u32,    // drawn anew in this frame
     tops_due  : u32,
-    sun_quick : f32,    // how much the sun is being dragged, 0 to 1. 0 while it stands or only the day goes by
     tops_right : vec3f, // the axes the charts from above are drawn along: the same for all of them until the eye has flown
     tops_up   : vec3f,  // five kilometres. One drawn before that leans a little against them (`on_top`, dome.wgsl)
     tops_towards : vec3f,
+    // The snow (snow.wgsl, src/world/snow.ts). Of two numbers the first is for the northern half of the world, the second for the southern.
+    snow_deep : f32,    // metres that fall in the sixth part of a year. 0: there is no snow anywhere
+    snow_date : vec2f,  // the time of year as an angle: 0 is the middle of winter
+    snow_line : vec2f,  // where snow ends now, in parts of the way the seasons move it
+    snow_swing : f32,   // how far the seasons move its line, in heights of 3200 m
+    snow_more : f32,    // metres laid over all of it: from a person, or the weather
+    snow_glints : f32,  // how much it sparkles where the sun falls on it, times what is usual
+    snow_swept : f32,   // how much of it the wind has taken off steep ground, times what is usual
+    rock_breaks : f32,  // how much rock breaks into blocks, times what is usual: what large cells leave out of it goes by that (`unseen_walls`, snow-far.wgsl)
+    sun_wide : f32,     // the sun's radius seen from a distance of 1, as its shadows have it: SUN_WIDTH (chart.wgsl), times how soft they are wanted
+    wet     : f32,      // how wet the open ground is, 0 to 1: wet.wgsl
+    // How light becomes a picture: tone.wgsl.
+    tone    : f32,      // 1: along AgX, 0: along the curve before it
+    punch   : f32,      // how much of the contrast and colour that AgX takes away is given back, 0 to 1
+    open_   : f32,      // how far the darkest tones are lifted
+    phase   : f32,      // how far the points along the feet's way are moved, in parts of the way to the next one
 }
 
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift
@@ -76,12 +86,12 @@ const NO_FILTER        = 32u;   // each pixel takes its own splat's colour, unbl
 const NO_SLIDING       = 64u;   // detail switches at once, as before step 3
 const PLAIN_LIGHT      = 256u;  // a sun that nothing hides, and no air: light.wgsl
 const NO_SHADOWS       = 512u;
-const COLOURED_BOUNCE  = 1024u; // real terrain albedo bounce and two-surface multi-bounce sky ambient
-const TWELVE_BANDS     = 2048u; // air worked out for twelve bands of light, not for red, green and blue alone (air.wgsl), and the AgX curve (tone.wgsl)
+const THREE_COLOURS    = 4096u; // air worked out for red, green and blue alone, as before it had twelve bands: air.wgsl
+const COLOURED_BOUNCE  = 2048u; // what the ground throws back has the colour of the ground around, and is thrown back and forth in the shade
 
 // Splats are stored in chunks of 64. A splat's number is its chunk times 64 plus its place there.
 const CHUNK = 64u;
-const NUMBER = 0x7fffffffu;     // a splat's number in the picture, without the mark nearest32.wgsl puts on it
+const NUMBER = 0x7fffffffu;       // a splat's number in the picture, without the mark nearest32.wgsl puts on it
 
 // No pass binds more than eight storage buffers, which every card offers, so things that are read together share a
 // store, each in a part of its own that starts at a fixed place. Where it lies by splat or chunk comes first, so the
@@ -103,9 +113,11 @@ struct Page {
     spread  : f32,      // sine of the widest angle between the axis and a normal in the page
     spacing : f32,      // metres between neighbours when every splat is drawn
     count   : u32,
-    owner   : u32,      // the thing it belongs to
+    owner   : u32,      // the thing it belongs to (low 24 bits), and in the top byte how urgently its rock strata ask for detail
     uneven  : f32,      // how far its normals scatter: 0 for a plane
 }
+const OWNER_NODE = 0x00ffffffu;
+fn owner_of(p: Page) -> u32 { return p.owner & OWNER_NODE; }
 
 // From the eye to a place. The large numbers are taken from each other while they are whole, so nothing is lost.
 // Beyond the reach of that (the far side of a world) half a metre does not matter.
@@ -258,6 +270,8 @@ fn elder_colour(w: u32, own: vec3f) -> vec3f {
     return c * c;
 }
 
+const SNOW = vec3f(0.80, 0.83, 0.88);       // its colour, on the ground and on all that stands there
+
 fn hash(x: u32) -> u32 {
     let v = x * 747796405u + 2891336453u;
     let w = ((v >> ((v >> 28u) + 4u)) ^ v) * 277803737u;
@@ -265,3 +279,25 @@ fn hash(x: u32) -> u32 {
 }
 fn hash2(a: u32, b: u32) -> u32 { return hash(a ^ (hash(b) + 0x9e3779b9u)); }
 fn unit(h: u32) -> f32 { return f32(h >> 8u) / 16777216.0; }
+
+// How far the cold runs ahead of its latitude, or stays behind, in the sine of that: in tongues from 3000 down to 300 km long. Below that a snow line has its shape
+// from the ground, and of it nothing is left to see from far off: without these it was a circle of latitude, drawn with a compass. Sines, for what asks has no
+// other waves at hand, and the ground and its snow must all get the same answer.
+fn front_at(up: vec3f) -> f32 {
+    var p = 13.0 * up + vec3f(1.7, 4.1, 2.3);
+    var sum = 0.0;
+    var much = 0.5;
+    for (var k = 0u; k < 4u; k++) {
+        p = vec3f(0.8 * p.x - 0.6 * p.z, 0.36 * p.x + 0.8 * p.y + 0.48 * p.z, 0.48 * p.x - 0.6 * p.y + 0.64 * p.z);       // turned, or all would lie along three axes
+        sum += much * dot(sin(p + 1.4 * sin(1.3 * p.zxy)), vec3f(0.577));
+        p *= 2.1;
+        much *= 0.6;
+    }
+    return 0.13 * sum;
+}
+
+// Shade and filter in patches of eight by four. Neighbours tend to take
+// the same path through the shadows and ask for the same nearby pixels.
+fn pixel_in_group(i: u32) -> vec2u {
+    return vec2u(i % 8u + 8u * ((i / 32u) % 2u), (i / 8u) % 4u + 4u * (i / 64u));
+}

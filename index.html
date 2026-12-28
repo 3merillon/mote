@@ -46,14 +46,20 @@
     // them (crawlers, previews, visitors who turned them off) that page is all there is. An engine this browser cannot
     // even read fails before it can say so (src/main.ts marks the page once it runs): then this says it.
     document.documentElement.classList.add('js');
-    addEventListener('error', function () {
-        var root = document.documentElement;
-        if (root.dataset.running || root.dataset.ready) return;
+    // The card is asked for before the engine's code is here (src/gpu/device.ts): the browser takes half a second and more to answer, and draws nothing meanwhile. So
+    // not before the start-up screen shows.
+    if (navigator.gpu) requestAnimationFrame(function () {
+        requestAnimationFrame(function () { if (!document.documentElement.dataset.running) window.card = navigator.gpu.requestAdapter(); });
+    });
+    // Of a script that could not be fetched only its own tag is told, and what a tag is told is heard here on its way there and not after: hence `true`. Other tags may fail as they like.
+    addEventListener('error', function (event) {
+        var root = document.documentElement, script = event.target instanceof HTMLScriptElement;
+        if (root.dataset.running || root.dataset.ready || (event.target !== window && !script)) return;
         root.dataset.ready = 'failed';
         root.classList.add('cannot');
         var why = document.getElementById('why');
-        if (why) { why.textContent = 'This browser could not run mote.gs.'; why.hidden = false; }
-    });
+        if (why) { why.textContent = script ? 'A part of mote.gs could not be loaded. Reloading the page may help.' : 'This browser could not run mote.gs.'; why.hidden = false; }
+    }, true);
 </script>
 <style>
 :root {
@@ -115,6 +121,7 @@ a { color: var(--sky); }
 #bar::-moz-progress-bar { background: linear-gradient(90deg, #84b9f5, var(--sky), var(--mark)); border-radius: 2px; }
 .hints { margin: 4px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; color: var(--quiet); font: 12px/1.5 var(--sans); }
 .hints kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: rgb(255 255 255 / 0.05); color: var(--ink); font: 11px var(--mono); }
+.calm-hint { margin: 0; max-inline-size: 33em; text-align: center; color: var(--quiet); font: 12px/1.5 var(--sans); }
 .note { margin: 0; max-inline-size: 34em; text-align: center; color: var(--faint); font: 12px/1.5 var(--sans); }
 #loading .note { position: absolute; inset-inline: 20px; inset-block-end: 22px; margin-inline: auto; }
 
@@ -176,6 +183,7 @@ a { color: var(--sky); }
 .words kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; font: 11px var(--mono); color: var(--ink); }
 /* What stands in a section: a name, and what it is now at the other end of the line. */
 .switch, .button, .readout, .slider, .list, .choice > legend { display: flex; align-items: center; gap: 8px; inline-size: 100%; box-sizing: border-box; font: 13px/1.35 var(--sans); }
+.switch:disabled { opacity: 0.48; cursor: not-allowed; background: transparent; }
 .switch > span, .button > span, .readout > span, .slider > span, .list > span, .choice > legend > span { flex: 1; min-inline-size: 0; text-align: start; }
 #panel output { font: 12px/1.35 var(--mono); color: var(--mark); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .readout { min-block-size: 22px; color: var(--quiet); }
@@ -196,6 +204,8 @@ a { color: var(--sky); }
 .buttons > :only-child { grid-column: 1 / -1; }
 .button { padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; }
 .button:hover { border-color: var(--quiet); }
+.button.danger { border-color: rgb(255 128 128 / 0.34); background: rgb(185 46 54 / 0.14); color: #f5b3b3; }
+.button.danger:hover:not(:disabled) { border-color: rgb(255 148 148 / 0.7); background: rgb(205 54 62 / 0.26); color: #ffe0e0; }
 .slider, .list { flex-wrap: wrap; padding-block: 4px; }
 /* Drawn 14 high, and 24 to take hold of. */
 .slider input { flex: 0 0 100%; inline-size: 100%; block-size: 24px; margin: -5px 0; accent-color: var(--mark); cursor: pointer; }
@@ -221,17 +231,43 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .choice input:focus-visible { outline-offset: -2px; }
 kbd { font: 11px var(--mono); color: var(--quiet); }
 #card-note { margin: 8px 12px; color: var(--mark); }
-/* All keys, over the picture. */
-#keys {
+.panel-footer { padding: 8px 12px 12px; border-block-start: 1px solid var(--line); }
+.panel-footer .button > span { text-align: center; }
+/* Dialogs over the picture: all keys, the standardized 1080p benchmark, the browser shader-cache brief, and reset confirmations. */
+#keys, #bench, #cache, #confirm {
     box-sizing: border-box; inline-size: min(820px, 100vw - 32px); max-block-size: calc(100dvh - 32px); padding: 0; overflow: hidden; color: var(--ink);
-    background: rgb(12 15 22 / 0.9); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(18px) saturate(1.2); box-shadow: 0 16px 60px rgb(0 0 0 / 0.55);
+    background: rgb(12 15 22 / 0.92); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(18px) saturate(1.2); box-shadow: 0 16px 60px rgb(0 0 0 / 0.55);
 }
-#keys[open] { display: flex; flex-direction: column; }
-#keys::backdrop { background: rgb(4 6 10 / 0.35); }
-#keys header, #keys footer { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 20px; }
-#keys header { border-block-end: 1px solid var(--line); }
-#keys footer { border-block-start: 1px solid var(--line); min-block-size: 30px; }
-#keys h2 { margin: 0; flex: 1; font: 300 18px var(--sans); letter-spacing: 0.06em; }
+#bench { inline-size: min(560px, 100vw - 32px); }
+#cache { inline-size: min(650px, 100vw - 32px); }
+#confirm { inline-size: min(460px, 100vw - 32px); }
+#keys[open], #bench[open], #cache[open], #confirm[open] { display: flex; flex-direction: column; }
+#keys::backdrop, #bench::backdrop, #cache::backdrop, #confirm::backdrop { background: rgb(4 6 10 / 0.35); }
+#keys header, #keys footer, #bench header, #bench footer, #cache header, #cache footer, #confirm header, #confirm footer { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 20px; }
+#keys header, #bench header, #cache header, #confirm header { border-block-end: 1px solid var(--line); }
+#keys footer, #bench footer, #cache footer, #confirm footer { border-block-start: 1px solid var(--line); min-block-size: 30px; }
+#keys h2, #bench h2, #cache h2, #confirm h2 { margin: 0; flex: 1; font: 300 18px var(--sans); letter-spacing: 0.06em; }
+.modal-body { flex: 0 1 auto; min-block-size: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 14px 20px; font: 13px/1.5 var(--sans); display: grid; gap: 10px; }
+.modal-body p { margin: 0; color: var(--quiet); }
+.confirm-list { margin: 0; padding-inline-start: 18px; color: var(--ink); display: grid; gap: 5px; }
+#confirm footer .button { inline-size: auto; flex: none; }
+#confirm-ok { border-color: rgb(255 140 140 / 0.55); background: rgb(195 48 56 / 0.22); }
+#bench-bar { appearance: none; border: 0; inline-size: 100%; block-size: 4px; border-radius: 2px; background: rgb(255 255 255 / 0.1); overflow: clip; }
+#bench-bar::-webkit-progress-bar { background: transparent; }
+#bench-bar::-webkit-progress-value { background: linear-gradient(90deg, #84b9f5, var(--sky), var(--mark)); border-radius: 2px; }
+#bench-tweet, .flag-line {
+    box-sizing: border-box; inline-size: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px;
+    background: rgb(255 255 255 / 0.05); color: var(--ink); font: 12.5px/1.5 var(--mono); resize: none; user-select: text;
+}
+.flag-row { display: flex; align-items: stretch; gap: 8px; }
+.flag-row .flag-line { flex: 1 1 auto; inline-size: auto; min-inline-size: 0; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.flag-row .button { inline-size: auto; flex: none; white-space: nowrap; padding: 6px 12px; }
+.modal-body p code {
+    padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: rgb(255 255 255 / 0.05);
+    color: var(--ink); font: 12px/1.45 var(--mono); overflow-wrap: anywhere; user-select: text;
+}
+#bench footer .button, #cache footer .button { inline-size: auto; flex: none; }
+#bench-spacer { flex: 1; }
 #keys-list { flex: 0 1 auto; min-block-size: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 6px 20px 14px; columns: 2 320px; column-gap: 36px; }
 #keys-list section { break-inside: avoid; padding-block-start: 8px; }
 #keys-list h3 { margin: 0 0 2px; font: 12px var(--sans); letter-spacing: 0.08em; color: var(--sky); }
@@ -248,7 +284,7 @@ kbd { font: 11px var(--mono); color: var(--quiet); }
 .key > .icon:disabled { visibility: hidden; }
 #keys-said { flex: 1; margin: 0; font: 13px/1.4 var(--sans); color: var(--mark); min-block-size: 1.4em; }
 #keys-usual { flex: none; inline-size: auto; }
-.button:disabled { color: var(--faint); cursor: default; border-color: var(--line); }
+.button:disabled, .button.danger:disabled { color: var(--faint); cursor: default; border-color: var(--line); background: transparent; }
 /* Frames a second, as plain text in a corner. A switch on the panel shows or hides it. */
 #rate {
     position: fixed; inset-block-end: 12px; inset-inline-end: 14px; pointer-events: none;
@@ -305,11 +341,12 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #keys, html:not(.js)
         <p class="word" aria-hidden="true"><span class="mote">mote</span><span class="gs">.gs</span></p>
         <progress id="bar" max="1" value="0" aria-label="Starting"></progress>
         <ol id="steps">
-            <li data-step="card" data-state="now">Checking the graphics card<output></output></li>
-            <li data-step="shaders">Compiling shaders<output></output></li>
-            <li data-step="ground">Building the first ground<output></output></li>
+            <li data-step="card" data-state="now">Checking the graphics card<output aria-live="off"></output></li>
+            <li data-step="shaders">Compiling world shaders<output aria-live="off"></output></li>
+            <li data-step="ground">Building the first ground<output aria-live="off"></output></li>
         </ol>
-        <p class="hints" aria-hidden="true"><span><kbd data-keys="forward left back right">WASD</kbd> fly</span><span><kbd data-keys="sun">L</kbd> + drag sun</span><span><kbd data-keys="orbit">O</kbd> orbit</span><span><kbd data-keys="bands">Y</kbd> twelve bands of light</span><span><kbd data-keys="bounce">Z</kbd> coloured bounce</span><span><kbd data-keys="keys">K</kbd> all keys</span></p>
+        <p class="hints" aria-hidden="true"><span><kbd data-keys="forward left back right">WASD</kbd> move</span><span><kbd data-keys="walk">F</kbd> walk or fly</span><span><kbd data-keys="sun">L</kbd> + drag sun</span><span><kbd data-keys="orbit">O</kbd> orbit</span><span><kbd data-keys="keys">K</kbd> all keys</span></p>
+        <p id="cache-hint" class="calm-hint" hidden>First visit or cold cache: compiling shaders for your card. See Faster start-up in Quality and performance to keep them cached.</p>
         <p id="said" class="visually-hidden" role="status">Checking the graphics card</p>
         <p class="note">Needs Chrome or Edge 157 or newer on a desktop computer with a compatible WebGPU graphics card. Firefox, Safari and phones cannot run it yet.</p>
     </section>
@@ -343,10 +380,81 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #keys, html:not(.js)
         <div id="keys-list"></div>
         <footer>
             <p id="keys-said" role="status"></p>
-            <button id="keys-usual" class="button" type="button">All keys as usual</button>
+            <button id="keys-usual" class="button danger" type="button">All keys as usual</button>
         </footer>
     </dialog>
-    <output id="rate" title="Frames a second" hidden></output>
+    <dialog id="bench" aria-labelledby="bench-title">
+        <header>
+            <h2 id="bench-title">1080p performance benchmark</h2>
+            <button id="bench-shut" class="icon" type="button" aria-label="Close" title="Close">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+        </header>
+        <div class="modal-body">
+            <p>Runs four standardized 1920 x 1080 views uncapped on your card and restores where you were afterwards.</p>
+            <progress id="bench-bar" max="1" value="0" aria-label="Benchmark progress"></progress>
+            <p id="bench-status" role="status">Preparing benchmark...</p>
+            <table aria-label="Benchmark stages"><tbody id="bench-rows"></tbody></table>
+            <textarea id="bench-tweet" rows="3" readonly aria-label="Shareable benchmark summary" placeholder="Shareable summary appears here when all four stages finish."></textarea>
+        </div>
+        <footer>
+            <button id="bench-copy" class="button" type="button" disabled>Copy result</button>
+            <button id="bench-again" class="button" type="button" hidden>Run again</button>
+            <span id="bench-spacer"></span>
+            <button id="bench-cancel" class="button" type="button">Cancel</button>
+        </footer>
+    </dialog>
+    <dialog id="cache" aria-labelledby="cache-title" closedby="any">
+        <header>
+            <h2 id="cache-title">Faster start-up in Chrome and Edge</h2>
+            <button id="cache-shut" class="icon" type="button" aria-label="Close" title="Close">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+        </header>
+        <div class="modal-body">
+            <p>mote.gs compiles over a hundred WebGPU shaders on your machine. Chrome and Edge give their compiled GPU program cache only a few megabytes by default, so later shaders push earlier ones out and the next visit has to compile most of them again.</p>
+            <p>Adding these launch flags raises the browser's shader cache to 256 MB so repeat visits open in a couple of seconds:</p>
+            <div class="flag-row">
+                <code id="cache-flags" class="flag-line">--disk-cache-size=1073741824 --gpu-program-cache-size-kb=262144</code>
+                <button id="cache-copy" class="button" type="button" data-copy="cache-flags" data-copied="Copied launch flags to the clipboard.">Copy flags</button>
+            </div>
+            <p><strong>Windows:</strong> right-click your Chrome or Edge shortcut, open Properties, append a space and the flags above to Target, then quit the browser completely and reopen it.</p>
+            <p><strong>macOS:</strong> quit Chrome completely, then run in Terminal:</p>
+            <div class="flag-row">
+                <code id="cache-mac" class="flag-line">open -a "Google Chrome" --args --disk-cache-size=1073741824 --gpu-program-cache-size-kb=262144</code>
+                <button id="cache-copy-mac" class="button" type="button" data-copy="cache-mac" data-copied="Copied macOS command to the clipboard.">Copy command</button>
+            </div>
+            <p><strong>Linux:</strong> add the flags to your desktop launcher, or run:</p>
+            <div class="flag-row">
+                <code id="cache-linux" class="flag-line">google-chrome --disk-cache-size=1073741824 --gpu-program-cache-size-kb=262144</code>
+                <button id="cache-copy-linux" class="button" type="button" data-copy="cache-linux" data-copied="Copied Linux command to the clipboard.">Copy command</button>
+            </div>
+            <p id="cache-said" role="status"></p>
+        </div>
+        <footer>
+            <span style="flex: 1"></span>
+            <button id="cache-done" class="button" type="button">Close</button>
+        </footer>
+    </dialog>
+    <dialog id="confirm" aria-labelledby="confirm-title" closedby="any">
+        <header>
+            <h2 id="confirm-title">Reset settings?</h2>
+            <button id="confirm-shut" class="icon" type="button" aria-label="Close" title="Close">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+        </header>
+        <div class="modal-body">
+            <p id="confirm-lead"></p>
+            <ul id="confirm-list" class="confirm-list"></ul>
+            <p id="confirm-keeps" hidden></p>
+        </div>
+        <footer>
+            <span style="flex: 1"></span>
+            <button id="confirm-cancel" class="button" type="button">Cancel</button>
+            <button id="confirm-ok" class="button danger" type="button">Reset</button>
+        </footer>
+    </dialog>
+    <output id="rate" title="Frames a second" aria-live="off" hidden></output>
 
     <section id="about" aria-labelledby="about-title">
         <div>

@@ -19,10 +19,18 @@ export const byId = <T extends HTMLElement>(id: string): T => {
 
 /** `hint`: a sentence for whoever rests on it with the mouse, and for screen readers. `when`: only then is it there. */
 interface Named { readonly label: string; readonly hint?: string; readonly when?: () => boolean }
+/** What a reset confirmation dialog explains before clearing or restoring settings. */
+export interface ConfirmSpec {
+    readonly title: string;
+    readonly lead: string;
+    readonly clears: readonly string[];
+    readonly keeps?: string;
+    readonly action: string;
+}
 /** Turns something on and off. */
 export interface Switch extends Named { readonly kind: 'switch'; readonly key?: ActionName; readonly state: () => boolean; readonly act: () => void }
-/** Does something once. */
-export interface Press extends Named { readonly kind: 'button'; readonly key?: ActionName; readonly act: () => void }
+/** Does something once. When `confirm` is set, asks for confirmation first and lists everything that will be cleared. */
+export interface Press extends Named { readonly kind: 'button'; readonly key?: ActionName; readonly confirm?: ConfirmSpec; readonly act: () => void }
 /** A value to drag. `said`: the value in words, with its unit. */
 export interface Slider extends Named {
     readonly kind: 'slider'; readonly least: number; readonly most: number; readonly step: number;
@@ -36,7 +44,7 @@ export interface Choice extends Named {
 }
 /** Something to read. */
 export interface Readout extends Named { readonly kind: 'readout'; readonly said: () => string }
-export type Item = Switch | Press | Slider | Choice | Readout;
+export type Item = (Named & { readonly kind: 'unavailable' }) | Switch | Press | Slider | Choice | Readout;
 
 export interface Section {
     /** Under this name it is remembered whether it is open. */
@@ -51,7 +59,7 @@ export interface Section {
 
 const FEW = 5;      // options side by side, at most
 /** Keys that work behind the start-up screen already: what is hinted at there. The rest waits until it is gone, for nobody would see what they did. */
-const EARLY: readonly ActionName[] = ['orbit', 'bands', 'bounce', 'keys'];
+const EARLY: readonly ActionName[] = ['orbit', 'keys'];
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, about: Partial<HTMLElementTagNameMap[K]> = {}, ...inside: (Node | string)[]): HTMLElementTagNameMap[K] => {
     const element = Object.assign(document.createElement(tag), about);
     element.append(...inside);
@@ -80,7 +88,7 @@ export class Panel {
     private shown = false;
     private rateShown: boolean;
 
-    constructor(keys: Keys, kept: Kept, sections: readonly Section[]) {
+    constructor(keys: Keys, kept: Kept, sections: readonly Section[], resetAll?: () => void) {
         this.keys = keys;
         this.kept = kept;
         const page = group(kept.get('page'));
@@ -96,13 +104,33 @@ export class Panel {
         });
         this.numbers.append(make('table', {}, make('caption', { className: 'visually-hidden' }, 'Readouts'), this.rows));
         box.append(this.numbers);
+        if (resetAll) {
+            const confirmAll: ConfirmSpec = {
+                title: 'Reset everything to defaults?',
+                lead: 'This clears all saved mote.gs data in your browser and reloads the page:',
+                clears: [
+                    'Quality preset (High), 100 % internal resolution, 3 GB ground store and all shadow and smoothing settings',
+                    'Lighting preferences (sky colour bands, tone curve, ground bounce, shadow softness and shade lift)',
+                    'All remapped keys, learned keyboard letters, mouse speed, mouse inversion and saved flight mode',
+                    'Panel state and URL overrides (?room, ?height, ?at)',
+                    'Time of day (15:30), season (midsummer), automatic weather, snow sliders and starting place (Valley)',
+                ],
+                action: 'Reset all and reload',
+            };
+            const button = make('button', {
+                type: 'button',
+                id: 'reset-all',
+                className: 'button danger',
+                title: 'Asks for confirmation before clearing all saved settings, keys and state and reloading.',
+            }, make('span', {}, 'Reset all to defaults'));
+            button.addEventListener('click', (event) => { letGo(event); askConfirm(confirmAll, resetAll); });
+            box.append(make('div', { className: 'panel-footer' }, button));
+        }
         this.does.set('panel', () => this.toggle());
         window.addEventListener('keydown', (event) => {
             if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || belongsTo(event)) return;
-            const name = keys.of(event.code), act = name && this.does.get(name);
-            if (!act || !(this.shown || EARLY.includes(name))) return;
-            event.preventDefault();
-            this.run(act);
+            // A letter that means nothing here must not mean something to a list: a browser goes to the first entry that begins with it, and that was another part of the world.
+            if (this.press(event.code) || (event.target instanceof HTMLSelectElement && event.key.length === 1)) event.preventDefault();
         });
         this.toggler.addEventListener('click', () => this.toggle());
         this.name();
@@ -113,6 +141,14 @@ export class Panel {
     get visible(): boolean { return this.shown && this.open; }
     /** Whether the numbers can be: only then is each pass timed. */
     get measuring(): boolean { return this.visible && this.numbers.open; }
+
+    /** Does what a key stands for, if it may by now. */
+    press(code: string): boolean {
+        const name = this.keys.of(code), act = name && this.does.get(name);
+        if (!act || !(this.shown || EARLY.includes(name))) return false;
+        this.run(act);
+        return true;
+    }
 
     /** Shows the panel for the first time, once the start-up screen has gone. */
     show(): void {
@@ -225,17 +261,30 @@ export class Panel {
 
     private item(item: Item, id: string, follow: (() => void)[]): HTMLElement {
         const { label, hint = '' } = item;
+        if (item.kind === 'unavailable') {
+            const button = make('button', { type: 'button', title: hint, className: 'switch', disabled: true }, make('span', {}, label));
+            button.role = 'switch';
+            button.ariaChecked = 'false';
+            button.ariaDescription = hint;
+            return button;
+        }
         if (item.kind === 'switch' || item.kind === 'button') {
-            const button = make('button', { type: 'button', title: hint, className: item.kind }, make('span', {}, label));
+            const classes = item.kind === 'button' && item.confirm ? 'button danger' : item.kind;
+            const button = make('button', { type: 'button', title: hint, className: classes }, make('span', {}, label));
             if (item.key) { button.append(this.cap(item.key)); this.does.set(item.key, item.act); }
-            button.addEventListener('click', (event) => { letGo(event); this.run(item.act); });
+            button.addEventListener('click', (event) => {
+                letGo(event);
+                if (item.kind === 'button' && item.confirm) askConfirm(item.confirm, () => this.run(item.act));
+                else this.run(item.act);
+            });
             if (item.kind === 'switch') {
                 button.role = 'switch';
                 follow.push(() => { button.ariaChecked = String(item.state()); });
             }
             return button;
         }
-        const said = make('output');
+        // Not read out whenever it changes, for height and speed always do. What matters is said in #said.
+        const said = make('output', { ariaLive: 'off' });
         if (item.kind === 'readout') {
             follow.push(() => write(said, item.said()));
             return make('div', { className: 'readout', title: hint }, make('span', {}, label), said);
@@ -255,7 +304,11 @@ export class Panel {
         if (item.said) follow.push(() => write(said, item.said!()));
         if (item.options.length > FEW) {
             const list = make('select', {}, ...item.options.map(([value, words]) => make('option', { value }, words)));
-            list.addEventListener('change', () => { this.run(() => item.set(list.value)); list.blur(); });
+            // Chosen with the mouse it lets go of the keys at once. With the arrows one goes on to the next: there only letters steer (`belongsTo`).
+            let typed = false;
+            list.addEventListener('pointerdown', () => { typed = false; });
+            list.addEventListener('keydown', () => { typed = true; });
+            list.addEventListener('change', () => { this.run(() => item.set(list.value)); if (!typed) list.blur(); });
             follow.push(() => { if (list.value !== item.value() && document.activeElement !== list) list.value = item.value(); });
             return make('label', { className: 'list', title: hint }, make('span', {}, label), ...caps, said, list);
         }
@@ -271,11 +324,53 @@ export class Panel {
     }
 }
 
+let pendingConfirm: (() => void) | null = null;
+let wiredConfirm = false;
+
+/** Opens the confirmation modal explaining everything a reset clears before acting. */
+export function askConfirm(spec: ConfirmSpec, onConfirm: () => void): void {
+    const dialog = document.getElementById('confirm') as HTMLDialogElement | null;
+    if (!dialog) { onConfirm(); return; }
+    document.exitPointerLock?.();
+    if (!wiredConfirm) {
+        wiredConfirm = true;
+        document.getElementById('confirm-shut')?.addEventListener('click', () => dialog.close());
+        document.getElementById('confirm-cancel')?.addEventListener('click', () => dialog.close());
+        document.getElementById('confirm-ok')?.addEventListener('click', () => {
+            const run = pendingConfirm;
+            pendingConfirm = null;
+            dialog.close();
+            run?.();
+        });
+        dialog.addEventListener('close', () => { pendingConfirm = null; });
+    }
+    byId('confirm-title').textContent = spec.title;
+    byId('confirm-lead').textContent = spec.lead;
+    byId('confirm-list').replaceChildren(...spec.clears.map((line) => make('li', {}, line)));
+    const keeps = byId('confirm-keeps');
+    keeps.textContent = spec.keeps ?? '';
+    keeps.hidden = !spec.keeps;
+    byId('confirm-ok').textContent = spec.action;
+    pendingConfirm = onConfirm;
+    if (!dialog.open) dialog.showModal();
+}
+
 /** Errors stay on the page. The same one is shown once, with a count. */
 const seen = new Map<string, number>();
+/** Numbers as the panel shows them. */
+export const millions = (n: number): string => `${(n / 1e6).toFixed(2)} M`;
+export const count = (n: number): string => n.toLocaleString('en-GB');
+
 export function showTrouble(message: string): void {
     seen.set(message, (seen.get(message) ?? 0) + 1);
+    tellTrouble();
+}
+/** Unless what they say is no longer so. */
+export function takeBack(message: string): void {
+    if (seen.delete(message)) tellTrouble();
+}
+function tellTrouble(): void {
     const box = byId('trouble');
     box.textContent = [...seen].slice(0, 5).map(([text, n]) => (n > 1 ? `${text} (${n} times)` : text)).join('\n\n');
-    box.hidden = false;
+    box.hidden = seen.size === 0;
 }

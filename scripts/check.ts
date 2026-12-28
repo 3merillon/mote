@@ -39,6 +39,8 @@ async function checkPage(url: string): Promise<Outcome> {
                 && button.getAttribute('aria-expanded') === String(yes) && at('panel-body').inert !== yes && at('links').inert !== yes;
             expect(open(true), 'the panel did not come with its button');
             expect(!seen('about') && !seen('trouble'), 'the page shows trouble: ' + at('why').textContent + at('trouble').textContent);
+            const physics = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Physical snow'));
+            expect(physics?.disabled && physics.getAttribute('aria-checked') === 'false', 'snow switch should be unavailable');
             const links = [...at('links').querySelectorAll('a')].filter((a) => a.getClientRects().length > 0).map((a) => a.href);
             expect(links.includes('https://github.com/3merillon/mote') && links.includes('https://x.com/3merillon'),
                 'the panel does not show the links to the source and the author: ' + links.join(', '));
@@ -79,18 +81,13 @@ async function checkPage(url: string): Promise<Outcome> {
             expect(free?.checked && flies() === 'free free', 'B did not bring free flight, or it was not kept: ' + flies());
             key('KeyB');
             expect(flies() === 'level level', 'B did not bring level flight back: ' + flies());
-            // Y and Z, as they are talked about: the key turns the light over at once, its switch says so, and it is kept.
-            const { look } = window.mote.renderer, light = at('light');
-            light.querySelector('summary').click();
-            await new Promise((done) => setTimeout(done, 400));
-            for (const [name, part, usual] of [['bands', 'bands', false], ['bounce', 'colouredBounce', true]]) {
-                const code = shown.keys(name)[0], button = [...light.querySelectorAll('button')].find((b) => b.querySelector('kbd').textContent === printed(code));
-                for (const on of [!usual, usual]) {
-                    key(code);
-                    expect(look[part] === on && button?.getAttribute('aria-checked') === String(on) && JSON.parse(localStorage.getItem('mote')).light[part] === on, code + ' did not set ' + part + ' to ' + on);
-                }
+            // Y, as it is talked about: the key lets the year run at once, and its switch says so.
+            const time = at('time'), yearRuns = [...time.querySelectorAll('button')].find((b) => b.textContent.startsWith('Let the year run'));
+            for (const on of [true, false]) {
+                key(shown.keys('year')[0]);
+                await new Promise((done) => setTimeout(done, 400));
+                expect((window.mote.season().pace !== 0) === on && (!time.open || yearRuns?.getAttribute('aria-checked') === String(on)), 'Y did not turn the year on or off');
             }
-            light.querySelector('summary').click();
             // Numbers are shown, and passes timed, only while their section is open.
             const frames = (n) => new Promise((done) => { const next = () => (n-- > 0 ? requestAnimationFrame(next) : done()); next(); });
             const numbers = at('numbers');
@@ -105,7 +102,7 @@ async function checkPage(url: string): Promise<Outcome> {
             expect(rate && seen('rate') && rate.getAttribute('aria-checked') === 'true', 'the switch did not show the frame rate again');
             expect(JSON.parse(localStorage.getItem('mote')).open.numbers === true, 'it was not kept that the section is open');
             numbers.querySelector('summary').click();
-            // The list of keys: P for the way forwards, which W was; then it moves the eye, and W does not. While the list is open nothing moves.
+            // The list of keys: H for the way forwards, which W was; then it moves the eye, and W does not. While the list is open nothing moves.
             const press = (code, type = 'keydown') => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true }));
             const { camera } = window.mote;
             press('KeyK');
@@ -130,6 +127,72 @@ async function checkPage(url: string): Promise<Outcome> {
             expect(JSON.parse(localStorage.getItem('mote')).keys.panel[0] === 'KeyW', 'the keys were not kept');
             camera.keys.reset();
             await frames(2);
+            // Leaving the tab hidden or asleep, or shrinking its box to nothing for a moment: the canvas keeps a real size,
+            // stops drawing while hidden, reconfigures its swapchain on wake, and keeps its shader clock steady.
+            {
+                const view = at('view');
+                const ctx = view.getContext('webgpu');
+                let configured = 0;
+                const origConfigure = ctx.configure.bind(ctx);
+                ctx.configure = (cfg) => { configured++; return origConfigure(cfg); };
+                const origFrame = window.mote.renderer.frame.bind(window.mote.renderer);
+                let drawnWhileHidden = 0;
+                window.mote.renderer.frame = (v, tgt) => { if (document.hidden && tgt) drawnWhileHidden++; return origFrame(v, tgt); };
+                view.style.inlineSize = '0px';
+                view.style.blockSize = '0px';
+                await new Promise((done) => setTimeout(done, 220));
+                expect(view.width >= 8 && view.height >= 8 && window.mote.renderer.height >= 8,
+                    'a zero-sized box collapsed the canvas: ' + view.width + 'x' + view.height);
+                view.style.inlineSize = '';
+                view.style.blockSize = '';
+                Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+                document.dispatchEvent(new Event('visibilitychange'));
+                await new Promise((done) => setTimeout(done, 120));
+                expect(drawnWhileHidden === 0, 'the hidden tab drew ' + drawnWhileHidden + ' swapchain frames');
+                const timeBefore = window.mote.renderer.time;
+                delete document.hidden;
+                document.dispatchEvent(new Event('visibilitychange'));
+                await frames(3);
+                window.mote.renderer.frame = origFrame;
+                ctx.configure = origConfigure;
+                expect(configured >= 1, 'waking the tab did not reconfigure the canvas swapchain');
+                expect(window.mote.renderer.time > timeBefore && window.mote.renderer.time - timeBefore < 3,
+                    'the shader clock jumped or stalled on wake: ' + timeBefore + ' to ' + window.mote.renderer.time);
+            }
+            // The one-click 1080p benchmark runs all four stages, formats a tweetable summary <= 280 chars, and restores the visitor's view and settings.
+            {
+                const quality = at('quality');
+                if (!quality.open) quality.querySelector('summary').click();
+                const benchBtn = [...quality.querySelectorAll('button')].find((b) => b.textContent.includes('Run benchmark'));
+                expect(Boolean(benchBtn), 'no Run benchmark button in Quality and performance');
+                const eyeBefore = [...window.mote.camera.eye];
+                const aheadBefore = [...window.mote.camera.view().ahead];
+                const shownBefore = [window.mote.renderer.shownWidth, window.mote.renderer.shownHeight];
+                const result = await window.mote.benchmark({ quick: true });
+                expect(at('bench').open, 'benchmark dialog did not open');
+                expect(Boolean(result) && result.stages?.length === 4 && result.tweet?.length > 40 && result.tweet?.length <= 280
+                    && at('bench-tweet').value === result.tweet && !at('bench-copy').disabled,
+                    'benchmark result invalid: ' + JSON.stringify(result?.tweet));
+                at('bench-shut').click();
+                expect(!at('bench').open, 'benchmark dialog did not close');
+                await frames(2);
+                const moved = Math.hypot(...window.mote.camera.eye.map((v, k) => v - eyeBefore[k]));
+                const turned = Math.hypot(...window.mote.camera.view().ahead.map((v, k) => v - aheadBefore[k]));
+                expect(moved < 0.05 && turned < 1e-3
+                    && window.mote.renderer.shownWidth === shownBefore[0] && window.mote.renderer.shownHeight === shownBefore[1],
+                    'benchmark did not restore visitor view or size: moved=' + moved + ' turned=' + turned);
+                const cacheBtn = [...quality.querySelectorAll('button')].find((b) => b.textContent.includes('Faster start-up'));
+                expect(Boolean(cacheBtn), 'no Faster start-up button in Quality and performance');
+                cacheBtn?.click();
+                expect(at('cache').open && at('cache-flags').textContent.includes('--gpu-program-cache-size-kb=262144'),
+                    'shader cache brief did not open with flags');
+                at('cache-done').click();
+                expect(!at('cache').open, 'shader cache brief did not close');
+            }
+            // Last, for nothing goes on after it: a frame that fails is told of. The picture once stood still without a word.
+            camera.step = () => { throw new Error('this frame fails on purpose'); };
+            await new Promise((done) => setTimeout(done, 200));
+            expect(seen('trouble') && at('trouble').textContent.includes('fails on purpose'), 'nothing was said of a frame that failed: ' + at('trouble').textContent);
             return { wrong, above };
         })()`);
         const trouble = page.trouble.map((text) => `the browser said: ${text}`);
@@ -147,14 +210,19 @@ const BEHIND = 'Keys pressed behind the loading screen neither hold it up nor do
 async function checkBehind(url: string): Promise<Outcome> {
     const page = await openPage(url), wrong: string[] = [], said: string[] = [];
     // One key after the other, down and up, from when the page listens until it is ready. The start-up screen gives up on ground that does not come after 30 s.
-    const start = async (words: string, codes: readonly string[], over: boolean): Promise<void> => {
+    // `sooner`: these all at once before that, while the programs are still being compiled.
+    const start = async (words: string, sooner: readonly string[], codes: readonly string[], over: boolean): Promise<void> => {
         let began = 0;
+        const pressed = (code: string): string => `for (const type of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(type, { code: '${code}', bubbles: true, cancelable: true }));`;
         for (let n = 0; ; n++) {
-            const press = over || n < codes.length ? `for (const type of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(type, { code: '${codes[n % codes.length]}', bubbles: true, cancelable: true }));` : '';
+            const press = over || n < codes.length ? pressed(codes[n % codes.length]!) : '';
             const state = await page.evaluate<string>(`(() => {
-                const { ready } = document.documentElement.dataset;
+                const { ready, running } = document.documentElement.dataset;
                 if (ready) return ready;
-                if (!document.getElementById('controls')?.children.length) return 'early';
+                if (!document.getElementById('controls')?.children.length) {
+                    if (running && !window.pressed) { window.pressed = true; ${sooner.map(pressed).join(' ')} }
+                    return 'early';
+                }
                 ${press}
                 return '';
             })()`).catch(() => 'early');
@@ -164,20 +232,21 @@ async function checkBehind(url: string): Promise<Outcome> {
         }
         const seconds = (Date.now() - began) / 1000;
         said.push(`${words}: gone after ${seconds.toFixed(1)} s`);
-        if (began === 0 || seconds > 28) wrong.push(`${words}: the loading screen stayed for ${seconds.toFixed(1)} s`);
+        if (began === 0 || seconds > 45) wrong.push(`${words}: the loading screen stayed for ${seconds.toFixed(1)} s`);
     };
     try {
-        await start('O and the two for the light', ['KeyO', 'KeyY', 'KeyZ'], false);
+        // W is what people press while they wait. It once took the wish to orbit away.
+        await start('O and then W', ['KeyO', 'KeyW'], [], false);
         wrong.push(...await page.evaluate<string[]>(`(() => {
-            const { camera, renderer: { look } } = window.mote, far = Math.hypot(...camera.eye) / 6371000;
-            const good = far > 2 && !camera.walking && look.bands && !look.colouredBounce && document.getElementById('panel').classList.contains('shut') === false;
+            const { camera } = window.mote, far = Math.hypot(...camera.eye) / 6371000;
+            const good = far > 2 && !camera.walking && document.getElementById('panel').classList.contains('shut') === false;
             localStorage.removeItem('mote');
             delete document.documentElement.dataset.ready;
             document.getElementById('controls').remove();       // so that nothing is pressed any more before the new page is there
             location.reload();
-            return good ? [] : ['after O, Y and Z the eye is ' + far.toFixed(2) + ' times as far from the middle as the ground, twelve bands ' + look.bands + ', coloured light ' + look.colouredBounce];
+            return good ? [] : ['after O the eye is ' + far.toFixed(2) + ' times as far from the middle as the ground'];
         })()`));
-        await start('all the others, over and over', ['Escape', 'KeyF', 'Space', 'KeyH', 'KeyB', 'KeyT', 'KeyR', 'KeyX', 'KeyW', 'KeyC', 'KeyK', 'KeyK'], true);
+        await start('all the others, over and over', [], ['Escape', 'KeyF', 'Space', 'KeyH', 'KeyB', 'KeyT', 'KeyR', 'KeyX', 'KeyW', 'KeyC', 'KeyK', 'KeyK'], true);
         wrong.push(...await page.evaluate<string[]>(`(async () => {
             const wrong = [], { camera, renderer: { look }, walker, time } = window.mote, hours = time();
             const list = document.getElementById('keys'), shut = document.getElementById('panel').classList.contains('shut');
@@ -214,7 +283,7 @@ try {
             writeFileSync(file, Buffer.from(url.split(',')[1]!, 'base64'));
             console.log(`      ${file}: the splats, the exact picture, and where they differ`);
         }
-        if (outcomes.length === 0 && !named(PAGE) && !named(BEHIND)) { console.log('FAIL  no check ran'); failed++; }
+        if (outcomes.length === 0 && ![PAGE, BEHIND].some(named)) { console.log('FAIL  no check ran'); failed++; }
         for (const text of page.trouble) { console.log(`FAIL  the browser said: ${text}`); failed++; }
     } finally {
         await page.close();

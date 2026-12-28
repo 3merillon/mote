@@ -31,6 +31,13 @@ Community branch by [Ava](https://github.com/Ava14281) ([@AvaAutomatesAI](https:
 
 ## What is new
 
+Try `?at=sandstone` to see the bedding in the cliffs or `?at=basalt` for columns. Granite, gneiss, slate and limestone
+each have their own pattern of fractures and loose rock. At `?at=alps`, move the date between winter and summer.
+Snow changes the ground colour, sparkle and reflected light. The shape of the ground and your footing stay fixed.
+The grey **Physical snow** switch is unavailable in this release.
+
+For a guide to the code and the links between terrain, light and movement, see [Working on terrain](docs/terrain.md).
+
 Splat renderers usually draw a scene that was captured and trained beforehand. mote has nothing to capture: every splat is
 made on the graphics card, from the field that defines the world, at the moment it is needed.
 
@@ -42,7 +49,7 @@ made on the graphics card, from the field that defines the world, at the moment 
 - **No pops, no cracks.** Every splat knows its parent's look and slides from it to its own. The eight children of a brick
   open together, and only once their parent has finished sliding, so fine and coarse ground meet on the same surface.
 - **The card decides.** Which bricks exist, which are made next, which are drawn and which are let go is all worked out in
-  compute shaders. The processor only writes a few small blocks of uniforms and records 13 to 19 passes a frame.
+  compute shaders. The processor supplies the camera and settings and records the passes for the frame.
 - **Nearest wins, no sort.** Each splat writes its nearness and its number in one 64-bit atomic, or in two 32-bit ones
   on cards that have no others, such as Apple's M1: the same picture, bit for bit, still in one pass. A hidden hull of solid
   cells hides what is behind it and catches the gaps; a filter blends neighbouring splats at their true positions.
@@ -55,10 +62,12 @@ made on the graphics card, from the field that defines the world, at the moment 
 - **Checked against the truth.** `npm run check` compiles every shader in real Chrome on the real card and compares the
   picture, pixel by pixel, with exact spheres and with rays marched through the same ground.
 
-On an RTX 3080 (10 GB) in Chrome 159 a frame at 1920 x 1080 takes about 3 ms standing at the start, and 5 to 6 ms in
-flight, while it makes ground: a screen with 120 pictures a second gets each of them. At 2560 x 1440 it takes 5 ms, and 6
-to 8 ms in flight. At 4K it takes 9 to 13 ms with every pixel drawn, and 5 to 6 ms with 1440 lines drawn and the upscaler
-making up the rest (key I), the ground at rest. Two ideas behind that are Yowshi's
+In Chrome 159 on an RTX 3080 with 64-bit atomics, median GPU time at 1920 x 1080 was 4.1 ms at the start,
+7.4 ms during a fast flight and 10.5 ms with the sun moving quickly over a ridge. Before the 1.1 optimisations,
+the two standing views in `npm run bench` took 11.8 and 15.4 ms at native 4K or 6.3 and 8.3 ms drawing 1440 lines
+with the ground prepared for 4K. [Measurement notes](docs/log.md) describe the views and limits of these comparisons.
+
+Two ideas behind this are Yowshi's
 ([@HYowshi](https://github.com/HYowshi), [#5](https://github.com/3merillon/mote/pull/5)): the hull in merged cubes with
 each brick's field made in one workgroup, and fields that are let go and made again when they are needed, which saves 0.75
 GB. What was done and what it brought, piece by piece: [docs/performance-pass.md](docs/performance-pass.md).
@@ -90,7 +99,8 @@ Not built here on main yet: crisp solids such as houses, trees, water, digging, 
 - **WebGPU limits:** 25 KB of workgroup memory (`maxComputeWorkgroupStorageSize`), above the default of 16 KB. No shader
   binds more than the default 8 storage buffers. To see what your browser offers, paste
   `(await navigator.gpu.requestAdapter()).limits` into its console.
-- **GPU memory:** about 4.2 GB at 1920 x 1080, of which the ground store takes 3.1; `?room=1` halves the store.
+- **GPU memory** at 1920 x 1080 with default settings was about 5.1 GB of WebGPU buffers and textures, including
+  3.1 GB for terrain. The browser and driver need additional room. `?room=1` halves the terrain budget.
 - **To build it:** Node 24.
 
 ## Run it
@@ -109,9 +119,10 @@ splats of marbles. `npm run build` puts a static site in `dist/`, ready for any 
 | --- | --- |
 | Click, then mouse | Look around. Esc lets the mouse go. Dragging works too |
 | W A S D or arrows | Move. When flying, Space goes up and C down. In free flight C goes straight down to the ground, wherever you look |
-| Shift | Faster: five times, and in free flight two and a half times far out, where you go faster by yourself |
-| Wheel | Sets the speed; walking and flying each keep their own. Up to a few hundred metres that is how fast you fly; higher up you go faster by yourself, and slow down again before you arrive. In free flight 700 m/s is the most near the ground: fly at it at a slant and you glide along it at the speed you set, fly at it steeply and you come to rest at the place you looked at |
-| F | Walk or fly. You start flying, 1.7 m above the ground. On foot C kneels, to look at a pebble |
+| Shift | Sprint on foot, up to 15 m/s. Fly faster in the air |
+| Wheel | Set the speed for walking or flight independently. Walking tops out at 6 m/s. Flight speeds up with altitude |
+| F | Walk or fly. Switching to walking in the air carries your momentum into the fall |
+| Space / C | On foot, jump or crouch. Release C to stand when there is headroom |
 | B | Fly with a level horizon, as you do at the start, or freely. Freely, nothing is up: the mouse turns the camera about its own axes, without end, and W A S D move it along them |
 | Q E | Roll, in free flight |
 | G | Takes the horizon level, softly |
@@ -185,7 +196,22 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.bounce(1)` | Light thrown back by the ground, times what is true | 1 |
 | `mote.colouredBounce(true)` | That light takes on the colour of the ground around it (key Z). Kept, as with the key | true |
 | `mote.bands(true)` | Air worked out in twelve bands of light, and the AgX curve (key Y). Kept, as with the key | false |
-| `mote.go('cliff')` | Begins the walk in another place, and R comes back to it: `start`, `valley`, `cliff`, `lowland`, `snowfield`, or a direction from the middle of the world as three numbers | `start` |
+| `mote.go('cliff')` | Start at a [named place](src/world/places.ts), or pass three numbers for a direction from the centre. R returns there | `start` |
+| `mote.rocks()` | Inspect the common geology settings. Pass a partial object to rebuild with new values | [Rules](src/world/rocks.ts) |
+| `mote.rock('granite')` | Inspect one rock. A second argument changes its shape or colour and rebuilds the ground | [Rock types](src/world/rocks.ts) |
+| `mote.weather('rain')` | Pick weather by name. Use `'own'` to let it vary with place and time | own |
+| `mote.season(0, 0)` | Set the fraction of the year and its pace. Zero is northern winter. A pace of zero holds the date | 0.5, 0 |
+| `mote.snow(0.35)` | Paint snow as if 35 cm had fallen. Zero clears this adjustment. Use `mote.snow({falls: 0})` to turn off seasonal snow | 0 |
+| `mote.wet('own')` | Surface wetness from 0 to 1, or let the weather set it | own |
+| `mote.softness(1)` | Shadow softness relative to the apparent width of the sun | 1 |
+| `mote.tone(1)` | Blend from the original tone curve to AgX | 0 |
+| `mote.shade(0)` | Lift dark surfaces | 0 |
+| `mote.punch(0.6)` | AgX contrast and saturation | 0.6 |
+| `mote.unstick()` | Recover a camera trapped in rock | |
+| `mote.benchmark({quick: true})` | Run the short in-page benchmark | |
+| `mote.reset()` | Reset the settings | |
+| `mote.ground`, `mote.governor` | Inspect terrain streaming and how much work fits in a frame | |
+| `mote.gpu`, `mote.errors` | Inspect the active device and any errors. `mote.gpu.atomics64` shows the active atomic path | |
 | `mote.exposure(1)` | Brightness, on top of what the eye gets used to | 1 |
 | `mote.skyline(false)` | Lets every place see the whole sky, to see what the skyline does | true |
 | `mote.splats(20)` | Marbles only: builds the scene again with this many million splats | 10.5 |

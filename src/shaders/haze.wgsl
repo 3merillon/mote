@@ -1,6 +1,6 @@
 //! uses air sky light
 // WHY: the air as seen from the eye, worked out anew in every frame. Between the eye and the ground it is kept as a small solid
-// picture: 160 x 90 rays, 32 steps deep. Each step holds the light the air has added up to there, and what it has left of the
+// picture: 160 x 90 rays, 64 steps deep (with 32 it was off by up to 1 of 255 between two steps, which shows in smooth shade). Each step holds the light the air has added up to there, and what it has left of the
 // light behind. And the open sky is kept as a table of directions, 128 x 256: a pixel of sky took 20 steps through the air of
 // its own before, and neighbours all found the same.
 

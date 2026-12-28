@@ -9,11 +9,13 @@
  */
 import { Keys, type ActionName } from './keys.ts';
 import { group, within } from './store.ts';
-import { about, after, along, axesOf, axisOf, between, cross, dot, turnTo, undo, unit, type Axes, type Turn } from './turn.ts';
+import { about, after, axesOf, axisOf, between, turnTo, undo, type Axes, type Turn } from './turn.ts';
+import { along, cross, dot, unit } from './vectors.ts';
 
 export type Vec3 = [number, number, number];
 
-export interface View { eye: Vec3; right: Vec3; up: Vec3; ahead: Vec3; fov: number }
+/** `leaps`: how many times the eye was put somewhere else by now. Between two pictures with the same number it went there. */
+export interface View { eye: Vec3; right: Vec3; up: Vec3; ahead: Vec3; fov: number; leaps: number }
 
 /** Right, up, ahead. */
 const MOVES: Partial<Record<ActionName, Vec3>> = {
@@ -24,6 +26,7 @@ const STEERS: ReadonlySet<ActionName> = new Set<ActionName>([...Object.keys(MOVE
 const STEEPEST = 1.553;         // just short of straight up or down
 const MOUSE = 0.0021;           // radians for each pixel of mouse travel
 const FASTER = 5, FASTER_OUT = 2.5;     // with Shift: near the ground, and the least of it, where a free flight's speed has grown by itself
+export const WALK_LIMIT = 6, SPRINT_LIMIT = 15;
 const ROLL = 1.6;               // radians a second
 /** Speeding up and slowing down, a second: near the ground, where a stop must be a stop, and out in space, where it glides. */
 const START = [8, 2.6], STOP = [14, 1.7] as const;
@@ -32,20 +35,36 @@ const START = [8, 2.6], STOP = [14, 1.7] as const;
  * of a second, they felt like mush. At the highest speeds the points ahead lie far apart, and an eye that followed each of them so closely went into the ground between two.
  */
 const LIFTS = [40, 2.6] as const, DROPS = [40, 1.7] as const, PROMPT = [60, 24] as const;
+/**
+ * How soon a level flight does what the keys say, a second: nine tenths of it in four pictures of sixty, and gone as soon. And what `glide` may take that back to, for a key pressed and
+ * let go: half a second and a third, as it was once for everybody.
+ */
+const DIRECT = 36, SOFT = [4.4, 6.6] as const;
 const BRAKE = 12;               // and whatever is too fast for where it is now, which must never glide into the ground
+const BUFFER = 0.12;           // seconds a fresh press of Up can wait for a landing
 
 export class Camera {
     eye: Vec3 = [0, 0, 0];
     /** Away from the ground. On a round world it follows the eye. */
     up: Vec3 = [0, 1, 0];
     fov = Math.PI / 3;
-    /** Metres a second, set with the wheel. */
-    speed = 12;
+    /** Each mode keeps its own wheel setting. Level and free flight share one. */
+    private wheels = { foot: 3, air: 12 };
+    get speeds(): { foot: number; air: number } { return { ...this.wheels }; }
+    set speeds({ foot, air }: { foot: number; air: number }) {
+        this.wheels.foot = within(foot, SLOWEST, WALK_LIMIT, 3);
+        this.wheels.air = within(air, SLOWEST, FASTEST, FLIGHT_SPEED);
+    }
+    get speedLimit(): number { return this.walking ? WALK_LIMIT : FASTEST; }
+    get speed(): number { return this.walking ? this.wheels.foot : this.wheels.air; }
+    set speed(value: number) {
+        if (!Number.isNaN(value)) this.wheels[this.walking ? 'foot' : 'air'] = Math.max(SLOWEST, Math.min(this.speedLimit, value));
+    }
     /** Multiplies the speed. A scene raises it far from the ground. */
     pace = 1;
     /** Metres a second, the most there is at this height, whatever the wheel says: a scene says so. The keys ease towards that, or a wheel set fast would start with a blow. */
     most = Infinity;
-    /** Metres a second that suit the height, straight up and straight down: a scene says so. Those keys go so fast at least, whatever the wheel says. */
+    /** Minimum speeds for long climbs and descents in free flight at the usual wheel setting. */
     suits: [up: number, down: number] = [0, 0];
     /** How far out in space the eye is, 0 near the ground to 1: a scene says so. Out there a free flight glides and nothing follows the ground. */
     out = 0;
@@ -55,23 +74,40 @@ export class Camera {
     mouse = 1;
     /** Mouse forwards looks down, as with a stick. */
     inverted = false;
+    /** How softly a level flight sets off and stops: 0 at once, 1 as softly as it ever did. */
+    glide = 0;
 
     /** May bend the wanted motion before each step: keeps the eye out of the ground. It has to put `lift` to it. */
-    guide: ((camera: Camera, wish: Vec3) => Vec3) | null = null;
+    guide: ((camera: Camera, wish: Vec3, seconds: number) => Vec3) | null = null;
     /** The last word on the motion itself, for rock that is about to be hit. */
     halt: ((camera: Camera) => void) | null = null;
 
     /** Keys held down, by their place on the keyboard; what each stands for is in `keys`. */
     readonly held = new Set<string>();
+    /** Seconds left to use a press of Up, even if released between pictures. */
+    jump = 0;
+    private upHeld = false;
+    /** F cuts the drive. The foot integrates the radial part of the velocity
+     * while the camera keeps the horizontal part until contact. */
+    entryRise = 0;
+    coasting = false;
     readonly keys: Keys;
     readonly motion: Vec3 = [0, 0, 0];
     /** What the keys ask for, eased in and out, before anything bends it. */
     private readonly drive: Vec3 = [0, 0, 0];
+    /** The same with no easing yet. The ground is asked about that way first. */
+    wants: Vec3 = [0, 0, 0];
+    /** In free flight: how fast the drive goes over into that, a second. */
+    private rate = 0;
     /** And what those for up and down ask for, metres a second away from the ground: straight up or down and nothing else, wherever the camera looks and however it is rolled. */
     lift = 0;
+    /** What the last picture of a level flight had for its speed: the wheel, Shift, and the metres a second that these gave at its height. */
+    private gear = { wheel: 0, fast: 1, top: 0 };
     /** Turning, as the change of the gaze in a second. */
     readonly swing: Vec3 = [0, 0, 0];
     private gaze: Vec3 | null = null;
+    /** How many times it was put somewhere (`look`). */
+    private leaps = 0;
     /** Takes the mouse away from the gaze, for as long as it says yes. */
     grab: ((x: number, y: number) => boolean) | null = null;
 
@@ -96,16 +132,49 @@ export class Camera {
     set flight(how: 'free' | 'level') { this.change(() => { this.wings = how; }); }
     /** The way to fly and the mouse, as they are kept from one visit to the next; whatever is read may be anything. Level unless somebody chose otherwise. Not under `way`, as it
      * once was: while the page started with free flight, that was written also when only the mouse was set, so it does not say that anybody chose it. */
-    get habits(): object { return { flies: this.wings, mouse: this.mouse, inverted: this.inverted }; }
+    get habits(): object { return { flies: this.wings, mouse: this.mouse, inverted: this.inverted, glide: this.glide }; }
     set habits(read: unknown) {
-        const { flies, mouse, inverted } = group(read);
+        const { flies, mouse, inverted, glide } = group(read);
         this.flight = flies === 'free' ? 'free' : 'level';
         this.mouse = within(mouse, 0.25, 3, 1);
+        this.glide = within(glide, 0, 1, 0);
         this.inverted = inverted === true;
     }
     /** On foot the keys move along the ground, and something else sets the height. */
     get walking(): boolean { return this.onFoot; }
-    set walking(on: boolean) { this.change(() => { this.onFoot = on; }); }
+    set walking(on: boolean) {
+        if (on === this.onFoot) return;
+        this.change(() => { this.onFoot = on; });
+        this.jump = this.lift = this.gear.top = 0;
+        this.upHeld = this.does('up');
+        this.entryRise = 0;
+        this.coasting = false;
+        if (on) {
+            this.coasting = Math.hypot(...this.motion) > 1e-4;
+            this.entryRise = dot(this.motion, this.up);
+            for (let k = 0; k < 3; k++) this.motion[k]! -= this.entryRise * this.up[k]!;
+            this.drive.fill(0);
+            this.wants.fill(0);
+            this.pace = 1;
+        }
+    }
+
+    landed(): void {
+        this.entryRise = 0;
+        this.coasting = false;
+        this.limitRun();
+    }
+
+    private limitRun(): void {
+        const speed = Math.hypot(...this.motion);
+        if (speed > SPRINT_LIMIT) for (let k = 0; k < 3; k++) this.motion[k]! *= SPRINT_LIMIT / speed;
+    }
+
+    releaseKeys(): void {
+        this.held.clear();
+        this.jump = 0;
+        this.upHeld = false;
+    }
 
     /** Level direction of the gaze, always square to `up`. Whoever sets it gets a level horizon. */
     get heading(): Vec3 { return this.free ? this.levelled(this.axes()).way : this.way; }
@@ -120,17 +189,28 @@ export class Camera {
         return false;
     }
 
+    /** Placement and Unstick discard the old motion, including the part still easing out. */
+    stop(): void {
+        this.motion.fill(0);
+        this.drive.fill(0);
+        this.wants.fill(0);
+        this.lift = this.gear.top = 0;
+        this.jump = this.entryRise = 0;
+        this.coasting = false;
+        this.upHeld = this.does('up');
+    }
+
     look(from: Vec3, to: Vec3): void {
+        this.stop();
         this.eye = [...from];
+        this.leaps++;
+        if (this.round && Math.hypot(...from) > 1e-6) this.up = unit(from);
         this.way = this.heading;
         this.settle();
         const d: Vec3 = unit([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
         const rise = dot(d, this.up);
         const level = along(d, 1, this.up, -rise);
         this.levelTo(Math.hypot(...level) > 1e-4 ? unit(level) : this.way, Math.asin(Math.max(-1, Math.min(1, rise))));
-        this.motion.fill(0);
-        this.drive.fill(0);
-        this.lift = 0;
         this.swing.fill(0);
         this.gaze = null;
     }
@@ -156,16 +236,19 @@ export class Camera {
 
     /** Keeps `up` pointing away from the ground and the heading level. */
     private settle(): void {
-        if (this.round) this.up = unit(this.eye);
+        if (this.round && Math.hypot(...this.eye) > 1e-6) this.up = unit(this.eye);
         const level = along(this.way, 1, this.up, -dot(this.way, this.up));
         this.way = Math.hypot(...level) > 1e-4 ? unit(level) : unit(cross(this.up, Math.abs(this.up[0]) > 0.8 ? [0, 1, 0] : [1, 0, 0]));
     }
 
     /** Another way to move, with the same gaze: what the new one does not allow goes softly. */
     private change(make: () => void): void {
+        if (!this.free) this.settle();
         const before = this.now(), was = this.free;
         make();
         if (was === this.free) return;
+        // The speed that the last picture of a level flight had is no measure any more: up in free flight from the ground to 10 km and level again with a key held, the eye went off at forty times its speed.
+        this.gear.top = 0;
         this.rolling = 0;
         if (this.free) { this.turned = before; this.lean = null; return; }
         this.settle();
@@ -206,7 +289,9 @@ export class Camera {
 
     private level(): Axes {
         const c = Math.cos(this.rise), s = Math.sin(this.rise);
-        return { ahead: along(this.way, c, this.up, s), right: cross(this.way, this.up), up: along(this.way, -s, this.up, c) };
+        const right = unit(cross(this.way, this.up));
+        const flat = cross(this.up, right);
+        return { ahead: along(flat, c, this.up, s), right, up: along(flat, -s, this.up, c) };
     }
     /** The gaze as one turn, with what is left of the one before it. */
     private now(): Turn {
@@ -218,30 +303,57 @@ export class Camera {
     }
     private axes(): Axes { return this.free || this.lean ? axesOf(this.now()) : this.level(); }
 
-    view(): View { return { eye: this.eye, fov: this.fov, ...this.axes() }; }
+    view(): View {
+        if (!this.free) this.settle();
+        return { eye: this.eye, fov: this.fov, leaps: this.leaps, ...this.axes() };
+    }
 
-    /** Level flight and walking, as they have been from the start (level-walker.ts): up and down are keys like the others, and the whole motion is eased and bent. */
+    /**
+     * Level flight and walking: up and down are keys like the others, and all of them together have one length. In flight that is the motion, at once: whatever eased it a second time, or
+     * eased it for longer than nobody notices, was mush. Only what is about to be hit takes from it (src/world/contact.ts), and nothing smooths that.
+     */
     private plainly(seconds: number): void {
-        const { right, ahead } = this.level(), forward = this.walking ? this.way : ahead;
-        let want: Vec3 = [0, 0, 0], fast = 1;
+        const { walking } = this, { right, ahead } = this.level(), forward = walking ? this.way : ahead;
+        let want: Vec3 = [0, 0, 0], rise = 0, fast = 1;
         for (const code of this.held) {
             const name = this.keys.of(code), m = name && MOVES[name];
             if (name === 'fast') fast = FASTER;
-            if (!this.walking && (name === 'up' || name === 'down')) want = along(want, 1, this.up, name === 'up' ? 1 : -1);
+            if (!walking && (name === 'up' || name === 'down')) rise += name === 'up' ? 1 : -1;
             if (!m) continue;
             want = along(want, 1, right, m[0]);
             want = along(want, 1, forward, m[2]);
         }
-        const length = Math.hypot(...want), pace = length > 0 ? this.speed * this.pace * fast / length : 0;
-        const ease = 1 - Math.exp(-seconds * (this.walking ? 12 : length > 0 ? 5.5 : 9));
-        for (let k = 0; k < 3; k++) this.drive[k]! += (want[k]! * pace - this.drive[k]!) * ease;
-        this.lift = 0;
-        // What bends the motion follows from measurements, and they tremble. So the motion goes after it softly.
-        const bent = this.guide?.(this, [...this.drive]) ?? this.drive;
-        const follow = this.guide ? 1 - Math.exp(-seconds * 16) : 1;
+        // The height has no easing of its own: whoever goes straight up is faster with every metre, and an eased speed stayed a seventh behind it.
+        // Altitude only accelerates flight. Bound the request before either
+        // easing stage, or a blocked runner keeps storing up flight speed.
+        const top = (by: { wheel: number; fast: number }): number => walking ?
+            Math.min(SPRINT_LIMIT, by.wheel * by.fast) : Math.min(this.most, by.wheel * this.pace * by.fast);
+        const grown = walking || !(this.gear.top > 0) ? 1 : top(this.gear) / this.gear.top;
+        this.gear = { wheel: this.speed, fast, top: 0 };
+        this.gear.top = top(this.gear);
+        const length = Math.hypot(...along(want, 1, this.up, rise)), pace = length > 0 ? this.gear.top / length : 0;
+        this.wants = along(want, pace, want, 0);
+        const soft = SOFT[length > 0 ? 0 : 1], ease = 1 - Math.exp(-seconds * (walking ? 12 : 1 / (1 / DIRECT + (1 / soft - 1 / DIRECT) * this.glide)));
+        if (!this.coasting) for (let k = 0; k < 3; k++) this.drive[k]! += (want[k]! * pace - this.drive[k]! * grown) * ease + this.drive[k]! * (grown - 1);
+        this.lift = walking ? 0 : this.lift * grown + (rise * pace - this.lift * grown) * ease;
+        const bent = this.guide?.(this, [...this.drive], seconds) ?? along(this.drive, 1, this.up, this.lift);
+        // What bends a walk follows from measurements, and they tremble. So the feet go after it softly.
+        const follow = this.guide && walking ? 1 - Math.exp(-seconds * 16) : 1;
         for (let k = 0; k < 3; k++) this.motion[k]! += (bent[k]! - this.motion[k]!) * follow;
-        this.halt?.(this);
+        if (walking) {
+            this.halt?.(this);
+            // Contact can add a push. Cap the resulting horizontal travel,
+            // leaving the separate jump and fall speeds to the foot.
+            if (!this.coasting) this.limitRun();
+        }
+        const before: Vec3 = [this.eye[0], this.eye[1], this.eye[2]];
         for (let k = 0; k < 3; k++) this.eye[k]! += this.motion[k]! * seconds;
+        if (!this.eye.every(Number.isFinite) || !this.motion.every(Number.isFinite)) {
+            this.eye = before;
+            this.motion.fill(0);
+            this.drive.fill(0);
+            this.lift = 0;
+        }
         this.settle();
         this.swings(seconds);
     }
@@ -255,8 +367,16 @@ export class Camera {
         this.gaze = gaze;
     }
 
-    /** Moves by the held keys. Speed eases in over a fifth of a second, and out a little quicker. */
+    /** What the drive of a free flight will be in so many seconds, with the same keys. */
+    later(seconds: number): Vec3 { return along(this.wants, 1, along(this.drive, 1, this.wants, -1), Math.exp(-seconds * this.rate)); }
+
+    /** Moves by the held keys: here the free way, whose speed eases in over a fifth of a second, and out a little quicker. */
     step(seconds: number): void {
+        if (this.walking) {
+            const up = this.does('up');
+            if (up && !this.upHeld) this.jump = BUFFER;
+            this.upHeld = up;
+        }
         if (this.lean && (this.lean.gone += seconds) >= this.lean.takes) this.lean = null;
         if (!this.free) { this.plainly(seconds); return; }
         const { right, ahead } = this.axes();
@@ -280,11 +400,16 @@ export class Camera {
         let rate = by(length > 0 ? START : STOP);
         if (Math.hypot(...this.drive) > most) rate = Math.max(rate, BRAKE);
         const ease = 1 - Math.exp(-seconds * rate);
+        this.rate = rate;
+        this.wants = along(want, pace, want, 0);
         for (let k = 0; k < 3; k++) this.drive[k]! += (want[k]! * pace - this.drive[k]!) * ease;
-        const lifts = Math.max(-1, Math.min(1, rise)) * Math.max(most, this.suits[rise < 0 ? 1 : 0] * Math.min(2, fast));
+        // Use this picture's wheel setting. At a quarter of the usual speed the height minimum
+        // falls to 1/64 so a slow flight can position the eye just as finely up and down as forwards.
+        const assist = Math.min(1, this.speed / FLIGHT_SPEED) ** 3;
+        const lifts = Math.max(-1, Math.min(1, rise)) * Math.max(most, assist * this.suits[rise < 0 ? 1 : 0] * Math.min(2, fast));
         this.lift += (lifts - this.lift) * (1 - Math.exp(-seconds * Math.max(by(lifts ? LIFTS : DROPS), Math.abs(this.lift) > Math.abs(lifts) ? BRAKE * (1 - this.out) : 0)));
         // What bends the motion follows from measurements, and they tremble. So the motion goes after it softly.
-        const bent = this.guide?.(this, [...this.drive]) ?? along(this.drive, 1, this.up, this.lift);
+        const bent = this.guide?.(this, [...this.drive], seconds) ?? along(this.drive, 1, this.up, this.lift);
         const follow = this.guide ? 1 - Math.exp(-seconds * 16) : 1;
         const off: Vec3 = [bent[0] - this.motion[0], bent[1] - this.motion[1], bent[2] - this.motion[2]];
         // Up and down at once while those keys are held, and for the moment after.
@@ -292,8 +417,15 @@ export class Camera {
         const more = dot(off, this.up) * (Math.abs(this.lift) > 0.05 && follow < 1 ? 1 - Math.exp(-seconds * prompt) - follow : 0);
         for (let k = 0; k < 3; k++) this.motion[k]! += off[k]! * follow + this.up[k]! * more;
         this.halt?.(this);
+        const before: Vec3 = [this.eye[0], this.eye[1], this.eye[2]];
         const under = this.round && this.out < 1 ? unit(this.eye) : null;
         for (let k = 0; k < 3; k++) this.eye[k]! += this.motion[k]! * seconds;
+        if (!this.eye.every(Number.isFinite) || !this.motion.every(Number.isFinite)) {
+            this.eye = before;
+            this.motion.fill(0);
+            this.drive.fill(0);
+            this.lift = 0;
+        }
         this.settle();
         // Near the ground the gaze goes round the world with the eye, or a level flight would leave the ground behind. In space it holds.
         if (under) this.turned = after(between(under, this.up, 1 - this.out), this.turned);
@@ -304,47 +436,144 @@ export class Camera {
 
     /** Listens on the picture: click to look around with the mouse, or drag; Escape lets the mouse go. */
     attach(canvas: HTMLCanvasElement): void {
-        const turn = (event: PointerEvent): void => {
-            const by = MOUSE * this.mouse;
-            this.turn(event.movementX * by, event.movementY * (this.inverted ? by : -by));
+        let wasLocked = false;
+        let lockMuteUntil = 0;
+        let skipLockedMoves = 0;
+        let lockedSpot: [number, number] | null = null;
+        let lastLockedStep = 0;
+        let lastDrag: [number, number] | null = null;
+        type Lean = { from: Turn; gone: number; takes: number } | null;
+        interface Snap { readonly t: number; readonly way: Vec3; readonly rise: number; readonly turned: Turn; readonly lean: Lean }
+        const recentLocked: Snap[] = [];
+        const snapshot = (t: number): Snap => {
+            const l = this.lean;
+            return {
+                t,
+                way: [this.way[0], this.way[1], this.way[2]],
+                rise: this.rise,
+                turned: [this.turned[0], this.turned[1], this.turned[2], this.turned[3]],
+                lean: l !== null ? { from: l.from, gone: l.gone, takes: l.takes } : null,
+            };
         };
+        const restore = (s: Snap): void => {
+            const l = s.lean;
+            this.way = [s.way[0], s.way[1], s.way[2]];
+            this.rise = s.rise;
+            this.turned = [s.turned[0], s.turned[1], s.turned[2], s.turned[3]];
+            this.lean = l !== null ? { from: l.from, gone: l.gone, takes: l.takes } : null;
+            this.swing.fill(0);
+            this.gaze = null;
+        };
+        const turnBy = (dx: number, dy: number): void => {
+            if (dx === 0 && dy === 0) return;
+            const by = MOUSE * this.mouse;
+            this.turn(dx * by, dy * (this.inverted ? by : -by));
+        };
+        // Exiting pointer lock on Escape unwarps the OS cursor from window centre back to where it clicked, often emitting
+        // a synthetic pointermove right before pointerlockchange clears pointerLockElement.
+        window.addEventListener('keydown', (event) => {
+            if (event.code === 'Escape' && document.pointerLockElement === canvas) {
+                lockMuteUntil = performance.now() + 140;
+                skipLockedMoves = 2;
+            }
+        }, { capture: true });
+        document.addEventListener?.('pointerlockchange', () => {
+            const now = performance.now();
+            const nowLocked = document.pointerLockElement === canvas;
+            if (wasLocked && !nowLocked && recentLocked.length > 0) {
+                const cutoff = now - 65;
+                const clean = recentLocked.find((s) => s.t >= cutoff);
+                if (clean) restore(clean);
+            }
+            recentLocked.length = 0;
+            wasLocked = nowLocked;
+            lockedSpot = null;
+            lastDrag = null;
+            lastLockedStep = 0;
+            lockMuteUntil = now + 90;
+            skipLockedMoves = 2;
+        });
         // The end of a drag is also a click; only a still one takes the mouse.
         let pressed: [number, number] = [0, 0];
-        canvas.addEventListener('pointerdown', (event) => { pressed = [event.clientX, event.clientY]; });
+        canvas.addEventListener('pointerdown', (event) => {
+            pressed = [event.clientX, event.clientY];
+            if (event.button === 0 && document.pointerLockElement !== canvas) lastDrag = [event.clientX, event.clientY];
+        });
+        window.addEventListener('pointerup', () => { lastDrag = null; });
+        window.addEventListener('pointercancel', () => { lastDrag = null; });
         canvas.addEventListener('click', (event) => {
             if (document.pointerLockElement === canvas || Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) > 4) return;
+            lockMuteUntil = performance.now() + 90;
+            skipLockedMoves = 2;
+            lockedSpot = null;
+            lastLockedStep = 0;
+            recentLocked.length = 0;
             // Raw mouse movement where the system offers it. Refusal is fine: dragging still works.
             void Promise.resolve(canvas.requestPointerLock({ unadjustedMovement: true }))
                 .catch(() => Promise.resolve(canvas.requestPointerLock()).catch(() => undefined));
         });
         canvas.addEventListener('pointermove', (event) => {
-            if (this.grab?.(event.movementX, event.movementY)) return;
-            if (document.pointerLockElement === canvas || (event.buttons & 1) !== 0) turn(event);
+            const now = performance.now();
+            if (document.pointerLockElement === canvas) {
+                wasLocked = true;
+                if (now < lockMuteUntil && skipLockedMoves > 0) { skipLockedMoves--; return; }
+                if (!lockedSpot) lockedSpot = [event.clientX, event.clientY];
+                else if (event.clientX !== lockedSpot[0] || event.clientY !== lockedSpot[1]) return;
+                const dx = event.movementX, dy = event.movementY;
+                const step = Math.hypot(dx, dy);
+                const coalesced = event.getCoalescedEvents?.().length ?? 1;
+                if (coalesced <= 1 && step > 180 && step > Math.max(80, lastLockedStep * 5)) return;
+                lastLockedStep = step;
+                if (this.grab?.(dx, dy)) return;
+                while (recentLocked.length > 0 && now - recentLocked[0]!.t > 90) recentLocked.shift();
+                recentLocked.push(snapshot(now));
+                turnBy(dx, dy);
+                return;
+            }
+            if (now < lockMuteUntil || (event.buttons & 1) === 0) { lastDrag = null; return; }
+            if (!lastDrag) { lastDrag = [event.clientX, event.clientY]; return; }
+            const dx = event.clientX - lastDrag[0], dy = event.clientY - lastDrag[1];
+            lastDrag = [event.clientX, event.clientY];
+            if (this.grab?.(dx, dy)) return;
+            turnBy(dx, dy);
         });
         canvas.addEventListener('wheel', (event) => {
             event.preventDefault();
-            this.speed = Math.max(SLOWEST, Math.min(FASTEST, this.speed * Math.exp(-Math.sign(event.deltaY) * 0.18)));
+            // Two fingers drawn apart come as a wheel as well, with Ctrl that nobody holds.
+            if (event.ctrlKey) return;
+            this.speed *= Math.exp(-0.18 * notches(event));
         }, { passive: false });
         window.addEventListener('keydown', (event) => {
             if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || belongsTo(event)) return;
             const name = this.keys.of(event.code);
             if (!name || !STEERS.has(name)) return;
-            this.held.add(event.code);
             event.preventDefault();
+            if (this.walking && name === 'up') {
+                if (event.repeat) return;
+                if (!this.does('up')) this.jump = BUFFER;
+            }
+            this.held.add(event.code);
         });
         window.addEventListener('keyup', (event) => this.held.delete(event.code));
-        window.addEventListener('blur', () => this.held.clear());
+        window.addEventListener('blur', () => this.releaseKeys());
     }
 }
 
+/** How far the wheel went, a notch at most for each event. A touchpad sends dozens in one stroke, of a few pixels each: with a notch for each of them it knew only the least speed and the most. */
+function notches({ deltaY, deltaMode }: WheelEvent): number {
+    const pixels = deltaY * (deltaMode === WheelEvent.DOM_DELTA_LINE ? 33 : deltaMode === WheelEvent.DOM_DELTA_PAGE ? 800 : 1);
+    return Math.max(-1, Math.min(1, pixels / 50));
+}
+
 /** What the wheel can be set to, metres a second. */
-export const SLOWEST = 0.1, FASTEST = 2000;
+export const SLOWEST = 0.1, FASTEST = 2000, FLIGHT_SPEED = 40;
 
 /** A slider that was just moved or a button that was just clicked keeps the focus, and some keys belong to it. The others still steer. Over the list of keys none does. */
 export function belongsTo(event: KeyboardEvent): boolean {
     if (document.querySelector('dialog[open]')) return true;
     const { target, code } = event;
     if (target instanceof HTMLInputElement) return target.type !== 'checkbox' ? /^(Arrow|Page|Home|End)/.test(code) : code === 'Space';
-    if (target instanceof HTMLSelectElement) return true;
+    // A list that is shut keeps those that go through it. The letters steer: they went to its entries once, and W set somebody down among the willows on the other side of the world.
+    if (target instanceof HTMLSelectElement) return /^(Arrow|Page|Home|End|Space|Enter|Escape)/.test(code) || (CSS.supports('selector(:open)') && target.matches(':open'));
     return target instanceof HTMLElement && target.matches('button, summary, a') && code === 'Space';
 }

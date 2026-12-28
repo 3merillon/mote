@@ -1,6 +1,9 @@
 /**
  * WHY: says what each pass costs on the card. Timing every pass is not free, so that is done only while
  * somebody is looking. With the readouts hidden just the whole frame is timed, for the governor.
+ *
+ * Some browsers do not let a page time the card. The whole frame is reckoned there, from when the card says that it
+ * is done: `reckon`. Without it the governor and "automatic" in the settings heard nothing and did nothing.
  */
 import type { Gpu } from './device.ts';
 
@@ -11,7 +14,7 @@ const BLEND = 0.06;     // a running mean: the browser rounds each time to 0.1 m
 interface Slot { readonly buffer: GPUBuffer; names: string[]; busy: boolean }
 
 export class PassTimer {
-    /** Milliseconds for each pass, averaged over about the last second. */
+    /** Milliseconds for each pass, averaged over about the last second. One that does not run in every frame has what it costs a frame, and one that is off sinks to nothing. */
     readonly mean = new Map<string, number>();
     /** Called with the raw milliseconds of one frame. The bench listens here. */
     onFrame: ((passes: ReadonlyMap<string, number>) => void) | null = null;
@@ -23,8 +26,11 @@ export class PassTimer {
     private readonly slots: Slot[];
     private slot: Slot | null = null;
     private each = true;
+    private readonly gpu: Gpu;
+    private doneAt = 0;     // when the card was last heard to be done
 
     constructor(gpu: Gpu, passes = 40) {
+        this.gpu = gpu;
         const bytes = passes * 16;
         this.set = gpu.timed ? gpu.device.createQuerySet({ type: 'timestamp', count: passes * 2 }) : null;
         this.resolve = gpu.timed
@@ -67,6 +73,7 @@ export class PassTimer {
 
     /** Call after the frame was submitted. */
     collect(): void {
+        if (!this.set) this.reckon();
         const slot = this.slot;
         this.slot = null;
         if (!slot || slot.names.length === 0) return;
@@ -84,11 +91,23 @@ export class PassTimer {
             slot.busy = false;
             if (whole > 0 && whole < 1000) this.onWhole?.(whole);
             if (slot.names[0] === 'whole') return;
-            for (const [name, ms] of frame) {
-                const old = this.mean.get(name);
-                this.mean.set(name, old === undefined ? ms : old + (ms - old) * BLEND);
-            }
+            for (const [name, ms] of frame) if (!this.mean.has(name)) this.mean.set(name, ms);
+            for (const [name, old] of this.mean) this.mean.set(name, old + ((frame.get(name) ?? 0) - old) * BLEND);
             this.onFrame?.(frame);
         }, () => { slot.busy = false; });
+    }
+
+    /**
+     * How long the card was busy with this frame, without timing it: until it is done, from when it was given the frame or was done with the one before, whichever came later. The time from one frame's end to the
+     * next would not do: at sixty pictures a second that is a sixtieth of a second on any card, however fast, and "automatic" would halve the lines everywhere. It reads a little high, for the news takes its time.
+     */
+    private reckon(): void {
+        if (!this.onWhole) return;
+        const given = performance.now();
+        this.gpu.device.queue.onSubmittedWorkDone().then(() => {
+            const now = performance.now(), ms = now - Math.max(given, this.doneAt);
+            this.doneAt = now;
+            if (ms > 0 && ms < 1000) this.onWhole?.(ms);
+        }, () => undefined);
     }
 }

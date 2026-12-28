@@ -16,6 +16,9 @@ const REQUIRED: Readonly<Record<string, string>> = {
 /** As large as the card allows: the ground store is sized to fit them (`?room=`). */
 const AS_LARGE = ['maxBufferSize', 'maxStorageBufferBindingSize'] as const satisfies readonly (keyof GPUSupportedLimits)[];
 
+/** Bytes that the threads of one workgroup may share. What each program takes is added up by the check in shared.ts, for refine.wgsl has room for about a hundred words more and then the browser refuses it. */
+export const SHARED_ROOM = 25 * 1024;
+
 /**
  * What mote needs beyond the WebGPU defaults, which every card offers; everything else it uses is within them.
  * The device is asked for exactly these, never more, so a pass that needs more fails on the card it is made on
@@ -25,8 +28,8 @@ const AS_LARGE = ['maxBufferSize', 'maxStorageBufferBindingSize'] as const satis
  * parts. A pass that needs a ninth shares a store too, rather than raising a limit here.
  */
 const NEEDED: readonly { limit: 'maxComputeWorkgroupStorageSize'; least: number; words: (n: number) => string }[] = [
-    // emit.wgsl's shared arrays come to 24.6 KB; the 17 x 17 x 17 points of a brick's field alone are 19.2. The default is 16.
-    { limit: 'maxComputeWorkgroupStorageSize', least: 25 * 1024, words: (n) => `${Math.floor(n / 1024)} KB shared by one workgroup` },
+    // emit.wgsl and refine.wgsl take nearly all of it; the 17 x 17 x 17 points of a brick's field alone are 19.2 KB. The default is 16.
+    { limit: 'maxComputeWorkgroupStorageSize', least: SHARED_ROOM, words: (n) => `${Math.floor(n / 1024)} KB shared by one workgroup` },
 ];
 
 /**
@@ -64,6 +67,8 @@ export class NoGpu extends Error {
 export interface Gpu {
     readonly device: GPUDevice;
     readonly card: string;
+    /** Adapter identification and buffer ceiling for diagnostics and benchmark reports. */
+    readonly info?: { readonly vendor: string; readonly architecture: string; readonly description: string; readonly maxBufferGb: number };
     /** Whether passes can be timed on the card. */
     readonly timed: boolean;
     /** Whether splats win their pixels with 64-bit atomics. */
@@ -72,17 +77,25 @@ export interface Gpu {
     readonly hint: string;
     /** Every error the card or browser has reported, oldest first. */
     readonly errors: string[];
+    /** Give the pipelines needed during initial ground creation priority. */
+    readonly whose?: 'build';
 }
 
 /** `?atomics=32`: draw as a card without 64-bit atomics would, to compare the two on one card. */
 const narrow = new URLSearchParams(globalThis.location?.search).get('atomics') === '32';
 
+declare global {
+    interface Window { card?: Promise<GPUAdapter | null> }
+}
+
 export async function openGpu(onError: (message: string) => void): Promise<Gpu> {
     if (!navigator.gpu) {
         throw new NoGpu('This browser has no WebGPU.');
     }
-    // No wish for the fast card here: Chrome on Windows ignores it and says so in the console.
-    const adapter = await navigator.gpu.requestAdapter();
+    // No wish for the fast card, here or in index.html, which has asked already: Chrome on Windows ignores it and says so in the console. A card is good for one device.
+    const asked = window.card;
+    delete window.card;
+    const adapter = await (asked ?? navigator.gpu.requestAdapter());
     if (!adapter) throw new NoGpu('The browser did not offer a graphics card. Check that hardware acceleration is on in its settings.');
 
     // Read before the checks below, so a browser without `info` must still reach their plain message.
@@ -121,6 +134,18 @@ export async function openGpu(onError: (message: string) => void): Promise<Gpu> 
     void device.lost.then((info) => {
         if (info.reason !== 'destroyed') report(`The graphics card stopped drawing (${info.message || 'no reason given'}). Reload the page to start again.`);
     });
-    const { vendor, architecture } = adapter.info;
-    return { device, card: [vendor, architecture].filter(Boolean).join(' ') || 'unknown', timed, atomics64, hint: slowCardHint(maker, windows, adapter.features.has(ATOMICS64)), errors };
+    const adapterInfo = adapter.info as GPUAdapterInfo | undefined;
+    const vendor = adapterInfo?.vendor ?? '';
+    const architecture = adapterInfo?.architecture ?? '';
+    const description = adapterInfo?.description ?? '';
+    const maxBufferGb = Number((Math.min(adapter.limits.maxBufferSize, adapter.limits.maxStorageBufferBindingSize) / 2 ** 30).toFixed(2));
+    return {
+        device,
+        card: [vendor, architecture].filter(Boolean).join(' ') || 'unknown',
+        info: { vendor, architecture, description, maxBufferGb },
+        timed,
+        atomics64,
+        hint: slowCardHint(maker, windows, adapter.features.has(ATOMICS64)),
+        errors,
+    };
 }
