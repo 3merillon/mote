@@ -3,6 +3,24 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-29 · Sixteen rocks, local material review
+
+The owner flew the material tour and accepted this pass for the next terrain experiment. Three regional
+palettes use six roles and fixed rock IDs. The GPU table has 32 slots (8,288 bytes including the rules and
+materials). Refinement computes only the joints it uses. The same mineral bands drive colour and erosion on
+the rock and in the ground query for a stone. The tour and comparison controls remain for local review.
+
+One replay per path, median / p95 in ms, in flight, paced flight and zoom respectively.
+With 64-bit atomics, 7.30 / 9.21, 8.66 / 11.45 and 15.04 / 16.67. With 32-bit atomics,
+8.37 / 10.95, 9.98 / 12.63 and 15.83 / 17.90. Startup in these runs took 7.35 and 7.42 seconds.
+The comparison flights on 1.1 took 7.49 and 8.41 ms at the median. Treat these as individual runs.
+
+Nine of eleven focused GPU checks passed, including rebuilding the fields exactly, the plain path,
+overhangs, rock coverage, support for stones and GPU errors. Two checks remain open before release.
+The adjoining brick test counted 16 differences beyond a quarter cell (limit 8), with 15 near the fault
+on a repeat. The descent test saw median patch changes of 7/255 at both sites (limit 5).
+The same test on 1.1 also missed the target at 6 and 7. Keep the original thresholds for follow-up.
+
 ## 2026-12-28 · Mote 1.1, keeping the GPU busy
 
 ### Where the time went

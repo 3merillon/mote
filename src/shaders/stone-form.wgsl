@@ -50,5 +50,17 @@ fn stone_of(on: Stand, c: vec3i, size: u32, times: f32) -> Stone {
         let level = sqrt(1.0 - rise * rise);
         s.cuts[w] = pack4x8snorm(vec4f(level * cos(turn), level * sin(turn), rise, 0.5 / mix(1.25, 0.50, deep * unit(hash(b)))));
     }
+    if (R.shapes[kind].form == 1u && size <= 18u && on.r > 1.2 && unit(hash(m+51u)) < 0.26) {
+        let height = min(on.r * 1.04, 1.60);
+        let axis = beside(on.n);
+        let line = axis[0] * cos(angle) + axis[1] * sin(angle);
+        s.at = on.at * times;
+        s.x = line / (0.31*height*times);
+        s.y = cross(on.n,line) / (0.185*height*times);
+        s.z = on.n / (height*times);
+        s.bound = 1.07 * height * times;
+        s.power = 18.0;
+        s.cuts = vec4u(0u);
+    }
     return s;
 }

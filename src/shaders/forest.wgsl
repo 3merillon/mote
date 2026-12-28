@@ -92,7 +92,9 @@ fn too_large(at: vec3i, level: u32, spot: vec3f, strain: f32) -> f32 {
     let per_metre = F.focal / max(length(max(off, vec3f(0.0))), 0.15);
     let towards = normalize(middle + vec3f(1e-5));
     let sideways = length(F.speed - towards * dot(F.speed, towards));
-    return h * per_metre / max(F.detail * strain, sideways * 0.01 * per_metre / 32.0);
+    // Prepare the grain on approach. Keep the original budget at flight speed.
+    let near = smoothstep(17.0,21.0,f32(level)) * (1.0-smoothstep(6.0,52.0,length(F.speed)));
+    return h * per_metre / max(F.detail * strain * (1.0-0.14*near), sideways * 0.01 * per_metre / 32.0);
 }
 
 // Is a ball in the picture, or nearly? Asked by those who want finer ground and by those who count what is late.

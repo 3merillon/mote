@@ -10,6 +10,19 @@
 //
 // The hard beds here are the light ones of the colours (`bed_of`, field.wgsl), so painted bands and walls are the same ones. Uses field.wgsl and blocks.wgsl.
 
+const GRANITE   = 0u;
+const GNEISS    = 1u;
+const SLATE     = 2u;
+const LIMESTONE = 3u;
+const SANDSTONE = 4u;
+const BASALT    = 5u;
+// Mark families can be shared by unrelated IDs.
+const VEINED = 6u;
+const LAMINATED = 7u;
+const FERRIC = 8u;
+const RILLED = 9u;
+const POROUS = 10u;
+
 struct Stratum { low : f32, high : f32, hard : f32, lot : u32 }         // from where to where, metres in the beds
 struct BedAt { low : f32, high : f32, tone : f32, thin : f32, i : i32 }
 fn laid_at(t: f32, seed: u32) -> BedAt {
@@ -130,11 +143,349 @@ fn bands_at(s: Spot, d_: f32, slope: vec3f, kind: vec3f, ways: Ways, joints: Way
     return select(r, -r, here < 0.0);
 }
 // The same as a level does it, in its cells and outwards. `much`: how far there are any (`breaks_there`); the walls of a mountain have no low ones on them. `rock`: which it is, as in `style_at`.
-fn bands_out(s: Spot, level: u32, d: f32, slope: vec3f, kind: vec3f, ways: Ways, joints: Ways, how: vec3f, rock: Broken, much: f32, relief: f32) -> f32 {
+fn bands_out(s: Spot, level: u32, d: f32, slope: vec3f, kind: vec3f, ways: Ways, joints: Ways, how: vec3f, profile: u32, rock: Broken, much: f32, relief: f32) -> f32 {
     let cell = cell_size(level);
     var there = smoothstep(LEAST_BROKEN, ALL_BROKEN, much) * rock.much;
     if (level == LOW_AT) { there *= 1.0 - smoothstep(0.08, 0.25, tilt_of(slope, vec3f(ways.c) / WAY)); }
     if (there <= 0.0) { return 0.0; }
-    let l = layout_of(level, rock.kind == 0u, smoothstep(0.5, 1.0, relief));
-    return there * clamp(d - bands_at(s, d * cell, slope, kind, ways, joints, how, l) / cell, -l.most, l.most) * far_from_turn(s.at + vec3i(floor(s.rest / STEP)), 16384.0);
+    let bed = unpack4x8unorm(profile) * vec4f(vec3f(255.0/256.0), 1.0);
+    var l = layout_of(level, rock.role == 0u && bed.w == 0.0, smoothstep(0.5, 1.0, relief));
+    // Keep levels, painted bed boundaries and the movement budget. Resistance changes which beds survive.
+    l.need -= vec4f(vec2f((bed.x - 0.5) * 0.56), 0.0, 0.0);
+    l.pier *= bed.z * 2.0;
+    let strength = how * vec3f(1.0, bed.y * 2.0, 1.0);
+    var out = d - bands_at(s, d * cell, slope, kind, ways, joints, strength, l) / cell;
+    if (level == GREAT_AT && bed.w > 0.0) {
+
+        // Make a few of the resistant, folded beds into caps. Anchor to the parent
+        // surface so samples above and below a ledge agree on the same roof.
+        let rise = dot(normalize(slope), normalize(vec3f(ways.c)));
+        let warp = noise_in(s,18u,3717u);
+        let roof = altitude(s) - d * cell / max(0.75, rise) + 114.0*warp + 19.0*noise_in(s,16u,3719u);
+        let cap = laid_at(roof / 156.0, 69u);
+        let t = (roof / 156.0 - cap.low) / (cap.high - cap.low);
+        let ledge = 156.0 * (cap.high-cap.low) * (smoothstep(0.32,0.68,t)-t);
+        let hard = smoothstep(-0.30,0.55,cap.tone+0.75*warp);
+        out = mix(out, rise*ledge/cell, min(1.0,how.x)*bed.w*hard*smoothstep(0.68,0.94,rise));
+    }
+    return there * clamp(out, -l.most, l.most) * far_from_turn(s.at + vec3i(floor(s.rest / STEP)), 16384.0);
+}
+
+// Positive union with the parent field. There is no excavated skirt around a root.
+// A negative result means the original local rock gets its ordinary treatment.
+fn landmark(form: u32, w: Ways, s: Spot, level: u32, d: f32, much: f32) -> f32 {
+    // After the coarse mass is established, send tower faces through the same vaults as cliffs.
+    if (form==4u && level>BANDS_AT) { return -1.0; }
+    let site = relic_at(w,s,form);
+    let r = length(site.p);
+    if (site.width == 0.0 || r > 40.0) { return -1.0; }
+    let h = cell_size(level);
+    let coarse = level == GREAT_AT;
+    let height = mix(0.42,1.0,site.lot);
+    let budget = select(select(1.45,3.08,level==BANDS_AT),1.24,coarse);
+    let q = site.p;
+    let a = atan2(q.y,q.x+0.00001);
+    var edge = 0.0;
+    var broken = 1.0;
+    if (form == 4u) {
+        // Rounded rectangular chimney with a raised, broken parapet and corner pier.
+        let u = abs(q + vec2f(0.14*q.y,-0.14*q.x));
+        let box = max(u.x*0.88,u.y*1.23);
+        edge = min(site.width*0.91-box,site.width-length(u));
+        broken = 0.68+0.32*smoothstep(-2.0,2.0,0.52*q.x+q.y+3.0*sin(q.x*0.48+site.phase));
+    } else {
+        // Hold the centre below broken bark along the cut. The long
+        // buttresses are positive, tapering ridges on the original hillside.
+        let root = buttress_at(a,r,site);
+        let radial = r/site.width;
+        let bark = 0.036*sin(11.0*a+site.phase)+0.021*sin(24.0*a-0.5*site.phase);
+        let scale = site.width;
+        let width = scale*(0.91+bark);
+        let side = width-r + min(4.0,0.39*h);
+        // Make the trunk first, then raise a sharply bounded, incomplete shell
+        // along the very same axis at the four smaller scales. Neither boundary
+        // follows the rounded parent normal, even across a steep patch.
+        let cap = select(0.70,0.43,coarse);
+        var lift = min(budget*height*cap,d+side/h);
+        let rootHeight = select(select(1.45,2.74,level==LOW_AT),select(0.58,0.0,coarse),level<=BANDS_AT);
+        let spur = min(rootHeight*sqrt(root.y)*smoothstep(0.88,1.07,radial),d+(root.x+min(1.0,0.25*h))/h);
+        if (form==5u && radial>1.18 && root.x < -2.0) { return -1.0; }
+        if (level>=BANDS_AT) {
+            let outer = scale*(0.89+bark) - r;
+            let inner = r-scale*(0.595+0.47*bark);
+            let brokenBark = splinter(a,site.phase);
+            let end = scale*(brokenBark-0.36);
+            let shoulder = select(0.0,1.9,level==BANDS_AT);
+            let wall = min(min(outer,inner)+shoulder,end);
+            let groove = 0.5+0.5*sin(33.0*a+site.phase+0.88*sin(9.0*a));
+            let jag = 0.92+0.14*sin(8.0*a+site.phase)+0.08*cos(27.0*a);
+            let split = select(0.0,0.49,level>=18u)*pow(groove,4.0);
+            let up = min(budget*min(1.0,jag),d+(wall-split)/h);
+            let cut = 1.0-smoothstep(0.53,0.76,radial);
+            let slab = select(clamp(d+side/h,0.0,0.08)*(1.0-cut),lift,level==BANDS_AT);
+            lift = max(up,slab);
+            if (level>=17u && radial<1.02) {
+                // The surface below the rim breaks across the grain. A flat plane
+                // goes through samples in the same local 4 m interval.
+                let z = f32(across_way(w.c,s,0.0)&0xffffu)/IN_A_METRE;
+                let t = fract((z-d*h)*0.25+site.phase);
+                let plane = (smoothstep(0.35,0.65,t)-t)*4.0/h;
+                let crown = 1.0-smoothstep(0.73,0.90,radial);
+                let lower = select(0.11,0.79,level==LOW_AT);
+                lift = max(up,mix(lift,clamp(plane,-0.7,0.7)*cut-lower,crown));
+            }
+            // A second independent ridge descends beyond the foot. Suppress
+            // all the intervening little pillars so the root reads against bare ground.
+            if (radial>0.93) { lift=max(lift,spur); }
+            // At finer levels trim the rolled lip back to the same upright planes.
+            // Only the rim is trimmed. Leave gaps and the buttresses below it alone.
+            if (level>=18u && radial>0.52 && radial<0.98 && brokenBark>0.79) {
+                let trim = clamp(d+(wall-split)/h,-0.68,budget);
+                let near = 1.0-smoothstep(0.05,1.15,abs(wall));
+                lift = mix(lift,trim,near*smoothstep(0.79,1.0,brokenBark));
+            }
+        } else {
+            lift=max(lift,spur);
+        }
+        let trimLimit = select(0.0,-select(0.68,1.44,level==LOW_AT),level>=17u && radial<0.98);
+        return clamp(lift,trimLimit,budget)*min(1.0,6.5*much)*(1.0-smoothstep(36.5,40.0,r))*far_from_turn(s.at+vec3i(floor(s.rest/STEP)),16384.0);
+    }
+    edge += select(min(3.8,0.48*h),7.0,coarse);
+    if (edge < -2.7*h) { return -1.0; }
+    let lift = min(budget*height*broken,d+edge/h);
+    let fade = far_from_turn(s.at+vec3i(floor(s.rest/STEP)),16384.0);
+    return max(0.0,lift)*fade*min(1.0,1.9*much);
+}
+
+// Shared by brick refinement and the single-point query for the base of a stone.
+fn formation(sh: Shape, w: Ways, s: Spot, level: u32, d: f32, slope: vec3f, much: f32) -> f32 {
+    let h = cell_size(level);
+    let amount = min(1.0, 1.45 * much) * far_from_turn(s.at + vec3i(floor(s.rest / STEP)), 16384.0);
+    if (amount <= 0.0) { return 0.0; }
+    let x = across_way(w.a, s, 0.0);
+    let y = across_way(w.b, s, 0.0);
+    let z = across_way(w.c, s, 0.0);
+    let q = vec3u(x,y,z);
+    let rise = clamp(dot(slope, normalize(vec3f(w.c))), -1.0, 1.0);
+    if (sh.form == 2u) {
+        // Stretched drainage paths. Tributaries thin, divide and end independently.
+        let wash = drawn_out(q,20u,3100u);
+        let trunk = drawn_out(q,18u,3101u);
+        let branch = drawn_out(q,17u,3102u);
+        let runnel = drawn_out(q,16u,3103u);
+        let main = abs(trunk + 0.38*branch + 0.10*runnel);
+        let split = abs(branch - 0.35*trunk + 0.23*runnel);
+        let cut = 1.0-smoothstep(0.0,0.28,main);
+        let fork = (1.0-smoothstep(0.0,0.19,split))*smoothstep(-0.19,0.24,wash+trunk);
+        let exposure = mix(0.31,1.0,smoothstep(-0.32,0.17,wash)) * mix(0.35,1.0,smoothstep(0.015,0.28,1.0-rise));
+        let groove = mix(0.39-cut,0.13-fork,select(0.16,0.66,level>=19u));
+        return amount * exposure * clamp(select(1.12,2.48,level>=17u)*groove*select(1.0,0.4,level>20u),-1.38,0.68);
+    }
+    if (sh.form == 4u) {
+        // Porous limestone forms chambers and short arcades beneath a common roof.
+        // Each 32 m pocket picks its own axis. The field reaches zero before the
+        // coordinate wraps, even for a group of two doors and a high opening.
+        let cell = q >> vec3u(19u);
+        let seed = hash2(cell.x+12011u*cell.y,cell.z+3149u);
+        let centre = vec3f(q & vec3u(0x7ffffu))/IN_A_METRE - 16.0;
+        let bend = drawn_out(q,18u,3121u);
+        let apron = drawn_out(q,20u,3112u);
+        let fine = drawn_out(q,16u,3111u);
+        let local = select(centre,centre.yxz,(seed&4u)!=0u);
+        let chance = unit(hash(seed+1u));
+        let strength = smoothstep(0.0,0.09,min(0.98,0.88+0.25*apron)-chance);
+        let frame_ = 1.0-smoothstep(12.0,15.8,max(max(abs(local.x),abs(local.y)),abs(local.z)));
+        if (strength*frame_>0.0) {
+            let pair = unit(hash(seed+3u))<0.64;
+            let ax = local.x + 1.24*bend + 0.110*local.y + 3.3*(unit(hash(seed+2u))-0.5);
+            let az = local.z + 5.8*(unit(hash(seed+4u))-0.5) + 0.76*apron + 0.39*fine;
+            let rib = abs(local.y - 1.55*bend - 0.12*ax);
+            let span = mix(4.0,5.25,unit(hash(seed+5u)));
+            let x_ = select(ax,abs(ax)-span,pair);
+            let radius = select(4.46,2.96,pair)*(0.84+0.32*unit(hash(seed+6u)));
+            let floor_ = mix(3.1,6.0,unit(hash(seed+7u)));
+            let cap_ = az + select(0.0,1.2,pair && ax<0.0);
+            let portal = max(length(vec2f(x_,0.90*max(0.0,cap_))) - radius,-az-floor_);
+            let slit = max(length(vec2f(ax+0.18*az+1.5, max(0.0,az-7.0))) - 1.57,5.2-az);
+            let open = min(portal,select(30.0,slit,(seed&2u)!=0u));
+            let width = select(9.0,11.65,pair);
+            let outer = max(max(rib-3.75,az-10.2+0.08*ax),abs(ax)-width);
+            // Raise the piers first, then subtract the opening, including from existing
+            // rock. Limit the blind end of the chamber to preserve adjoining walls.
+            let tunnel = max(open,rib-10.8);
+            let want = max(min(d,outer/h),-tunnel/h);
+            let limit = select(1.11,1.95,level==LOW_AT);
+            let mould = clamp(d-want,-limit,select(0.67,1.21,level==LOW_AT));
+            let edge = 1.0-smoothstep(10.8,14.8,rib);
+            let wall = frame_*strength*edge;
+            if (wall>0.0) { return amount*wall*mould; }
+        }
+        // On vertical walls running water streaks, without stamping a stack of
+        // identical terraces. Only shallow pool rims follow the irregular beds.
+        let gentle = smoothstep(0.42,0.93,rise);
+        let t = (altitude(s)+10.0*apron+3.1*bend+0.65*fine)/5.8;
+        let bed = laid_at(t,3127u);
+        let phase = (t-bed.low)/(bed.high-bed.low);
+        let ledge = smoothstep(0.34,0.66,phase)-phase;
+        let rim = ledge * smoothstep(-0.42,0.51,bed.tone+apron) * min(5.8/h,2.65);
+        let flow = 0.32*bend+0.21*fine;
+        return amount*clamp(mix(flow,rim,gentle),-1.02,0.80);
+    }
+    // High shafts in scattered groves, with empty hillsides between them.
+    // A second, finer colonnade only outcrops along distinct belts.
+    let iron = sh.form == 3u;
+    let field = drawn_out(q,21u,3411u);
+    let sidewall = smoothstep(-0.26,0.23,rise);
+    var lift = 0.0;
+    for (var band=0u; band<2u; band++) {
+        let close = band==1u;
+        if (close && (level<16u || field < -0.14)) { break; }
+        let pitch = select(vec2u(32u,56u),vec2u(6u,10u),close);
+        let tile = pitch*u32(IN_A_METRE);
+        let c = q.xy+tile/2u;
+        let u = vec2f(c%tile)/IN_A_METRE-vec2f(pitch)*0.5;
+        let v = vec2f(q.xy%tile)/IN_A_METRE-vec2f(pitch)*0.5;
+        let first = dot(u,u)<dot(v,v);
+        let ij = select(q.xy/tile,c/tile,first);
+        let seed = hash2(ij.x*12011u+ij.y*16229u,select(3757u,3761u,first)+band);
+        let chance = smoothstep(-0.18,0.34,field);
+        let t = unit(seed);
+        let density = select(mix(0.007,0.23,chance),mix(0.08,0.98,chance),close)*select(1.0,0.49,iron);
+        let presence = smoothstep(-0.05,0.04,density-t);
+        if (presence==0.0) { continue; }
+        let size = unit(hash(seed+4u));
+        let offset = (vec2f(unit(hash(seed+6u)),unit(hash(seed+7u)))-0.5)*select(5.6,0.25,close);
+        let p = abs(select(v,u,first)-offset);
+        let width = select(mix(4.1,11.8,size),mix(1.86,2.56,size),close);
+        let edge = width - max(p.x,dot(p,vec2f(0.5,0.8660254)));
+        let height = mix(select(0.39,0.64,close),1.0,unit(hash(seed+10u)));
+        let limit = select(1.46,3.05,level==BANDS_AT || level==LOW_AT);
+        let shoulder = select(min(2.5,0.32*h),min(0.24,0.13*h),close);
+        let raised = min(limit*height,d+(edge+shoulder)/h);
+        lift = max(lift,raised*presence*select(1.0,smoothstep(-0.14,0.15,field),close));
+        if (!close && edge>0.0 && presence>0.8) { break; }
+    }
+    return amount * min(1.0,2.0*much) * lift * mix(0.25,1.0,sidewall);
+}
+
+// How rock is split: joints, columns and layers are families of planes (`Ways`, blocks.wgsl).
+fn down_to(deep: f32) -> u32 { return bitcast<u32>(i32(floor(deep * IN_A_METRE))); }
+// A layer's tone, -1 to 1, with layers of about `wide` metres.
+fn layer(at: u32, wide: f32, seed: u32) -> f32 {
+    let w = u32(wide * IN_A_METRE);
+    let i = at / w;
+    let h = hash2(i, seed);
+    let edge = 0.25 + 0.5 * unit(hash(h));
+    return 2.0 * mix(unit(h), unit(hash2(i + 1u, seed)), smoothstep(edge - 0.14, edge + 0.14, f32(at % w) / f32(w))) - 1.0;
+}
+// How far the nearest split is, metres, and how much it shows, 0 to 1. `come`: a slow wave, along which it opens and closes: no crack in a
+// hillside runs from end to end like a ruled line. `broken`: a quick one, which leaves gaps in it.
+fn split(at: u32, wide: f32, seed: u32, come: f32, broken: f32) -> vec2f {
+    let w = u32(wide * IN_A_METRE);
+    let h = hash2(at / w, seed);
+    return vec2f(abs(f32(at % w) / f32(w) - mix(0.22, 0.78, unit(h))) * wide, smoothstep(0.35, 1.0, unit(hash(h)) + 0.9 * come + 0.9 * broken));
+}
+fn down_way(ways: Ways, n: vec3f) -> vec3i { return select(ways.b, ways.a, abs(dot(vec3f(ways.a), n)) < abs(dot(vec3f(ways.b), n))); }
+
+// One set of coordinates for the exposed minerals in both the distance field
+// and the colour. The 4 m and 50 cm waves bend the rock. Finer crumbling at
+// the edges (rough) only modulates the pigment. Widths are in metres.
+struct Lamina { at: u32, wide: f32, seed: u32, thin: f32, fine: u32 }
+fn mineral(p: u32, w: Ways, s: Spot, deep: f32, b: vec2f, rough: f32, n: vec3f) -> Lamina {
+    switch p {
+        case GNEISS: {
+            let q = down_to(deep + 0.76*b.y + 0.32*b.x + 0.52*rough);
+            return Lamina(q,0.24,822u,0.045,821u);
+        }
+        case SLATE: {
+            let q = across_way((w.a*13+w.c*9)/16,s,0.10*b.x+0.22*b.y+0.5*rough);
+            return Lamina(q,0.12,832u,0.016,831u);
+        }
+        case SANDSTONE: {
+            let i = u32(i32(floor(deep/1.1 + 0.15*b.x)));
+            let slant = 1.1*(unit(hash2(i,852u))-0.5);
+            let across_ = f32(across_way(w.a,s,0.0)&0xfffffu)/IN_A_METRE;
+            return Lamina(down_to(deep+slant*across_+0.03*b.x+0.25*rough),0.14,854u,0.035,853u);
+        }
+        case LAMINATED,FERRIC: {
+            let iron = p==FERRIC;
+            let q = down_to(deep + 0.12*rough + 0.02*b.x);
+            return Lamina(q,select(0.068,0.44,iron),3511u,select(0.009,0.053,iron),3512u);
+        }
+        case RILLED: {
+            let q = across_way(w.a,s,0.21*b.y+0.07*b.x+0.34*rough);
+            return Lamina(q,0.42,3521u,0.09,3522u);
+        }
+        case POROUS: {
+            let q = across_way(w.c,s,0.15*b.x+0.07*b.y+0.81*rough);
+            return Lamina(q,0.15,3531u,0.017,3532u);
+        }
+        case GRANITE: {
+            let q = across_way((w.a*11+w.c*7)/16,s,0.16*b.y+0.075*b.x+0.24*rough);
+            return Lamina(q,0.71,3131u,0.013,0u);
+        }
+        case VEINED: {
+            let q = across_way((w.a*9+w.c*13)/16,s,0.19*b.x+0.06*b.y+0.56*rough);
+            return Lamina(q,0.49,3501u,0.021,0u);
+        }
+        case LIMESTONE: {
+            let q = across_way(down_way(w,n),s,0.10*b.x+0.08*b.y+rough);
+            return Lamina(q,0.17,843u,0.060,0u);
+        }
+        default: {
+            return Lamina(across_way(w.c,s,0.45*b.x+0.3*b.y+rough),0.9,865u,0.0,0u);
+        }
+    }
+}
+fn coarse_line(m: Lamina) -> f32 { return layer(m.at,m.wide,m.seed); }
+fn fine_line(m: Lamina) -> f32 { return layer(m.at,m.thin,m.fine); }
+
+// Recess softer rock around the resistant lenses. Only two scales receive
+// displacement, each once. A lens terminates along its length wherever
+// exposure runs out. Material boundaries use the normal rock.much fade.
+fn cuts_lines(level: u32) -> bool { return level==24u || level==26u; }
+fn wear_at(sh: Shape, w: Ways, s: Spot, level: u32, d: f32, fold: f32, face: vec3f, broken: f32) -> f32 {
+    let p = sh.bits>>24u;
+    let wear = f32(sh.per>>24u)/255.0;
+    let fine = level==26u;
+    let vein = p==GRANITE || p==VEINED;
+    if (wear==0.0 || (!fine && vein) || (fine && (p==LIMESTONE || p==BASALT))) { return 0.0; }
+    let slope = dot(face,vec3f(w.c))/WAY;
+    let exposed = smoothstep(0.04,0.36,1.0-slope)*smoothstep(0.035,0.55,broken);
+    if (exposed<=0.0) { return 0.0; }
+    let ripple = RIPPLE*noise_in(s,10u,33u) + RIPPLE_FINE*noise_in(s,7u,35u);
+    // Granite veins fade in and out with the same slow blotches as
+    // their pale seams. The long lava flows follow that bend as well.
+    var bend = 0.0;
+    if (p==BASALT || p==GRANITE) {
+        bend = noise_in(s,15u,38u)+0.6*noise_in(s,13u,37u);
+    } else { bend = noise_in(s,10u,34u); }
+    let b = vec2f(ripple/RIPPLE,bend);
+    var deep = 0.0;
+    if (p==GNEISS || p==SANDSTONE || p==LAMINATED || p==FERRIC) {
+        deep = altitude(s)-d*cell_size(level)+fold+ripple;
+    }
+    let m = mineral(p,w,s,deep,b,0.0,face);
+    var change = 0.0;
+    if (vein || p==LIMESTONE) {
+        // Veins protect the ridge. Dissolution furrows in carbonate recede.
+        let seam = split(m.at,m.wide,m.seed,b.y,0.0);
+        change = (1.0-smoothstep(0.22*m.thin,m.thin,seam.x))*seam.y;
+        if (!vein) {
+            let faces = abs(vec2f(dot(vec3f(w.a),face),dot(vec3f(w.b),face)))/WAY;
+            change *= -smoothstep(0.02,0.22,abs(faces.x-faces.y));
+        }
+    } else {
+        var tone = 0.0;
+        if (fine) { tone=fine_line(m); } else { tone=coarse_line(m); }
+        change = smoothstep(-0.07,0.76,tone) - 0.46*smoothstep(0.03,0.75,-tone);
+        if (p==SANDSTONE) {
+            // Cross-beds end where the dip changes or the local 64 m axis turns.
+            let phase = fract(deep/1.1 + 0.15*b.x);
+            let across_ = f32(across_way(w.a,s,0.0)&0xfffffu)/IN_A_METRE;
+            change *= smoothstep(0.0,0.063,min(phase,1.0-phase))*smoothstep(0.0,0.18,min(across_,64.0-across_));
+        }
+    }
+    let patch_ = 0.32+0.68*smoothstep(-0.35,0.29,0.71*b.y-0.42*b.x);
+    return 0.91*wear*exposed*patch_*change;
 }

@@ -182,20 +182,31 @@ export async function buildGround(card: Gpu, room: Room = roomOf(Math.min(ROOM_S
     let started = false;
     let rule: RockRule = ROCK_RULE;
     const kinds: Record<RockName, Rock> = { ...ROCKS };
-    const figures = device.createBuffer({ label: 'rocks', size: rockFigures(rule, kinds).byteLength, usage: GPUBufferUsage.UNIFORM | COPY_DST });
+    const initial = rockFigures(rule, kinds);
+    const figures = device.createBuffer({ label: 'rocks', size: initial.byteLength, usage: GPUBufferUsage.UNIFORM | COPY_DST });
+    device.queue.writeBuffer(figures, 0, initial);
     const whose = [gatherAsks(gpu, 'family'), gatherAsks(gpu, 'split'), gatherAsks(gpu, 'keep')] as const;
-    const tell = (): void => { device.queue.writeBuffer(figures, 0, rockFigures(rule, kinds)); started = false; };
-    tell();
+    const tell = (next: RockRule, table: typeof kinds): void => {
+        const bytes = rockFigures(next, table);
+        device.queue.writeBuffer(figures, 0, bytes);
+        started = false;
+    };
     const wide = Math.ceil(nodeCount / 64);
 
     const ground: Ground = {
         rockFigures: figures,
         rock(name, change) {
-            if (change) { kinds[name] = { ...kinds[name], ...change, breaks: { ...kinds[name].breaks, ...change.breaks } }; tell(); }
+            if (change) {
+                const updated = { ...kinds[name], ...change, id: kinds[name].id, breaks: { ...kinds[name].breaks, ...change.breaks } };
+                const next = { ...kinds, [name]: updated };
+                if ([rule.plains,rule.palette,rule.summits].some(p => p.includes(name))) tell(rule, next);
+                else rockFigures(rule, next); // validate only. Switching palettes uploads the entire table.
+                kinds[name] = updated;
+            }
             return kinds[name];
         },
         rocks(change) {
-            if (change) { rule = { ...rule, ...change }; tell(); }
+            if (change) { const next = { ...rule, ...change }; tell(next, kinds); rule = next; }
             return rule;
         },
         pageCount: nodeCount, unit: STEP, splatCount: splats, chunkCount: chunks, room, bytes, spare,

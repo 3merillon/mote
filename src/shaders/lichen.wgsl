@@ -52,9 +52,9 @@ fn age_for(share: f32) -> f32 {
 struct Lichen { spot : Spot, grey : Disc, bright : Disc, a : f32, b : f32, unseen : vec2f, shown : vec2f, h : f32, speck : f32 }
 
 const GREY_CRUST = vec3f(0.320, 0.325, 0.292);
-const MAP_CRUST = vec3f(0.235, 0.255, 0.085);
+const MAP_CRUST = vec3f(0.199, 0.223, 0.085);
 const OLD_MAP = vec3f(0.280, 0.305, 0.198);       // a map lichen that has lost its yellow
-const ORANGE_CRUST = vec3f(0.420, 0.185, 0.045);
+const ORANGE_CRUST = vec3f(0.348, 0.149, 0.047);
 const BETWEEN = vec3f(0.030, 0.030, 0.026);
 const RIM = 0.0014;             // metres
 const RIMS = 0.20;              // of a bright disc is rim, on the whole
@@ -70,31 +70,52 @@ fn with_crusts(stone: vec3f, bears: vec3f, old: f32, l: Lichen) -> vec3f {
     let grey = 0.75 * much.y * much.y; let map = 0.65 * much.x * much.x; let orange = 0.65 * much.z * much.z;
     let share = vec2f(thick(grey, l.b, l.unseen.y), thick(map + orange, l.a, l.unseen.x));
     let of_map = map / max(map + orange, 1e-4);
-    let bright = mix(ORANGE_CRUST, mix(MAP_CRUST, OLD_MAP, 0.25), of_map);
+    // Far orange crust includes the dark lip, bare pores and the stone between lobes.
+    let bright = mix(ORANGE_CRUST * vec3f(0.887,0.935,1.046), mix(MAP_CRUST, OLD_MAP, 0.25), of_map);
     let greys = mix(stone, mix(GREY_CRUST, BETWEEN, SEAMS), share.x);
     let brights = mix(bright, BETWEEN, RIMS * of_map);
     if (l.shown.x <= 0.0) { return mix(greys, brights, share.y); }
     // Close by, each by itself. How far the spot lies within its disc, metres, and how far from where that meets the next.
     let age = vec2f(age_for(share.x), age_for(share.y));
-    let ragged = frayed_at(l.spot) + 0.0011 * clamp(l.speck, -1.5, 1.5);
+    // Different lobes fringe adjacent colonies. Edges split around tiny bare pockets.
+    let fibre = clamp(0.88*l.speck+0.29*l.b-0.17*l.a,-1.0,1.0);
+    let ragged = 1.12*frayed_at(l.spot) + 0.0019*fibre;
     let in_ = min(age - vec2f(l.grey.first, l.bright.first), vec2f(1.0)) * WIDEST + ragged;
     let meets = 0.5 * (vec2f(l.grey.next - l.grey.first, l.bright.next - l.bright.first)) * WIDEST;
     let soft = 0.4 * l.h;
-    let there = smoothstep(vec2f(-soft), vec2f(soft), in_);
+    let there = smoothstep(vec2f(-soft),vec2f(soft),in_);
     let seam = vec2f(select(0.0, 1.0, l.grey.next < age.x), select(0.0, 1.0, l.bright.next < age.y));
     if (all(there <= vec2f(0.0))) {
         let bare = mix(greys, stone, l.shown.x);
         return mix(mix(bare, brights, share.y), bare, l.shown.y);
     }
-    let crumbs = (1.0 + 0.35 * clamp(l.speck, -1.0, 1.0)) * (1.0 + 0.30 * clamp(crumbs_at(l.spot, l.h), -1.5, 1.5));
-    let edge = 1.0 - smoothstep(0.0015, 0.0050, min(in_.x, mix(1.0, meets.x, seam.x)));
-    let own = mix(0.60, 1.40, l.grey.odd) * crumbs * (0.92 + 0.25 * edge);
+    let micro = clamp(crumbs_at(l.spot,l.h),-1.2,1.2);
+    let flecks = kept(0.016,l.h).x;
+    let pore = flecks*smoothstep(0.45,1.19,micro-0.40*fibre);
+    let crumbs = (1.0 + 0.23*fibre)*(1.0 + 0.22*micro);
+    let edge = 1.0-smoothstep(0.0008,0.0050,min(in_.x,mix(1.0,meets.x,seam.x)));
+    let own = mix(0.74,1.24,l.grey.odd)*crumbs*(0.90+0.29*edge);
     var near = mix(stone, mix(GREY_CRUST * own, BETWEEN, 0.40 * seam.x * thin_line(abs(meets.x + 0.5 * ragged), 0.0007, l.h)), there.x);
-    near = mix(greys, near, l.shown.x);
+    near = mix(greys,mix(near,stone,0.65*pore*there.x),l.shown.x);
     let is_map = l.bright.odd < of_map;
     let rim = max(1.0 - smoothstep(RIM - soft, RIM + soft, in_.y), seam.y * thin_line(meets.y, 0.0012, l.h));
     // Some are a fresh yellow, some old and grey green.
     let tone = mix(0.75, 1.25, fract(l.bright.odd * 17.0)) * crumbs;
     let map_ = mix(MAP_CRUST, OLD_MAP, 0.5 * fract(l.bright.odd * 41.0));
-    return mix(mix(near, brights, share.y), mix(near, select(ORANGE_CRUST * tone, mix(map_ * tone, BETWEEN, rim), is_map), there.y), l.shown.y);
+    let lip = thin_line(abs(in_.y-0.0028),0.0014,l.h);
+    let pigment = mix(select(ORANGE_CRUST,map_,is_map)*tone*(0.90+0.28*lip), BETWEEN, rim*select(0.41,0.81,is_map));
+    let flake = mix(near,pigment,(1.0-0.73*pore)*there.y);
+    return mix(mix(near,brights,share.y),flake,l.shown.y);
+}
+
+// Shaded moss pillows, tiny lighter shoot tips and bare creases. Both present and parent
+// reuse the existing filtered grains. The broad colour survives when the detail disappears.
+fn moss_on(colour: vec3f, l: Lichen, grain: f32) -> vec3f {
+    let tuft = kept(0.27,l.h).x;
+    if (tuft <= 0.0) { return colour; }
+    let raised = smoothstep(-0.58,0.70,0.56*l.a-0.32*l.b+0.40*grain+0.35*l.speck);
+    let velvet = smoothstep(-0.29,0.52,l.speck+0.10*l.a);
+    let light = mix(vec3f(0.53,0.62,0.49),vec3f(1.38,1.32,1.04),raised);
+    let tips = kept(0.023,l.h).x*velvet*(0.22+raised);
+    return mix(colour,colour*(light+vec3f(0.43,0.30,0.07)*tips),tuft);
 }

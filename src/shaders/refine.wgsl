@@ -28,7 +28,7 @@ override KEEP_LAND : bool = false;
 @group(0) @binding(5) var<storage, read> queue_in : RefineQueueRead;   // only referenced by `main_queued`; binding 4 reserved for check/again.ts `fresh`
 @group(0) @binding(6) var<uniform> RULE : RockFigures;      // the first part of the figures of the rocks
 
-// What the threads share here is all but full: some 430 bytes are left of the 25 KB that the device is asked for (`SHARED_ROOM`, src/gpu/device.ts; the check of src/check/shared.ts counts them).
+// What the threads share here is all but full: see src/check/shared.ts for the margin in the 25 KB that the device is asked for (`SHARED_ROOM`, src/gpu/device.ts; the check of src/check/shared.ts counts them).
 
 // The 11 x 11 x 11 parent weights needed, two to a word as they are stored: 6 words a row.
 var<workgroup> src : array<u32, 726>;
@@ -54,12 +54,14 @@ var<workgroup> in_beds : array<atomic<u32>, 3>;     // by their turn: from the f
 // how rocky it is, then the folds and the ripples of the beds. How long they are, in bits, and their seeds.
 var<workgroup> waves : array<u32, 175>;
 
-var<workgroup> joints : array<array<u32, 3>, 6u * STYLES>;    // of each kind of rock: in the first four places the four sets of its blocks, or, where there are none any more, the two ways of the size before; then the two of the size that is broken out here (blocks.wgsl)
-fn joints_from(kind: u32, k: u32, own: bool) -> u32 { return 6u * kind + select(0u, 4u, own && k >= BLOCKS); }
+fn joint_for(kind: u32, k: u32, own: bool, turn: u32) -> Ways {
+    return joints_of(ways, RULE.shapes[kind], k, turn);
+}
+
 var<workgroup> nearness : array<atomic<u32>, 8>;     // how near the corners the nearest of the large stones lies that break by now: `to_stone`
 var<workgroup> leans : array<vec2f, 8>;            // how the land rises on the whole there, along the joints and square to them (`land_along`)
 var<workgroup> soils : array<f32, 8>;              // and how deep soil lies, where a meadow closes
-var<workgroup> sorts : array<vec2f, 8>;             // which province of rock the corners lie in, and how layered it is there
+var<workgroup> sorts : array<vec3f, 8>;             // which province of rock the corners lie in, and how layered it is there
 var<workgroup> ways : Ways;     // one orientation for the whole brick
 @compute @workgroup_size(GROUP)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
@@ -110,7 +112,7 @@ fn refine_brick(list: u32, part: u32, l: u32, halves: bool, kept: bool) {
         var want = kept;
         if (!kept) {
             // Relief (0 to 2) and how rocky it is (9, 10); and where ledges are cut the kind of rock (5 to 8), its folds (11 to 14) and the brick's middle.
-            want = of_ < 3u || of_ == 9u || of_ == 10u || (k >= 0 && ((of_ >= 5u && of_ <= 8u) || (of_ >= 11u && of_ <= 14u) || l >= 184u))
+            want = (cuts_lines(job.level) && of_>=11u && of_<=14u) || of_ < 3u || of_ == 9u || of_ == 10u || (k >= 0 && ((of_ >= 5u && of_ <= 8u) || (of_ >= 11u && of_ <= 14u) || l >= 184u))
                 // Blocks read which rock it is, mud and sand how dry it is, whether splats are made of the brick or not.
                 || (block_level(job.level) >= 0 && ((of_ >= 3u && of_ <= 8u) || of_ >= 21u)) || (job.level >= CLAY_FROM && (of_ == 3u || of_ == 4u));
         } else if (l >= 120u && l < 168u) {
@@ -171,12 +173,6 @@ fn refine_brick(list: u32, part: u32, l: u32, halves: bool, kept: bool) {
         if (block_level(job.level) >= 0) { look_for_stones(list, job.level, l); }
         if (k >= 0 && l >= 32u && l < 32u + 3u * TABLED) { lay(job, u32(k), l - 32u); }
         if (k >= 0 && l == 96u) { rock = rock_of(u32(k)); }
-        if (busy && block_level(job.level) >= 0 && l < 6u * STYLES) {
-            let size = u32(block_level(job.level));
-            let place = l % 6u;
-            let k = select(size - min(size, 1u), size, place >= 4u);
-            joints[l] = pack_joints(joints_of(ways, RULE.shapes[l / 6u], k, select(place & 1u, place, k < BLOCKS)));
-        }
         if (kept && l == 97u) {        // the colours show beds of every size, and the thickest have the widest faults
             made[list].rock = rock_of(0u);
             made[list].deep = deep_of(job);
@@ -564,9 +560,10 @@ fn breaks_here(job: Job, origin: vec3i, w: vec3u, d: f32, much: vec2f) -> f32 {
     let size = u32(block_level(level));
     let f = vec3f(between_corners(w.x), on_side(w.yz));
     var face = vec3f(0.0);
-    if (size >= COLUMNS_IN && size <= COLUMNS_IN + 1u) { face = mix(mix(mix(facing[0], facing[1], f.x), mix(facing[2], facing[3], f.x), f.y), mix(mix(facing[4], facing[5], f.x), mix(facing[6], facing[7], f.x), f.y), f.z); }
+    if (cuts_lines(level) || (size >= COLUMNS_IN && size <= COLUMNS_IN + 1u)) { face = mix(mix(mix(facing[0], facing[1], f.x), mix(facing[2], facing[3], f.x), f.y), mix(mix(facing[4], facing[5], f.x), mix(facing[6], facing[7], f.x), f.y), f.z); }
     let sort = mix(mix(mix(sorts[0], sorts[1], f.x), mix(sorts[2], sorts[3], f.x), f.y), mix(mix(sorts[4], sorts[5], f.x), mix(sorts[6], sorts[7], f.x), f.y), f.z);
-    let rock = style_at(RULE.rule.borders, sort.x, sort.y, level);
+    let relief = mix(mix(mix(corners[0].x, corners[1].x, f.x), mix(corners[2].x, corners[3].x, f.x), f.y), mix(mix(corners[4].x, corners[5].x, f.x), mix(corners[6].x, corners[7].x, f.x), f.y), f.z);
+    let rock = style_at(RULE.rule, sort.z, sort.x, sort.y, level);
     if (rock.much <= 0.0) { return 0.0; }
     var out = 0.0;
     var built = unbuilt(d);
@@ -583,10 +580,17 @@ fn breaks_here(job: Job, origin: vec3i, w: vec3u, d: f32, much: vec2f) -> f32 {
         // Blocks show on walls alone. Those of a large stone show all round it.
         shows = max(on_walls(tilt_of(slope, vec3f(ways.c) / WAY)), stony(off) / STONES_BREAK);
     }
-    if (level <= BANDS_AT || (level == LOW_AT && shows <= 0.0)) {
-        let relief = mix(mix(mix(corners[0].x, corners[1].x, f.x), mix(corners[2].x, corners[3].x, f.x), f.y), mix(mix(corners[4].x, corners[5].x, f.x), mix(corners[6].x, corners[7].x, f.x), f.y), f.z);
+    if (RULE.shapes[rock.kind].form >= 3u && level <= 22u && blocks_at(level)) {
+        let raised = landmark(RULE.shapes[rock.kind].form,ways,at,level,d,max(much.x,much.y));
+        if (raised >= 0.0) { return raised * rock.much; }
+    }
+    let spire = RULE.shapes[rock.kind].form == 1u || RULE.shapes[rock.kind].form == 3u;
+    if (level < BANDS_AT || (!spire && (level == BANDS_AT || (level == LOW_AT && shows <= 0.0 && RULE.shapes[rock.kind].form != 4u)))) {
         let kind = mix(mix(mix(kinds[0].xyz, kinds[1].xyz, f.x), mix(kinds[2].xyz, kinds[3].xyz, f.x), f.y), mix(mix(kinds[4].xyz, kinds[5].xyz, f.x), mix(kinds[6].xyz, kinds[7].xyz, f.x), f.y), f.z);
-        return bands_out(at, level, d, slope, kind, ways, unpack_joints(joints[joints_from(rock.kind, 0u, false) + turned]), vec3f(RULE.rule.bands, RULE.rule.gullies, RULE.rule.piers), rock, much.x, relief);
+        return bands_out(at, level, d, slope, kind, ways, joint_for(rock.kind, 0u, false, turned), vec3f(RULE.rule.bands, RULE.rule.gullies, RULE.rule.piers), RULE.shapes[rock.kind].strata, rock, much.x, relief);
+    }
+    if (RULE.shapes[rock.kind].form != 0u && RULE.shapes[rock.kind].form < 5u && level >= BANDS_AT && level <= 22u) {
+        return formation(RULE.shapes[rock.kind],ways,at,level,d,slope,max(much.x,much.y)) * rock.much;
     }
     // The larger pieces first, for the smaller lie on their faces.
     for (var old = min(size, 1u) + 1u; old > 0u; old--) {
@@ -595,11 +599,16 @@ fn breaks_here(job: Job, origin: vec3i, w: vec3u, d: f32, much: vec2f) -> f32 {
         if (k < BLOCKS && shows <= 0.0 && (k < COLUMNS_IN || RULE.shapes[rock.kind].columns <= 0.0)) { continue; }
         let broken = much[old - 1u] * rock.much;
         let whole = break_wave(2u * old - 1u, at.at, whole_bits(k), whole_seed(k)) + chipped;
-        let first = joints_from(rock.kind, k, old == 1u);
         var bent = 0.0;
         if (k >= COLUMNS_IN) { bent = break_wave(2u * old - 2u, at.at, bend_bits(k), bend_seed(k)); }
-        if (k < BLOCKS && !is_column(k, bent, RULE.shapes[rock.kind])) { built = build(built, rock.kind, unpack_joints(joints[first + turned]), RULE.shapes[rock.kind], at, level, k, d, slope, broken, whole, shows); continue; }
-        out += broken * size_out(unpack_joints(joints[first + u32(bent > 0.0)]), RULE.shapes[rock.kind], at, level, k, bent, whole, face);
+        if (k < BLOCKS && !is_column(k, bent, RULE.shapes[rock.kind])) { built = build(built, rock.kind, joint_for(rock.kind, k, old == 1u, turned), RULE.shapes[rock.kind], at, level, k, d, slope, broken, whole, shows); continue; }
+        out += broken * size_out(joint_for(rock.kind, k, old == 1u, u32(bent > 0.0)), RULE.shapes[rock.kind], at, level, k, bent, whole, face);
+    }
+    if (cuts_lines(level)) {
+        // All four folds already fit in the corner sums at these levels.
+        let a = mix(mix(kinds[0].w,kinds[1].w,f.x),mix(kinds[2].w,kinds[3].w,f.x),f.y);
+        let b = mix(mix(kinds[4].w,kinds[5].w,f.x),mix(kinds[6].w,kinds[7].w,f.x),f.y);
+        out += wear_at(RULE.shapes[rock.kind],ways,at,level,d,mix(a,b,f.z),face,much.x)*rock.much;
     }
     return in_all(out + moved(d, built.want)) * far_from_turn(at.at, 16384.0);
 }
@@ -852,7 +861,7 @@ fn corner(list: u32, job: Job, l: u32, kept: bool) {
     let at = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
     let arid = arid_of(at, vec2f(wide[24u + l], wide[32u + l]));
     soils[l] = RULE.rule.meadows * deep_soil(relief, arid);
-    sorts[l] = vec2f(province_of(wide[168u + l] + 0.5 * wide[176u + l], relief, sand_from(arid), kind), layered(kind));
+    sorts[l] = vec3f(province_of(wide[168u + l] + 0.5 * wide[176u + l], relief, sand_from(arid), kind), layered(kind), district(relief,sand_from(arid),kind));
     if (job.level >= CLAY_FROM) {
         let flat_ = RULE.rule.pans * pans_in(sand_from(arid), relief);
         var clay = 0.0;

@@ -1,3 +1,4 @@
+import { geology } from './geology.ts';
 /**
  * WHY: the ground as a scene of the page: the planet with its weather, the day and the year, where the walk begins and how the eye comes down to it.
  * What the panel shows of all that, and what `window.mote` can turn, is handed to the page from here.
@@ -50,7 +51,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         return date;
     };
     const rest = renderer.setScene(scene);
-    const day = new Day(place.at, HOURS);
+    const day = new Day(place.at, place.hours ?? HOURS);
     look.sun = day.sun;
     const at_ = (hours: number): void => { day.set(hours); look.sun = day.sun; };
     let dragging = false;
@@ -81,16 +82,31 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         camera.walking = on;
     };
     const at = (away: number): Vec3 => place.at.map((v) => v / Math.hypot(...place.at) * away) as Vec3;
-    const home = (): void => {
-        const eye = at(RADIUS + 15000);
+    // Preset overlooks use the surveyed ground radius. Foot views use normal terrain-following landing.
+    const visit = (view?: string): void => {
+        // Keep the first survey as a repeatable comparison after moving the
+        // featured ironstone stop to the petrified grove.
+        if (place === PLACES.ironstone && view === 'original') {
+            place = PLACES.oldiron;
+            day.move(place.at);
+            at_(PLACES.oldiron.hours);
+        }
+        const current = place === PLACES.oldiron ? PLACES.ironstone : place;
+        showTour(tour.findIndex(n => PLACES[n] === current),place === PLACES.oldiron ? 'original' : view);
+        const survey = place.survey;
+        const lift = view === 'air' ? 225 : view === 'ridge' ? 26 : view === 'foot' ? 0 : survey?.above ?? 0;
+        const overhead = !!survey && lift > 0;
+        const eye = at(overhead ? survey.ground + lift : RADIUS + 15000);
         const ahead = gaze(place);
         camera.look(eye, eye.map((v, k) => v + ahead[k]!) as Vec3);
-        walk(true);
+        walk(!overhead);
+        if (survey) camera.pitch = view === 'air' ? -0.32 : view === 'ridge' ? -0.45 : view === 'foot' ? -0.15 : survey.pitch;
         camera.speeds = { foot: 3, air: FLIGHT_SPEED };
-        landing = true;
+        landing = !overhead;
         stood = still = height = 0;
         walker.forget();
     };
+    const home = (): void => visit();
     const orbit = (): void => {
         walk(false);
         walker.forget();
@@ -106,12 +122,37 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         if (next !== place) {
             place = next;
             day.move(place.at);
+            if (place.hours !== undefined) day.set(place.hours);
             look.sun = day.sun;
             home();
         }
         return true;
     };
-    home();
+    const stops = (Object.keys(ROCKS) as RockName[]).sort((a,b) => ROCKS[a].id - ROCKS[b].id);
+    const checks = ["hatch","contact","folds"] as const;
+    const tour = [...stops,...checks];
+    const relocate = (where?: number | string, view?: 'air' | 'ridge' | 'foot' | 'original') => {
+        const menu = stops.map((name,i) => (i+1) + '. ' + name);
+        if (where === undefined) return menu;
+        const key = String(where).trim().toLowerCase();
+        const name = /^\d+$/.test(key) ? stops[Number(key)-1] : stops.find(x => x === key);
+        if (!name) {
+            const point = checks.find(x => x === key);
+            if (!point) return menu;
+            place = PLACES[point];
+            day.move(place.at);
+            at_(place.hours ?? HOURS);
+            visit();
+            return point;
+        }
+        place = PLACES[name];
+        day.move(place.at);
+        at_(place.hours ?? HOURS);
+        visit(view);
+        return menu[stops.indexOf(name)];
+    };
+    const showTour = geology(stops,camera.keys,relocate,checks,() => scene.rocks({ mineralRelief: !scene.rocks().mineralRelief }).mineralRelief);
+    visit(options.get('view') ?? undefined);
     /** The page starts again with another store for the ground. `keep`: on the next visits too, and not only at this address. */
     const again = (times: number, keep: boolean): void => {
         if (keep) kept.set('room', times);
@@ -278,7 +319,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         learning: () => governed && !governor.learned && scene.stats.waiting > 0,
         levers: {
             time: (hours?: number) => { if (hours !== undefined) at_(hours); return day.hours; },
-            unstick,
+            unstick, relocate,
             ground: scene, walker, governor,
             /** What holds for all rocks; and the figures of one: src/world/rocks.ts. What is given is changed, and the ground is made anew. */
             rocks: (rule?: Parameters<Ground['rocks']>[0]) => scene.rocks(rule),

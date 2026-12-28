@@ -73,10 +73,8 @@ fn kinds(@builtin(global_invocation_id) id: vec3u) {
     let relief = relief_at(s); let arid = arid_at(s);
     let high = lift(relief);
     let p = place_at(s, 1.0, high, up);
-    var all = shares_of(lies_in(p, 0u));
-    var most = 0u;
-    for (var k = 0u; k < ROCK_KINDS; k++) { if (all[k] > all[most]) { most = k; } }
-    answers[i] = vec4f(f32(most), all[most], f32(rock_at(s, high, relief, arid, at_random(3u * i + 2u))), relief);
+    let most = dominant(lies_in(p, 0u));
+    answers[i] = vec4f(f32(most.kind), most.alone, f32(rock_at(s, high, relief, arid, at_random(3u * i + 2u))), relief);
 }
 
 // Dried mud, as if the whole world were flat desert, in cells of 2 mm times 4^case: how much of it there is, and how bright it is.

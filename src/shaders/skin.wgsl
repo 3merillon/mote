@@ -42,7 +42,7 @@ fn bare_of(place: Place, breaks: vec4f, spot: Spot, land: Land, level: u32) -> v
 
 // The ground alone. For a splat itself `k` is 0, for its parent's look 1. Classes up to `drawn` are shapes of their own.
 // `mossy`: how much moss there is on stones, and how the ground lies, for `skin`.
-struct Lie { colour : vec3f, mossy : f32, up : vec3f, grain : f32, level : f32, speck : f32, old : f32, lichen : Lichen }
+struct Lie { colour : vec3f, mossy : f32, up : vec3f, grain : f32, level : f32, speck : f32, old : f32, lichen : Lichen, surrounding : vec3f }
 fn lie_of(place: Place, stuff: Stuff, k: u32, bare: f32, n: vec3f, drawn: u32) -> Lie {
     let rock = place.rock[k];
     let level = dot(n, place.up);
@@ -54,7 +54,7 @@ fn lie_of(place: Place, stuff: Stuff, k: u32, bare: f32, n: vec3f, drawn: u32) -
     colour *= exp(-light_lost(drawn, place.relief, mix(place.bare, rock, 0.3), on_walls(tilt) * (1.0 - soil_holds(R.rule.meadows * place.deep, tilt))));
     // Moss on stones: not among rocks, nor in the snow, the desert or the thin air.
     let mossy = (1.0 - rock) * (1.0 - place.alpine[k]) * (1.0 - 0.8 * place.sand) * (1.0 - smoothstep(0.80, 1.05, place.snow[k]));
-    return Lie(colour, mossy, place.up, place.grain[k], level, place.speck[k], (1.0 - 0.85 * place.fans[k]) * lichen_there(place, k, 0.4 + 0.6 * level), place.lichen[k]);
+    return Lie(colour, mossy, place.up, place.grain[k], level, place.speck[k], (1.0 - 0.85 * place.fans[k]) * lichen_there(place, k, 0.4 + 0.6 * level), place.lichen[k], 0.5*(stuff.light+stuff.dark));
 }
 
 // And what stones it has. q in cells of the brick. `on` is the stone this splat belongs to; `some`, the bits of those that may
@@ -116,8 +116,13 @@ fn paint(under: Skin, list: u32, which: i32, weight: f32, ground: Lie, q: vec3f,
     let size = lists[list].stones[which].size;
     let kind = rock_in(look);
     let tint = shade_in(look);
-    var tone = 0.6 * (2.0 * tint - 1.0) + 0.6 * ground.grain + (0.25 + R.kinds[kind].speckle) * ground.speck;
-    if (kind == GNEISS || kind == SANDSTONE || kind == SLATE) {
+    var tone = 0.6 * (2.0 * tint - 1.0) + 0.6 * ground.grain + (0.14 + 0.84*R.kinds[kind].speckle) * ground.speck;
+    let pattern = R.kinds[kind].pattern;
+    // Mineral grains break up the broad value patches on granitic boulders.
+    if (pattern == GRANITE) {
+        tone = 0.43 * (2.0*tint-1.0) + 0.33*ground.grain + (0.18+R.kinds[kind].speckle)*ground.speck;
+    }
+    if (has_layers(pattern)) {
         let z = lists[list].stones[which].z;
         let h = cell_size(lists[list].job.level);
         let wide = clamp(0.16 * lists[list].stones[which].bound * h, 0.010, 0.055);
@@ -127,13 +132,36 @@ fn paint(under: Skin, list: u32, which: i32, weight: f32, ground: Lie, q: vec3f,
             tone += R.kinds[kind].marks * shown * layer(u32(across * IN_A_METRE + 1048576.0), wide, look >> 8u);
         }
     }
-    let rock = Stuff(R.kinds[kind].light, 0.0, R.kinds[kind].dark, 0.0, R.kinds[kind].stain, R.kinds[kind].stained, vec3f(0.0), 0.0, vec2f(0.0));
+    let rock = Stuff(R.kinds[kind].light, 0.0, R.kinds[kind].dark, 0.0, R.kinds[kind].stain, R.kinds[kind].stained, vec3f(0.0), 0.0, vec2f(0.0), 0.0, vec4f(0.0), 0.0);
     var own = rock_colour(rock, tone, 1.3 * fract(tint * 53.0) - 0.65 + 0.8 * ground.grain);
+    // A thin local dust coating subdues erratics, especially at a contact. Keep value variation.
+    let source = 0.5*(rock.light+rock.dark);
+    let contrast = length(source-ground.surrounding);
+    let dust = smoothstep(0.036,0.19,contrast);
+    let luma = vec3f(0.28,0.59,0.13);
+    let subdued = mix(vec3f(dot(own,luma)), ground.surrounding*(0.91+0.27*tone), 0.48);
+    let weather = select(0.0,0.38*smoothstep(0.36,0.93,tint),pattern==VEINED);
+    if (pattern == FERRIC) {
+        own = oxidised(own, ground.lichen, ground.grain);
+        own = mix(own,subdued,0.67*dust);
+        return Skin(mix(under.colour, own, weight), mix(under.rough, 0.82, weight));
+    }
+    own = mix(own,subdued,max(weather,0.54*dust));
     let lain = smoothstep(0.15, 0.85, fract(tint * 17.0)) * (1.0 - smoothstep(21.0, 24.5, f32(size)));
     // It has gone grey, as all rock does that lies open to the sky: pale boulders that ice had left on lava shone like soap.
     own = mix(own, PATINA * (1.0 + 0.5 * tone), min(1.4 * R.rule.patina, 1.0) * lain * smoothstep(-0.3, 0.6, ground.level));
     own = with_crusts(own, R.kinds[kind].crust, ground.old * lain, ground.lichen);
     let top = smoothstep(0.6, 0.9, ground.level + 0.5 * ground.grain) * ground.mossy * (1.0 - smoothstep(20.0, 23.0, f32(size)));
-    own = mix(own, vec3f(0.12, 0.15, 0.045) * (1.0 + 0.6 * ground.grain), 0.7 * top);
+    let turf = R.kinds[kind].turf;
+    if (top > 0.005) {
+        let l = ground.lichen;
+        let tuft = smoothstep(-0.46,0.48,0.59*l.b+0.29*l.a+0.44*l.speck+0.31*ground.grain);
+        let growth = top * mix(0.73,0.12+1.01*tuft,kept(0.24,l.h).x);
+        let cushion = moss_on(vec3f(0.103,0.131,0.047),l,ground.grain);
+        own = mix(own,mix(cushion,turf.xyz*(1.0+0.54*ground.grain),turf.w),min(0.94,growth));
+    }
+    if (lists[list].stones[which].cuts.x == 0u) {
+        own = vec3f(0.013,0.015,0.023) * (1.0 + 0.12 * ground.grain);
+    }
     return Skin(mix(under.colour, own, weight), mix(under.rough, mix(0.72, 0.93, top), weight));
 }

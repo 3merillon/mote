@@ -513,6 +513,7 @@ const ON_STONE = 0.0012;    // the least that is kept as more than nothing: so a
 // that are strewn over the stone, and leans its own way. Once the ground has taken a stone in it is broken as all rock is (`breaks_too`, blocks.wgsl). `cells`: how large it is in cells of the level that asks.
 const FACES = 2.6;              // to a radius
 fn hewn(s: Stone, p: vec3f, n: vec3f, cells: f32) -> vec3f {
+    if (s.cuts.x == 0u) { return n; }
     let much = mix(0.17, 0.33, smoothstep(3.0, 12.0, s.power)) * smoothstep(2.0, 5.0, cells);
     if (much <= 0.0) { return n; }
     let d = p - s.at;

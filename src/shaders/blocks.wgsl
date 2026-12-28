@@ -14,7 +14,7 @@
 // Uses field.wgsl. Gather and refine must agree when a stone settles on ground finer than the field in the store.
 
 // Of all rocks, as numbers: src/world/rocks.ts.
-struct RockRule { borders : vec3f, lichen : f32, carried : f32, taint : f32, frayed : f32, patina : f32, buried : f32, runs : f32, fans : f32, pans : f32, gravel : f32, breaks : f32, ripples : f32, meadows : f32, bands : f32, gullies : f32, piers : f32 }
+struct RockRule { borders : vec3f, lichen : f32, carried : f32, taint : f32, frayed : f32, patina : f32, buried : f32, runs : f32, fans : f32, pans : f32, gravel : f32, breaks : f32, ripples : f32, meadows : f32, bands : f32, gullies : f32, piers : f32, palette : u32, plains : u32, summits : u32 }
 // How one kind of rock breaks. `wide`: a mean piece, in cells of its size (`size_cell`), along the two families of joints that stand upright and the one that lies level. `lean`: how far the level one
 // leans, along the other two, and how much each size of splinter differs in that. `gone`: how many blocks have fallen out of a face or stand out of it, 0 to 1; `fold`, how far the planes of blocks are
 // folded, in steps. `out`: how far the face of a splinter may stand out, in cells; `tilt`, how far it leans at random.
@@ -23,12 +23,16 @@ struct RockRule { borders : vec3f, lichen : f32, carried : f32, taint : f32, fra
 // The rest follows from `wide` (rocks.ts), for the smaller pieces: `piece`, the cells of their grid, `mean`, the same in one number, and what spares every weight six divisions: `fit`, by how much a way across the
 // joints is longer than `WAY`, so that one of those cells is `bits` bits long, 8 bits for each family, and two less for each size. For blocks: `step`, from plane to plane, with its own `step_fit` and
 // `step_bits`, and `per`, how many steps are a block, as a power of two, 8 bits each.
+// The high bytes of bits and per carry the mineral pattern and erosion strength.
 struct Shape {
-    wide : vec3f, out : f32, lean : vec3f, tilt : f32, sharp : f32, crack : f32, calm : f32, columns : f32, mean : f32, bits : u32, gone : f32, piece : vec3f, fold : f32, fit : vec3f, per : u32,
-    step : vec3f, step_bits : u32, step_fit : vec3f,
+    wide : vec3f, out : f32, lean : vec3f, tilt : f32, sharp : f32, crack : f32, calm : f32, columns : f32, mean : f32, bits : u32, gone : f32, strata : u32, piece : vec3f, fold : f32, fit : vec3f, per : u32,
+    step : vec3f, step_bits : u32, step_fit : vec3f, form : u32,
 }
-const STYLES = 6u;              // as there are rocks, and in their order (rocks.wgsl)
-struct RockFigures { rule : RockRule, shapes : array<Shape, STYLES> }
+// IDs occupy five bits each in the rule's last word. Roles are local to the geological distribution.
+const ROCK_CAPACITY = 32u;
+const ROLES = 6u;
+fn assigned(palette: u32, role: u32) -> u32 { return (palette >> (5u * role)) & 31u; }
+struct RockFigures { rule : RockRule, shapes : array<Shape, ROCK_CAPACITY> }
 
 // A family of planes runs on through every brick: so how far a place lies across one is counted in whole numbers, which wrap round alike for all who ask. `a` and `b` stand upright, `c`
 // lies level. In every block of 65 km they face other ways.
@@ -92,6 +96,10 @@ fn whole_least(k: u32, level: u32) -> f32 { return max(0.05 * exp2(-0.74 * (f32(
 const EDGY = 0.4;
 fn at_edges(rise: f32) -> f32 { return EDGY * (1.0 - smoothstep(0.7, 0.9, rise)); }
 fn broken_so(sh: Shape, k: u32, level: u32, whole: f32) -> f32 {
+    // Pillars, gullies and vaults replace the blocks through level 22. At 23
+    // the last pass over the 25 cm blocks would cut joints for faces that were
+    // never made. Keep their finer splinters, in both the brick and stone query.
+    if (k == COLUMNS_IN && sh.form >= 1u && sh.form <= 4u) { return 0.0; }
     // A face that no smaller block has broken stays whole, and the eye rests on it. Little lies between the two, for a block that is half there has round edges, as if of wax.
     if (k < BLOCKS) { return smoothstep(-0.04, 0.0, whole - calm_of(sh, k)); }
     return mix(whole_least(k, level), 1.0, smoothstep(-0.05, 0.25, whole - sh.calm));
@@ -179,23 +187,34 @@ fn on_faces(steep: vec2f, broken: f32, level: u32) -> vec2f {
 // Both sizes of piece break from the same rock at a weight. Where two rocks meet neither is broken, for the bricks
 // round a line have it a hair apart. The strip is a cell or two wide at each level. With the same width in metres for
 // all, a smooth chute ran down every hill where lime meets slate. `province` comes from province_of and `laid` from layered.
-struct Broken { kind : u32, much : f32 }
-fn style_at(borders: vec3f, province: f32, laid: f32, level: u32) -> Broken {
+struct Broken { kind : u32, much : f32, role : u32 }
+// Both the dry ranges and the damp ones should reach mountain country.
+// Bend the boundaries with the 2 km and 512 m folds already available to
+// refinement, stone selection and emission. Use a different projection for each.
+fn district(relief: f32, dry: f32, kind: vec3f) -> f32 {
+    return 0.36 + 0.62*relief - 0.86*dry + 0.105*kind.y - 0.047*kind.z;
+}
+fn style_at(rule: RockRule, climate: f32, province: f32, laid: f32, level: u32) -> Broken {
     let soft = exp2(2.0 * (16.0 - f32(level)));
-    let off = vec3f(province) - borders;
-    var edge = min(min(abs(off.x), abs(off.y)), abs(off.z)) / max(0.0001 * soft, 0.00002);
-    if (off.x > 0.0 && off.z < 0.0) { edge = min(edge, abs(laid - select(MOSTLY_LIME, BANDED, off.y < 0.0)) / max(0.002 * soft, 0.0001)); }
+    let off = vec3f(province) - rule.borders;
+    var edge = min(min(abs(off.x), abs(off.y)), abs(off.z)) / max(0.0001 * soft, 0.013);
+    if (off.x > 0.0 && off.z < 0.0) { edge = min(edge, abs(laid - select(MOSTLY_LIME, BANDED, off.y < 0.0)) / max(0.002 * soft, 0.105)); }
     var r = 5u;                                                         // basalt
     if (off.z > 0.0) { r = 4u; }                                        // sandstone
     else if (off.y > 0.0) { r = select(2u, 3u, laid > MOSTLY_LIME); }        // slate, limestone
     else if (off.x > 0.0) { r = select(0u, 1u, laid > BANDED); }              // granite, gneiss
-    return Broken(r, smoothstep(0.0, 1.0, edge));
+    let near = climate < 0.46;
+    let a = assigned(select(rule.palette, rule.plains, near),r);
+    let b = assigned(select(rule.summits, rule.palette, near),r);
+    let off_ = climate - select(0.68,0.24,near);
+    if (a != b) { edge = min(edge, abs(off_) / max(0.0001 * soft, 0.053)); }
+    return Broken(select(a,b,off_>0.0), smoothstep(0.0, 1.0, edge), r);
 }
-fn layered(kind: vec3f) -> f32 { return kind.x + 0.30 * kind.z; }
+fn layered(kind: vec3f) -> f32 { return kind.x + 0.42 * kind.z - 0.15 * kind.y; }
 const BANDED = 0.30;            // the middle of `bedded_of`, rocks.wgsl
 const MOSTLY_LIME = 0.30;       // and there two thirds of folded beds are lime
 fn province_of(waves: f32, relief: f32, arid: f32, kind: vec3f) -> f32 {
-    return waves + 0.16 * arid - 0.20 * (relief - 0.4) + 0.035 * kind.y + 0.020 * kind.z;
+    return waves + 0.16 * arid - 0.20 * (relief - 0.4) + 0.064 * kind.y + 0.041 * kind.z;
 }
 
 // Three numbers from 1 to 2 out of one, by setting their bits: turning whole numbers into others is slow on a card, and each weight needs eighty of them.
@@ -529,4 +548,37 @@ fn size_out(joints: Ways, sh: Shape, s: Spot, level: u32, k: u32, bent: f32, who
     else { p = pieces_at(q, k, 841u + 4u * k + u32(bent > 0.0), sh, select(fine, 0.0, stage == 0u), much); }
     if (stage == 0u) { return clamp(p.here, -REACHES, REACHES); }
     return at_joint(p, p.off * fine, bent, much, fine, sh, OPENS * (1.0 - small(k)));
+}
+
+// One potential fossil or spire per 128 m square. Position, size, preservation and
+// isolation depend on the site. The same centre is used to paint the cut end.
+struct Relic { p: vec2f, width: f32, lot: f32, phase: f32 }
+fn relic_at(w: Ways, s: Spot, form: u32) -> Relic {
+    let at = vec2u(across_way(w.a,s,0.0),across_way(w.b,s,0.0));
+    let cell = at >> vec2u(21u);
+    let seed = hash2(cell.x + 11717u*cell.y, 4111u);
+    let pocket = unit(hash2((cell.x>>2u) + 16001u*(cell.y>>2u),4199u));
+    let chance = select(0.045,0.39,pocket>0.61);
+    let keep = select(chance,0.012,form==5u);
+    if (unit(seed) >= keep) { return Relic(vec2f(128.0),0.0,0.0,0.0); }
+    let p = vec2f(at & vec2u(0x1fffffu))/IN_A_METRE - 64.0
+        - 47.0*(vec2f(unit(hash(seed+1u)),unit(hash(seed+2u)))-0.5);
+    let size = unit(hash(seed+3u));
+    return Relic(p,mix(12.0,24.0,size),unit(hash(seed+4u)),6.2831853*unit(hash(seed+5u)));
+}
+
+// The five folds of the tree's foot bend as they spread along the ground.
+// Radius and height fall off independently, so each becomes a narrow raised spur.
+fn buttress_at(a: f32, r: f32, site: Relic) -> vec2f {
+    let v = max(0.0,r-0.64*site.width);
+    let run = min(38.0,site.width+21.0+4.0*sin(a*3.0+site.phase));
+    let bend = 0.052*v + 0.41*sin(2.0*a+site.phase+v*0.14);
+    let phi = 5.0*a + site.phase + 0.48*sin(3.0*a) + bend;
+    let off = r * sqrt(max(0.0,2.0-2.0*cos(phi))) * 0.2;
+    let t = smoothstep(0.87*site.width,run,r);
+    let width = mix(0.24*site.width+1.85,1.18,t);
+    return vec2f(min(width-off,run-r),1.0-t);
+}
+fn splinter(a: f32, phase: f32) -> f32 {
+    return smoothstep(-0.36,0.24,sin(5.0*a+phase)+0.58*cos(9.0*a)+0.27*sin(17.0*a-phase));
 }

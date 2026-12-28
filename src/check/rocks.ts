@@ -6,11 +6,11 @@ import type { Vec3 } from '../camera.ts';
 import { constant } from '../gpu/layout.ts';
 import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import type { Ground } from '../world/ground.ts';
-import { ROCKS, type Rock, type RockName } from '../world/rocks.ts';
+import { CLASSIC, ROCKS, ROCK_RULE, type Rock, type RockName } from '../world/rocks.ts';
 import type { Tools } from './light.ts';
 
 const SPOTS = constant(shaderText('check-rocks'), 'SPOTS');
-const NAMES = Object.keys(ROCKS) as RockName[];
+const NAMES = [...new Set([...ROCK_RULE.palette,...ROCK_RULE.plains,...ROCK_RULE.summits])].sort((a,b) => ROCKS[a].id-ROCKS[b].id);
 /** One of each kind, in the order of the table, and one with snow. */
 const PLACES: readonly (readonly [number, number, number, number])[] = [
     [0.43067, -0.60977, -0.66536, 1000], [0.62917, -0.38788, 0.67357, 350], [0.87372, -0.15996, -0.45938, 1730],
@@ -60,7 +60,7 @@ export async function rockChecks(t: Tools & { picture(): Promise<Vec3> }): Promi
                 if (!(off <= most) && !Number.isNaN(most)) { most = off; at = k; }
                 if (!(off <= (k > 3 && k < 10 ? 0.05 : 0.06))) good = false;
             }
-            said.push(`${NAMES[place] ?? 'snowy'} ${(100 * most).toFixed(1)} % (${0.25 * 2 ** (at - 1)} to ${0.25 * 2 ** at} m)`);
+            said.push(`${CLASSIC[place] ?? 'snowy'} ${(100 * most).toFixed(1)} % (${0.25 * 2 ** (at - 1)} to ${0.25 * 2 ** at} m)`);
         });
         const text = `most that a doubling of the cells changes: ${said.join(', ')}`;
         must(good, text);
@@ -81,7 +81,7 @@ export async function rockChecks(t: Tools & { picture(): Promise<Vec3> }): Promi
             }
             const tied = Math.abs(ab - a * b / SPOTS) / Math.sqrt((aa - a * a / SPOTS) * (bb - b * b / SPOTS)), ragged = near / far;
             if (!(ragged > 0.45 && tied < 0.45)) good = false;
-            said.push(`${NAMES[place] ?? 'snowy'} ${ragged.toFixed(2)} and ${tied.toFixed(2)}`);
+            said.push(`${CLASSIC[place] ?? 'snowy'} ${ragged.toFixed(2)} and ${tied.toFixed(2)}`);
         });
         const text = `half a metre apart the ground differs by so much of what it does 16 m apart, and so far it follows the wave that brings rock: ${said.join(', ')}`;
         must(good, text);
@@ -93,11 +93,13 @@ export async function rockChecks(t: Tools & { picture(): Promise<Vec3> }): Promi
         let alone = 0, same = 0;
         for (let i = 0; i < cases * SPOTS; i++) {
             const [most, share, stone] = [f[4 * i]!, f[4 * i + 1]!, f[4 * i + 2]!];
-            land[most]!++;
+            const slot = NAMES.findIndex(n => ROCKS[n].id === most);
+            if (slot < 0) throw Error('Unexpected kind ' + most);
+            land[slot]!++;
             if (share > 0.95) { alone++; if (stone === most) same++; }
         }
         const text = `${NAMES.map((name, k) => `${name} ${(100 * land[k]! / cases / SPOTS).toFixed(1)} %`).join(', ')}; where one is alone, ${(100 * same / alone).toFixed(1)} % of the stones are of it`;
-        must(land.every((n) => n > 0.06 * cases * SPOTS && n < 0.40 * cases * SPOTS) && same > 0.95 * alone, text);
+        must(land.every((n) => n > (NAMES.length === 6 ? 0.06 : 0.003) * cases * SPOTS && n < 0.40 * cases * SPOTS) && same > 0.95 * alone, text);
         return text;
     });
 

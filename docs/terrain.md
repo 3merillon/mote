@@ -2,7 +2,12 @@
 
 Start in [world/rocks.ts](../src/world/rocks.ts) to change a rock. In the browser console,
 `mote.go('sandstone')` takes you to a representative outcrop. `mote.rock('sandstone')` reads its
-settings and `mote.rocks()` reads the rules shared by all six rocks. Passing changes rebuilds the ground.
+settings and `mote.rocks()` reads the rules shared by the catalogue. Passing changes rebuilds the ground.
+
+Use `mote.relocate()` to list the sixteen stops. `mote.relocate(2)` goes to the second one and
+`mote.relocate('gneiss', 'foot')` lands you on an outcrop. Use `[` and `]` to move through the tour,
+`\` to hide or show it, and **Relief** to compare erosion at the same spot. On a particular rock,
+`erosion` sets how strongly the minerals that colour its streaks stand out from the surface.
 
 ## From a field to a picture
 

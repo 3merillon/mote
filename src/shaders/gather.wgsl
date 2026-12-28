@@ -233,12 +233,12 @@ fn below(c: vec3i, size: u32) -> Support {
 
 // What tells how the rock breaks round a stone. All of it goes by waves far longer than a stone's grid cell, so it is asked for once, where the stone starts, and not at every step down and for every level.
 // `stand_at` asks before its first step. Asked for in `ground_at`, by the first level that needs it, Chrome's compiler did not get to an end with this program: no ground, no picture, no word of why.
-struct Footing { kind : vec3f, province : f32, leans : f32, land : vec3f, soil : f32 }
+struct Footing { kind : vec3f, province : f32, leans : f32, land : vec3f, soil : f32, climate : f32 }
 var<private> footing : Footing;
 fn know_footing(spot: Spot, relief: f32) {
     let there = land_there(spot, WHICH_KIND | HOW_DRY | WHICH_ROCKS);
     let land = land_face(spot, relief);
-    footing = Footing(there.kind, province_of(there.province, relief, sand_from(there.dry), there.kind), tilt_of(land, normalize(metres(spot))), land, R.rule.meadows * deep_soil(relief, there.dry));
+    footing = Footing(there.kind, province_of(there.province, relief, sand_from(there.dry), there.kind), tilt_of(land, normalize(metres(spot))), land, R.rule.meadows * deep_soil(relief, there.dry), district(relief,sand_from(there.dry),there.kind));
 }
 
 // Slope and height at q, in cells of the class from the corner of its grid cell. `whole`: as if no rock were broken, for a first look.
@@ -264,7 +264,7 @@ fn ground_at(b: Below, c: vec3i, size: u32, q: vec3f, relief: f32, rock: f32, wh
         let near = abs(r.w) < 4.0 * h;
         if (broken > 0.0 && abs(r.w) < goes_by(level) * h) {
             let spot = Spot(c << vec3u(ROOT_BITS - 1u - size), q * cell_size(size));
-            r.w -= h * reaches(r.w / h, level) * breaks_at(spot, level, r.w / h, normalize(r.xyz), footing.province, footing.kind, broken, relief, footing.land);
+            r.w -= h * reaches(r.w / h, level) * breaks_at(spot, level, r.w / h, normalize(r.xyz), footing.province, footing.kind, broken, relief, footing.climate, footing.land);
         }
         // And then the ledges cut at that level (HYowshi, pull request 5), in this order as refine.wgsl has them. Without them a stone on bedded rock stood up to a
         // cell and a half from where the brick next to it, whose ground was made that fine, had it.
@@ -402,7 +402,7 @@ fn first_look(s: Start, c: vec3i, size: u32) -> vec4f {
     return vec4f(0.0, relief, rock, f32(kind + KINDS_TOLD * u32(255.0 * fan)));
 }
 const KINDS_TOLD = 64u;         // in the last word: the rock, and from here on how much of a fan it lies on
-const CARRIED = 16u;            // more than there are rocks: it came with the ice, and is worn
+const CARRIED = ROCK_CAPACITY;            // more than there are rocks: it came with the ice, and is worn
 const FAR_OFF = 24000.0;        // metres: from within half of this
 // The `first` look goes as far as how far the ground is from the start, in `look.x`; with what it found the next one says where the stone stands. No: there is none. The ground is asked for in one place for both,
 // or the program is a third longer, and the first ground of a visit waits for it.
