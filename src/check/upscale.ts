@@ -5,7 +5,8 @@
  * down, a picture held still until it settled, or the picture drawn at the size shown.
  */
 import type { Vec3 } from '../camera.ts';
-import { DEFAULT_LOOK } from '../gpu/frame.ts';
+import { DEFAULT_LOOK } from '../gpu/look.ts';
+import { bind, computeProgram } from '../gpu/programs.ts';
 import { shiftOf, shiftPhases } from '../gpu/upscaler.ts';
 import type { Tools } from './light.ts';
 
@@ -14,43 +15,26 @@ const PLACE: Vec3 = [0.2, 0.6, -0.8];
 /** What a screen shows, 0 to 255 a channel, three channels a pixel. */
 interface Shown { values: Float32Array; width: number; height: number }
 
-/** The usual curve of tone.wgsl, for pictures read back as light. */
+/** The tone curve of tone.wgsl as `DEFAULT_LOOK` has it, for pictures read back as light: AgX with the curve of a screen, and the curve before it. */
 function toned(light: Float32Array, exposure: number): Float32Array {
-    if (DEFAULT_LOOK.bands) return filmed(light, exposure);
     const out = new Float32Array(light.length / 4 * 3);
-    for (let i = 0, o = 0; i < light.length; i += 4) {
-        for (let k = 0; k < 3; k++) {
-            const x = Math.max(0, light[i + k]!) * 1.15 * exposure;
-            out[o++] = 255 * Math.pow(Math.min(1, Math.max(0, (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14))), 1 / 2.2);
-        }
-    }
-    return out;
-}
-
-/** And the one that goes with the twelve bands (AgX + IEC 61966-2-1 sRGB). */
-function filmed(light: Float32Array, exposure: number): Float32Array {
-    const out = new Float32Array(light.length / 4 * 3);
-    const scale = 1.45 * exposure;
+    const { punch, tone } = DEFAULT_LOOK, scale = 1.45 * (1 + 0.7 * punch) * exposure, power = 1 + 0.4 * punch, strong = 1 + 0.22 * punch;
+    const clamp = (x: number): number => Math.min(1, Math.max(0, x));
     const poly = (x: number): number => {
-        const v = Math.min(1, Math.max(0, (Math.log2(Math.max(x, 1e-10)) + 12.47393) / 16.5));
+        const v = clamp((Math.log2(Math.max(x, 1e-10)) + 12.47393) / 16.5);
         const v2 = v * v, v4 = v2 * v2;
-        return 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
+        return Math.pow(Math.max(0, 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232), power);
     };
-    const srgb = (x: number): number => {
-        const c = Math.min(1, Math.max(0, x));
-        return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
-    };
+    const srgb = (x: number): number => (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055);
+    const before = (c: number): number => { const x = c * 1.15 * exposure; return Math.pow(clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)), 1 / 2.2); };
     for (let i = 0, o = 0; i < light.length; i += 4) {
-        const r = Math.max(0, light[i]!) * scale, g = Math.max(0, light[i + 1]!) * scale, b = Math.max(0, light[i + 2]!) * scale;
-        const vr = poly(0.84247906 * r + 0.07843360 * g + 0.07922375 * b);
-        const vg = poly(0.04232824 * r + 0.87846864 * g + 0.07916613 * b);
-        const vb = poly(0.04237565 * r + 0.07843360 * g + 0.87914297 * b);
-        const or = Math.pow(Math.min(1, Math.max(0, 1.19687901 * vr - 0.09802088 * vg - 0.09902974 * vb)), 2.2);
-        const og = Math.pow(Math.min(1, Math.max(0, -0.05289685 * vr + 1.15190313 * vg - 0.09896118 * vb)), 2.2);
-        const ob = Math.pow(Math.min(1, Math.max(0, -0.05297164 * vr - 0.09804345 * vg + 1.15107367 * vb)), 2.2);
-        out[o++] = 255 * srgb(or);
-        out[o++] = 255 * srgb(og);
-        out[o++] = 255 * srgb(ob);
+        const c = [Math.max(0, light[i]!), Math.max(0, light[i + 1]!), Math.max(0, light[i + 2]!)] as const;
+        const [r, g, b] = c.map((v) => v * scale) as [number, number, number];
+        const v = [poly(0.84247906 * r + 0.07843360 * g + 0.07922375 * b), poly(0.04232824 * r + 0.87846864 * g + 0.07916613 * b), poly(0.04237565 * r + 0.07843360 * g + 0.87914297 * b)] as const;
+        const grey = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+        const [x, y, z] = v.map((one) => grey + strong * (one - grey)) as [number, number, number];
+        const film = [1.19687901 * x - 0.09802088 * y - 0.09902974 * z, -0.05289685 * x + 1.15190313 * y - 0.09896118 * z, -0.05297164 * x - 0.09804345 * y + 1.15107367 * z] as const;
+        for (let k = 0; k < 3; k++) out[o++] = 255 * (before(c[k]!) + tone * (srgb(Math.pow(clamp(film[k]!), 2.2)) - before(c[k]!)));
     }
     return out;
 }
@@ -278,7 +262,7 @@ export async function upscaleChecks(t: Tools): Promise<void> {
     }
 
     // Each frame is drawn shifted, so a frame on its own crawls; only the history makes it still. Where the history is
-    // let go too readily, flight shimmers worse than plain frames would (an earlier upscaler of the author's did, in a sprint). So the
+    // let go too readily, flight shimmers worse than plain frames would during a sprint. So the
     // same flight is flown twice, and the picture may change from frame to frame no more with smoothing than without.
     await check('Smoothing over time does not shimmer in flight', async () => {
         const { prepare } = t.ground;
@@ -387,6 +371,155 @@ export async function upscaleChecks(t: Tools): Promise<void> {
             }
             return said.join('; ');
         } finally { restore(); }
+    });
+
+    await check('Bad light or history cannot poison the picture over time', async () => {
+        const { prepare } = t.ground;
+        try {
+            camera.heading = [0, 0, 1];
+            await stand(PLACE, 1.7, 0.7, -0.35);
+            size(534, 300, 800, 450);
+            await settle();
+            t.ground.prepare = undefined;
+            upscaler.forget();
+            await show(48);
+            const clean = (await readScreen()).values;
+
+            // Write NaN, +Inf and -Inf straight into a storage texture on the card, where no host buffer copy would leave them untouched,
+            // and mark thin twigs in `offsets` over half of those places so the twig gather in filter.wgsl meets them too.
+            const poisonModule = device.createShaderModule({
+                code: `
+                    @group(0) @binding(0) var<storage, read> zero : array<f32>;
+                    @group(0) @binding(1) var out_ : texture_storage_2d<rgba16float, write>;
+                    @compute @workgroup_size(4, 4)
+                    fn main(@builtin(global_invocation_id) id: vec3u) {
+                        let z = zero[0];
+                        let nan_ = z / z;
+                        let inf_ = 1.0 / z;
+                        let which = (id.x + id.y) % 4u;
+                        let bad = select(select(nan_, inf_, which == 1u), -inf_, which == 2u);
+                        let w = select(0.5, select(nan_, inf_, (id.x & 1u) == 0u), which == 3u);
+                        let base = vec2u(60u + id.x * 16u, 40u + id.y * 16u);
+                        for (var dy = 0u; dy < 3u; dy++) {
+                            for (var dx = 0u; dx < 3u; dx++) {
+                                textureStore(out_, base + vec2u(dx, dy), vec4f(bad, inf_, nan_, w));
+                            }
+                        }
+                    }
+                `,
+            });
+            const twigModule = device.createShaderModule({
+                code: `
+                    @group(0) @binding(0) var offsets : texture_storage_2d<rg32uint, write>;
+                    @compute @workgroup_size(4, 4)
+                    fn main(@builtin(global_invocation_id) id: vec3u) {
+                        let p = vec2u(60u + id.x * 16u, 40u + id.y * 16u);
+                        // Thin twig pixels inside and beside a poisoned patch.
+                        textureStore(offsets, p, vec4u((24u << 24u) | (2048u << 12u) | 2048u, 0x40007f00u, 0u, 0u));
+                        textureStore(offsets, p + vec2u(3u, 0u), vec4u((24u << 24u) | (2048u << 12u) | 2048u, 0x40007f00u, 0u, 0u));
+                    }
+                `,
+            });
+            const poisonPipe = device.createComputePipeline({ layout: 'auto', compute: { module: poisonModule, entryPoint: 'main' } });
+            const twigPipe = device.createComputePipeline({ layout: 'auto', compute: { module: twigModule, entryPoint: 'main' } });
+            const filterPipe = await computeProgram(gpu, 'filter');
+            const zero = device.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE });
+
+            const countBad = async (texture: GPUTexture): Promise<{ bad: number; blown: number }> => {
+                const { width, height } = texture;
+                const row = Math.ceil(width * 8 / 256) * 256;
+                const back = device.createBuffer({ size: row * height, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+                const encoder = device.createCommandEncoder();
+                encoder.copyTextureToBuffer({ texture }, { buffer: back, bytesPerRow: row }, [width, height]);
+                device.queue.submit([encoder.finish()]);
+                await back.mapAsync(GPUMapMode.READ);
+                const words = new Uint16Array(back.getMappedRange());
+                const half = new Float16Array(words.buffer);
+                let bad = 0, blown = 0;
+                for (let y = 0; y < height; y++) {
+                    for (let x = 0; x < width; x++) {
+                        const o = y * row / 2 + x * 4;
+                        for (let c = 0; c < 4; c++) if (((words[o + c]! >> 10) & 0x1f) === 0x1f) bad++;
+                        for (let c = 0; c < 3; c++) if (half[o + c]! >= 0.998) blown++;
+                    }
+                }
+                back.destroy();
+                return { bad, blown };
+            };
+
+            // First: poison `picture` and `offsets`, run `filter` into `smoothed`.
+            {
+                const encoder = device.createCommandEncoder();
+                const p1 = encoder.beginComputePass();
+                p1.setPipeline(poisonPipe);
+                p1.setBindGroup(0, device.createBindGroup({
+                    layout: poisonPipe.getBindGroupLayout(0),
+                    entries: [{ binding: 0, resource: { buffer: zero } }, { binding: 1, resource: renderer.picture!.createView() }],
+                }));
+                p1.dispatchWorkgroups(6, 3);
+                p1.setPipeline(twigPipe);
+                p1.setBindGroup(0, device.createBindGroup({
+                    layout: twigPipe.getBindGroupLayout(0),
+                    entries: [{ binding: 0, resource: renderer.offsets!.createView() }],
+                }));
+                p1.dispatchWorkgroups(6, 3);
+                p1.setPipeline(filterPipe);
+                p1.setBindGroup(0, bind(gpu, filterPipe, renderer.uniform, renderer.picture!.createView(), renderer.offsets!.createView(), renderer.smoothed!.createView()));
+                p1.dispatchWorkgroups(Math.ceil(renderer.width / 16), Math.ceil(renderer.height / 8));
+                p1.end();
+                device.queue.submit([encoder.finish()]);
+                await idle();
+            }
+            const filtered = await countBad(renderer.smoothed!);
+
+            // Second: poison `smoothed` directly and gather into history, so upscale.wgsl itself faces NaN and +-Inf.
+            {
+                const encoder = device.createCommandEncoder();
+                const p2 = encoder.beginComputePass();
+                p2.setPipeline(poisonPipe);
+                p2.setBindGroup(0, device.createBindGroup({
+                    layout: poisonPipe.getBindGroupLayout(0),
+                    entries: [{ binding: 0, resource: { buffer: zero } }, { binding: 1, resource: renderer.smoothed!.createView() }],
+                }));
+                p2.dispatchWorkgroups(6, 3);
+                p2.end();
+                const view = camera.view();
+                const focal = 0.5 * renderer.height / Math.tan(view.fov * 0.5);
+                upscaler.gather(encoder, { label: 'upscale' }, renderer.uniform, renderer.smoothed!, view, focal, renderer.exposure);
+                upscaler.show(encoder, { label: 'present' }, renderer.uniform, screen!.createView());
+                device.queue.submit([encoder.finish()]);
+                await idle();
+            }
+            const gathered = await countBad(upscaler.result!);
+
+            // Third: poison the kept history texture itself, then draw real frames without resetting history.
+            {
+                const encoder = device.createCommandEncoder();
+                const p3 = encoder.beginComputePass();
+                p3.setPipeline(poisonPipe);
+                p3.setBindGroup(0, device.createBindGroup({
+                    layout: poisonPipe.getBindGroupLayout(0),
+                    entries: [{ binding: 0, resource: { buffer: zero } }, { binding: 1, resource: upscaler.result!.createView() }],
+                }));
+                p3.dispatchWorkgroups(10, 6);
+                p3.end();
+                device.queue.submit([encoder.finish()]);
+                await idle();
+            }
+            await show(1);
+            const afterOne = await countBad(upscaler.result!);
+            await show(35);
+            const settledAgain = apart((await readScreen()).values, clean);
+            zero.destroy();
+
+            const report = `smoothed bad ${filtered.bad}, history bad ${gathered.bad} / ${afterOne.bad}, blown white ${gathered.blown} / ${afterOne.blown}; `
+                + `after 36 frames off clean by ${settledAgain.mean.toFixed(2)} of 255 (99 % under ${settledAgain.p99.toFixed(1)})`;
+            must(filtered.bad === 0 && gathered.bad === 0 && afterOne.bad === 0 && gathered.blown === 0 && afterOne.blown === 0 && settledAgain.mean < 0.8 && settledAgain.p99 < 3.5, report);
+            return report;
+        } finally {
+            t.ground.prepare = prepare;
+            restore();
+        }
     });
     (screen as GPUTexture | null)?.destroy();       // set inside `size`, which the compiler does not follow
 }

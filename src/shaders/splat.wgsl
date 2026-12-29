@@ -39,8 +39,17 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     // eye. A loop over their pixels would hold up everything, and leaving them out left holes at your feet.
     if (z < footprint || footprint * F.focal > F.widest * z) {
         if (z + footprint > F.near) {
-            let w = atomicAdd(&wide.count, 1u);
-            if (w < arrayLength(&wide.ids)) { wide.ids[w] = id; }
+            let xw = abs(dot(rel, F.right));
+            let yw = abs(dot(rel, F.up));
+            let wl = 0.5 * F.width + abs(F.shift.x);
+            let hb = 0.5 * F.height + abs(F.shift.y);
+            let in_frustum = z < 1.15 * footprint
+                || (xw * F.focal - wl * z <= footprint * length(vec2f(F.focal, wl))
+                 && yw * F.focal - hb * z <= footprint * length(vec2f(F.focal, hb)));
+            if (in_frustum) {
+                let w = atomicAdd(&wide.count, 1u);
+                if (w < arrayLength(&wide.ids)) { wide.ids[w] = id; }
+            }
         }
         return;
     }

@@ -1,6 +1,6 @@
 //! uses field forest skyline
 // WHY: the cut of the ground. A brick is drawn when its family is open and its own children are not. Like
-// the choice itself this needs no walk down a tree: every brick looks at itself and its parent.
+// the choice itself this needs no walk down the octree: every brick looks at itself and its parent.
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read> pages : array<Page>;
@@ -189,7 +189,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         share = clamp((pixels / F.spacing) * (pixels / F.spacing), 0.0, 1.0);
     }
     let count = clamp(u32(ceil(share * f32(page.count))), 1u, page.count);
-    let footprint = F.radius * page.spacing * sqrt(f32(page.count) / f32(count));
+    var overlap = 0.0;
+//! tree-begin
+    // Thin fossil ridges leave isolated gaps at grazing angles. Allow
+    // a little more overlap, within the 1.2-cell reach reserved by emit.
+    let wood = tree_local(rel - F.middle) - vec3f(6371000.0, 0.0, 0.0);
+    let branch = (1.0 - smoothstep(0.90, 1.0, max(abs(wood.y)/121000.0, abs(wood.z)/77000.0)))
+        * smoothstep(1000.0, 5500.0, wood.x);
+    let extra = 0.07 + 0.03 * smoothstep(12000.0, 25000.0, wood.x);
+    overlap = min(extra, max(0.0, 1.2 - F.radius)) * branch;
+//! tree-end
+    let footprint = (F.radius + overlap) * page.spacing * sqrt(f32(page.count) / f32(count));
     drawing.list[index] = vec2u(bitcast<u32>(footprint), bitcast<u32>(n.slide));
     // `reach` as emit.wgsl has it, less what it adds for the width of a splat, and for the slide as far as that is over.
     let middles = page.reach - page.spacing * (1.0 + SLIDE * n.slide);

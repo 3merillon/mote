@@ -1,13 +1,11 @@
 /**
- * WHY: decides how much new ground is made in each frame, on whatever card this is and whatever else that card is
- * busy with. Making is the one cost that can wait, so it gets the time a frame has left over within a beat of the
- * screen; but while ground on screen is still too coarse it always gets `seenMs`, even in a frame that is over the
- * beat already. At 4K every frame was, making fell to its least, and rocks came in for more than twelve seconds.
+ * Schedule terrain work in the time left before the next refresh. Reserve
+ * at least `seenMs` while visible terrain is coarse so streaming still makes
+ * progress when rendering alone takes a full frame.
  *
- * It never changes how fine the ground is. It once made the cells larger while frames ran long or ground came late,
- * and finer again after: the owner saw ground come in sharp, blur while walking and sharpen once more, and at 4K,
- * where no frame was ever short enough to sharpen it, cells three times too large stayed for good after a walk.
- * How fine the ground is comes from `mote.detail` and the room in the store alone.
+ * Coarsening cells in response to frame time made the ground blur on the
+ * move and stay blurry at 4K. Only the detail setting and store pressure
+ * should affect the target cell size.
  */
 const SOFT = 0.85;          // of the time between two pictures of the screen: above it, less is made
 const PATIENCE = 40;        // frames before it gives up on every beat of a fast screen, or tries again

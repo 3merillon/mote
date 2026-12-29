@@ -1,19 +1,20 @@
 # mote: a world made of splats
 
-The plan as it was written for the owner on 2026-12-16, before the first line of code, with notes where later steps chose
-otherwise. "You" is the owner. What was built and measured since is in [log.md](log.md).
+This is the original design from 16 December 2026, with notes from the first seven steps.
+It records early assumptions, including controls and performance targets that have since changed.
+See the [engine map](engine.md) for the current implementation and the [log](log.md) for measurements.
 
 ## Context
 
-You want a separate, experimental and highly novel procedural engine: worlds defined by signed distance fields and
+The original goal was to build a procedural engine for worlds defined by signed distance fields and
 drawn with Gaussian splats, with full detail near and far, real motion, light, shadow and transparency, and matter that
 is simulated with the same splats. It has to be fast from the core up and run as a WebGPU web app.
 
-Why now: your triangle engine spent half its frame on shadows and most of its effort on pops, cracks and one special
+The previous triangle engine spent half its frame on shadows and most of its effort on pops, cracks and one special
 representation per kind of thing. Splats have no mesh to crack or morph, and Chrome now has the 64-bit atomics that a
 fast splat renderer needs.
 
-**Your decisions (2026-12-16).** A new repository; the game and its terrain stay untouched.
+**Scope (2026-12-16).** The renderer lives in its own repository, independent of the original game.
 Crisp solids, soft nature. First proof: orbit to pebble, no pop, no crack. Strong desktop cards first (RTX 3070/3080).
 A few proven files may be copied; all splat, field and light code is written new.
 
@@ -37,7 +38,7 @@ field bricks anew every frame; its renderer is not published. I found none that 
 
 ## What is already known
 
-Measured today on your RTX 3080, Chrome 159, 2560x1440:
+Measured on 16 December 2026 on an RTX 3080, Chrome 159, 2560x1440:
 
 | Test | Result |
 | --- | --- |
@@ -48,7 +49,7 @@ Measured today on your RTX 3080, Chrome 159, 2560x1440:
 
 Simulated on the CPU, small pictures, synthetic terrain. Good enough to choose a design, not proof:
 
-- **Pops**, change per frame out of 255 (your limit is 3): hard switch 17.8 raw. Sliding splats, with a filter that uses
+- **Pops**, change per frame out of 255 (target of 3): hard switch 17.8 raw. Sliding splats, with a filter that uses
   each splat's true position, 3.6 raw and 0.9 after temporal accumulation, the same as a still picture.
 - **Gaps:** with a radius of 1.1 cells, 0.001 % of the ground; the hull finds 99 to 100 % of gaps, almost no false alarms.
 - **Edges:** round splats draw a 3-pixel bar at 175 % of its true area. Splats clipped at their edge draw it at 100 %.
@@ -72,7 +73,7 @@ the host makes about 60 GPU calls a frame, so the host language costs almost not
 Drawn at 1440p, shown at 4K. Budgets are targets for the RTX 3080. The first ones added up to 8.3 ms, so 120 fps was the aim and
 60 the floor.
 
-**Reviewed after step 6 (2026-12-18).** The owner found the speed of step 6 good and asked for the targets to be looked at again.
+**Reviewed after step 6 (2026-12-18).** The measured cost of step 6 led to a second set of targets.
 They are now what the passes measured then, standing at the start (`npm run bench`), with a little room: **11 ms, so 90 fps is the
 aim, and 60 is still the floor.** Light became one pass with shading, from charts instead of rays, and the hull costs far more than
 planned: it is the largest pass, and the first place to look when time is short.
@@ -162,13 +163,13 @@ Each gets its own plan. Suggested order:
 
 ## Step 1 in detail
 
-A new repository, ready for you to commit and put on GitHub:
+The first repository layout included the following files.
 
 - `src/main.ts`, `src/camera.ts`, `src/gpu/device.ts` (features, limits, errors shown in red on the page),
   `src/gpu/frame.ts`, `src/gpu/timing.ts`, `src/shaders/common.wgsl`, `splat.wgsl`, `shade.wgsl`
 - `scripts/gpu-check.ts`, `README.md`, `AGENTS.md`, `docs/log.md` (every measurement and decision, dated)
 
-Proven pieces of your other projects, each when its step needs it (as built, only the first and the last were taken, and
+Components from earlier projects, each when its step needs it (as built, only the first and the last were taken, and
 both were rewritten):
 
 - Step 1: the check that runs shaders in real Chrome (now `scripts/chrome.ts`)
@@ -178,7 +179,7 @@ both were rewritten):
 
 ## How it is checked
 
-- `npm run dev` opens the engine at http://localhost:5200. Your hand test decides each step.
+- `npm run dev` opens the engine at http://localhost:5200. Each step includes a manual check.
 - `npm run check` type-checks, compiles every shader in real Chrome and runs small numeric tests.
 - On screen: milliseconds per pass, splats drawn, pages built, holes against the truth view, the pop meter.
 - Every look constant has a console lever, such as `mote.radius(1.1)`.

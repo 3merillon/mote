@@ -1,368 +1,343 @@
-// WHY: how much of the sun a place sees, read from the charts. Whoever uses this file declares `charts`, `sun_rows`, `depths`
-// and `tiles`, `level_` (a linear sampler) and `nearer` (a comparing one, 'less').
+// WHY: how much of the sun a place sees, read from the charts of the land. Whoever uses this file declares `sun_rows`, `shades`,
+// `lands` and `level_` (a linear sampler).
+//
+// Ground is not asked whether something stands between it and the sun. It is told how much of the sun stands over all that lies that way,
+// worked out from the same heights it is judged by (chart-land.wgsl). So it needs no lift off itself, and that lift was what cut
+// shadows off from the stones that threw them, let spots of sun into them, and changed both with every level of detail. And because a chart is looked
+// at from above, a texel covers the same ground however low the sun stands: in pictures taken from the sun one texel was drawn out
+// to twenty along the ground at sunset, and the shadow of a mountain ended in a saw.
 
 const TAU = 6.2831853;
+const SHARP_TO = 0.62;      // of a chart's half: up to so far from the eye it is asked at all
+const GIVES_WAY = 1.0;      // levels over which it gives way to the next larger one: all the way to that, for over 0.6 twice as many places changed at once on the way to orbit. Evenly over the distance's logarithm, as an eye goes that flies out to orbit: with a softer
+                            // beginning and end the middle was half as steep again, and shadows went on in steps there
 
-// How much of the sun's disc is free, 0 to 1. `rel` is seen from the eye, `n` is the way the ground faces there, `cell` how
-// large the ground's own cells are there, metres. A chart may be a few frames older than the ground: whatever has become
-// finer or coarser since lies up to a cell or two off what the chart holds, and must not shade itself.
-fn sun_free(rel: vec3f, n: vec3f, cell: f32, taps: u32) -> f32 { return sun_free_of(rel, n, cell, taps, F.suns_held); }
-
-// The same, asking only the charts whose bit is set in `ask`. The others must be known to leave the place free (`may_shade`) or
-// not be there. What a frame knows of its charts stands in F, a bit for each: a number read from `charts` by an index costs about
-// as much as a sample of a picture.
+// How much of the sun's disc is free, 0 to 1. `rel` is seen from the eye, `n` is the way the surface faces there.
 //
-// Near its rim, and in the middle it left out for a smaller one, a chart is not sure of what stands close to a place. How sure it
-// is hangs on where it lies itself and on nothing else, and what it says of close things counts by that, measured by the surer of
-// the two that share the place. (When it hung on where the neighbour lay, a chart changed its mind in the frame in which that one
-// was drawn anew. And while each of the two faded out for the other, both held half a shadow, and half the sun came through.)
-fn sun_free_of(rel: vec3f, n: vec3f, cell: f32, taps: u32, ask: u32) -> f32 {
-    var now = 0.0;                  // how much of the sun the charts shut out as they are
-    var was = 0.0;                  // and as they were before the new ones came in
-    var moved = vec2f(0.0);         // how much the new ones change: times how far each has come in, and as it is
-    // The old and new charts are combined before blending between them: blending each chart first flashed 50 % sun
-    // midway through every handoff where a stone or hill moved from one chart into the next while zooming. One call site
-    // to `shut_in` keeps the inlined shade program small.
-    for (var bits = ask; bits != 0u; bits &= bits - 1u) {
-        let k = firstTrailingBit(bits);
-        // `two`: one before it is still going out. `gone`: that one alone is left, a whole round of levels below.
-        let two = ((F.suns_two >> k) & 1u) != 0u;
-        let gone = ((F.suns_gone >> k) & 1u) != 0u;
-        let coming = ((F.suns_new >> k) & 1u) != 0u;
-        let level = sun_level(k) - select(0u, SUN_CHARTS, gone);
-        var shown = 1.0;
-        if (coming) { shown = charts[select(k, ALL_CHARTS + k, gone)].shown; }
-        var change = 0.0;
-        beside_shown = 1.0;
-        for (var turn = select(0u, 1u, gone); turn < select(1u, 2u, two); turn++) {
-            let hollow = ((select(F.suns_hollow, F.suns_were_hollow, turn == 1u) >> k) & 1u) != 0u;
-            let shut = shut_in(k, turn == 1u, level, hollow, rel, n, cell, taps);
-            if (turn == 0u) { now = max(now, shut.x); change = shut.x; }
-            if (turn == 1u || !coming) { was = max(was, shut.y); change = abs(change - shut.y); }
+// Which charts are asked hangs on the distance from the eye and on nothing else, and evenly: so nothing changes at one moment while the
+// eye moves. Each holds all that throws a shadow, near and far.
+fn sun_free(rel: vec3f, n: vec3f, taps: u32) -> f32 {
+    // On broad views keep the finer ridges until near the chart rim. At grazing
+    // angles even a small peak lost in the next level lets light through a range.
+    let distance = max(length(rel), 1e-3);
+    let ranges = smoothstep(80000.0, 220000.0, distance) * (1.0 - smoothstep(500000.0, 1300000.0, distance));
+    let reach = mix(SHARP_TO, 0.84, ranges);
+    let want = log2(distance / (reach * FIRST_HALF));
+    let first = max(u32(max(ceil(want), 0.0)), F.charts_from);
+    let last = min(F.charts_from + SUN_CHARTS, HIGHEST_CHART + 1u);
+    var part = clamp((f32(first) - want) / GIVES_WAY, 0.0, 1.0);
+    var free = 0.0;
+    var left = 1.0;
+    for (var level = first; level < last; level++) {
+        let k = level % SUN_CHARTS;
+        if (((F.suns_held >> k) & 1u) != 0u) {
+            let lit = lit_on(k, level, rel, n, taps);
+            let counts = left * select(part, 1.0, level + 1u == last) * lit.y;
+            free += counts * lit.x;
+            left -= counts;
+            if (left < 0.004) { break; }
         }
-        moved += change * vec2f(select(beside_shown, select(shown, 1.0 - shown, gone), coming), 1.0);
-        if (min(now, was) >= 1.0) { return 0.0; }
+        part = 1.0;
     }
-    if (moved.y <= 1e-4) { return 1.0 - now; }
-    var known = vec2f(moved.x, moved.y - moved.x);
-    // Zooming out fast there are places none of the old ones held. Of those only the new ones know.
-    if ((F.suns_apart & NOT_HELD) != 0u) {
-        var sure = vec2f(0.0);
-        let first = u32(log2(max(length(rel) / FIRST_HALF, 1.0)));
-        for (var level = first; level < first + 4u; level++) { sure = max(sure, sure_beside(level, rel, cell)); }
-        known *= min(20.0 * sure, vec2f(1.0));
+    let surface = select(free / max(1.0 - left,0.001), 1.0, left > 0.996);
+    if (!WORLD_TREE) { return surface; }
+    let k = CROWN_LAST % SUN_CHARTS;
+    if (distance<100000.0 || F.charts_from> CROWN_LAST || last<=CROWN_LAST || ((F.suns_held>>k)&1u)==0u) { return surface; }
+    let delta = rel-F.middle-HEART;
+    let along = dot(delta,F.sun);
+    if (along>124000.0 || length(delta-along*F.sun)>124000.0) { return surface; }
+    // Preserve the moving sun's normal cross-fade between chart generations.
+    let row = sun_row(k);
+    var tree = crown_light(row,delta,n,taps);
+    if (row.shown<1.0 && ((F.suns_two>>k)&1u)!=0u) {
+        tree = mix(crown_light(sun_row(k+SUN_CHARTS),delta,n,taps),tree,row.shown);
     }
-    return 1.0 - mix(was, now, known.x / max(known.x + known.y, 1e-6));
-}
-var<private> beside_shown : f32;    // how far the neighbour asked last has come in
-
-// How surely a chart holds all that stands close to a place `r` halves from its middle, 0 to 1. `last`: beyond `RIM_TO` next to
-// nothing, but more than one that left the place out: where the next one may have done that, this one decides.
-fn sure_of(r: f32, hollow: bool, last: bool) -> f32 {
-    if (r > RIM_FROM) { return max(1.0 - smoothstep(RIM_FROM, RIM_TO, r), select(0.0, 0.01 * (1.0 - smoothstep(RIM_TO, 1.0, r)), last)); }
-    return select(1.0, smoothstep(LEFT_TO_NEXT, SURE_FROM, r), hollow);
-}
-const NOT_HELD = 0x80000000u;       // in F.suns_apart: there may be places no chart holds
-// Do the chart of this level and the next smaller one lie so far apart that there may be places of which neither is sure?
-fn are_apart(level: u32) -> bool { return ((F.suns_apart >> (level % SUN_CHARTS)) & 1u) != 0u; }
-
-// The same of the chart of another level: as it is, and as it was before the new ones came in.
-fn sure_beside(level: u32, rel: vec3f, cell: f32) -> vec2f {
-    let k = level % SUN_CHARTS;
-    let gone = ((F.suns_gone >> k) & 1u) != 0u;
-    if (((F.suns_held >> k) & 1u) == 0u || sun_level(k) - select(0u, SUN_CHARTS, gone) != level) { return vec2f(0.0); }
-    let handoff = level > fit_for(cell);
-    var sure = vec2f(0.0);
-    if (!gone) { sure.x = sure_of(length(rel + charts[k].offset) / half_of(level), handoff && ((F.suns_hollow >> k) & 1u) != 0u, are_apart(level + 1u)); }
-    if (((F.suns_new >> k) & 1u) == 0u) { return sure.xx; }
-    if (((F.suns_two >> k) & 1u) != 0u) { sure.y = sure_of(length(rel + charts[ALL_CHARTS + k].offset) / half_of(level), handoff && ((F.suns_were_hollow >> k) & 1u) != 0u, are_apart(level + 1u)); }
-    beside_shown = select(charts[k].shown, 1.0 - charts[ALL_CHARTS + k].shown, gone);
-    return sure;
+    return mix(surface,min(surface,tree),smoothstep(100000.0,215000.0,distance));
 }
 
-// `k`: a chart of the sun, or with SUN_CHARTS added the one before it.
+// For who wants to know how sunny it is around a place, and not whether the place itself is: over so many metres up and down a shadow ends.
+var<private> sun_about : f32 = 0.0;
+
+// `k`: a chart of the land, or with SUN_CHARTS added the one before it.
 fn sun_row(k: u32) -> SunRow {
     let last = textureLoad(sun_rows, vec2u(2u, k), 0);
     return SunRow(bitcast<vec4f>(textureLoad(sun_rows, vec2u(0u, k), 0)), bitcast<vec4f>(textureLoad(sun_rows, vec2u(1u, k), 0)),
-        last.x, last.y, bitcast<f32>(last.z), last.w);
-}
-// The level of a chart of the sun, known without its record: they are kept by level, round and round.
-fn sun_level(k: u32) -> u32 {
-    let first = F.charts_from % SUN_CHARTS;
-    return F.charts_from + k - first + select(0u, SUN_CHARTS, k < first);
+        bitcast<f32>(last.x), bitcast<f32>(last.y), bitcast<f32>(last.z), last.w);
 }
 
-// Can this chart shut out any light in a box round `middle` that reaches `half_box` each way, metres? A no is certain; a yes
-// may be wrong. What `shut_in` answers with 0 for every place in the box is answered here for all of them: off the chart, or
-// nothing on its tiles higher than the lowest place. `edge`: of the chart, metres.
-fn may_shade(c: SunRow, edge: f32, middle: vec3f, half_box: vec3f) -> bool {
-    let right = c.right.xyz;
-    let up = c.up.xyz;
-    let towards = cross(right, up) * edge;
-    let p = vec3f(dot(middle, right), dot(middle, up), dot(middle, towards)) + vec3f(c.right.w, c.up.w, c.high);
-    // And a little for rounding: a place is good to about a millionth of a chart.
-    let r = vec3f(dot(half_box, abs(right)), dot(half_box, abs(up)), dot(half_box, abs(towards))) + 2e-6;
-    let lo = p - r;
-    let hi = p + r;
-    if (any(hi.xy < vec2f(0.0)) || any(lo.xy > vec2f(1.0)) || lo.z >= 1.0) { return false; }
-    let tiles_ = i32(SUN_SIZE / TILE);
-    let a = clamp(vec2i(floor(lo.xy * f32(tiles_))), vec2i(0), vec2i(tiles_ - 1));
-    let b = clamp(vec2i(floor(hi.xy * f32(tiles_))), vec2i(0), vec2i(tiles_ - 1));
-    if (any(b - a > vec2i(2))) { return true; }
-    let low = max(lo.z, 0.00005) - 0.5;
-    for (var y = a.y; y <= b.y; y++) {
-        for (var x = a.x; x <= b.x; x++) {
-            if (textureLoad(tiles, vec2i(x, y), c.layer, 0).x > low) { return true; }
-        }
+fn crown_light(r: SunRow, delta: vec3f, n: vec3f, taps: u32) -> f32 {
+    if ((r.layer & 128u)==0u) { return 1.0; }
+    let right = r.right.xyz*(2.0*half_of(CROWN_LAST));
+    let above = r.up.xyz*(2.0*half_of(CROWN_LAST));
+    let normal = cross(right,above);
+    let frame = vec3f(dot(delta,right),dot(delta,above),dot(delta,normal));
+    let face = vec3f(dot(n,right),dot(n,above),dot(n,normal));
+    // Only the texture coordinates start at the corner. The beam stores
+    // signed depth about HEART, just like the ordinary charts about their centre.
+    let p = beam_of(frame/CROWN_EDGE,r.steep)+vec3f(0.5,0.5,0.0);
+    if (any(abs(p.xy-0.5)>vec2f(0.48)) || p.z>=1.0) { return 1.0; }
+    let layer = layer_of(r)*2u+1u;
+    let high = textureSampleLevel(lands,level_,p.xy,layer,0.0).w;
+    var row = r;
+    row.up = vec4f(above/CROWN_EDGE,0.0);
+    return through_gap(row,p.xy,max(-0.85,p.z),layer,face,taps,CROWN_EDGE,0.0,high);
+}
+
+// What one chart says, and how much it may say: less and less towards its rim, and while it comes in with none before it. The chart and the one before it are asked in a loop, for the
+// question is written out wherever it is asked, and it is among the longest there are.
+fn lit_on(k: u32, level: u32, rel: vec3f, n: vec3f, taps: u32) -> vec2f {
+    var row = sun_row(k);
+    let shown = row.shown;
+    var part = shown;
+    var free = 0.0;
+    var sure = 0.0;
+    for (var before = false; ; before = true) {
+        let lit = lit_by_row(row, level, rel, n, taps);
+        if (shown >= 1.0) { return lit; }
+        free += lit.x * (lit.y * part);
+        sure += lit.y * part;
+        if (before || ((F.suns_two >> k) & 1u) == 0u) { break; }
+        row = sun_row(SUN_CHARTS + k);
+        part = 1.0 - shown;
     }
-    return false;
+    return vec2f(free / max(sure, 1e-6), min(sure, 1.0));
 }
 
-// The level of the smallest chart that holds bricks with cells this large.
-fn fit_for(cell: f32) -> u32 { return u32(max(0, i32(ceil(log2(max(F.radius * cell * f32(SUN_SIZE) / (96.0 * FIRST_HALF), 1.0)))))); }
-
-// One of the card's own compares: over the four texels round a place at once.
-fn tap(at: vec2f, layer: u32, z: f32) -> f32 { return textureSampleCompareLevel(depths, nearer, at, layer, z); }
-
-// A shadow looked up over 4 x 4 texels with the weights of a cubic B-spline, from four compares. Two texels alone left a kink
-// at every texel's edge, and far shadows showed the squares. All four are asked for before any is waited for.
-fn cubic_shut(uv: vec2f, layer: u32, z_tap: f32, lean: vec2f, z_cut: f32) -> f32 {
-    let tc = uv * f32(SUN_SIZE) - 0.5;
-    let base = floor(tc);
-    let f = tc - base;
-    let om = 1.0 - f;
-    let f2 = f * f;
-    let f3 = f2 * f;
-    let w0 = om * om * om * (1.0 / 6.0);
-    let w1 = (3.0 * f3 - 6.0 * f2 + 4.0) * (1.0 / 6.0);
-    let w3 = f3 * (1.0 / 6.0);
-    let g0 = w0 + w1;
-    let g1 = 1.0 - g0;
-    let inv = 1.0 / f32(SUN_SIZE);
-    let uv0 = (base - 0.5 + w1 / g0) * inv;
-    let uv1 = (base + 1.5 + w3 / max(g1, vec2f(1e-5))) * inv;
-    let zx = (vec2f(uv0.x, uv1.x) - uv.x) * lean.x;
-    let zy = (vec2f(uv0.y, uv1.y) - uv.y) * lean.y + z_tap;
-    let z = max(vec4f(zx, zx) + vec4f(zy.xx, zy.yy), vec4f(z_cut));
-    let c = vec4f(tap(uv0, layer, z.x), tap(vec2f(uv1.x, uv0.y), layer, z.y), tap(vec2f(uv0.x, uv1.y), layer, z.z), tap(uv1, layer, z.w));
-    return dot(c, vec4f(g0.x, g1.x, g0.x, g1.x) * vec4f(g0.yy, g1.yy));
-}
-
-// How far off, on the way from `q` to the sun, begins what a chart must answer for though it is not sure of what stands close,
-// in depths of the chart. `ways`: its axes over its edge.
-//
-// Near its middle that is what stands beyond the ball in which the next smaller one holds everything. Usually that takes in all of
-// `HELD_BY_NEXT`. Where the smaller one had moved on (`holds`), a mountain that stood between the two was in neither, and its
-// shadow went out for some frames.
-//
-// Near its rim a chart holds only the bricks that fit in it whole. A place there can miss its own ground while the bricks beside
-// it stand over it, and each time the chart is drawn anew the rim lies elsewhere: shadows flashed there while the eye flew. The
-// next chart holds all of that ground but for its own hole. So here it is what stands in that hole. Of two holes, while a new
-// next one comes in, the nearer.
-fn not_its_own(which: u32, level: u32, q: vec3f, holds: u32, ways: mat3x3f) -> f32 {
-    if (dot(q, q) < 0.25) {
-        var out = sqrt(max(0.0, HELD_BY_NEXT * HELD_BY_NEXT - dot(q.xy, q.xy))) - q.z;
-        if (holds != 0u) {
-            let ball = unpack4x8snorm(holds) * 0.5;
-            let p = q - ball.xyz;
-            out = min(out, sqrt(max(0.0, ball.w * ball.w - dot(p.xy, p.xy))) - p.z);
-        }
-        return 0.5 * max(0.0, out);
-    }
-    let next = (level + 1u) % SUN_CHARTS;
-    if (((F.suns_held >> next) & 1u) == 0u || sun_level(next) != level + 1u) { return 2.0; }
-    var off = 2.0;
-    for (var turn = 0u; turn < select(1u, 2u, ((F.suns_two >> next) & 1u) != 0u); turn++) {
-        if (((select(F.suns_hollow, F.suns_were_hollow, turn == 1u) >> next) & 1u) == 0u) { continue; }
-        // From the middle of the next one, in halves of this one.
-        let at = q + 2.0 * ((charts[select(next, ALL_CHARTS + next, turn == 1u)].offset - charts[which].offset) * ways);
-        off = min(off, to_the_ball(at, 2.0 * IN_THE_HOLE));
-    }
-    // And no sooner than where this one holds every brick.
-    return max(off, to_the_ball(q, RIM_TO));
-}
-// How far off a ball of this size round the middle begins on the way to the sun, in depths of the chart; 2 where the way misses it.
-fn to_the_ball(q: vec3f, size: f32) -> f32 {
-    let out = dot(q, q) - size * size;
-    if (out <= 0.0) { return 0.0; }
-    let under = q.z * q.z - out;
-    if (under <= 0.0 || q.z >= 0.0) { return 2.0; }
-    return 0.5 * (-q.z - sqrt(under));
-}
-
-// Precomputed 3-tap Vogel disc for `taps == 3u` (used in chart-top.wgsl): avoids 3 cos/sin/sqrt per texel.
-const VOGEL_3 = array<vec3f, 3>(
-    vec3f(0.4082483, 0.0000000, 0.4082483),
-    vec3f(-0.5214011, 0.4776414, 0.7071068),
-    vec3f(0.0798026, -0.9093764, 0.9128709),
-);
-const ROUND = array<vec3f, 8>(          // which way, and how far out, a share of the reach
-    vec3f(1.0000000, 0.0000000, 0.3429972),
-    vec3f(-0.7373667, 0.6754927, 0.4850713),
-    vec3f(0.0874193, -0.9961716, 0.5940885),
-    vec3f(0.6084466, 0.7935949, 0.6859943),
-    vec3f(-0.9847157, -0.1741692, 0.7669650),
-    vec3f(0.8437466, -0.5367417, 0.8401681),
-    vec3f(-0.2595856, 0.9657201, 0.9074852),
-    vec3f(-0.4609271, -0.8874380, 0.9701425),
-);
-fn round_tap(i: u32, at: vec2f, layer: u32, z: f32, lean: vec2f, z_cut: f32, reach: f32, most: f32) -> f32 {
-    let r = ROUND[i].z * reach;
-    return tap(at + ROUND[i].xy * r, layer, max(z + dot(ROUND[i].xy, lean) * min(r, most), z_cut));
-}
-
-// How high over a place at height `z` stands what shades it, while the sun is off the one its chart was drawn for by `drift`: looked
-// for at three places between here and where something `most` high throws its shadow from. 0: nothing there does.
-//
-// Moved by the height of the highest thing about, the shadow of a low stone goes as far as that of the cliff behind it: with an hour
-// dragged by in a second 1 to 2 of 100 places were off by more than a quarter, and most of what jumped jumped for that. But that
-// height changes evenly, while this one goes from texel to texel. So while only the day goes by, and shadows move by a texel or
-// two between two drawings, they go by the highest thing about: that is the calmer of the two.
-fn caster(at: vec2f, layer: u32, z: f32, drift: vec2f, most: f32) -> f32 {
-    let size = f32(SUN_SIZE);
-    let gone = drift * (most * size);                   // texels
-    let far = length(gone);
-    if (far < 0.25) { return most; }
-    var best = 0.0;
-    for (var j = 0u; j < 3u; j++) {
-        let t = 0.5 * f32(j);
-        let b = vec2i(floor(at * size + gone * t - 0.5));
-        let v = vec4f(textureLoad(depths, b, layer, 0), textureLoad(depths, b + vec2i(1, 0), layer, 0),
-            textureLoad(depths, b + vec2i(0, 1), layer, 0), textureLoad(depths, b + vec2i(1, 1), layer, 0)) - z;
-        // What stands there throws its shadow here, give or take two texels.
-        let fits = select(vec4f(0.0), v, (v > vec4f(1.0 / size)) & (abs(v / most - t) * far <= vec4f(2.0)));
-        best = max(best, max(max(fits.x, fits.y), max(fits.z, fits.w)));
-    }
-    return best;
-}
-
-// How much of the sun is shut out on one chart of a known level, or on the one before it (`was`): among the charts as they are, and
-// as they were. `hollow`: its middle was left out for a smaller one. Lengths are shares of the chart's edge here.
-fn shut_in(k: u32, was: bool, level: u32, hollow: bool, rel: vec3f, n: vec3f, cell: f32, taps: u32) -> vec2f {
-    let c = sun_row(select(k, SUN_CHARTS + k, was));
+fn lit_by_row(row: SunRow, level: u32, rel: vec3f, n: vec3f, taps: u32) -> vec2f {
     let edge = 2.0 * half_of(level);
-    let towards = cross(c.right.xyz, c.up.xyz) * edge;
-    let base = vec3f(dot(rel, c.right.xyz), dot(rel, c.up.xyz), dot(rel, towards)) + vec3f(c.right.w, c.up.w, c.high);
-    if (any(base.xy < vec2f(0.0)) || any(base.xy > vec2f(1.0))) { return vec2f(0.0); }
-    // A little off the ground, or it would shade itself: by a texel or so, in the charts that hold the ground here. A chart
-    // holds the bricks of its own ring only, and the ring of a larger one starts further out: from there this place is far
-    // inside, and only throws back what lies further out. Lifted by that chart's texels, a stone rose out of the thin end
-    // of a hill's shadow and shone.
-    let handoff = hollow && level > fit_for(cell);
-    let own = select(1.0, smoothstep(0.35 * 0.25 * OVERLAP, 0.95 * 0.25 * OVERLAP, length(base - 0.5)), handoff);
-    // Straight towards the sun, and the further the more the light grazes the ground. A second look from a point moved off along
-    // the ground's normal took as long again and brought the shadows no nearer to those of charts twice as fine.
-    let facing = vec3f(dot(n, c.right.xyz), dot(n, c.up.xyz), dot(n, towards)) * edge;
-    let z = max(base.z + own * max(SUN_BIAS / f32(SUN_SIZE), OWN_CELLS * cell / edge) / max(facing.z, 0.025), 0.00005);
-    if (z >= 1.0) { return vec2f(0.0); }
-    // The highest and the lowest of the tile it lies in and of those beside it (`z - 0.5` in rgba16float).
-    let tile_xy = floor(base.xy * f32(SUN_SIZE / TILE));
-    let near_ = textureLoad(tiles, vec2i(tile_xy), c.layer, 0);
-    let z_rel = z - 0.5;
-    if (near_.x <= z_rel) { return vec2f(0.0); }
-    // Near or inside the hole in this chart the next smaller one holds every brick, at twice the detail, while bricks that
-    // split across the edge of the hole tear the surface this one has. So inside `LEFT_TO_NEXT` only what stands beyond
-    // `HELD_BY_NEXT` may shut the light out (`z_exit`), and from there to `SURE_FROM` it gets surer of what stands close.
-    let q = (vec3f(base.xy, z) - 0.5) * 2.0;
-    let r_here = length(q);
-    let sure = sure_of(r_here, handoff, are_apart(level + 1u));
-    var z_exit = z;
-    if (sure <= 0.0) {
-        z_exit = z + not_its_own(select(k, ALL_CHARTS + k, was), level, q, c.holds, mat3x3f(c.right.xyz, c.up.xyz, towards));
-        if (near_.x <= z_exit - 0.5) { return vec2f(0.0); }
+    let texel = edge / f32(SUN_SIZE);
+    let layer = layer_of(row);
+    let towards = cross(row.right.xyz, row.up.xyz) * edge;
+    let p = vec3f(dot(rel, row.right.xyz), dot(rel, row.up.xyz), dot(rel, towards)) + vec3f(row.right.w, row.up.w, row.high);
+    let rim = max(abs(p.x - 0.5), abs(p.y - 0.5));
+    let widest = min(F.charts_from + SUN_CHARTS, HIGHEST_CHART + 1u);
+    let z_sure = select(1.0, smoothstep(0.01, 0.05, p.z) * (1.0 - smoothstep(0.95, 0.99, p.z)), level + 1u < widest);
+    let sure = (1.0 - smoothstep(0.47, 0.495, rim)) * z_sure;
+    if (sure <= 0.0) { return vec2f(0.0); }
+    // Ground is judged by the height the chart itself has there. A wall has two on one texel, its foot and its top: it is judged by its own height against the height the shade reaches to
+    // just outside of it, whatever ground lies there. So is what stands well over the ground.
+    let faces = vec3f(dot(n, row.right.xyz), dot(n, row.up.xyz), dot(n, towards)) * edge;
+    let wall = 1.0 - smoothstep(0.30, 0.60, faces.z);
+    var at = p.xy + faces.xy * (1.5 * wall / f32(SUN_SIZE));
+    let half_ = 0.5 * edge;
+    var height = (p.z - 0.5) * edge;
+    let top_layer = layer * 2u;
+    var land = textureSampleLevel(lands, level_, at, top_layer, 0.0) * half_;
+    let slope = sqrt(max(0.0, 1.0 - faces.z * faces.z)) / max(faces.z, 0.2);
+    // At the foot of a wall the texels are half the wall's, and those have the light on its top: a line of sun ran along the foot of stones on their shaded side. So a place
+    // that lies far below what the chart has there asks a little further off from it, down the way the chart falls, if it is close enough to be the wall's foot.
+    let below = (land.x + land.y - height) / texel;
+    if (below < 12.0 && land.x > NONE_NEAR * half_ && below - 2.0 * slope * (1.0 - wall) > 1.0) {
+        let q = textureGather(0, lands, level_, at, top_layer);
+        let rises = vec2f(q.y + q.z - q.x - q.w, q.x + q.y - q.z - q.w);
+        let deep = (land.x + land.y - height) / texel - 2.0 * slope * (1.0 - wall);
+        at -= rises * (2.5 * (1.0 - smoothstep(6.0, 12.0, below)) * smoothstep(1.0, 3.0, deep) / (f32(SUN_SIZE) * max(length(rises), 1e-9)));
+        land = textureSampleLevel(lands, level_, at, top_layer, 0.0) * half_;
     }
-    let between = sure > 0.0 && sure < 1.0;
-    if (near_.y > z_exit - 0.5 + 0.001 && !between) { return vec2f(1.0); }
-    let high = textureSampleLevel(tiles, level_, base.xy, c.layer, 0.0).x + 0.5;
-    let lean = -own * facing.xy / max(facing.z, 0.05);
-    let cap = 12.0 / f32(SUN_SIZE);
-    // The sun has moved since the chart was drawn, and shadows with it, the further the higher over the place stands what throws them.
-    let drift = unpack2x16snorm(c.drift) * DRIFT_UNIT;
-    var over = max(0.0, high - z);
-    if (F.sun_quick > 0.0 && c.drift != 0u) { over = mix(over, caster(base.xy, c.layer, z, drift, over), F.sun_quick); }
-    let middle = base.xy + clamp(drift * over, vec2f(-cap), vec2f(cap));
-    let solar_r = clamp(SUN_WIDTH * max(0.0, high - z) * f32(SUN_SIZE), 0.0, 9.6);
-    let reach_px = max(solar_r, 1.58);
-    let reach = reach_px / f32(SUN_SIZE);
-    let max_lean_r = select(1.5, 9.0, level > 10u) / f32(SUN_SIZE);
-    let z_cut = z_exit;
-
-    // 4-bound local-tile early-out when the entire PCF kernel (after drift) stays strictly inside the center 8x8 tile.
-    let pad = max(reach_px + 0.51, 2.5);
-    let in_tile = middle * f32(SUN_SIZE) - tile_xy * f32(TILE);
-    if (all(in_tile >= vec2f(pad)) && all(in_tile <= vec2f(f32(TILE) - pad))) {
-        let z_cut_rel = z_cut - 0.5;
-        if (near_.z <= z_cut_rel) { return vec2f(0.0); }
-        let lean_pad = max(min(reach, max_lean_r), 2.15 / f32(SUN_SIZE)) * length(lean);
-        if (!between && near_.w > max(z_rel + lean_pad, z_cut_rel) + 0.001) { return vec2f(1.0); }
-    }
-
-    if (taps < 12u) {
-        var s_fast = 0.0;
-        if (taps == 3u) {
-            for (var i = 0u; i < 3u; i++) {
-                let d = VOGEL_3[i];
-                let b_reach = min(reach, max_lean_r * d.z);
-                s_fast += tap(middle + d.xy * reach, c.layer, max(z + dot(d.xy, lean) * b_reach, z_cut));
-            }
-            return vec2f(s_fast * (1.0 / 3.0));
+    var over = select(0.0, height - land.x - land.y, land.x > NONE_NEAR * half_);
+    var open = 1.0;
+    let low = -over / texel - 2.0 * slope * (1.0 - wall);
+    // 1: it is judged by its own height, as a wall is, and is no ground that lies about where the chart has it. So is ground hardly a texel under a lip, where the chart has half of the
+    // lip's lit top: it had that light too, and white flecks lay in the shade at the foot of every ledge and stone.
+    var airy = max(wall, smoothstep(0.6, 1.4, low));
+    // A receiver can be under a slab, or in the open with the slab between it and
+    // the sun. The row treats both as solid. For deep shade ask the sun's own view.
+    let excess = min(-over + max(land.z, 0.0), half_);
+    var through = 0.0;
+    var light = 0.0;
+    var guard = 1.0;
+    var clear_beam = 0.0;
+    let crown = WORLD_TREE && (row.layer & 128u) != 0u;
+    if (level < select(BEAM_LAST, CROWN_LAST, crown)) {
+        through = smoothstep(2.0, 6.0, excess / texel) * smoothstep(0.18, 0.65, excess);
+        through *= 1.0 - smoothstep(14.0, 16.0, f32(level));
+        let to_sun = beam_of(p - 0.5, row.steep);
+        let uv = to_sun.xy + 0.5 + vec2f(f32((row.layer >> 8u) & 255u) / (256.0 * f32(LAND_HALF)), 0.0);
+        let beam = textureSampleLevel(lands, level_, uv, top_layer + 1u, 0.0);
+        var far = beam.y;
+        if (far > 0.0 && far < 1.0) {
+            let distance = max(0.0, beam.z / max(far, 0.001) - to_sun.z);
+            let shift = beam_shift(row, distance, edge);
+            far = textureSampleLevel(lands, level_, uv + shift, top_layer + 1u, 0.0).y;
         }
-        for (var i = 0u; i < taps; i++) {
-            let turn = f32(i) * 2.39996;
-            let off = vec2f(cos(turn), sin(turn)) * (reach * sqrt((f32(i) + 0.5) / f32(taps)));
-            let b_off = off / max(1.0, length(off) / max_lean_r);
-            s_fast += tap(middle + off, c.layer, max(z + dot(b_off, lean), z_cut));
+        // A high arch can be entirely above a fine chart even when the floor is in it.
+        let rim_weight = 1.0 - smoothstep(0.45, 0.49, abs(to_sun.x));
+        // The row measures how much sun clears a distant ridge. Keep its
+        // penumbra on the slope even where the second view sees the lip.
+        let width = (land.w - max(0.0, land.z)) / texel;
+        let penumbra = smoothstep(1.0, 4.0, width) * (1.0 - smoothstep(0.0, 2.0, land.z / texel))
+            * (1.0 - smoothstep(1.5, 4.0, abs(over) / texel));
+        // In a higher sun a single distant row may have caught the lip
+        // of an arch. Its silhouette is better resolved along the light.
+        // Fade back to the sweep at grazing angles and on planetary charts.
+        let steep_sun = smoothstep(0.42, 0.65, row.steep) * (1.0 - smoothstep(13.0, 16.0, f32(level)));
+        let weight = rim_weight * (1.0 - penumbra * (1.0 - steep_sun));
+        let distant = max(smoothstep(0.0, 0.16, far), smoothstep(2.0, 6.0, width));
+        through = max(max(through, far), steep_sun * distant) * weight;
+        // A second surface in the light's view can close a pinhole in the sweep.
+        // At a silhouette its interpolated depth cannot establish an opening.
+        // Only a steep face or a break in the ground needs this. On a gentle slope
+        // the light grazes the ground at dusk and sees the receiver itself as a
+        // blocker. On these surfaces the row already measures the right horizon.
+        let relief = max(1.0 - smoothstep(0.60, 0.85, faces.z), smoothstep(0.06, 0.36, abs(over)));
+        // A long, grazing projection stretches one texel across a slope.
+        // Leave ordinary distant shadow edges to the full-resolution rows.
+        let contact = smoothstep(0.08, 0.21, row.steep);
+        clear_beam = steep_sun * rim_weight * (1.0 - smoothstep(0.0, 0.12, far));
+        let cover = contact * relief * smoothstep(1.0, 2.5, (beam.x - to_sun.z) * f32(LAND_HALF)) * weight;
+        // A row treats the entire space under a limb as solid. Within the
+        // possible shadow use the view along the light for open air too.
+        if (crown) {
+            let delta_ = rel - F.middle - HEART;
+            let ray_gap = length(delta_ + F.sun * max(0.0,-dot(delta_,F.sun)));
+            let here = 1.0 - smoothstep(110000.0,150000.0,ray_gap);
+            let usable = 1.0 - smoothstep(19.0,21.0,f32(level));
+            through = max(through, here * usable * rim_weight);
         }
-        return vec2f(s_fast / f32(taps));
+        if (through + cover > 0.0) {
+            light = through_gap(row, uv, to_sun.z, top_layer + 1u, faces, taps, edge, far, beam.w);
+            if (through > 0.999) { return vec2f(light, sure); }
+            guard = mix(1.0, light, cover);
+        }
     }
+    let roof = smoothstep(mix(3.0, 0.5, wall), mix(6.0, 2.0, wall), low);
+    if (roof > 0.0) {
+        let out = from_under(row, top_layer, at, height, over, edge, texel);
+        if (out < 0.0) { open = 1.0 - roof; } else {
+            at.x += out / edge;
+            height += out * row.steep;
+            land = textureSampleLevel(lands, level_, at, top_layer, 0.0) * half_;
+            over = select(0.0, height - land.x - land.y, land.x > NONE_NEAR * half_);
+            airy = 1.0;
+        }
+    }
+    let high = mix(max(0.0, over - texel * (2.0 + 2.0 * slope)), max(0.0, over), airy);
+    // The sun has gone on since: how much of it stands over a ridge follows it evenly, though the chart is drawn anew only now and then.
+    let more = climbed(row);
+    let raised = select(NONE_FREE, over_shade(land, high, texel), high > 0.0);
 
-    let w_ring = mix(0.74, 0.90, smoothstep(0.8, 2.2, solar_r));
-    // A smooth look-up over 4 x 4 texels (four compares) for sharp edges, and a ring of eight round it for wide ones.
-    // Probing the outer three ring taps first lets both open light and deep shadow finish in 7 compares, and reuses them
-    // on penumbra edges (12 compares max, never 15).
-    let c0 = cubic_shut(middle, c.layer, z, lean, z_cut);
-    let outer = round_tap(7u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
-        + round_tap(6u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
-        + round_tap(5u, middle, c.layer, z, lean, z_cut, reach, max_lean_r);
-    if (solar_r <= 2.4) {
-        if (c0 <= 0.0 && outer <= 0.0) { return vec2f(0.0); }
-        if (!between && c0 >= 1.0 - 1e-5 && outer >= 3.0 - 1e-5) { return vec2f(1.0); }
+    let free = textureSampleLevel(shades, level_, at, layer, 0.0).x;
+    if (taps < 4u) {
+        let lit = share_of(more + mix(max(free, raised), over_shade(land, height - land.x - land.y, texel), airy));
+        return vec2f(mix(min(guard, open * lit), light, through), sure);
     }
-    let inner = round_tap(4u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
-        + round_tap(3u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
-        + round_tap(2u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
-        + round_tap(1u, middle, c.layer, z, lean, z_cut, reach, max_lean_r)
-        + round_tap(0u, middle, c.layer, z, lean, z_cut, reach, max_lean_r);
-    let shut = c0 * (1.0 - w_ring) + (outer + inner) * (0.125 * w_ring);
-    if (!between || shut <= 0.0) { return vec2f(shut); }
-    return shut * how_much(k, was, level, rel, cell, high - z);
+    // The shade is softer the further off its cause lies. Along the light it is so by itself; across it the look-up is spread as wide as
+    // the sun is seen from there. The rows on both sides are asked too: just outside of a shadow its own row knows nothing of what throws it, and the outer half
+    // of every edge was missing.
+    let disc = LAND_SOFT * F.sun_wide;
+    let sun_across = 2.0 * disc * (1.0 + row.steep * row.steep);
+    var far = how_far(land.zw, free, sun_across, texel);
+    for (var side = -6.0; side < 7.0; side += 12.0) {
+        far = max(far, how_far(textureSampleLevel(lands, level_, at + vec2f(0.0, side / f32(SUN_SIZE)), top_layer, 0.0).zw * half_, 0.0, sun_across, texel));
+    }
+    // Across a clear opening a dark row six texels away used to enlarge
+    // the filter until it picked up that same row as a straight grey line.
+    let wide = mix(clamp(disc * far / texel, 0.6, 12.0), 0.6, clear_beam * smoothstep(0.9, 1.3, free));
+    // 'climbed' follows elevation. Follow azimuth too, in proportion to how far away
+    // the caster lies, bounded by the penumbra where that estimate is uncertain.
+    let side_step = dot(F.sun, row.up.xyz) / max(dot(F.sun, row.right.xyz), 0.05 / edge);
+    let drift = clamp(side_step / disc, -0.7, 0.7) * max(wide - 0.6, 0.0) / f32(SUN_SIZE);
+    let along = 0.45 / f32(SUN_SIZE);
+    let many = select(4u, 8u, wide > 3.0);          // further apart than they blend, they are so many copies of a hard edge
+    var sum = 0.0;
+    for (var i = 0u; i < 8u; i++) {
+        if (i >= many) { break; }
+        let o = vec2f(select(-along, along, (i & 1u) == 1u), drift + (f32(i) - 0.5 * f32(many - 1u)) * 2.0 * wide / (f32(many) * f32(SUN_SIZE)));
+        var x = max(textureSampleLevel(shades, level_, at + o, layer, 0.0).x, raised);
+        if (airy > 0.0) {
+            let there = textureSampleLevel(lands, level_, at + o, top_layer, 0.0) * half_;
+            x = mix(x, over_shade(there, height - there.x - there.y, texel), airy);
+        }
+        sum += share_of(x + more);
+    }
+    return vec2f(mix(min(guard, open * sum / f32(many)), light, through), sure);
 }
 
-// Of what an unsure chart shuts out, how much counts, among the charts as they are and as they were: what stands close as much as
-// it is sure of that, measured by its neighbour where that may be unsure as well; and all of what stands further off, which it must
-// answer for. `over`: how high over the place it stands, a share of the chart's edge. All this is fetched anew: kept while the light
-// is looked up it cost every thread room, and few come here.
-fn how_much(k: u32, was: bool, level: u32, rel: vec3f, cell: f32, over: f32) -> vec2f {
-    let c = sun_row(select(k, SUN_CHARTS + k, was));
-    let ways = mat3x3f(c.right.xyz, c.up.xyz, cross(c.right.xyz, c.up.xyz) * (2.0 * half_of(level)));
-    let q = 2.0 * (rel * ways + vec3f(c.right.w, c.up.w, c.high) - 0.5);
-    let r_here = length(q);
-    let at_rim = r_here > RIM_FROM;
-    var part = vec2f(sure_of(r_here, true, are_apart(level + 1u)));
-    if (are_apart(select(level, level + 1u, at_rim))) { part /= max(sure_beside(select(level - 1u, level + 1u, at_rim), rel, cell), max(part, vec2f(1e-4))); }
-    // One that goes out is judged by a neighbour that is itself still coming in as far as that one has come, which is what was seen
-    // the frame before. Judged by the neighbour as it was, light jumped the moment this one was drawn anew.
-    if (was) { part.y = mix(part.y, part.x, beside_shown); }
-    return max(part, vec2f(clamp((over - not_its_own(select(k, ALL_CHARTS + k, was), level, q, c.holds, ways)) * 50.0 + 0.5, 0.0, 1.0)));
+// How much of the sun stands over what shades a place `high` metres over the land, by the two heights the shade reaches to. That is never too much: between them it falls off faster than evenly.
+// The land and what the shade reaches to over it make up one height that goes on evenly from the top of a rock to the ground at its foot. So for what stands in the air that alone
+// is asked, below the land too: how light the ground there is says nothing of it, and where a texel had half of the top there were specks of sun all over a wall in the shade.
+fn over_shade(land: vec4f, high: f32, texel: f32) -> f32 {
+    return clamp(0.5 + (high - 0.5 * (land.z + land.w)) / max(land.w - land.z, max(1e-5 * texel, sun_about)), NONE_FREE, ALL_FREE);
 }
 
-const SUN_BIAS = 1.6;       // texels. With 2.0 the picture on the whole lies nearer to charts twice as fine, but four times as many light spots stand in shadows
-const LEFT_TO_NEXT = 0.310;  // of a chart's half: so near the middle what stands close is the next smaller one's business alone
-const SURE_FROM = 0.380;    // and from here on it is this one's as well
-const RIM_FROM = 0.80;      // of a chart's half: from here towards its rim the next chart takes over
-const RIM_TO = HELD;
-const IN_THE_HOLE = 0.30;   // of a chart's half: its hole (OVERLAP / 2) and a little, for the bricks that reach into it
-const OWN_CELLS = 2.5;      // and at least this many of the ground's own spacings
+// Equal areas around a disc at successive golden angles. Keep the pattern
+// fixed in the light's view while the eye moves.
+const DISC = array<vec2f, 12>(
+    vec2f(0.20412, 0.00000), vec2f(-0.26070, 0.23882),
+    vec2f(0.03990, -0.45469), vec2f(0.32859, 0.42859),
+    vec2f(-0.60301, -0.10666), vec2f(0.57122, -0.36337),
+    vec2f(-0.19106, 0.71075), vec2f(-0.36438, -0.70159),
+    vec2f(0.79056, 0.28871), vec2f(-0.82244, 0.33949),
+    vec2f(0.39647, -0.84724), vec2f(0.29298, 0.93407)
+);
+
+fn beam_shift(row: SunRow, distance: f32, edge: f32) -> vec2f {
+    let change = vec2f(climbed(row) * (2.0 * LAND_SOFT * F.sun_wide), dot(F.sun, row.up.xyz) * edge);
+    let limit = LAND_SOFT * F.sun_wide;
+    return clamp(change, vec2f(-limit), vec2f(limit)) * distance;
+}
+
+// Compare depths before filtering so the two sides of a gap stay apart.
+fn through_gap(row: SunRow, uv: vec2f, z: f32, layer: u32, faces: vec3f, taps: u32, edge: f32, far: f32, high: f32) -> f32 {
+    if (far >= 1.0) { return 0.0; }
+    let size = f32(LAND_HALF);
+    let n = beam_of(faces, row.steep);
+    let plane = -n.xy / max(n.z, 0.28);
+    let distance = max(0.0, high - z);
+    let radius = distance * (LAND_SOFT * F.sun_wide);
+    let shift = beam_shift(row, distance, edge);
+    // Follow the receiver plane for the comparison. A bias of several texels in the
+    // light's direction steps right through a whole ceiling seen from the next valley.
+    let bias = clamp(0.46 * size / edge, 0.45, 2.0) / max(n.z, 0.55);
+    let tap_width = mix(1.6,0.24,smoothstep(260000.0,1000000.0,edge));
+    let blur = sqrt(radius * radius + tap_width / (size * size)) * smoothstep(1.0, 28.0, distance * size);
+    let count = select(1u, 12u, taps >= 4u && blur > 0.0);
+    var sum = 0.0;
+    // Give the compiler a fixed limit on indexing DISC. A sharp contact still takes just the centre.
+    for (var k = 0u; k < 12u; k++) {
+        if (k >= count) { break; }
+        let spread = select(vec2f(0.0), DISC[k] * blur, count > 1u);
+        let pixel = (uv + shift + spread) * size - 0.5;
+        let f = fract(pixel);
+        let xy = (floor(pixel) + 1.0) / size;
+        let d = textureGather(0, lands, level_, xy, layer);
+        let dx = vec4f(0.0, 1.0, 1.0, 0.0) - f.x;
+        let dy = vec4f(1.0, 1.0, 0.0, 0.0) - f.y;
+        let rise = clamp(plane.x * dx + plane.y * dy + dot(plane, spread * size), vec4f(0.0), vec4f(4.0));
+        let blocked = smoothstep(vec4f(bias), vec4f(bias + 0.65), (d - z) * size - rise);
+        sum += mix(mix(blocked.w, blocked.z, f.x), mix(blocked.x, blocked.y, f.x), f.y);
+    }
+    return 1.0 - max(far, sum / f32(count));
+}
+
+// At the foot of small stones, look just past the lip on the high resolution chart.
+const UNDERSIDE = 0.7;
+fn from_under(row: SunRow, top_layer: u32, at: vec2f, height: f32, over: f32, edge: f32, texel: f32) -> f32 {
+    let half_ = 0.5 * edge;
+    let reach = max(min(UNDERSIDE / max(row.steep, 1e-3), 0.75) * -over, 2.0 * texel);
+    var step = reach / 8.0;
+    var s = step;
+    var halved = 0u;
+    for (var i = 0u; i < 11u && halved < 3u; i++) {
+        let top = textureSampleLevel(lands, level_, at + vec2f(s / edge, 0.0), top_layer, 0.0).xy;
+        let outside = (top.x + top.y) * half_ < height + s * row.steep + texel;
+        if (outside || halved > 0u) {
+            halved++;
+            step *= 0.5;
+            s += select(step, -step, outside);
+        } else {
+            if (i == 7u) { return -1.0; }
+            s += step;
+        }
+    }
+    return s + step + texel;
+}
+
+// How much light a disc gives of which so much stands over a straight edge.
+fn share_of(free: f32) -> f32 {
+    let x = clamp(free, 0.0, 1.0);
+    return x * x * (3.0 - 2.0 * x);
+}
 
 const S2_WAY = 0.70710678;
 const WAYS = array<vec2f, 8>(

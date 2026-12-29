@@ -55,20 +55,28 @@ struct Control {
     dropping : atomic<u32>,     // families already unwanted and on their way out
     wish     : array<atomic<u32>, 64>,      // families wanted, by how badly
     again    : atomic<u32>,     // fields to make again this frame
-    spare0   : u32,
+    room     : f32,    // smallest fraction free in any store last frame
     spare1   : u32,
     spare2   : u32,
     stacks   : array<u32>,      // the free places: families, then fields from FAMILIES, then chunks from FAMILIES + FIELDS
 }
 
+const CRAG_NEED = 1.13;         // strata walls and benches move a cell by three of its widths, smooth soil by a seventh: they enter sooner
+
 // Ground seen at a shallow angle is pressed flat: its cells are far thinner on screen than wide. They may
-// be wider then, down to about half the detail. `slope_allows` says by how much, from the brick's normals.
-// `spot` is where it is seen from, as seen from the eye.
+// be wider then, down to about half the detail. `slope_allows` says by how much, from the brick's normals:
+// where two faces meet at a bedded ledge (`uneven > 0.38`), the bench top is never blurred for the wall beside it;
+// and rocky strata ask for their detail sooner, before and across the levels that cut them.
 fn slope_allows(page: Page, spot: vec3f) -> f32 {
     let rel = spot - from_eye(F, page.origin) - page.centre;
     let away = length(rel);
     if (page.count == 0u || away < 2.0 * page.reach) { return 1.0; }
-    return pow(clamp(dot(rel, page.axis) / away + 0.8 * page.uneven, 0.12, 1.0), 0.3);
+    let bedded = f32((page.owner >> 24u) & 15u) / 15.0;
+    let crag = (f32(page.owner >> 28u) / 15.0) * smoothstep(2.0 * page.reach, 4.0 * page.reach, away);
+    let boost = 1.0 + (CRAG_NEED - 1.0) * crag;
+    let bench = 0.50 * bedded * smoothstep(0.32, 0.65, page.uneven);
+    let facing = clamp(dot(rel, page.axis) / away + 0.8 * page.uneven + bench + 0.15 * crag, 0.12, 1.0);
+    return boost * pow(facing, 0.3);
 }
 
 // How many times too large a brick's cells look from `spot`, before the slope. Above 1 it should be split.
@@ -84,7 +92,24 @@ fn too_large(at: vec3i, level: u32, spot: vec3f, strain: f32) -> f32 {
     let per_metre = F.focal / max(length(max(off, vec3f(0.0))), 0.15);
     let towards = normalize(middle + vec3f(1e-5));
     let sideways = length(F.speed - towards * dot(F.speed, towards));
-    return h * per_metre / max(F.detail * strain, sideways * 0.01 * per_metre / 32.0);
+    // Prepare the grain on approach. Keep the original budget at flight speed.
+    let near = smoothstep(17.0,21.0,f32(level)) * (1.0-smoothstep(6.0,52.0,length(F.speed)));
+    let need = h * per_metre / max(F.detail * strain * (1.0-0.14*near), sideways * 0.01 * per_metre / 32.0);
+//! tree-begin
+    // A 10 pixel high crown can be narrower than one cell. At the limb
+    // ordinary 16 km cells lose it altogether. Keep the 1 km field where
+    // the trunk can show, down to 512 m once its forks separate. All of
+    // choose, slide and show use this rule. Splat density still falls normally.
+    if (level <= 8u && need < 4.0 && -dot(F.middle,TREE_UP) + 0.24*(abs(dot(F.middle,TREE_NORTH))+abs(dot(F.middle,TREE_EAST))) > 6200000.0) {
+        let offset = abs(tree_local(middle+spot-F.middle)-vec3f(6445000.0,0.0,0.0)) - 1.74*half_;
+        let gap = max(offset - vec3f(86000.0,118000.0,64000.0), vec3f(0.0));
+        let weight = 1.0 - smoothstep(0.0, half_ * 1.8, length(gap));
+        let height = 136000.0 * per_metre;
+        let seen = select(smoothstep(2.0,6.0,height),smoothstep(14.0,36.0,height),level == 8u);
+        return max(need, 4.0 * seen * weight / strain);
+    }
+//! tree-end
+    return need;
 }
 
 // Is a ball in the picture, or nearly? Asked by those who want finer ground and by those who count what is late.

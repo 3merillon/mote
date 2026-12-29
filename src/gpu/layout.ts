@@ -38,6 +38,13 @@ export function structLayout(wgsl: string, name: string): Layout {
     return { name, size: up(end, widest), fields };
 }
 
+/** A number that a shader gives a name to, for a host that has to know it too: `const NAME = 12u;`. */
+export function constant(wgsl: string, name: string): number {
+    const found = new RegExp(`const ${name}\\s*(?::\\s*\\w+\\s*)?=\\s*(0x[\\da-fA-F]+|-?[\\d.]+)u?\\s*;`).exec(wgsl)?.[1];
+    if (found === undefined) throw new Error(`no number ${name} in the shader text`);
+    return Number(found);
+}
+
 /** Where the fields of a struct lie, in words from its start. */
 export const wordsOf = (layout: Layout): Readonly<Record<string, number>> => Object.fromEntries(Object.entries(layout.fields).map(([name, f]) => [name, f.offset / 4]));
 

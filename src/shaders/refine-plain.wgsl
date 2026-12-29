@@ -1,7 +1,7 @@
-//! uses field forest stones refine-core
-// WHY: ultra-light specialization of `refine.wgsl` for plain fine bricks (level >= SMOOTH, no rock ledges, no joining stones),
-// which represent ~80% of bricks in flight. Eliminating `line[3648]` (14.6 KB), `aside[960]` (3.8 KB), `beds`, `kinds`,
-// `rough_row`, and `stone_at` cuts workgroup shared memory by 5.8x (22.8 KiB -> 3.9 KiB) and streams directly to `field`
+//! uses field forest stones blocks pans sand gravel refine-core refine-more
+// WHY: ultra-light specialization of `refine.wgsl` for plain fine bricks (level >= SMOOTH, no rock ledges, no stones that join it or break),
+// which on moist low land are most of them; where rock breaks or sand and gravel lie it gives them back (refine-more.wgsl). Eliminating `line[3648]` (14.6 KB), `aside[960]` (3.8 KB), `beds`, `kinds`,
+// `rough_row`, and `stone_at` cuts workgroup shared memory by 6.2x (24.6 KiB -> 3.9 KiB) and streams directly to `field`
 // with a single f16 quantization (bit-for-bit identical to `refine.wgsl`).
 
 override LIST_BASE   : u32  = 0u;
@@ -17,8 +17,9 @@ override KEEP_LAND   : bool = false;
 @group(0) @binding(5) var<storage, read_write> full_q : RefineQueue;
 @group(0) @binding(6) var<storage, read> queue_in : RefineQueueRead;
 @group(0) @binding(7) var<uniform> F : Frame;
+@group(0) @binding(8) var<uniform> RULE : RockRule;
 
-// Routes each brick into either `plain_q` (3.9 KiB shared-mem fast kernel) or `full_q` (`refine.wgsl`).
+// Routes each brick into either `plain_q` (3.9 KiB shared-mem fast kernel) or `full_q` (`refine.wgsl`), by its level, its stones and what the land is in its middle (refine-more.wgsl).
 @compute @workgroup_size(64)
 fn route(@builtin(global_invocation_id) id: vec3u) {
     let total = plans[ORDER_INDEX];
@@ -31,91 +32,39 @@ fn route(@builtin(global_invocation_id) id: vec3u) {
         for (var i = 0u; i < near; i++) {
             if (lists[list].stones[i].size + SWALLOWED == job.level) { plain = false; break; }
         }
+        if (block_level(job.level) >= 0) {
+            for (var i = 0u; i < lists[list].far; i++) {
+                if (breaks_too(lists[list].stones[ROOM_ - 1u - i].size, job.level, 0u)) { plain = false; break; }
+            }
+        }
+        if (plain) { plain = !more_around(job); }
     }
-    let step = select(1u, 2u, HALVES);
-    let shift = select(0u, 1u, HALVES);
+    let groups = select(1u, 2u, HALVES);
     if (plain) {
-        let slot = atomicAdd(&plain_q.x, step) >> shift;
+        let slot = atomicAdd(&plain_q.x, groups);
         plain_q.list[slot] = list;
+        if (HALVES) { plain_q.list[slot + 1u] = list | OTHER_HALF; }
     } else {
-        let slot = atomicAdd(&full_q.x, step) >> shift;
+        let slot = atomicAdd(&full_q.x, groups);
         full_q.list[slot] = list;
+        if (HALVES) { full_q.list[slot + 1u] = list | OTHER_HALF; }
     }
 }
+var<workgroup> gives_back : atomic<u32>;        // the brick, or this half of it, needs more than is done here: refine-more.wgsl. `ASKS`: at a corner or a weight it does, if soil lies nowhere deep over it; `EXPOSED`: so at one corner at least
+const ASKS = 1u;
+const EXPOSED = 2u;
 
-// Workgroup memory for `main`: 3.9 KiB (HALVES=false) / 4.6 KiB (HALVES=true) vs 22.8 KiB in `refine.wgsl`.
+// Workgroup memory for `main`: 3.9 KiB (HALVES=false) / 4.6 KiB (HALVES=true) vs 24.6 KiB in `refine.wgsl`.
 var<workgroup> src : array<u32, 726>;
 var<workgroup> meets : atomic<u32>;
-var<workgroup> wide : array<f32, 174>;
+var<workgroup> wide : array<f32, 190>;          // as in refine.wgsl
 var<workgroup> corners : array<vec2f, 8>;
 var<workgroup> waves : array<u32, 75>;          // only wave 0 (detail) and waves 1..2 (rockiness)
 var<workgroup> seam : array<f32, 183>;          // HALVES=true only: 1 boundary weight per row (732 B vs 14.6 KB)
 
-fn parents_in(o: u32, share: vec3f, odd: u32) -> vec2f {
-    var r = share.x * unpack2x16float(src[o]) + share.y * unpack2x16float(src[o + 6u]);
-    if (odd == 1u) { r += share.z * unpack2x16float(src[o + 12u]); }
-    return r;
-}
-fn parents_at(two: u32, yz: vec2u) -> vec2f {
-    let odd = yz & vec2u(1u);
-    let first = two + 6u * ((yz.x >> 1u) + 11u * (yz.y >> 1u));
-    let share = select(vec3f(0.5, 0.5, 0.0), vec3f(0.125, 0.75, 0.125), odd.x == 1u);
-    let deep = select(vec3f(0.5, 0.5, 0.0), vec3f(0.125, 0.75, 0.125), odd.y == 1u);
-    var r = deep.x * parents_in(first, share, odd.x) + deep.y * parents_in(first + 66u, share, odd.x);
-    if (odd.y == 1u) { r += deep.z * parents_in(first + 132u, share, odd.x); }
-    return r;
-}
-fn parents_begin(yz: vec2u) -> vec4f { return vec4f(parents_at(0u, yz), parents_at(1u, yz)); }
-fn parent_step(p: ptr<function, vec4f>, x: u32, yz: vec2u) -> f32 {
-    if (x > 0u && (x & 3u) == 0u) { *p = vec4f((*p).zw, parents_at((x >> 2u) + 1u, yz)); }
-    let q = select((*p).xyz, (*p).yzw, (x & 2u) != 0u);
-    return select(q.x + q.y, 0.25 * (q.x + q.z) + 1.5 * q.y, (x & 1u) == 1u);
-}
-
-struct Own { ways : vec4u, t : vec2f, run : Run }
-fn own_begin(yz: vec2u) -> Own {
-    let i = yz + 7u;
-    let o = (i.x >> 3u) + 5u * (i.y >> 3u);
-    return Own(vec4u(waves[o], waves[o + 1u], waves[o + 5u], waves[o + 6u]), vec2f(i & vec2u(7u)) / 8.0, Run(vec2f(0.0), vec2f(0.0)));
-}
-fn own_step(own: ptr<function, Own>, x: u32) {
-    if (x != 0u && (x & 7u) != 1u) { return; }
-    let ways = (*own).ways >> vec4u(6u * ((x + 7u) >> 3u));
-    (*own).run = Run(across(ways & vec4u(63u), (*own).t), across((ways >> vec4u(6u)) & vec4u(63u), (*own).t));
-}
-fn own_at(own: Own, x: u32) -> f32 { return between(own.run, f32((x + 7u) & 7u) / 8.0); }
-
-fn kept_run(wave: u32, c: u32, from_: vec3i, steps: i32, yz: vec2u) -> Run {
-    let whole = cell_in(from_, RUNS[wave].x, RUNS[wave].y).at.yz;
-    let here = cell_in(from_ + vec3i(0, vec2i(yz) * steps), RUNS[wave].x, RUNS[wave].y);
-    let o = 25u * wave + dot(vec2u(here.at.yz - whole), vec2u(1u, 5u));
-    let ways = vec4u(waves[o], waves[o + 1u], waves[o + 5u], waves[o + 6u]) >> vec4u(6u * c);
-    return Run(across(ways & vec4u(63u), here.t.yz), across((ways >> vec4u(6u)) & vec4u(63u), here.t.yz));
-}
-
-fn rock_of_0() -> u32 {
-    var bedded = 0.0;
-    var least = vec2f(1e9);
-    var most = vec2f(-1e9);
-    for (var c = 0u; c < 8u; c++) {
-        let kind = kind_of(vec4f(wide[40u + c], wide[48u + c], wide[56u + c], wide[64u + c]));
-        bedded = max(bedded, kind.x);
-        least = min(least, kind.yz);
-        most = max(most, kind.yz);
-    }
-    let zone = fault_zone(0u) + 0.25 * (most - least);
-    let clear = (least > zone) | (most < -zone);
-    return select(0u, 1u, bedded > 0.0) | select(2u, 0u, all(clear)) | (u32(2.0 * slipped(wide[56], wide[64])) << 8u);
-}
-fn deep_of_plain(job: Job) -> f32 {
-    let value = clamp(2.0 * unpack2x16float(src[362]).y, -8.0, 8.0);
-    var d = altitude(Spot(middle_of(job), vec3f(0.0))) - value * cell_size(job.level) + slipped(wide[168], wide[169]);
-    for (var j = 0u; j < 4u; j++) { d += FOLDS[j].y * wide[170u + j]; }
-    return d;
-}
-
-fn emit_plain_row(job: Job, origin: vec3i, row: u32, busy: bool, rocky: bool, turn: u32, held: ptr<function, f32>, l: u32) {
+fn emit_plain_row(job: Job, origin: vec3i, row: u32, busy: bool, rocky: bool, turn: u32, held: ptr<function, f32>, l: u32) -> bool {
     let yz = vec2u(row % SIDE, row / SIDE);
+    var more = false;
     var p = parents_begin(yz);
     var land_a = vec2f(0.0);
     var land_b = vec2f(0.0);
@@ -129,7 +78,7 @@ fn emit_plain_row(job: Job, origin: vec3i, row: u32, busy: bool, rocky: bool, tu
     let long = vec2f(4096.0, 2048.0);
     let shift = fract(vec2f(91.0, 92.0) * 0.618);
     if (busy) {
-        let f = (vec2f(yz) - 1.0) / 16.0;
+        let f = on_side(yz);
         land_a = mix(mix(corners[0], corners[2], f.x), mix(corners[4], corners[6], f.x), f.y);
         land_b = mix(mix(corners[1], corners[3], f.x), mix(corners[5], corners[7], f.x), f.y);
         own = own_begin(yz);
@@ -159,9 +108,17 @@ fn emit_plain_row(job: Job, origin: vec3i, row: u32, busy: bool, rocky: bool, tu
                 t = fract(g);
             }
             if (abs(value) < 2.0 * NEAR) {
-                var land = mix(land_a, land_b, (f32(x) - 1.0) / 16.0);
-                if (rocky) { land.y = rockiness_of(vec2f(between(rock_a, t.x), between(rock_b, t.y)), land.x); }
-                value += octave(own_at(own, x), steepness(job.level, land.x, land.y, 0.0));
+                var land = mix(land_a, land_b, between_corners(x));
+                if (rocky) {
+                    land.y = rockiness_of(vec2f(between(rock_a, t.x), between(rock_b, t.y)), land.x);
+                    more = more || more_here(job.level, land);
+                }
+                var detail = octave(own_at(own, x), steepness(job.level, land.x, land.y, 0.0));
+//! tree-begin
+                let wood = fine_bark(origin,x,yz,job.level);
+                detail = detail*wood.y + wood.x;
+//! tree-end
+                value += detail;
             }
         }
         let v = nearest_half(clamp(value, -60.0, 60.0));
@@ -180,11 +137,13 @@ fn emit_plain_row(job: Job, origin: vec3i, row: u32, busy: bool, rocky: bool, tu
             else { field[base_out + (row_off + x) / 2u] = pack2x16float(vec2f(*held, v)); }
         }
     }
+    return more;
 }
 
 @compute @workgroup_size(GROUP)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
-    let list = queue_in.list[select(group.x, group.x >> 1u, HALVES)];
+    let entry = queue_in.list[group.x];
+    let list = entry & ~OTHER_HALF;
     let job = lists[list].job;
     let origin = corner_of(job.at, job.level);
     // Load parent weights and test `meets` FIRST so `!busy` bricks skip all wide/waves/corner noise.
@@ -208,22 +167,22 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     if (!busy && !need_land) {
         if (KEEP_LAND && l == 0u) { made[list].rock = 0u; }
     } else {
-        // Compute only the `wide` waves actually used: KEEP_LAND needs all 174 (filtering out skipped tones),
-        // whereas !KEEP_LAND needs only relief (0..23) and rockiness (72..87, when level >= ROCK_SMOOTH).
-        if (l < 174u) {
+        // Compute only the `wide` waves actually used: KEEP_LAND needs all 190 (filtering out skipped tones),
+        // whereas !KEEP_LAND needs only relief (0..23), how dry it is (24..39) and rockiness (72..87, when level >= ROCK_SMOOTH).
+        if (l < 190u) {
             var want = need_land;
             let wave_id = l >> 3u;
             if (!need_land) {
-                want = wave_id < 3u || (!rocky && (wave_id == 9u || wave_id == 10u));
+                want = wave_id < 3u || (!rocky && (wave_id == 9u || wave_id == 10u)) || wave_id == 3u || wave_id == 4u;
             } else if (l >= 120u && l < 168u) {
                 want = WIDE[wave_id].x >= land_from(job.level);
             }
             if (want) {
                 var at = corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, (l >> 2u) & 1u)), job.level);
                 var wave = wave_id;
-                if (l >= 168u) {
+                if (l >= 184u) {
                     at = middle_of(job);
-                    wave = l - select(159u, 161u, l < 170u);
+                    wave = l - select(175u, 177u, l < 186u);
                 }
                 wide[l] = noise_in(Spot(at, vec3f(0.0)), WIDE[wave].x, WIDE[wave].y);
             }
@@ -247,43 +206,47 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         if (l < 8u) {
             let relief = relief_of(vec3f(wide[l], wide[8u + l], wide[16u + l]));
             corners[l] = vec2f(relief, select(0.0, rockiness_of(vec2f(wide[72u + l], wide[80u + l]), relief), !rocky || need_land));
+            let dry = arid_of(Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0)), vec2f(wide[24u + l], wide[32u + l]));
+            if (busy) {
+                let tilt = tilt_of(faces_at(job, l), normalize(vec3f(corner_of(job.at, job.level))));
+                atomicOr(&gives_back, select(0u, ASKS, more_at(job.level, corners[l], dry)) | select(EXPOSED, 0u, closed(relief, dry, tilt)));
+            }
             if (need_land) {
                 let kind = kind_of(vec4f(wide[40u + l], wide[48u + l], wide[56u + l], wide[64u + l]));
-                let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
-                let least = land_from(job.level);
-                var tone = 0.0;
-                for (var j = 0u; j < 6u; j++) { if (WIDE[15u + j].x >= least) { tone += wide[120u + 8u * j + l]; } }
-                var fold = 0.0;
-                for (var j = 0u; j < 4u; j++) { if (u32(FOLDS[j].x) >= folds_from(job.level)) { fold += FOLDS[j].y * wide[88u + 8u * j + l]; } }
-                let rocky_sum = select(0.0, wide[72u + l], WIDE[9].x >= least) + 0.4 * select(0.0, wide[80u + l], WIDE[10].x >= least);
-                made[list].lands[l] = vec4f(relief, arid_of(spot, vec2f(wide[24u + l], wide[32u + l])), tone, fold);
-                made[list].kinds[l] = vec4f(kind, rocky_sum);
+                keep_land(list, job, l, relief, kind);
             }
         }
         if (need_land && l == 97u) {
-            made[list].rock = rock_of_0();
-            made[list].deep = deep_of_plain(job);
+            made[list].rock = rock_of(0u);
+            made[list].deep = deep_of(job);
         }
     }
     workgroupBarrier();
 
+    // Given back already: its rows would only be made for nothing.
+    let given = atomicLoad(&gives_back) == (ASKS | EXPOSED);
+    var more = false;
     var held = 0.0;
     if (HALVES) {
-        let above = HALF * (group.x & 1u);
+        let above = HALF * (entry >> 31u);
         let row = above + l;
-        let mine = l < HALF && row < ROWS;
-        if (mine) { emit_plain_row(job, origin, row, busy, rocky, 0u, &held, l); }
+        let mine = l < HALF && row < ROWS && !given;
+        if (mine) { more = emit_plain_row(job, origin, row, busy, rocky, 0u, &held, l); }
+        if (more) { atomicOr(&gives_back, ASKS); }
         workgroupBarrier();
         if (mine && (row & 1u) == 0u) {
             let next0 = select(0.0, seam[l + 1u], row + 1u < ROWS);
             field[job.target_ * WORDS + (row * SIDE + 18u) / 2u] = pack2x16float(vec2f(held, next0));
         }
-        return;
+    } else {
+        for (var turn = 0u; turn < 2u && l <= ROWS / 2u && !given; turn++) {
+            let row = 2u * l + turn;
+            if (row == ROWS) { field[job.target_ * WORDS + WORDS - 1u] = pack2x16float(vec2f(held, 0.0)); break; }
+            more = emit_plain_row(job, origin, row, busy, rocky, turn, &held, l) || more;
+        }
+        if (more) { atomicOr(&gives_back, ASKS); }
+        workgroupBarrier();
     }
-    if (l > ROWS / 2u) { return; }
-    for (var turn = 0u; turn < 2u; turn++) {
-        let row = 2u * l + turn;
-        if (row == ROWS) { field[job.target_ * WORDS + WORDS - 1u] = pack2x16float(vec2f(held, 0.0)); break; }
-        emit_plain_row(job, origin, row, busy, rocky, turn, &held, l);
-    }
+    // What was written of it lies where refine.wgsl writes all of it again before anybody reads it.
+    if (l == 0u && atomicLoad(&gives_back) == (ASKS | EXPOSED)) { full_q.list[atomicAdd(&full_q.x, 1u)] = entry; }
 }

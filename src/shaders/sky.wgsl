@@ -16,6 +16,10 @@ fn sun_through(high: f32, mu: f32) -> vec3f {
     let left = textureSampleLevel(through, level_, inset(through_place(h, max(mu, level + 1e-4)), vec2f(256.0, 64.0)), 0.0).rgb;
     return left * part;
 }
+// What the sky gives more where the land is white, on top of its own light, over pi. The land throws nearly all of the sun back up, and clear air sends 5, 9 and 18 parts in a hundred of red,
+// green and blue down once more. It falls into the shade as well, which is why shade on snow is a bright blue: without it that shade was as dark as ink. `sun`: what comes through the air.
+const FROM_WHITE_LAND = vec3f(0.050, 0.085, 0.165);
+fn over_white_land(sun: vec3f, mu: f32) -> vec3f { return sun * FROM_WHITE_LAND * max(mu, 0.0) / PI; }
 fn many_at(high: f32, mu: f32) -> vec3f {
     return textureSampleLevel(many, level_, inset(vec2f(mu * 0.5 + 0.5, sqrt(clamp(high / AIR, 0.0, 1.0))), vec2f(32.0)), 0.0).rgb;
 }
@@ -56,6 +60,7 @@ const NO_GLOW = Glow(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(1.0));
 // straight below, then what lies above it, up to where the air ends. How strongly the angle to the sun counts is left to the
 // pixel: that is sharp round the sun.
 const SKY = vec2f(128.0, 256.0);
+const HAZE_DEEP = 64.0;         // steps of the solid picture of the haze (haze.wgsl)
 const SKY_EDGE = 64.0;          // the row of the edge
 struct SkyEnds { edge : f32, up : f32, down : f32 }     // angles: of the edge over level, and from it each way to the last row
 fn sky_ends(high: f32) -> SkyEnds {

@@ -5,7 +5,7 @@
  */
 
 /** What is used of the browser's store, so that a check can hand in its own, a broken one too. */
-export interface Shelf { getItem(name: string): string | null; setItem(name: string, text: string): void }
+export interface Shelf { getItem(name: string): string | null; setItem(name: string, text: string): void; removeItem?(name: string): void }
 
 const PLACE = 'mote', VERSION = 1;
 /** What is kept, each under its own name. `letters`: what is printed on the keys, where the browser does not say (keys.ts). `starting`: a start has begun and not come to its end; `fell`: the one with these settings before it did not either (main.ts). */
@@ -24,6 +24,14 @@ export class Kept {
     /** What lies there from before is read again first: the page may be open twice. */
     set(name: Drawer, value: unknown): void {
         try { this.shelf?.setItem(PLACE, JSON.stringify({ ...this.all(), version: VERSION, [name]: value })); } catch { /* full or shut: it holds for as long as the page is open */ }
+    }
+
+    /** Wipes everything kept so the next visit starts with the usual settings and keys. */
+    clear(): void {
+        try {
+            if (this.shelf?.removeItem) this.shelf.removeItem(PLACE);
+            else this.shelf?.setItem(PLACE, '{}');
+        } catch { /* shut */ }
     }
 
     /** Whatever a later version wrote is left alone until something is set here. */

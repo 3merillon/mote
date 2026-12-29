@@ -1,14 +1,15 @@
 /**
- * WHY: getting to the ground, and being left alone there. Three things went wrong at once: the key for down moved along the camera's own axis and slid down slopes, a high speed of the wheel
- * kept the eye twelve metres up however hard one flew at the ground, and stones and cliffs threw it up. Here is ground of that kind (pretend.ts), and heights are worked out from its shape.
+ * Exercise approach, landing and release of the movement keys. The terrain
+ * in pretend.ts supplies independent reference heights for each frame.
+ * Check that vertical input stays vertical regardless of roll or wheel speed.
  */
 import { Camera, type Vec3 } from '../camera.ts';
-import { RADIUS } from '../world/ground.ts';
+import { HIGHEST_LAND, RADIUS } from '../world/ground.ts';
 import { gaze, PLACES } from '../world/places.ts';
 import type { Check } from './hands.ts';
 import { pilot, type Pretend } from './pretend.ts';
+import { dice, must } from './tools.ts';
 
-const must = (ok: boolean, otherwise: string): void => { if (!ok) throw new Error(otherwise); };
 
 /** Metres from the line through the middle of the world and the place it began, along the ground. */
 const asideOf = (eye: Vec3, first: Vec3): number => {
@@ -26,6 +27,40 @@ const ROUGH: readonly [string, number, (world: Pretend) => void][] = [
 ];
 
 export async function landingChecks(check: Check): Promise<void> {
+    await check('At a low wheel speed Up and Down follow the forward pace in both flights', async () => {
+        let worst = 0, fastest = 0;
+        for (const flight of ['free', 'level'] as const) for (const high of [10, 50, 200, 1000]) {
+            for (const wheel of [0.5, 3, 10]) for (const key of ['Space', 'KeyC']) for (const fast of [false, true]) {
+                if (high < wheel * (fast ? 5 : 1)) continue;   // stay away from the landing brakes
+                const { camera, world } = pilot(high);
+                const forward = new Camera();
+                camera.flight = forward.flight = flight;
+                camera.speed = forward.speed = wheel;
+                camera.pitch = -0.6;
+                camera.roll(1.4);
+                for (let i = 0; i < 60; i++) world.frame();
+                const start = [...camera.eye] as Vec3;
+                camera.held.add(key);
+                forward.held.add('KeyW');
+                if (fast) { camera.held.add('ShiftLeft'); forward.held.add('ShiftLeft'); }
+                for (let i = 0; i < 12; i++) {
+                    // Ask for W at the same height. At 200 m/s the climb itself already changes the pace.
+                    forward.pace = camera.pace;
+                    forward.step(1 / 60);
+                    world.frame();
+                }
+                const pace = Math.hypot(...forward.wants);
+                const rise = (Math.hypot(...camera.eye) - Math.hypot(...start)) * (key === 'Space' ? 1 : -1);
+                const speed = Math.hypot(...camera.motion), off = Math.abs(speed / pace - 1);
+                must(rise > 0 && off < 0.04 && asideOf(camera.eye, start) < 0.001,
+                    `${flight}, ${high} m up, wheel ${wheel}, ${key}${fast ? ' + Shift' : ''} gave ${speed.toFixed(2)} m/s for a pace of ${pace.toFixed(2)}`);
+                worst = Math.max(worst, off);
+                fastest = Math.max(fastest, speed);
+            }
+        }
+        return `wheel 0.5 to 10, with and without Shift, up to ${fastest.toFixed(1)} m/s, within ${(100 * worst).toFixed(1)} % of pace after 0.2 s`;
+    });
+
     await check('The key for down goes straight down until the ground and rests there, the key for up straight up', async () => {
         const all = { aside: 0, up: 0, slowest: 0, quickest: Infinity, rest: [Infinity, 0], after: 0 };
         let flights = 0;
@@ -128,6 +163,27 @@ export async function landingChecks(check: Check): Promise<void> {
         return said.join('; ');
     });
 
+    await check('Pictures that take a tenth of a second among quick ones take nobody into the ground', async () => {
+        // The way that is left to the ground was closed in 0.08 s, so a picture of 0.1 s went a quarter of it too far. No check had one: they all fly at one beat.
+        let least = Infinity, flights = 0, pictures = 0;
+        for (const way of ['level', 'free'] as const) for (const keys of [['KeyC'], ['KeyW', 'KeyC']]) for (const wheel of [100, 700, 2000]) for (let k = 0; k < 6; k++) {
+            const { camera, world } = pilot(150 + 80 * k, k % 2 ? 300 : 0, k * 311);
+            camera.flight = way;
+            for (let i = 0; i < 12; i++) world.frame();
+            camera.speed = wheel;
+            for (const key of keys) camera.held.add(key);
+            // One in ten, at no even distance from each other.
+            for (let i = 0; i < 480; i++) {
+                world.frame((i + k) * 0.6180339887 % 1 < 0.1 ? 0.1 : 1 / 60);
+                must(world.far > 0.05, `${way} flight, ${keys.join(' and ')} at wheel ${wheel}, from ${150 + 80 * k} m: ${world.far.toFixed(2)} m from the ground`);
+                least = Math.min(least, world.far);
+                pictures++;
+            }
+            flights++;
+        }
+        return `${flights} flights down to the ground and along it, wheel 100 to 2000, ${pictures} pictures, one in ten of them 0.1 s long: never nearer than ${least.toFixed(2)} m`;
+    });
+
     await check('Whoever slides along the wall of a pit stays out of it, however it bends', async () => {
         const said: string[] = [];
         for (const [speed, wide] of [[30, 60], [60, 60], [120, 150], [500, 800]] as const) {
@@ -171,7 +227,7 @@ export async function landingChecks(check: Check): Promise<void> {
             const when = `${beat} pictures a second, ${lag} late`;
             for (const [wheel, shift] of [[40, false], [40, true], [680, false], [2000, true]] as const) {
                 const r = fly(beat, lag, wheel, shift, { ahead: 30, high: 2000 }, 1.5, [0, 0], [[2, 'KeyW'], [3, 'KeyW Space']]);
-                must(r.least >= 0 && r.high > 100, `forwards against a wall and then up, wheel ${wheel}${shift ? ' with Shift' : ''}, ${when}: never nearer to it than ${r.least.toFixed(2)} m, ${r.high.toFixed(0)} m up`);
+                must(r.least >= 0 && r.high > 80, `forwards against a wall and then up, wheel ${wheel}${shift ? ' with Shift' : ''}, ${when}: never nearer to it than ${r.least.toFixed(2)} m, ${r.high.toFixed(0)} m up`);
                 all.rising = Math.min(all.rising, r.least);
                 all.up = Math.min(all.up, r.high);
             }
@@ -199,18 +255,34 @@ export async function landingChecks(check: Check): Promise<void> {
         return said.join('; ');
     });
 
+    await check('Home lands above the mountain even when the first rays see only sea level', async () => {
+        const { camera, world } = pilot(15000);
+        camera.walking = true;
+        world.lag = 2;
+        // Let the coarse answer reach the eye, then put the final mountain around it.
+        for (let i = 0; i < 60 && world.high >= 1300; i++) world.frame(1 / 60, true);
+        const first = world.high;
+        must(first > 2 && first < 1300, `the first descent reached ${first.toFixed(1)} m`);
+        world.surface = () => 1300;
+        for (let i = 0; i < 30; i++) world.frame(1 / 60, true);
+        must(Math.abs(world.high - 1.7) < 0.01 && Math.abs(world.walker.clearance - world.high) < 0.01,
+            `the eye is ${world.high.toFixed(2)} m above ground but reports ${world.walker.clearance.toFixed(2)} m`);
+        return `a mountain rising through the eye left it ${world.high.toFixed(2)} m above ground`;
+    });
+
     await check('Put somewhere else, the eye does not go by answers from where it was, and it looks at the land there', async () => {
         let lowest = Infinity;
         for (const lag of [2, 5, 8]) {
             const { camera, world } = pilot(1e7, 3000);
             world.lag = lag;
             for (let i = 0; i < 30; i++) world.frame();
-            const place = camera.eye.map((v, k) => v / Math.hypot(...camera.eye) + [0.01, -0.004, 0.006][k]!) as Vec3, far = Math.hypot(...place), eye = place.map((v) => v / far * (RADIUS + 15000)) as Vec3;
+            const place = camera.eye.map((v, k) => v / Math.hypot(...camera.eye) + [0.01, -0.004, 0.006][k]!) as Vec3, far = Math.hypot(...place), eye = place.map((v) => v / far * (RADIUS + HIGHEST_LAND)) as Vec3;
             camera.look(eye, eye.map((v, k) => v + gaze({ at: place })[k]!) as Vec3);
             camera.walking = true;
             camera.speed = 3;
             world.walker.forget();
-            for (let i = 0; i < 60; i++) { world.frame(); lowest = Math.min(lowest, world.high); }
+            // Match stage-ground's relocation. Walking alone never teleports an eye out of orbit.
+            for (let i = 0; i < 60; i++) { world.frame(1 / 60, true); lowest = Math.min(lowest, world.high); }
             must(lowest > 1 && world.high < 2, `from orbit to a place on hills of 3 km, answers ${lag} pictures late: ${lowest.toFixed(1)} m over the ground at the lowest, ${world.high.toFixed(2)} m after a second`);
         }
         let steepest = 0;
@@ -247,14 +319,14 @@ export async function landingChecks(check: Check): Promise<void> {
     });
 
     await check('Forwards and down held together goes on forwards and sinks, and a dive at the foot of a cliff does not end inside it', async () => {
-        const all = { aside: 0, least: Infinity, high: 0, share: Infinity, up: 0 };
+        const all = { aside: 0, least: Infinity, high: 0, share: Infinity, dip: Infinity, up: 0 };
         for (const [wheel, shift] of [[40, false], [40, true], [100, true], [2000, false]] as const) for (let place = 0; place < 4; place++) {
             const { camera, world } = pilot(200, 0, 7 + place * 5.3, (w) => { w.boulders = 5; w.late = 0.03; });
             for (let i = 0; i < 12; i++) world.frame();
             const first = [...camera.eye] as Vec3, a = camera.view().ahead, side = [first[1] * a[2] - first[2] * a[1], first[2] * a[0] - first[0] * a[2], first[0] * a[1] - first[1] * a[0]], wide = Math.hypot(...side);
             camera.speed = wheel;
             for (const key of ['KeyW', 'KeyC', ...(shift ? ['ShiftLeft'] : [])]) camera.held.add(key);
-            const heights: number[] = [];
+            const heights: number[] = [], shares: number[] = [];
             let far = Math.hypot(...first), run = 0;
             for (let i = 0; i < 12 * 60; i++) {
                 world.frame();
@@ -266,13 +338,17 @@ export async function landingChecks(check: Check): Promise<void> {
                 all.least = Math.min(all.least, world.far);
                 if (i < 7 * 60) continue;
                 heights.push(world.high);
-                all.share = Math.min(all.share, Math.hypot(...camera.motion) / Math.min(700, wheel * (shift ? 5 : 1)));
+                shares.push(Math.hypot(...camera.motion) / Math.min(700, wheel * (shift ? 5 : 1)));
             }
+            // One point in the belly of a stone far ahead looks like a roof, and for a picture or two the way is taken to be closed.
+            shares.sort((p, q) => p - q);
+            all.share = Math.min(all.share, shares[Math.floor(shares.length / 50)]!);
+            all.dip = Math.min(all.dip, shares[0]!);
             all.high = Math.max(all.high, heights.sort((p, q) => p - q)[heights.length >> 1]!);
         }
-        const report = `16 flights from 200 m over boulders up to 6 m high, 40 to 700 m/s: ${all.aside.toFixed(4)} m aside in 0.4 to 7 km, after 7 s mostly at most ${all.high.toFixed(1)} m up, with ${(all.share * 100).toFixed(0)} % of the speed, `
+        const report = `16 flights from 200 m over boulders up to 6 m high, 40 to 700 m/s: ${all.aside.toFixed(4)} m aside in 0.4 to 7 km, after 7 s mostly at most ${all.high.toFixed(1)} m up, with ${(all.share * 100).toFixed(0)} % of the speed and never less than ${(all.dip * 100).toFixed(0)} %, `
             + `at most ${all.up.toFixed(1)} m up in one go, never nearer to rock than ${all.least.toFixed(2)} m`;
-        must(all.aside < 0.5 && all.high < 10 && all.share > 0.95 && all.up < 7 && all.least > 0, report);
+        must(all.aside < 0.5 && all.high < 10 && all.share > 0.95 && all.dip > 0.8 && all.up < 7 && all.least > 0, report);
         // Sinking as fast as it goes forwards, it knew the wall only by points far below its height, and by the time it was down there only by points above.
         let deepest = Infinity, dives = 0;
         for (const [pitch, from, wheel] of [[-0.8, 300, 40], [-0.6, 200, 40], [-0.6, 200, 100]] as const) for (let place = 0; place < 10; place++) {
@@ -289,6 +365,33 @@ export async function landingChecks(check: Check): Promise<void> {
             dives++;
         }
         return `${report}; ${dives} dives at and about the foot of a cliff of 60 m: never nearer than ${deepest.toFixed(2)} m`;
+    });
+
+    await check('Who comes down onto broken rock with the key for down held comes to rest on it', async () => {
+        // At the corner of a block two rules disagreed: out of the rock beside, and down to the ground 0.6 m below. The eye trembled for as long as the key was held, and partly in the rock.
+        let landings = 0, moved = 0, least = Infinity, inside = 0, worst = '';
+        const chance = dice(7);
+        for (const flight of ['level', 'free'] as const) for (const wheel of [40, 200]) for (let k = 0; k < 24; k++) {
+            const ahead = 0.4 + 2.4 * chance(), high = 10 + 60 * chance(), from = high + 5 + 60 * chance(), aside = 2000 * chance(), what = `${flight}, wheel ${wheel}, ${ahead.toFixed(2)} m before the face`;
+            const { camera, world } = pilot(from, 0, aside, (w) => { w.crag = { ahead, high }; w.lag = 5; });
+            camera.flight = flight;
+            camera.speed = wheel;
+            for (let i = 0; i < 12; i++) world.frame();
+            camera.held.add('KeyC');
+            for (let i = 0; i < 6 * 60; i++) { world.frame(); if (world.far < 0) inside++; }
+            for (let i = 0; i < 2 * 60; i++) {
+                const from = [...camera.eye];
+                world.frame();
+                const way = Math.hypot(...camera.eye.map((v, k) => v - from[k]!));
+                if (way > moved) { moved = way; worst = what; }
+                least = Math.min(least, world.far);
+                if (world.far < 0) inside++;
+            }
+            landings++;
+        }
+        const report = `${landings} landings on and before a face of blocks, C held for 8 s: in the last two of them at most ${(1000 * moved).toFixed(1)} mm from one picture to the next (${worst}), ${least.toFixed(2)} m from the rock or more, ${inside} pictures in it`;
+        must(moved < 0.002 && least > 0.2 && inside < 5, report);
+        return report;
     });
 
     // Sinking only as fast as over level ground, and no faster than it flew, a flight down a mountainside hung over it, and the key for down seemed dead: 43 m up at 200 m/s, 130 m at

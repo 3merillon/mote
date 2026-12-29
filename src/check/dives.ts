@@ -3,14 +3,12 @@
  * of pretend.ts has a known shape, so every height here is worked out from that shape and not from what the walker believes.
  */
 import type { Camera, Vec3 } from '../camera.ts';
+import { dot, minus, unit } from '../vectors.ts';
 import { RADIUS } from '../world/ground.ts';
 import type { Check } from './hands.ts';
 import { pilot, type Pretend } from './pretend.ts';
+import { must } from './tools.ts';
 
-const must = (ok: boolean, otherwise: string): void => { if (!ok) throw new Error(otherwise); };
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const unit = (a: Vec3): Vec3 => { const l = Math.hypot(...a); return [a[0] / l, a[1] / l, a[2] / l]; };
-const less = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
 /** What a flight was like, frame by frame. */
 class Track {
@@ -45,7 +43,7 @@ class Track {
             this.was = { high, far };
             this.speeds.push([...this.camera.motion]);
             const before = this.speeds.length > 6 ? this.speeds.shift()! : null;
-            if (before && high < 3000 && Math.hypot(...before) > 150) this.lost = Math.max(this.lost, dot(less(before, this.camera.motion), before) / dot(before, before));
+            if (before && high < 3000 && Math.hypot(...before) > 150) this.lost = Math.max(this.lost, dot(minus(before, this.camera.motion), before) / dot(before, before));
             if (high < 40 && Number.isNaN(this.down)) this.down = this.seconds;
             if (high < 40) this.near = Math.max(this.near, speed);
             if (this.seconds > this.down + 3) this.slowest = Math.min(this.slowest, speed);
@@ -78,7 +76,7 @@ export async function diveChecks(check: Check): Promise<void> {
                 camera.held.clear();
                 for (let i = 0; i < 90; i++) world.frame();
                 const fell = hills === 0 ? before - world.high : 0;
-                const report = `${name}, wheel ${named(wheel, shift)}, hills of ${hills} m: least ${track.least.toFixed(2)} m, thrown up ${track.thrown.toFixed(2)} m, `
+                const report = `${name}, wheel ${named(wheel, shift)}, hills of ${hills} m with ${rough} m of height error at altitude: least ${track.least.toFixed(2)} m, thrown up ${track.thrown.toFixed(2)} m, `
                     + `lost ${(track.lost * 100).toFixed(0)} % of its speed in a tenth of a second, down after ${track.down.toFixed(1)} s, then at least ${track.slowest.toFixed(0)} m/s, and ${fell.toFixed(1)} m lower after the keys were let go`;
                 must(track.down > 0, `${report}; it never came down`);
                 must(hills > 0 || degrees > -10 || before < 5, `${report}; it hung ${before.toFixed(1)} m over flat ground`);
@@ -93,7 +91,7 @@ export async function diveChecks(check: Check): Promise<void> {
             }
             said.push(`${name} least ${all.least.toFixed(2)} m, thrown up ${all.thrown.toFixed(2)} m, at most ${(all.lost * 100).toFixed(0)} % of the speed lost in a tenth of a second${degrees < -80 ? '' : `, gliding on with ${(all.glide * 100).toFixed(0)} % of it`}`);
         }
-        return `eight speeds from 40 m/s to 2000 with Shift, flat, over hills and over low ones that are seen late: ${said.join('; ')}`;
+        return `eight speeds from 40 m/s to 2000 with Shift, flat, over hills and over rough ground: ${said.join('; ')}`;
     });
 
     await check('Level flight close over the ground is neither slowed nor lifted, and goes up a mountainside without a bounce', async () => {
@@ -148,7 +146,7 @@ export async function diveChecks(check: Check): Promise<void> {
             let aims = true;
             track.fly(90, () => {
                 // The mouse keeps the place in the middle, until 2 km from it. Or, at 25 km, it takes the nose up, to come in over the mountains at a slant.
-                const v = camera.view(), way = less(at, camera.eye), far = Math.hypot(...way), most = 30 * 0.0021, by = (x: number): number => Math.max(-most, Math.min(most, x * 0.2));
+                const v = camera.view(), way = minus(at, camera.eye), far = Math.hypot(...way), most = 30 * 0.0021, by = (x: number): number => Math.max(-most, Math.min(most, x * 0.2));
                 if (far < 2000 || (graze && world.high < 25000)) aims = false;
                 if (aims) camera.turn(by(Math.atan2(dot(way, v.right), dot(way, v.ahead))), by(Math.asin(dot(way, v.up) / far)));
                 else if (graze && world.high > 600) camera.turn(0, by(-0.21 - camera.pitch));

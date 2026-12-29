@@ -1,13 +1,13 @@
 /**
  * WHY: the sky and the haze. Three small tables are worked out once; the haze between the eye and the ground is
- * worked out in every frame, for 160 x 90 rays, and so is the open sky, for a table of directions. See src/shaders/air.wgsl.
+ * worked out in every frame, for 160 x 90 rays, while the open sky stands until the eye or the sun moves. See src/shaders/air.wgsl.
  */
 import type { Gpu } from './device.ts';
 import { bind, computeProgram } from './programs.ts';
 
 const SEA = 6371, AIR = 100;        // kilometres, as in air.wgsl
 const PEAK = 15;                    // no mountain is higher
-const HAZE = [160, 90, 32] as const;
+const HAZE = [160, 90, 64] as const;         // the last as HAZE_DEEP in sky.wgsl
 const SKY = [128, 256] as const;    // as in sky.wgsl
 
 interface Programs { through: GPUComputePipeline; again: GPUComputePipeline; whole: GPUComputePipeline; haze: GPUComputePipeline; sky: GPUComputePipeline }
@@ -44,7 +44,8 @@ export class Air {
     private readonly textures: GPUTexture[];
     private programs: Programs | null = null;
     private groups: { through: GPUBindGroup; again: GPUBindGroup; whole: GPUBindGroup; haze: GPUBindGroup; sky: GPUBindGroup } | null = null;
-    private kind = '';
+    private made = '';
+    private here: { eye: number[]; sun: number[]; round: boolean } | null = null;
 
     constructor(gpu: Gpu) {
         this.gpu = gpu;
@@ -76,8 +77,8 @@ export class Air {
         };
     }
 
-    /** `kind`: how much dust there is, and which light it is worked out for. The tables are made again when it changes. */
-    draw(encoder: GPUCommandEncoder, kind: string, named: (label: string) => GPUComputePassDescriptor): void {
+    /** `kind`: what the tables hang on, in words: how much dust there is in the air, and which air. They are made again when it changes. */
+    draw(encoder: GPUCommandEncoder, kind: string, eye: readonly number[], sun: readonly number[], round: boolean, named: (label: string) => GPUComputePassDescriptor): void {
         const { programs: p, groups: g } = this;
         if (!p || !g) return;
         const pass = encoder.beginComputePass(named('air'));
@@ -86,14 +87,20 @@ export class Air {
             pass.setBindGroup(0, group);
             pass.dispatchWorkgroups(x, y);
         };
-        if (kind !== this.kind) {
+        const sameAir = kind === this.made;
+        if (!sameAir) {
             run(p.through, g.through, 32, 8);
             run(p.again, g.again, 4, 4);
             run(p.whole, g.whole, 16, 2);
-            this.kind = kind;
+            this.made = kind;
         }
         run(p.haze, g.haze, Math.ceil(HAZE[0] / 8), Math.ceil(HAZE[1] / 8));
-        run(p.sky, g.sky, SKY[0] / 8, SKY[1] / 8);
+        // Haze follows each shifted pixel ray. The sky table only uses height and the sun's elevation.
+        const h = this.here;
+        if (!sameAir || !h || h.round !== round || eye.some((v, i) => v !== h.eye[i]) || sun.some((v, i) => v !== h.sun[i])) {
+            run(p.sky, g.sky, SKY[0] / 8, SKY[1] / 8);
+            this.here = { eye: [...eye], sun: [...sun], round };
+        }
         pass.end();
     }
 }

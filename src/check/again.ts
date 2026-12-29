@@ -4,38 +4,48 @@
  * the exact picture, which would otherwise see the ground coarser than it is drawn.
  */
 import type { Gpu } from '../gpu/device.ts';
-import { structLayout } from '../gpu/layout.ts';
-import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
+import { bind, computeProgram } from '../gpu/programs.ts';
 import { FIELD_BYTES, MADE_BYTES, MOST_FAMILIES, type Ground } from '../world/ground.ts';
+import { LIST_BYTES } from './figures.ts';
 
 const PART = 2048;      // nodes at a time
 
-const listSize = (): number => structLayout(shaderText('forest'), 'Job').size + 16 + structLayout(shaderText('stones'), 'Stone').size * 80;
-
 /** The pass that refines, but the fields it makes go to a store of their own, binding 4. */
-export const refineElsewhere = (gpu: Gpu, constants: Record<string, number> = {}): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine', { constants, change: (text) => {
-    const changed = text.replaceAll('field[job.target_', 'fresh[job.target_')
+export const refineElsewhere = (gpu: Gpu, constants: Record<string, number> = {}, entry = 'main', allLimbs = false): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine', { entry, constants, change: (text) => {
+    if (allLimbs) {
+        // Reference run. Register every header without consulting the brick box.
+        // The per-sample tests and the order of the tapered joins stay the same.
+        const call = /find_limbs\(middle_of\(job\),\s*job\.level,\s*l\);/;
+        if (!call.test(text)) throw new Error('The branch search has changed');
+        text = text.replace(call, `for (var i=l; i<512u; i+=GROUP) {
+            if (fossil.limbs[i].a.w<0.0) {
+                atomicOr(&limbs_here[i>>5u],1u << (i & 31u));
+                atomicOr(&limbs_here[16],1u << (i>>5u));
+            }
+        }`);
+    }
+    const store = /\bfield\[([^\]\n]+)\]\s*=(?!=)/g;
+    const changed = text.replace(store, 'fresh[$1] =')
         .replace('\n@compute', '\n@group(0) @binding(4) var<storage, read_write> fresh : array<u32>;\n@compute');
-    if (changed.split('fresh[job.target_').length < 3 || !changed.includes('> fresh :')) throw new Error('refine.wgsl changed: the checks cannot make fields elsewhere');
+    if (!changed.includes('fresh[dest + i / 2u]') || !changed.includes('> fresh :')) throw new Error('refine.wgsl changed: the checks cannot make fields elsewhere');
     return changed;
 } });
 
 export interface Again { bricks: number; words: number; wrong: number; lost: number; most: number; levels: number[] }
 
-/** `bare`: leaves the stones out they were made with. Then many must differ, or this proves nothing. */
-export async function makeAgain(gpu: Gpu, ground: Ground, bare = false): Promise<Again> {
+/** Leaving the stones out must change the result. Considering every limb must preserve it. */
+export async function makeAgain(gpu: Gpu, ground: Ground, control?: 'no stones' | 'all limbs'): Promise<Again> {
     const { device } = gpu;
     const { nodes, field, stock } = ground.ground!;
-    const listBytes = listSize();
     const { STORAGE, COPY_SRC, COPY_DST, INDIRECT, UNIFORM, MAP_READ } = GPUBufferUsage;
     const own = (size: number, usage: number): GPUBuffer => device.createBuffer({ size, usage });
     const which = own(16, UNIFORM | COPY_DST), found = own(4, STORAGE), tally = own(192, STORAGE | COPY_SRC | INDIRECT);
     const nobody = own(48, STORAGE);        // `whole` in the shader, which this does not use
     const made = own(MADE_BYTES, STORAGE);  // nor does `refine` here: it is for bricks that get splats
-    const lists = own(PART * listBytes, STORAGE), again = own(PART * FIELD_BYTES, STORAGE), order = own(12, INDIRECT | COPY_DST);
+    const lists = own(PART * LIST_BYTES, STORAGE), again = own(PART * FIELD_BYTES, STORAGE), order = own(12, INDIRECT | COPY_DST);
     const [main, count, compare, recall, refine] = await Promise.all([
         computeProgram(gpu, 'check-again'), computeProgram(gpu, 'check-again', { entry: 'order' }), computeProgram(gpu, 'check-again', { entry: 'compare' }),
-        computeProgram(gpu, 'gather', { entry: 'recall' }), refineElsewhere(gpu),
+        computeProgram(gpu, 'gather', { entry: 'recall' }), refineElsewhere(gpu, {}, 'main', control === 'all limbs'),
     ]);
     for (let first = 0; first < ground.pageCount; first += PART) {
         device.queue.writeBuffer(which, 0, new Uint32Array([first, PART, 0, 0]));
@@ -51,8 +61,8 @@ export async function makeAgain(gpu: Gpu, ground: Ground, bare = false): Promise
         list.end();
         encoder.copyBufferToBuffer(tally, 0, order, 0, 12);
         const make = encoder.beginComputePass();
-        if (!bare) run(make, recall, bind(gpu, recall, lists, nodes, null, null, stock), null);
-        run(make, refine, bind(gpu, refine, lists, field, null, made, again), null);
+        if (control !== 'no stones') run(make, recall, bind(gpu, recall, lists, nodes, null, null, stock), null);
+        run(make, refine, bind(gpu, refine, lists, field, null, made, again, null, ground.rockFigures, ground.fossil, null,null,null,null, ...ground.wood), null);
         run(make, compare, bind(gpu, compare, null, nodes, lists, tally, field, again), null);
         make.end();
         device.queue.submit([encoder.finish()]);
@@ -110,7 +120,7 @@ export async function wholeNodes(gpu: Gpu, ground: Ground): Promise<GPUBuffer> {
     const parts = Math.ceil(ground.pageCount / AT_ONCE);
     const whole = own(nodes.size, STORAGE | COPY_DST), found = own(4, STORAGE), tally = own(192, STORAGE | COPY_SRC | INDIRECT);
     const unused = own(MADE_BYTES, STORAGE);        // `made` in refine.wgsl: for bricks that get splats
-    const lists = own(AT_ONCE * listSize(), STORAGE), which = own(parts * 256, UNIFORM | COPY_DST), back = own(192, MAP_READ | COPY_DST);
+    const lists = own(AT_ONCE * LIST_BYTES, STORAGE), which = own(parts * 256, UNIFORM | COPY_DST), back = own(192, MAP_READ | COPY_DST);
     const [main, count, recall, refine] = await Promise.all([
         computeProgram(gpu, 'check-again', { constants: { MISSING: 1 } }), computeProgram(gpu, 'check-again', { entry: 'order' }),
         computeProgram(gpu, 'gather', { entry: 'recall' }), computeProgram(gpu, 'refine'),
@@ -126,7 +136,7 @@ export async function wholeNodes(gpu: Gpu, ground: Ground): Promise<GPUBuffer> {
         if (size === null) pass.dispatchWorkgroupsIndirect(tally, 0); else pass.dispatchWorkgroups(size);
     };
     const counted = bind(gpu, count, null, null, null, tally, null, null, found);
-    const recalled = bind(gpu, recall, lists, nodes, null, null, stock), made = bind(gpu, refine, lists, field, null, unused);
+    const recalled = bind(gpu, recall, lists, nodes, null, null, stock), made = bind(gpu, refine, lists, field, null, unused, null, null, ground.rockFigures, ground.fossil, null,null,null,null, ...ground.wood);
     for (let k = 0; k < parts; k++) {
         run(main, bind(gpu, main, { buffer: which, offset: k * 256, size: 16 }, nodes, lists, tally, null, null, found, stock, null, whole), AT_ONCE / 64);
         run(count, counted, 1);

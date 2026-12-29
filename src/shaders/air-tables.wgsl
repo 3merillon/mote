@@ -1,4 +1,4 @@
-//! uses air sky
+//! uses air sky open-sky
 // WHY: the parts of the air's light that are the same every day, worked out once at the start (and when the haze
 // or the kind of air is changed): how much sunlight gets through, light scattered more than once, and the light of the whole sky on the
 // ground. After S. Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique" (2020).
@@ -173,8 +173,7 @@ fn scatter_again(@builtin(global_invocation_id) id: vec3u) {
     textureStore(out, id.xy, vec4f(spectral_to_rgb(m0, m1, m2), 1.0));
 }
 
-// The sky over the ground, boiled down to three colours: what it is at the horizon, how it changes towards straight
-// up, and how it changes towards the sun's side.
+// The sky over the ground, boiled down to four colours: see open-sky.wgsl. They are chosen so that level ground, an upright wall and the side towards the sun get just what the sky gives them.
 @compute @workgroup_size(8, 8)
 fn whole_sky(@builtin(global_invocation_id) id: vec3u) {
     let sun_mu = f32(id.x) / 127.0 * 1.3 - 0.3;
@@ -182,20 +181,34 @@ fn whole_sky(@builtin(global_invocation_id) id: vec3u) {
     let high = max(y * y * AIR, 0.001);
     let sun = vec3f(sqrt(max(0.0, 1.0 - sun_mu * sun_mu)), sun_mu, 0.0);
     const N = 400u;
-    var all_ = vec3f(0.0);
-    var rising = vec3f(0.0);
+    var top = vec4f(0.0);           // with how many looks it is made of
+    var on_floor = vec3f(0.0);
+    var on_wall = vec3f(0.0);
     var sideways = vec3f(0.0);
+    var of_floor = vec3f(0.0);      // the same sums of the two shapes themselves, and of 1
+    var of_wall = vec3f(0.0);
+    var of_side = 0.0;
     for (var k = 0u; k < N / 2u; k++) {
         let d = over_sphere(k, N);
         let end = in_air(high, d.y).y;
         let light = light_of(air_along(high, d.y, sun_mu, dot(d, sun), 0.0, end, 24u, NO_GLOW, 1), dot(d, sun));
-        all_ += light;
-        rising += light * (d.y - 0.5);
+        let shape = vec3f(falls_off(d.y), 1.0);
+        let level = sqrt(1.0 - d.y * d.y);
+        if (d.y > 0.75) { top += vec4f(light, 1.0); }
+        on_floor += light * d.y;
+        on_wall += light * level;
         sideways += light * d.x;
+        of_floor += shape * d.y;
+        of_wall += shape * level;
+        of_side += shape.x * d.x * d.x;
     }
-    let part = 2.0 / f32(N);
-    let up = rising * part * 12.0;
-    textureStore(outs, id.xy, 0, vec4f(all_ * part - 0.5 * up, 1.0));
-    textureStore(outs, id.xy, 1, vec4f(up, 1.0));
-    textureStore(outs, id.xy, 2, vec4f(sideways * part * 3.0, 1.0));
+    let overhead = top.rgb / top.w;
+    let floor_ = on_floor - overhead * of_floor.z;
+    let wall = on_wall - overhead * of_wall.z;
+    let one = 1.0 / (of_floor.x * of_wall.y - of_floor.y * of_wall.x);
+    let low = (floor_ * of_wall.y - wall * of_floor.y) * one;
+    let rim = (wall * of_floor.x - floor_ * of_wall.x) * one;
+    textureStore(outs, id.xy, 0, vec4f(overhead, rim.r));
+    textureStore(outs, id.xy, 1, vec4f(low, rim.g));
+    textureStore(outs, id.xy, 2, vec4f(sideways / of_side, rim.b));
 }

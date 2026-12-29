@@ -1,127 +1,34 @@
 /**
- * WHY: the order of work in a frame. Each pass is one or two dispatches whose size the card decides, so
- * this file stays short whatever the world holds.
+ * WHY: the order of work in a frame, what the shaders are told of it, and what the renderer keeps from one to the next. The passes of the picture are in frame-passes.ts, what comes back from the card in
+ * frame-answers.ts, and the words the page needs in look.ts.
  */
 import type { Vec3, View } from '../camera.ts';
 import type { Scene } from '../scene/scene.ts';
 import { Air, exposureFor, hazeRange } from './air.ts';
-import { Charts, chartPrograms, type ChartPrograms } from './charts.ts';
+import { Charts, LAND_SOFT, SUN_WIDTH, chartPrograms, type ChartPrograms } from './charts.ts';
 import type { Gpu } from './device.ts';
-import { Records, structLayout } from './layout.ts';
-import { COMMON, bind, computeProgram, drawProgram } from './programs.ts';
+import { AT_COUNTS, AT_HEIGHTS, AT_METER, AT_STEPS, AT_WIDE, BACK_BYTES, COUNT_BYTES, HEIGHTS, METER_BYTES, STEPS_BYTES, WIDE_BYTES, WORK_BYTES, asksAnew, drawnIn, feltIn, meterIn, popsIn, type Asked } from './frame-answers.ts';
+import { MOST_TIES, compute, drawPicture, type Groups } from './frame-passes.ts';
+import { loadPrograms, type BuildPrograms, type Programs } from './frame-programs.ts';
+import { Records, constant, structLayout } from './layout.ts';
+import { DEFAULT_LOOK, type Drawn, type Feet, type Look, type Meter, type Pops } from './look.ts';
+import { COMMON, bind, computeProgram, shaderText } from './programs.ts';
 import { PassTimer } from './timing.ts';
 import { Upscaler } from './upscaler.ts';
 import { MOST_FAMILIES, RADIUS } from '../world/ground.ts';
+import { SNOW, snowNow, type SnowFigures } from '../world/snow.ts';
 
-/** What may be turned while looking. Every one has a console lever or a key, see src/main.ts. */
-export interface Look {
-    /** Footprint of a splat, in spacings. */
-    radius: number;
-    /** Pages are thinned until splats are this many pixels apart. */
-    spacing: number;
-    /** Splats with a larger radius, in pixels, are drawn by the triangle hardware. */
-    widest: number;
-    /** Reach of the filter that blends neighbouring splats, pixels. */
-    blend: number;
-    /** Towards the sun. */
-    sun: Vec3;
-    /** A sun that nothing hides, and no air: for the marbles, and for checks of shape and colour. */
-    plain: boolean;
-    shadows: boolean;
-    /** Ground that rises around a place hides some of the sky. */
-    skyline: boolean;
-    /** Dust in the air, times what is usual. */
-    haze: number;
-    /** Light thrown back by the ground, times what is true. */
-    bounce: number;
-    /** Coloured ground bounce from surrounding terrain albedo and two-surface multi-bounce sky ambient. */
-    colouredBounce: boolean;
-    /** The air for twelve bands of light, and the AgX curve. Off: for red, green and blue alone, and a curve for each. */
-    bands: boolean;
-    /** Brightness of the picture, on top of what the eye gets used to. */
-    exposure: number;
-    /** Draw every page and every splat, whatever the pixels can use. */
-    everything: boolean;
-    showPages: boolean;
-    /** A sky that cannot be mistaken for ground. */
-    magenta: boolean;
-    closing: boolean;
-    filter: boolean;
-    /** Detail slides in. Off: it switches at once. */
-    slide: boolean;
-    /** Ground cells may look this many pixels wide. */
-    detail: number;
-    /** Families of bricks made in a frame, at most. */
-    build: number;
-    /** Count what each change of detail does to the picture. Draws everything twice. */
-    pops: boolean;
-    /** Smoothing over time: anti-aliasing, and the upscaler when fewer lines are drawn than shown. Off: a plain stretch. */
-    upscale: boolean;
-    /** 0 to 1: how far ground and splats are made for the pixels shown rather than the fewer drawn, while upscaling. At 1
-     * the ground is the same whatever is drawn, and the upscaler gathers its detail over a few frames; at 0 it is made for
-     * the pixels drawn, cheaper and as soft as a stretch. */
-    shownDetail: number;
-}
+const skyGrid = shaderText('sky-grid');
+const DENSITY = constant(skyGrid, 'SKY_DENSITY');
+const PROBES = constant(skyGrid, 'SKY_PROBES');
+const SCALES = constant(skyGrid, 'SKY_SCALES');
 
-export const DEFAULT_LOOK: Readonly<Look> = {
-    radius: 1.1, spacing: 1, widest: 96, blend: 0.35, sun: [-0.52, 0.66, -0.54],
-    everything: false, showPages: false, magenta: false, closing: true, filter: true,
-    slide: true, detail: 1.5, build: 384, pops: false, upscale: true, shownDetail: 1,
-    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, bands: false, exposure: 1,
-};
-
-/** Where rays look for the ground: down from `at`, and down along the way. */
-export interface Feet {
-    at: Vec3; down: Vec3;
-    /** Level direction of travel, and how fast that goes round the world, radians a second. */
-    course?: Vec3; arc?: number;
-    /** How fast the eye climbs, and whatever the one who asks wants back with the answer. */
-    rise?: number; way?: { r: number; up: Vec3; rise: number; level: number; course: Vec3 };
-}
-
-export interface Drawn {
-    splats: number; pages: number; blocks: number;
-    /** Splats so wide that the triangle hardware drew them. */
-    wide: number;
-    /** Pages on screen whose cells look too large, and how many times too large the worst is. */
-    late: number; worst: number;
-}
-export interface Meter {
-    /** Pixels filled from a neighbour, and pixels where none was found, in one frame. */
-    gaps: number; open: number;
-}
-/**
- * What the last change of detail did to the picture, in steps of 255: all but one in a thousand changed less than
- * `patch` (means of 4 x 4 pixels) and `p999` (single pixels). `largest` is the worst patch.
- */
-export interface Pops { patch: number; p999: number; largest: number }
-
-const WORK_BYTES = 48;
-const METER_BYTES = 8;
-const RAYS = 25;                    // answers of feet.wgsl, four numbers each: rays down, then probes along the way
-const HEIGHTS = 64 * 4;
-const STEPS_BYTES = 2048;
-const WIDE_BYTES = 16;
-const COUNT_BYTES = 48;             // a scene's own, at most
-// Where each of these lies in what is read back.
-const AT_METER = WORK_BYTES, AT_HEIGHTS = AT_METER + METER_BYTES, AT_STEPS = AT_HEIGHTS + HEIGHTS * 4, AT_WIDE = AT_STEPS + STEPS_BYTES, AT_COUNTS = AT_WIDE + WIDE_BYTES;
-const BACK_BYTES = AT_COUNTS + COUNT_BYTES;
 const READBACKS = 6;
 const MOST_BLOCKS = 1 << 20;
-const MOST_WIDE = 1 << 16;
-/** Splats exactly as near as another, a frame. At 4K up to 33,000 were counted; beyond the list the first one keeps the pixel. */
-const MOST_TIES = 1 << 16;
+/** Splats wider than the pixel loop can cover are drawn by wide.wgsl. */
+export const MOST_WIDE = 1 << 18;
 
 interface Back { readonly buffer: GPUBuffer; busy: boolean }
-interface Groups {
-    empty: GPUBindGroup; cut: GPUBindGroup; finish: GPUBindGroup; hull: GPUBindGroup; shrink: GPUBindGroup; pick: GPUBindGroup; picked: GPUBindGroup;
-    splat: GPUBindGroup; wide: GPUBindGroup; shade: GPUBindGroup; filter: GPUBindGroup;
-    ties: GPUBindGroup | null;
-    /** The scene's own cut, if it has one. */
-    show: { program: GPUComputePipeline; group: GPUBindGroup } | null;
-    feet?: GPUBindGroup;
-}
-
 const SIGHT_START = 64;     // the sight clock's first tick: see `clock`
 
 export class Renderer {
@@ -136,15 +43,19 @@ export class Renderer {
     readonly upscaler: Upscaler;
     /** What the eye is used to, times the lever: as the last frame was drawn. */
     exposure = 1;
+    /** How wet the rain has left the open ground, 0 to 1: src/world/weather.ts. */
+    rained = 0;
     /** What the card chose to draw, and what it found, a few frames ago. */
     drawn: Drawn = { splats: 0, pages: 0, blocks: 0, wide: 0, late: 0, worst: 0 };
     meter: Meter = { gaps: 0, open: 0 };
     popped: Pops = { patch: 0, p999: 0, largest: 0 };
     onPops: ((pops: Pops) => void) | null = null;
     watch = true;
-    /** Where to look for the ground, and who hears the 25 heights and 39 probes found: see feet.wgsl. */
+    /** Where to look for the ground, and who hears the 25 heights, how far up a roof is, and the 39 probes found: see feet.wgsl. */
     feet: Feet | null = null;
     onFeet: ((from: Feet, heights: Float32Array, probes: Float32Array) => void) | null = null;
+    /** Where was asked last, in which frame, and how many bricks the ground had made by then. */
+    private asked: Asked | null = null;
     /** Where the eye is about to be and to look. Without it the ground is chosen for where it is. */
     soon: { eye: Vec3; ahead: Vec3 } | null = null;
     /** The eye moves or turns, or did a moment ago. While it is still, detail must not go back and forth. */
@@ -155,6 +66,8 @@ export class Renderer {
     round = false;
     /** About how far the nearest thing is, metres. Depth in the finished picture is kept relative to it. */
     deep = 1;
+    readonly snow: SnowFigures = { ...SNOW };
+    private hasPaint = false;
     /** Of the eye, metres a second. Ground that streams past is made less fine. */
     speed: Vec3 = [0, 0, 0];
 
@@ -173,7 +86,8 @@ export class Renderer {
     private readonly steps: GPUBuffer;
     private before: GPUTexture | null = null;
     private popGroup: GPUBindGroup | null = null;
-    private readonly began = performance.now();
+    private elapsed = 1e-3;
+    private tickedAt = performance.now();
     private readonly blocks: GPUBuffer;
     private readonly wide: GPUBuffer;
     private readonly noneWide: GPUBuffer;
@@ -196,6 +110,8 @@ export class Renderer {
     private clock = SIGHT_START;
     /** Where each pixel's splat truly is, and which way it faces. */
     offsets: GPUTexture | null = null;
+    /** Coverage and freshness packed by snow-find.wgsl. */
+    snowed_: GPUTexture | null = null;
     private hullDepth: GPUTexture | null = null;
     /** The least of the hull over squares of 8, 16, 32 and 64 pixels: behind.wgsl. */
     private hullLeast: GPUTexture | null = null;
@@ -208,16 +124,30 @@ export class Renderer {
     readonly air: Air;
     /** Made when a scene first stands in real light. Until then, empty ones. */
     charts: Charts;
-    /** Under way or done: the programs of the frame, and those of the charts. */
+    /** Under way or done: the two programs `buildStep` needs, those of the frame, and those of the charts. */
+    private firstReady: Promise<BuildPrograms> | null = null;
     private frameReady: Promise<void> | null = null;
     private chartsReady: Promise<ChartPrograms> | null = null;
     private charted = false;
+    private readonly density: GPUTexture;
+    readonly openings: GPUTexture;
+    private probes?: [GPUBindGroup, GPUBindGroup];
+    private building: BuildPrograms | null = null;
+    private spareReady: Promise<void> | null = null;
+    private spares: Readonly<Record<'cut' | 'pops', GPUComputePipeline>> | null = null;
+    /** The scene that `lay` has got ready for `buildStep`, until `setScene` makes it whole. */
+    private laid: Scene | null = null;
 
     constructor(gpu: Gpu, format: GPUTextureFormat) {
         const { device } = gpu;
         this.gpu = gpu;
         this.format = format;
         this.timer = new PassTimer(gpu);
+        const grid = (label:string, size:[number,number,number]) => device.createTexture({
+            label, size, dimension:'3d', format:'rgba8unorm', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+        });
+        this.density = grid('sky density',[DENSITY, DENSITY, DENSITY * SCALES]);
+        this.openings = grid('sky access',[3 * PROBES, PROBES, PROBES * SCALES]);
         const own = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
         const { STORAGE, COPY_DST, COPY_SRC, INDIRECT, UNIFORM, MAP_READ } = GPUBufferUsage;
         this.uniform = own('frame', this.record.layout.size, UNIFORM | COPY_DST);
@@ -233,7 +163,7 @@ export class Renderer {
         this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
         this.nearest = device.createSampler();
         this.air = new Air(gpu);
-        this.charts = new Charts(gpu, null);
+        this.charts = new Charts(gpu, false);
         this.upscaler = new Upscaler(gpu, format);
     }
 
@@ -242,25 +172,63 @@ export class Renderer {
      * `buildGround`, so that no program waits for another. One after the other they were five waits in a row.
      */
     async prepare(ground: boolean): Promise<void> {
-        this.frameReady ??= Promise.all([loadPrograms(this.gpu, this.format), this.air.load(this.uniform), this.upscaler.load()])
+        this.frameReady ??= Promise.all([loadPrograms(this.gpu, this.format, this.first()), this.air.load(this.uniform), this.upscaler.load()])
             .then(([programs]) => { this.programs = programs; });
         if (ground) this.chartsReady ??= chartPrograms(this.gpu);
         await Promise.all([this.frameReady, this.chartsReady]);
     }
 
+    private first(): Promise<BuildPrograms> {
+        const buildGpu: Gpu = this.gpu.whose ? this.gpu : { ...this.gpu, whose: 'build' };
+        this.firstReady ??= Promise.all([computeProgram(buildGpu, 'cut', { entry: 'finish' }), computeProgram(buildGpu, 'feet')])
+            .then(([finish, feet]) => (this.building = { finish, feet }));
+        return this.firstReady;
+    }
+
+    /** Two programs that hardly anybody needs: the cut for scenes that have none of their own, and the pop meter. On the ground they are asked for
+     * when the meter is first switched on. */
+    private spare(): Promise<void> {
+        this.spareReady ??= Promise.all([computeProgram(this.gpu, 'cut'), computeProgram(this.gpu, 'pops')]).then(([cut, pops]) => { this.spares = { cut, pops }; });
+        return this.spareReady;
+    }
+
+    /**
+     * Gets a scene as far as `buildStep` needs it, which is all but the light and the picture: the first ground is made while most programs are
+     * still being compiled. `setScene` does the rest.
+     */
+    async lay(scene: Scene): Promise<void> {
+        await this.first();
+        this.makeRoom(scene);
+        this.laid = scene;
+        // It takes the card a quarter of a second to find room for the charts, and here it has nothing else to do.
+        if (scene.ground) this.makeCharts();
+    }
+
+    /** No sooner than there is a ground: where the card has no room for its store the page says so, and charts that found none either would
+     * have written the browser's own words over it. */
+    private makeCharts(): void {
+        if (this.charted) return;
+        this.charted = true;
+        this.charts.destroy();
+        this.charts = new Charts(this.gpu, true);
+    }
+
     async setScene(scene: Scene): Promise<void> {
-        const { device } = this.gpu;
-        await this.prepare(!!scene.ground);
-        if (scene.ground && !this.charted) {
-            this.charted = true;
-            // No sooner: where the card has no room for the ground's store the page says so, and charts that found none either would
-            // have written the browser's own words over it.
-            this.charts.destroy();
-            this.charts = new Charts(this.gpu, await this.chartsReady!);
-        }
+        await Promise.all([this.prepare(!!scene.ground), this.laid === scene ? undefined : this.spare()]);
+        const charting = scene.ground ? await this.chartsReady! : null;
         this.upscaler.forget();
+        if (charting) this.makeCharts();
         this.charts.forget();
-        if (scene.ground) this.charts.attach(scene, this.uniform);
+        if (charting) this.charts.attach(scene, this.uniform, charting);
+        if (this.laid !== scene) this.makeRoom(scene);
+        this.laid = null;
+        this.groups = null;
+        this.shown = null;
+    }
+
+    /** What the frame keeps for each page of a scene. */
+    private makeRoom(scene: Scene): void {
+        const { device } = this.gpu;
         this.scene = scene;
         this.drawing?.destroy();
         this.inPicture?.destroy();
@@ -285,7 +253,7 @@ export class Renderer {
         const { device } = this.gpu;
         this.width = width;
         this.height = height;
-        for (const old of [this.seen, this.picture, this.smoothed, this.offsets, this.hullDepth, this.hullLeast, this.before]) old?.destroy();
+        for (const old of [this.seen, this.picture, this.smoothed, this.offsets, this.snowed_, this.hullDepth, this.hullLeast, this.before]) old?.destroy();
         this.seen = device.createBuffer({
             label: 'seen', size: Math.ceil(width * height / 2) * 16,        // empty.wgsl clears two pixels at a time
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
@@ -295,6 +263,7 @@ export class Renderer {
         this.picture = own('picture', 'rgba16float', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC);
         this.smoothed = own('smoothed', 'rgba16float', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC);
         this.offsets = own('offsets', 'rg32uint', STORAGE_BINDING | TEXTURE_BINDING);
+        this.snowed_ = own('snowed', 'r32uint', STORAGE_BINDING | TEXTURE_BINDING | COPY_SRC);
         this.hullDepth = own('hull', 'depth32float', RENDER_ATTACHMENT | TEXTURE_BINDING);
         this.hullView = this.hullDepth.createView();
         this.hullLeast = device.createTexture({
@@ -308,12 +277,18 @@ export class Renderer {
     }
 
     private bindScene(p: Programs, scene: Scene): Groups {
-        const { gpu, uniform, drawing, inPicture, sight, blocks, wide, seen, picture, smoothed, offsets, hullView: solid, hullLeast: least, meterBuffer: meter, heights } = this;
-        if (!drawing || !inPicture || !least || !sight || !seen || !picture || !smoothed || !offsets || !solid) throw new Error('set a size before drawing');
+        const { gpu, uniform, drawing, inPicture, sight, blocks, wide, seen, picture, smoothed, offsets, snowed_: snowed, hullView: solid, hullLeast: least, meterBuffer: meter } = this;
+        if (!drawing || !inPicture || !least || !sight || !seen || !picture || !smoothed || !offsets || !snowed || !solid) throw new Error('set a size before drawing');
+        if (scene.ground) this.probes = [
+            bind(gpu,p.density,uniform,scene.ground.nodes,scene.ground.field,this.density.createView()),
+            bind(gpu,p.cones,uniform,this.density.createView(),this.sampler,this.openings.createView()),
+        ];
+        const shaded = [uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
+            drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, this.charts.rows, this.air.sky];
         const groups: Groups = {
             show: scene.attach?.({ uniform, drawing, blocks, inPicture, sight }) ?? null,
             empty: bind(gpu, p.empty, seen),
-            cut: bind(gpu, p.cut, uniform, scene.pages, drawing, inPicture),
+            cut: this.spares && bind(gpu, this.spares.cut, uniform, scene.pages, drawing, inPicture),
             finish: bind(gpu, p.finish, null, null, drawing, inPicture),
             hull: bind(gpu, p.hull, uniform, scene.pages, blocks),
             shrink: bind(gpu, p.shrink, null, solid, ...[0, 1, 2, 3].map((k) => least.createView({ baseMipLevel: k, mipLevelCount: 1 })), null, null, null, null, null, this.nearest),
@@ -322,21 +297,34 @@ export class Renderer {
             splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide, null, this.ties),
             wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid, this.ties),
             ties: p.ties && bind(gpu, p.ties, seen, this.ties),
-            shade: bind(gpu, p.shade, uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
-                drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, this.charts.rows, this.air.sky, this.charts.tintsView),
+            shade: bind(gpu, p.shade, ...shaded, snowed.createView(), null, this.openings.createView()),
+            snow: bind(gpu, p.snow, uniform, seen, scene.look, scene.pages, scene.place, scene.table, drawing, snowed.createView()),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), smoothed.createView()),
         };
-        if (scene.ground) {
-            const { nodes, field } = scene.ground;
-            groups.feet = bind(gpu, p.feet, uniform, nodes, field, heights);
-        }
+        if (scene.ground) groups.feet = this.bindFeet(p.feet, scene.ground);
         this.groups = groups;
         return groups;
     }
 
-    /** `finer`: how many times smaller cells and splat spacings are asked for than the pixels drawn would want. */
+    /**
+     * How many times smaller cells and splat spacings are asked for than the pixels drawn would want. Ground made for the pixels drawn would be as soft shown larger as a stretch: no shift brings back a stone that
+     * was never made. So it is made for the pixels shown, and each frame samples it at other places. Frames that are not shown ask for the same, and so does the ground made behind the start-up screen, or it would
+     * change between them.
+     */
+    private get finer(): number { return this.look.upscale ? Math.max(1, this.shownHeight / this.height) ** Math.min(1, Math.max(0, this.look.shownDetail)) : 1; }
+
+    /** Seconds since the start, as the shaders have it. It stands while the page sleeps so precision and slides hold. */
+    get time(): number { return this.elapsed; }
+    /** Steps the shader clock on behind the start-up screen once ground is ready, so their fade-ins stand finished when the picture is shown. */
+    fastForward(seconds: number): void { this.elapsed = Math.fround(this.elapsed + Math.max(0, seconds)); }
+    /** Pixels to the unit at a distance of one. */
+    private focal(view: View): number { return 0.5 * this.height / Math.tan(view.fov * 0.5); }
+
     private write(view: View, scene: Scene, shift: readonly [number, number], finer: number, buildOnly = false): void {
         const { look, record: r } = this;
+        const now = performance.now(), dt = Math.min(2, Math.max(0, (now - this.tickedAt) / 1000));
+        this.tickedAt = now;
+        this.elapsed = Math.fround(this.elapsed + Math.max(dt, Math.max(1e-4, this.elapsed * 2e-7)));
         const real = !!scene.ground && !look.plain;
         // The eye in whole steps and a rest. Further out than whole numbers reach, the rest takes it all: from there
         // nobody sees half a metre.
@@ -351,7 +339,8 @@ export class Renderer {
         r.set('right', view.right);
         r.set('up', view.up);
         r.set('ahead', view.ahead);
-        r.set('focal', 0.5 * this.height / Math.tan(view.fov * 0.5));
+        const focal = this.focal(view);
+        r.set('focal', focal);
         r.set('shift', shift);
         r.set('width', this.width);
         r.set('height', this.height);
@@ -362,16 +351,26 @@ export class Renderer {
         const away = Math.hypot(...view.eye);
         const high = Math.max(0.001, (away - RADIUS) / 1000);
         const [hazeNear, hazeFar] = hazeRange(high);
-        if (real && !buildOnly) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0);
+        if (!buildOnly) {
+            const snow = snowNow(this.snow, real);
+            for (const name in snow) r.set(name, snow[name as keyof typeof snow]);
+            r.set('rock_breaks', scene.ground?.rule().breaks ?? 1);
+        }
+        this.charts.wide = SUN_WIDTH * LAND_SOFT * look.softness;
+        if (real && !buildOnly) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0, view.leaps);
         r.set('high', high);
         r.set('haze', look.haze);
         r.set('haze_near', hazeNear);
         r.set('haze_far', hazeFar);
         r.set('bounce', look.bounce);
+        r.set('sun_wide', SUN_WIDTH * look.softness);
         this.exposure = look.exposure * (real ? exposureFor(view.eye.reduce((sum, v, k) => sum + v / away * sun[k]!, 0), high) : 1);
         r.set('exposure', this.exposure);
+        r.set('wet', real ? look.wet ?? this.rained : 0);
+        r.set('tone', look.tone);
+        r.set('punch', look.punch);
+        r.set('open_', look.open);
         r.set('charts_from', this.charts.from);
-        r.set('sky_charts', this.charts.sky && look.skyline ? 1 : 0);
         const { known } = this.charts;
         for (const name in known) r.set(name, known[name as keyof typeof known]);
         r.set('radius', look.radius);
@@ -382,44 +381,48 @@ export class Renderer {
         r.set('chunks', scene.chunkCount);
         r.set('flags', (look.everything ? 3 : 0) | (look.showPages ? 4 : 0) | (look.magenta ? 8 : 0)
             | (look.closing ? 0 : 16) | (look.filter ? 0 : 32) | (look.slide ? 0 : 64)
-            | (real ? 0 : 256) | (look.shadows ? 0 : 512) | (look.colouredBounce ? 1024 : 0) | (look.bands ? 2048 : 0));
+            | (real ? 0 : 256) | (look.shadows ? 0 : 512) | (look.colouredBounce ? 2048 : 0) | (look.bands ? 0 : 4096) | (look.skyline ? 16384 : 0));
         r.set('feet', seen(this.feet?.at));
         r.set('down', this.feet?.down ?? [0, -1, 0]);
         r.set('course', this.feet?.course ?? [0, 0, 0]);
         r.set('arc', this.feet?.arc ?? 0);
         r.set('rise', this.feet?.rise ?? 0);
+        r.set('phase', this.feet?.phase ?? 0);
         r.set('speed', this.speed);
         if (this.moving && !buildOnly) this.clock++;
         r.set('clock', this.clock);
         r.set('detail', look.detail / finer);
         r.set('soon', seen(this.soon?.eye));
         r.set('soon_ahead', this.soon?.ahead ?? view.ahead);
-        r.set('time', (performance.now() - this.began) / 1000);
+        r.set('time', this.time);
         r.set('budget', Math.max(0, Math.min(MOST_FAMILIES, Math.round(look.build * this.share))));
         r.set('turn', this.turn);
         this.gpu.device.queue.writeBuffer(this.uniform, 0, r.bytes);
     }
 
+    private bindFeet(program: GPUComputePipeline, { nodes, field }: NonNullable<Scene['ground']>): GPUBindGroup {
+        return bind(this.gpu, program, this.uniform, nodes, field, this.heights);
+    }
+
     /**
-     * Runs only ground building, visibility cut (skyline + late count), and walker feet — skipping Charts, Air, Hull,
-     * Splat, Shade, Filter, Upscale and Present while the start-up screen hides the canvas (and while shade.wgsl compiles).
+     * Runs only ground building, visibility cut (skyline + late count), and walker feet. Left out are Charts, Air, Hull,
+     * Splat, Shade, Filter, Upscale and Present while the start-up screen hides the canvas.
      */
-    buildStep(view: View): void {
+    buildStep(view: View, probe = true): void {
         const { device } = this.gpu;
-        const { scene, programs: bp, height } = this;
+        const { scene, building: bp } = this;
         if (!scene || !bp || !this.drawing || !this.inPicture || !this.sight) return;
         if (!this.buildGroups) {
-            const { gpu, uniform, drawing, inPicture, blocks, sight, heights } = this;
+            const { gpu, uniform, drawing, inPicture, blocks, sight } = this;
             this.buildGroups = {
                 show: scene.attach?.({ uniform, drawing, blocks, inPicture, sight }) ?? null,
                 finish: bind(gpu, bp.finish, null, null, drawing, inPicture),
-                feet: scene.ground ? bind(gpu, bp.feet, uniform, scene.ground.nodes, scene.ground.field, heights) : undefined,
+                feet: scene.ground ? this.bindFeet(bp.feet, scene.ground) : undefined,
             };
         }
         const bg = this.buildGroups;
         this.turn++;
-        const finer = this.look.upscale ? Math.max(1, this.shownHeight / height) ** Math.min(1, Math.max(0, this.look.shownDetail)) : 1;
-        this.write(view, scene, [0, 0], finer, true);
+        this.write(view, scene, [0, 0], this.finer, true);
 
         const encoder = device.createCommandEncoder({ label: 'buildStep' });
         const named = (label: string): GPUComputePassDescriptor => ({ label });
@@ -435,21 +438,10 @@ export class Renderer {
             cut.dispatchWorkgroups(1);
             cut.end();
         }
-        const { counts } = scene;
         const back = this.backs.find((b) => !b.busy);
-        const feet = back && this.feet && bg.feet ? this.feet : null;
-        if (feet) {
-            const pass = encoder.beginComputePass(named('feet'));
-            pass.setPipeline(bp.feet);
-            pass.setBindGroup(0, bg.feet!);
-            pass.dispatchWorkgroups(1);
-            pass.end();
-        }
-        if (back) {
-            encoder.copyBufferToBuffer(this.drawing, 0, back.buffer, 0, WORK_BYTES);
-            if (feet) encoder.copyBufferToBuffer(this.heights, 0, back.buffer, AT_HEIGHTS, HEIGHTS * 4);
-            if (counts) encoder.copyBufferToBuffer(counts.buffer, 0, back.buffer, AT_COUNTS, Math.min(counts.bytes, COUNT_BYTES));
-        }
+        const feet = probe && back && this.feet && bg.feet ? this.feet : null;
+        if (feet) compute(encoder, named('feet'), bp.feet, bg.feet!, 1);
+        if (back) this.copyBack(encoder, back, scene, feet);
         device.queue.submit([encoder.finish()]);
         if (back) this.readBack(back, scene, feet, false);
     }
@@ -468,111 +460,61 @@ export class Renderer {
             this.upscaler.size(width, height, this.shownWidth, this.shownHeight);
         }
         if (target) this.upscaling = upscale;
-        // Ground made for the pixels drawn would be as soft shown larger as a stretch: no shift brings back a stone that was
-        // never made. So it is made for the pixels shown, and each frame samples it at other places. Frames that are not
-        // shown ask for the same, or the ground would change between them.
-        const finer = this.look.upscale ? Math.max(1, this.shownHeight / height) ** Math.min(1, Math.max(0, this.look.shownDetail)) : 1;
-        this.write(view, scene, upscale ? this.upscaler.shift() : [0, 0], finer);
+        this.write(view, scene, upscale ? this.upscaler.shift() : [0, 0], this.finer);
 
         const encoder = device.createCommandEncoder({ label: 'frame' });
         timer.begin(this.watch);
         const named = (label: string): GPUComputePassDescriptor => ({ label, ...timer.pass(label) });
-        const run = (label: string, program: GPUComputePipeline, group: GPUBindGroup, x: number, y = 1): void => {
-            const pass = encoder.beginComputePass(named(label));
-            pass.setPipeline(program);
-            pass.setBindGroup(0, group);
-            pass.dispatchWorkgroups(x, y);
-            pass.end();
-        };
         const tiles = [Math.ceil(width / 8), Math.ceil(height / 8)] as const;
-        const draw = (timed: boolean): void => {
-            const says = timed ? named : (label: string): GPUComputePassDescriptor => ({ label: `${label}, before` });
-            const one = (label: string, program: GPUComputePipeline, group: GPUBindGroup, x: number, y = 1): void => {
-                const pass = encoder.beginComputePass(says(label));
-                pass.setPipeline(program);
-                pass.setBindGroup(0, group);
-                pass.dispatchWorkgroups(x, y);
-                pass.end();
-            };
-            encoder.clearBuffer(this.meterBuffer);
-            encoder.clearBuffer(this.drawing!, 0, WORK_BYTES);
-            encoder.copyBufferToBuffer(this.noneWide, 0, this.wide, 0, WIDE_BYTES);
-            if (this.ties) encoder.clearBuffer(this.ties, 0, 4);
-            const cut = encoder.beginComputePass(says('cut'));
-            cut.setPipeline(p.empty);
-            cut.setBindGroup(0, groups.empty);
-            cut.dispatchWorkgroups(256, Math.ceil(width * height / (2 * 64 * 256)));
-            cut.setPipeline(groups.show?.program ?? p.cut);
-            cut.setBindGroup(0, groups.show?.group ?? groups.cut);
-            cut.dispatchWorkgroups(Math.ceil(scene.pageCount / 64));
-            cut.setPipeline(p.finish);
-            cut.setBindGroup(0, groups.finish);
-            cut.dispatchWorkgroups(1);
-            cut.end();
+        // The first dry frame clears the texture once, including after a change of scene.
+        const paint = !!scene.ground && !this.look.plain && (this.snow.falls > 0 || this.snow.more + this.snow.fallen > 0);
+        const draw = (timed: boolean): void => drawPicture(encoder, {
+            programs: p, groups, spare: this.spares?.cut, scene, width, height, hull: this.hullView!, paint: paint || this.hasPaint,
+            drawing: this.drawing!, inPicture: this.inPicture!, meter: this.meterBuffer, wide: this.wide, noneWide: this.noneWide, ties: this.ties,
+        }, timer, timed);
 
-            const hull = encoder.beginRenderPass({
-                label: 'hull', ...(timed ? timer.pass('hull') : {}), colorAttachments: [],
-                depthStencilAttachment: { view: this.hullView!, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
-            });
-            hull.setPipeline(p.hull);
-            hull.setBindGroup(0, groups.hull);
-            hull.drawIndirect(this.drawing!, 24);
-            hull.end();
-
-            const splat = encoder.beginComputePass(says('splat'));
-            splat.setPipeline(p.shrink);
-            splat.setBindGroup(0, groups.shrink);
-            splat.dispatchWorkgroups(Math.ceil(width / 64), Math.ceil(height / 64));
-            splat.setPipeline(p.pick);
-            splat.setBindGroup(0, groups.pick);
-            splat.dispatchWorkgroupsIndirect(this.inPicture!, 0);
-            splat.setPipeline(p.picked);
-            splat.setBindGroup(0, groups.picked);
-            splat.dispatchWorkgroups(1);
-            splat.setPipeline(p.splat);
-            splat.setBindGroup(0, groups.splat);
-            splat.dispatchWorkgroupsIndirect(this.drawing!, 0);
-            splat.end();
-
-            const wide = encoder.beginRenderPass({
-                label: 'wide', ...(timed ? timer.pass('wide') : {}), colorAttachments: [],
-                depthStencilAttachment: { view: this.hullView!, depthReadOnly: true },
-            });
-            wide.setPipeline(p.wide);
-            wide.setBindGroup(0, groups.wide);
-            wide.drawIndirect(this.wide, 0);
-            wide.end();
-            if (p.ties && groups.ties) one('ties', p.ties, groups.ties, MOST_TIES / 64);
-            one('shade', p.shade, groups.shade, ...tiles);
-            one('filter', p.filter, groups.filter, ...tiles);
-        };
-
-        // Light first, from the ground as it was drawn last. The pop meter then sees changes of detail only.
+        // Light samples the ground as it was drawn last frame.
         if (scene.ground && !this.look.plain) {
             this.charts.draw(encoder, scene.pageCount, named);
-            this.air.draw(encoder, `${this.look.haze} ${this.look.bands}`, named);
+            if(this.probes && this.look.skyline) {
+                const pass=encoder.beginComputePass(named('shelter'));
+                pass.setPipeline(p.density);
+                pass.setBindGroup(0,this.probes[0]);
+                pass.dispatchWorkgroups(DENSITY / 4, DENSITY / 4, DENSITY * SCALES / 4);
+                pass.setPipeline(p.cones);
+                pass.setBindGroup(0,this.probes[1]);
+                pass.dispatchWorkgroups(3 * PROBES / 4, PROBES / 4, PROBES * SCALES / 4);
+                pass.end();
+            }
+            this.air.draw(encoder, `${this.look.haze} ${this.look.bands}`, view.eye, this.look.sun, this.round, named);
         }
         // For the pop meter: the same camera, but still with the bricks and slides of the last frame.
-        const pops = this.look.pops && !!scene.prepare && this.turn > 2;
-        if (pops) {
+        if (this.look.pops) void this.spare();
+        const meter = this.look.pops && !!scene.prepare && this.turn > 2 ? this.spares?.pops : undefined;
+        if (meter) {
             this.before ??= device.createTexture({
                 label: 'before', size: [width, height], format: 'rgba16float', usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.TEXTURE_BINDING,
             });
-            this.popGroup ??= bind(this.gpu, p.pops, this.before.createView(), this.smoothed!.createView(), this.steps, this.uniform);
+            this.popGroup ??= bind(this.gpu, meter, this.before.createView(), this.smoothed!.createView(), this.steps, this.uniform);
             draw(false);
             encoder.copyTextureToTexture({ texture: this.smoothed! }, { texture: this.before }, [width, height]);
         }
         scene.prepare?.(encoder, named);
         draw(true);
-        if (pops) {
+        this.hasPaint = paint;
+        if (meter) {
             encoder.clearBuffer(this.steps);
-            run('pop meter', p.pops, this.popGroup!, ...tiles);
+            compute(encoder, named('pop meter'), meter, this.popGroup!, ...tiles);
         }
-        if (upscale) this.upscaler.gather(encoder, named('upscale'), this.uniform, this.smoothed!, view, 0.5 * height / Math.tan(view.fov * 0.5), this.exposure);
-        const { counts } = scene;
-        const back = this.watch || this.feet || counts ? this.backs.find((b) => !b.busy) : undefined;
-        const feet = back && this.feet && groups.feet ? this.feet : null;
-        if (feet) run('feet', p.feet, groups.feet!, 1);
+        if (upscale) this.upscaler.gather(encoder, named('upscale'), this.uniform, this.smoothed!, view, this.focal(view), this.exposure);
+        const back = this.watch || this.feet || scene.counts ? this.backs.find((b) => !b.busy) : undefined;
+        const made = scene.stats?.made ?? 0;
+        const feet = back && this.feet && groups.feet && asksAnew(this.feet, this.asked, this.turn, made) ? this.feet : null;
+        if (!this.feet) this.asked = null;
+        if (feet) {
+            this.asked = { feet, turn: this.turn, made };
+            compute(encoder, named('feet'), p.feet, groups.feet!, 1);
+        }
 
         if (target && upscale) {
             this.upscaler.show(encoder, { label: 'present', ...timer.pass('present') }, this.uniform, target);
@@ -590,52 +532,36 @@ export class Renderer {
 
         timer.end(encoder);
         if (back) {
-            encoder.copyBufferToBuffer(this.drawing!, 0, back.buffer, 0, WORK_BYTES);
+            this.copyBack(encoder, back, scene, feet);
             encoder.copyBufferToBuffer(this.meterBuffer, 0, back.buffer, AT_METER, METER_BYTES);
-            if (feet) encoder.copyBufferToBuffer(this.heights, 0, back.buffer, AT_HEIGHTS, HEIGHTS * 4);
-            if (pops) encoder.copyBufferToBuffer(this.steps, 0, back.buffer, AT_STEPS, STEPS_BYTES);
+            if (meter) encoder.copyBufferToBuffer(this.steps, 0, back.buffer, AT_STEPS, STEPS_BYTES);
             encoder.copyBufferToBuffer(this.wide, 0, back.buffer, AT_WIDE, WIDE_BYTES);
-            if (counts) encoder.copyBufferToBuffer(counts.buffer, 0, back.buffer, AT_COUNTS, Math.min(counts.bytes, COUNT_BYTES));
         }
         device.queue.submit([encoder.finish()]);
         timer.collect();
-        if (back) this.readBack(back, scene, feet, pops);
+        if (back) this.readBack(back, scene, feet, !!meter);
     }
 
+    /** What the ground says of itself, in every frame: what was drawn of it, the heights under the feet if they were asked for, and its counts. */
+    private copyBack(encoder: GPUCommandEncoder, back: Back, { counts }: Scene, feet: Feet | null): void {
+        encoder.copyBufferToBuffer(this.drawing!, 0, back.buffer, 0, WORK_BYTES);
+        if (feet) encoder.copyBufferToBuffer(this.heights, 0, back.buffer, AT_HEIGHTS, HEIGHTS * 4);
+        if (counts) encoder.copyBufferToBuffer(counts.buffer, 0, back.buffer, AT_COUNTS, Math.min(counts.bytes, COUNT_BYTES));
+    }
     private readBack(back: Back, scene: Scene, feet: Feet | null, pops: boolean): void {
         back.busy = true;
         back.buffer.mapAsync(GPUMapMode.READ).then(() => {
             const all = back.buffer.getMappedRange();
             const w = new Uint32Array(all);
-            this.drawn = { splats: w[4]!, pages: w[5]!, blocks: w[7]!, wide: w[AT_WIDE / 4 + 1]!, late: w[10]!, worst: w[11]! / 100 };
-            this.meter = { gaps: w[AT_METER / 4]!, open: w[AT_METER / 4 + 1]! };
+            this.drawn = drawnIn(w);
+            this.meter = meterIn(w);
             scene.hear?.(all, AT_COUNTS);
             if (feet) {
-                const found = new Float32Array(all, AT_HEIGHTS, HEIGHTS), heights = new Float32Array(RAYS);
-                for (let i = 0; i < RAYS; i++) heights[i] = found[i * 4]!;
-                // Behind the probes, how high the land is at each.
-                const probes = new Float32Array((HEIGHTS / 4 - RAYS) * 5), count = HEIGHTS / 4 - RAYS;
-                probes.set(found.subarray(RAYS * 4));
-                for (let k = 0; k < count; k++) probes[count * 4 + k] = found[(k % RAYS) * 4 + 1 + Math.floor(k / RAYS)]!;
+                const { heights, probes } = feltIn(all);
                 this.onFeet?.(feet, heights, probes);
             }
             if (pops) {
-                const first = AT_STEPS / 4;
-                // The value that all but one in a thousand stay below, and the largest.
-                const read = (at: number): [number, number] => {
-                    const steps = w.subarray(at, at + 256);
-                    const all = steps.reduce((a, b) => a + b, 0);
-                    let p999 = 0, largest = 0, above = all;
-                    for (let v = 0; v < 256; v++) {
-                        above -= steps[v]!;
-                        if (steps[v]! > 0) largest = v;
-                        if (above > all * 0.001) p999 = v + 1;
-                    }
-                    return [p999, largest];
-                };
-                const [p999] = read(first);
-                const [patch, largest] = read(first + 256);
-                this.popped = { patch, p999, largest };
+                this.popped = popsIn(w);
                 this.onPops?.(this.popped);
             }
             back.buffer.unmap();
@@ -648,49 +574,4 @@ interface BuildGroups {
     show: { program: GPUComputePipeline; group: GPUBindGroup } | null;
     finish: GPUBindGroup;
     feet?: GPUBindGroup;
-}
-
-interface Programs {
-    readonly empty: GPUComputePipeline;
-    readonly cut: GPUComputePipeline;
-    readonly finish: GPUComputePipeline;
-    readonly hull: GPURenderPipeline;
-    readonly shrink: GPUComputePipeline;
-    readonly pick: GPUComputePipeline;
-    readonly picked: GPUComputePipeline;
-    readonly splat: GPUComputePipeline;
-    readonly wide: GPURenderPipeline;
-    readonly ties: GPUComputePipeline | null;
-    readonly shade: GPUComputePipeline;
-    readonly filter: GPUComputePipeline;
-    readonly pops: GPUComputePipeline;
-    readonly feet: GPUComputePipeline;
-    readonly present: GPURenderPipeline;
-}
-
-async function loadPrograms(gpu: Gpu, format: GPUTextureFormat): Promise<Programs> {
-    if (structLayout(COMMON, 'Work').size !== WORK_BYTES) throw new Error('the Work record changed size');
-    // The shading first: it takes longest to compile by far, and the others find room beside it.
-    const [shade, empty, cut, finish, hull, shrink, pick, picked, splat, wide, ties, filter, pops, feet, present] = await Promise.all([
-        computeProgram(gpu, 'shade'),
-        computeProgram(gpu, 'empty'),
-        computeProgram(gpu, 'cut'),
-        computeProgram(gpu, 'cut', { entry: 'finish' }),
-        drawProgram(gpu, 'hull', [], () => ({ depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' } })),
-        computeProgram(gpu, 'behind', { entry: 'shrink' }),
-        computeProgram(gpu, 'behind', { entry: 'pick' }),
-        computeProgram(gpu, 'behind', { entry: 'finish' }),
-        computeProgram(gpu, 'splat'),
-        drawProgram(gpu, 'wide', [], (module) => ({
-            fragment: { module, entryPoint: 'show', targets: [] },
-            // No test: a disc leans, and its corner's depth says nothing. The shader asks the hull itself.
-            depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
-        })),
-        gpu.atomics64 ? null : computeProgram(gpu, 'ties'),
-        computeProgram(gpu, 'filter'),
-        computeProgram(gpu, 'pops'),
-        computeProgram(gpu, 'feet'),
-        drawProgram(gpu, 'present', [], (module) => ({ fragment: { module, entryPoint: 'show', targets: [{ format }] } })),
-    ]);
-    return { empty, cut, finish, hull, shrink, pick, picked, splat, wide, ties, shade, filter, pops, feet, present };
 }

@@ -2,21 +2,23 @@
  * WHY: says what the passes cost, the same way every time. Frames run back to back, so the card keeps
  * its full speed, and each figure is the median of many frames.
  */
+import { browserTag, gpuTag } from './report.ts';
 import { Camera, type Vec3 } from '../camera.ts';
 import { openGpu, type Gpu } from '../gpu/device.ts';
-import { DEFAULT_LOOK, Renderer } from '../gpu/frame.ts';
+import { Renderer } from '../gpu/frame.ts';
+import { DEFAULT_LOOK } from '../gpu/look.ts';
 import { bind, computeProgram } from '../gpu/programs.ts';
 import { PassTimer } from '../gpu/timing.ts';
 import { buildMarbles, marbleField } from '../scene/marbles.ts';
 import { Day } from '../world/day.ts';
-import { RADIUS, buildGround } from '../world/ground.ts';
+import { HIGHEST_LAND, RADIUS, buildGround } from '../world/ground.ts';
 
 export interface Row { name: string; splats: number; cut: number; splat: number; shade: number }
 export interface RayRow { name: string; rays: number; ms: number }
 export interface GroundRow { name: string; splats: number; bricks: number; ms: Record<string, number> }
 /** A 4K screen, drawn whole or with fewer lines and the upscaler (step 7). `whole`: first pass to last, ms. */
 export interface UpscaleRow { name: string; drawn: string; bricks: number; splats: number; whole: number; ms: Record<string, number> }
-export interface Report { card: string; size: string; rows: Row[]; ground: GroundRow[]; upscale: UpscaleRow[]; rays: RayRow[]; errors: string[] }
+export interface Report { card: string; atomicsBits: 64 | 32; browser: string; size: string; rows: Row[]; ground: GroundRow[]; upscale: UpscaleRow[]; rays: RayRow[]; errors: string[] }
 
 const median = (values: number[]): number => values.sort((a, b) => a - b)[values.length >> 1] ?? NaN;
 
@@ -46,10 +48,7 @@ async function rays(gpu: Gpu): Promise<RayRow[]> {
     const answers = device.createBuffer({ size: 65536 * 64 * 4, usage: GPUBufferUsage.STORAGE });
     const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     const fill = await computeProgram(gpu, 'bench-rays', { entry: 'fill' });
-    const kinds = [
-        ['sun, through a distance volume', await computeProgram(gpu, 'bench-rays', { entry: 'march', constants: { CANOPY: 0 } })],
-        ['canopy, 32 fixed steps', await computeProgram(gpu, 'bench-rays', { entry: 'march', constants: { CANOPY: 1 } })],
-    ] as const;
+    const program = await computeProgram(gpu, 'bench-rays', { entry: 'march' });
     const first = device.createCommandEncoder();
     const pass = first.beginComputePass();
     pass.setPipeline(fill);
@@ -59,28 +58,26 @@ async function rays(gpu: Gpu): Promise<RayRow[]> {
     device.queue.submit([first.finish()]);
 
     const rows: RayRow[] = [];
-    for (const [name, program] of kinds) {
-        const group = bind(gpu, program, null, volume.createView(), sampler, answers);
-        for (const pages of [16384, 65536]) {
-            const timer = new PassTimer(gpu, 1);
-            const times: number[] = [];
-            timer.onFrame = (t) => { times.push(t.get('rays')!); };
-            for (let i = 0; i < 40; i++) {
-                const encoder = device.createCommandEncoder();
-                timer.begin(true);
-                const march = encoder.beginComputePass(timer.pass('rays'));
-                march.setPipeline(program);
-                march.setBindGroup(0, group);
-                march.dispatchWorkgroups(256, pages / 256);
-                march.end();
-                timer.end(encoder);
-                device.queue.submit([encoder.finish()]);
-                timer.collect();
-                if (i % 4 === 3) await device.queue.onSubmittedWorkDone();
-            }
-            await new Promise((done) => { setTimeout(done, 50); });
-            rows.push({ name, rays: pages * 64, ms: median(times) });
+    const group = bind(gpu, program, null, volume.createView(), sampler, answers);
+    for (const pages of [16384, 65536]) {
+        const timer = new PassTimer(gpu, 1);
+        const times: number[] = [];
+        timer.onFrame = (t) => { times.push(t.get('rays')!); };
+        for (let i = 0; i < 40; i++) {
+            const encoder = device.createCommandEncoder();
+            timer.begin(true);
+            const march = encoder.beginComputePass(timer.pass('rays'));
+            march.setPipeline(program);
+            march.setBindGroup(0, group);
+            march.dispatchWorkgroups(256, pages / 256);
+            march.end();
+            timer.end(encoder);
+            device.queue.submit([encoder.finish()]);
+            timer.collect();
+            if (i % 4 === 3) await device.queue.onSubmittedWorkDone();
         }
+        await new Promise((done) => { setTimeout(done, 50); });
+        rows.push({ name: 'sun, through a distance volume', rays: pages * 64, ms: median(times) });
     }
     volume.destroy();
     answers.destroy();
@@ -135,7 +132,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<{ r
         return making;
     };
     // Down in steps: from far up the ground is known to a few metres only.
-    let high = RADIUS + 15000;
+    let high = RADIUS + HIGHEST_LAND;
     renderer.round = true;
     renderer.moving = false;
     for (const next of [2000, 150, 10]) {
@@ -159,7 +156,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<{ r
             rows.push({
                 name: `${name}${dragged ? ', sun dragged' : ''}, ${(100 * scene.stats.full).toFixed(0)} % full`, splats: renderer.drawn.splats, bricks: renderer.drawn.pages,
                 ms: {
-                    ...Object.fromEntries(['choose', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'shade', 'filter'].map((k) => [k, t.get(k) ?? NaN])),
+                    ...Object.fromEntries(['choose', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'snow', 'shade', 'filter'].map((k) => [k, t.get(k) ?? NaN])),
                     'most to make': Math.max(...making),
                 },
             });
@@ -185,7 +182,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<{ r
             const t = await shownFrames(gpu, renderer, camera, screen, 80);
             upscale.push({
                 name: `${name}, ${how}`, drawn: `${renderer.width} x ${renderer.height}`, bricks: renderer.drawn.pages, splats: renderer.drawn.splats, whole: t.whole,
-                ms: Object.fromEntries(['choose', 'build', 'charts', 'splat', 'wide', 'shade', 'filter', 'upscale', 'present'].map((k) => [k, t.ms.get(k) ?? NaN])),
+                ms: Object.fromEntries(['choose', 'build', 'charts', 'splat', 'wide', 'snow', 'shade', 'filter', 'upscale', 'present'].map((k) => [k, t.ms.get(k) ?? NaN])),
             });
         }
     }
@@ -237,7 +234,7 @@ async function run(): Promise<Report> {
         scene.destroy();
     }
     const { rows: groundRows, upscale } = await ground(gpu, renderer, camera);
-    return { card: gpu.card, size: `${renderer.width} x ${renderer.height}`, rows, ground: groundRows, upscale, rays: await rays(gpu), errors: gpu.errors };
+    return { card: gpuTag(gpu.info), atomicsBits: gpu.atomics64 ? 64 : 32, browser: browserTag(navigator.userAgent), size: `${renderer.width} x ${renderer.height}`, rows, ground: groundRows, upscale, rays: await rays(gpu), errors: gpu.errors };
 }
 
 run().then((report) => {

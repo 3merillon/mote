@@ -25,7 +25,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
                 let o = vec3u(k % 3u, (k / 3u) % 3u, k / 9u);
                 let w = select(vec3f(1.0), vec3f(4.0), o == vec3u(1u));
                 let t = c + o;
-                let at_ = group.x * STRIDE + t.x + SIDE * (t.y + SIDE * t.z);
+                let at_ = job.target_ * STRIDE + t.x + SIDE * (t.y + SIDE * t.z);
                 v += w.x * w.y * w.z * half_at(fresh[at_ >> 1u], at_);
             }
             v /= 216.0;
@@ -53,8 +53,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
 // For the checks of stones: every stone with a shape of its own in a brick on screen, wholly within that brick, and
 // how far its surface stays from the ground and from every other stone. One that stays a cell away all round hangs
 // in the air.
-@group(0) @binding(6) var<storage, read_write> hung : array<atomic<u32>, 4>;      // stones, hanging, the widest gap (thousandths of a cell)
-override LIFT : f32 = 0.0;      // 1: every stone lifted off the ground by its own size, to show the count can see one
+@group(0) @binding(6) var<storage, read_write> hung : array<atomic<u32>, 4>;      // stones, hanging, the widest gap (thousandths of a cell), and stones that reach beyond their `bound`
+override LIFT : f32 = 0.0;      // 1: every stone lifted off the ground by its own size and a cell and a half, to show the count can see one
 fn ground_in(slot: u32, q: vec3f) -> f32 {
     let c = min(vec3u(clamp(q, vec3f(0.0), vec3f(16.0))), vec3u(15u));
     let t = clamp(q, vec3f(0.0), vec3f(16.0)) - vec3f(c);
@@ -82,9 +82,22 @@ fn hanging(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
             let g = vec3f(ground_in(job.target_, s.at + vec3f(e, 0.0, 0.0)) - ground_in(job.target_, s.at - vec3f(e, 0.0, 0.0)),
                 ground_in(job.target_, s.at + vec3f(0.0, e, 0.0)) - ground_in(job.target_, s.at - vec3f(0.0, e, 0.0)),
                 ground_in(job.target_, s.at + vec3f(0.0, 0.0, e)) - ground_in(job.target_, s.at - vec3f(0.0, 0.0, e)));
-            s.at += normalize(g + vec3f(0.0, 1e-6, 0.0)) * LIFT * 2.0 * s.bound;
+            s.at += normalize(g + vec3f(0.0, 1e-6, 0.0)) * LIFT * (2.0 * s.bound + 1.5);
             if (any(s.at - s.bound < vec3f(0.0)) || any(s.at + s.bound > vec3f(16.0))) { continue; }
         }
+        // `stone_within` leaves out what lies beyond the bound: a corner out there would be cut off along the edges of blocks.
+        // `stone_at` leaves it out too, so here it is asked with a ball that is no hindrance, towards the eight corners.
+        var beyond = 0u;
+        var whole = s;
+        whole.bound = 1e6;
+        let sides = 1.0 / vec3f(length(s.x), length(s.y), length(s.z));
+        let corner = pow(sides / max(sides.x, max(sides.y, sides.z)), vec3f(s.power / max(s.power - 2.0, 0.05)));
+        for (var d = 0u; d < 8u; d++) {
+            let c = corner * select(vec3f(-1.0), vec3f(1.0), (vec3u(d) & vec3u(1u, 2u, 4u)) != vec3u(0u));
+            let out = normalize(s.x * (sides.x * c.x) + s.y * (sides.y * c.y) + s.z * (sides.z * c.z));
+            if (stone_at(whole, s.at + out * (1.002 * s.bound)).w < 0.0) { beyond = 1u; }
+        }
+        atomicAdd(&hung[3], beyond);
         var gap = 1e9;
         for (var d = 0u; d < 27u; d++) {
             if (d == 13u) { continue; }

@@ -1,22 +1,28 @@
 /**
- * WHY: the first thing a visitor sees. A start takes seconds: the card is asked, over ninety shader modules and
- * programs are compiled, and the first ground is made. So the page says which of those is happening and how far it
- * has come, instead of staying black. When mote cannot run, the page about it (index.html) says why in plain words.
+ * WHY: show progress while the card is selected, programs are compiled and terrain comes into view. Show how
+ * far it has come, instead of jumping between totals or staying black. When mote cannot run, the page about it (index.html)
+ * says why in plain words.
  */
 import { NoGpu } from './gpu/device.ts';
 import { compiling } from './gpu/programs.ts';
 import { called, type ActionName, type Keys } from './keys.ts';
 import { byId } from './panel.ts';
 
-type Step = 'card' | 'shaders' | 'ground';
+export type Step = 'card' | 'shaders' | 'ground';
 
-/** Where each step starts and ends on the bar. Shaders and ground overlap on start-up. */
-const SPANS: Readonly<Record<Step, readonly [number, number]>> = { card: [0, 0.04], shaders: [0.04, 0.45], ground: [0.45, 1] };
-const SAID: Readonly<Record<Step, string>> = {
-    card: 'Checking the graphics card', shaders: 'Compiling shaders', ground: 'Building the first ground',
+const ORDER: readonly Step[] = ['card', 'shaders', 'ground'];
+
+/** Ground building overlaps shader compilation. */
+const SPANS: Readonly<Record<Step, readonly [number, number]>> = {
+    card: [0, 0.04],
+    shaders: [0.04, 0.88],
+    ground: [0.88, 1],
 };
-/** Deduplicated shader modules and programs a start on the ground asks for (`compiling`). It only paces the bar. */
-const PROGRAMS = 72;
+const SAID: Readonly<Record<Step, string>> = {
+    card: 'Checking the graphics card',
+    shaders: 'Compiling world shaders',
+    ground: 'Building the first ground',
+};
 
 export class Loading {
     private readonly root = byId('loading');
@@ -36,26 +42,24 @@ export class Loading {
     }
 
     /** Moves on to `step`, marking those before it done. */
-    begin(step: Step, detail = ''): void {
-        if (this.step === 'shaders' && compiling.asked > 0) this.detail('shaders', `${compiling.made} of ${compiling.asked}`);
+    begin(step: Step, detail?: string): void {
         this.step = step;
-        const order = Object.keys(SPANS);
+        const here = ORDER.indexOf(step);
         for (const item of this.root.querySelectorAll<HTMLLIElement>('#steps li')) {
-            const at = order.indexOf(item.dataset.step!) - order.indexOf(step);
+            const at = ORDER.indexOf(item.dataset.step as Step) - here;
             item.dataset.state = at < 0 ? 'done' : at === 0 ? 'now' : 'later';
         }
         this.said.textContent = SAID[step];
-        this.detail(step, detail);
+        if (detail !== undefined) this.detail(step, detail);
         this.share(0);
+        this.programs();
         cancelAnimationFrame(this.raf);
         this.raf = 0;
-        if (step === 'shaders' || step === 'ground') {
+        if (step !== 'card') {
             const tick = (now: number): void => {
                 if (now - this.lastDraw >= 60) {
                     this.lastDraw = now;
-                    const total = Math.max(PROGRAMS, compiling.asked);
-                    if (compiling.asked > 0) this.detail('shaders', `${compiling.made} of ${total}`);
-                    if (this.step === 'shaders') this.share(compiling.made / total);
+                    this.programs();
                 }
                 this.raf = requestAnimationFrame(tick);
             };
@@ -69,6 +73,14 @@ export class Loading {
         this.bar.value = Math.max(this.bar.value, from + (to - from) * Math.min(1, Math.max(0, done)));
     }
 
+    private programs(): void {
+        const { start } = compiling;
+        if (start.asked > 0) this.detail('shaders', `${start.made} of ${start.asked}`);
+        if (this.step === 'shaders' && start.asked > 0) {
+            this.share(start.made / start.asked);
+        }
+    }
+
     /** A few words beside a step. */
     detail(step: Step, text: string): void {
         const output = this.root.querySelector<HTMLOutputElement>(`#steps li[data-step="${step}"] output`);
@@ -79,7 +91,10 @@ export class Loading {
     async finish(): Promise<void> {
         cancelAnimationFrame(this.raf);
         this.raf = 0;
-        if (compiling.asked > 0) this.detail('shaders', `${compiling.made} of ${compiling.asked}`);
+        this.programs();
+        for (const item of this.root.querySelectorAll<HTMLLIElement>('#steps li')) {
+            if (!item.hidden) item.dataset.state = 'done';
+        }
         this.bar.value = 1;
         this.said.textContent = 'Ready';
         const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;

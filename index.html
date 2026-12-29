@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mote.gs: whole worlds drawn as splats, in WebGPU</title>
-<meta name="description" content="mote.gs is a WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training, from orbit down to a pebble. Open source, in TypeScript and hand-written WGSL.">
+<meta name="description" content="Explore an Earth-sized planet and a petrified tree in your browser. WebGPU generates Gaussian splats from a density field, from orbit down to a pebble. Open source in TypeScript and WGSL.">
 <link rel="canonical" href="https://mote.gs/">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#06070a">
@@ -15,11 +15,11 @@
 <meta property="og:site_name" content="mote.gs">
 <meta property="og:url" content="https://mote.gs/">
 <meta property="og:title" content="mote.gs: whole worlds drawn as splats">
-<meta property="og:description" content="A WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training, from orbit down to a pebble.">
-<meta property="og:image" content="https://mote.gs/og.jpg">
+<meta property="og:description" content="Walk on a petrified branch 138 km above a planet made of Gaussian splats. Explore the World Tree and sixteen rock materials in this open-source WebGPU engine.">
+<meta property="og:image" content="https://mote.gs/og.jpg?v=first-light">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="A hillside of stones from pebbles to boulders under snowy mountains, drawn by mote.gs from millions of splats">
+<meta property="og:image:alt" content="The petrified World Tree rises through the dawn haze between two snow-dusted ridges in mote.gs.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:creator" content="@3merillon">
 <script type="application/ld+json">
@@ -28,12 +28,12 @@
     "@type": "WebApplication",
     "name": "mote.gs",
     "url": "https://mote.gs/",
-    "description": "A WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training, from orbit down to a pebble.",
+    "description": "Explore an Earth-sized planet and a petrified tree in your browser. WebGPU generates Gaussian splats from a density field, from orbit down to a pebble.",
     "applicationCategory": "MultimediaApplication",
     "operatingSystem": "Windows, macOS, Linux, ChromeOS",
     "browserRequirements": "Desktop Chrome or Edge 157 or newer with WebGPU (subgroups, texture-formats-tier1, float32-filterable and 25 KiB of workgroup storage)",
-    "image": "https://mote.gs/og.jpg",
-    "screenshot": "https://mote.gs/og.jpg",
+    "image": "https://mote.gs/og.jpg?v=first-light",
+    "screenshot": "https://mote.gs/og.jpg?v=first-light",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
     "license": "https://opensource.org/license/mit",
@@ -46,14 +46,20 @@
     // them (crawlers, previews, visitors who turned them off) that page is all there is. An engine this browser cannot
     // even read fails before it can say so (src/main.ts marks the page once it runs): then this says it.
     document.documentElement.classList.add('js');
-    addEventListener('error', function () {
-        var root = document.documentElement;
-        if (root.dataset.running || root.dataset.ready) return;
+    // The card is asked for before the engine's code is here (src/gpu/device.ts): the browser takes half a second and more to answer, and draws nothing meanwhile. So
+    // not before the start-up screen shows.
+    if (navigator.gpu) requestAnimationFrame(function () {
+        requestAnimationFrame(function () { if (!document.documentElement.dataset.running) window.card = navigator.gpu.requestAdapter(); });
+    });
+    // Of a script that could not be fetched only its own tag is told, and what a tag is told is heard here on its way there and not after: hence `true`. Other tags may fail as they like.
+    addEventListener('error', function (event) {
+        var root = document.documentElement, script = event.target instanceof HTMLScriptElement;
+        if (root.dataset.running || root.dataset.ready || (event.target !== window && !script)) return;
         root.dataset.ready = 'failed';
         root.classList.add('cannot');
         var why = document.getElementById('why');
-        if (why) { why.textContent = 'This browser could not run mote.gs.'; why.hidden = false; }
-    });
+        if (why) { why.textContent = script ? 'A part of mote.gs could not be loaded. Reloading the page may help.' : 'This browser could not run mote.gs.'; why.hidden = false; }
+    }, true);
 </script>
 <style>
 :root {
@@ -176,6 +182,7 @@ a { color: var(--sky); }
 .words kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; font: 11px var(--mono); color: var(--ink); }
 /* What stands in a section: a name, and what it is now at the other end of the line. */
 .switch, .button, .readout, .slider, .list, .choice > legend { display: flex; align-items: center; gap: 8px; inline-size: 100%; box-sizing: border-box; font: 13px/1.35 var(--sans); }
+.switch:disabled { opacity: 0.48; cursor: not-allowed; background: transparent; }
 .switch > span, .button > span, .readout > span, .slider > span, .list > span, .choice > legend > span { flex: 1; min-inline-size: 0; text-align: start; }
 #panel output { font: 12px/1.35 var(--mono); color: var(--mark); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .readout { min-block-size: 22px; color: var(--quiet); }
@@ -196,11 +203,13 @@ a { color: var(--sky); }
 .buttons > :only-child { grid-column: 1 / -1; }
 .button { padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; }
 .button:hover { border-color: var(--quiet); }
+.button.danger { border-color: rgb(255 128 128 / 0.34); background: rgb(185 46 54 / 0.14); color: #f5b3b3; }
+.button.danger:hover:not(:disabled) { border-color: rgb(255 148 148 / 0.7); background: rgb(205 54 62 / 0.26); color: #ffe0e0; }
 .slider, .list { flex-wrap: wrap; padding-block: 4px; }
 /* Drawn 14 high, and 24 to take hold of. */
 .slider input { flex: 0 0 100%; inline-size: 100%; block-size: 24px; margin: -5px 0; accent-color: var(--mark); cursor: pointer; }
 .list select { flex: 0 0 160px; block-size: 28px; padding-inline: 6px; border: 1px solid var(--line); border-radius: 6px; background: rgb(12 15 22 / 0.6); color: var(--ink); font: inherit; cursor: pointer; }
-.list select option { background: #0c0f16; }
+.list select optgroup, .list select option { background: #0c0f16; }
 .choice { margin: 0; padding: 4px 0 8px; border: 0; min-inline-size: 0; }
 .choice > legend { padding: 0; margin-block-end: 4px; }
 .choice > div { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: clip; }
@@ -221,17 +230,95 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .choice input:focus-visible { outline-offset: -2px; }
 kbd { font: 11px var(--mono); color: var(--quiet); }
 #card-note { margin: 8px 12px; color: var(--mark); }
-/* All keys, over the picture. */
-#keys {
+.panel-footer { padding: 8px 12px 12px; border-block-start: 1px solid var(--line); }
+.panel-footer .button > span { text-align: center; }
+/* Dialogs over the picture: all keys, the 1080p flight benchmark, and reset confirmations. */
+#keys, #bench, #confirm {
     box-sizing: border-box; inline-size: min(820px, 100vw - 32px); max-block-size: calc(100dvh - 32px); padding: 0; overflow: hidden; color: var(--ink);
-    background: rgb(12 15 22 / 0.9); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(18px) saturate(1.2); box-shadow: 0 16px 60px rgb(0 0 0 / 0.55);
+    background: rgb(12 15 22 / 0.92); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(18px) saturate(1.2); box-shadow: 0 16px 60px rgb(0 0 0 / 0.55);
 }
-#keys[open] { display: flex; flex-direction: column; }
-#keys::backdrop { background: rgb(4 6 10 / 0.35); }
-#keys header, #keys footer { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 20px; }
-#keys header { border-block-end: 1px solid var(--line); }
-#keys footer { border-block-start: 1px solid var(--line); min-block-size: 30px; }
-#keys h2 { margin: 0; flex: 1; font: 300 18px var(--sans); letter-spacing: 0.06em; }
+#bench { inline-size: min(560px, 100vw - 32px); }
+#confirm { inline-size: min(460px, 100vw - 32px); }
+#keys[open], #bench[open], #confirm[open] { display: flex; flex-direction: column; }
+#keys::backdrop, #bench::backdrop, #confirm::backdrop { background: rgb(4 6 10 / 0.35); }
+#keys header, #keys footer, #bench header, #bench footer, #confirm header, #confirm footer { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 20px; }
+#keys header, #bench header, #confirm header { border-block-end: 1px solid var(--line); }
+#keys footer, #bench footer, #confirm footer { border-block-start: 1px solid var(--line); min-block-size: 30px; }
+#keys h2, #bench h2, #confirm h2 { margin: 0; flex: 1; font: 300 18px var(--sans); letter-spacing: 0.06em; }
+.modal-body { flex: 0 1 auto; min-block-size: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 14px 20px; font: 13px/1.5 var(--sans); display: grid; gap: 10px; }
+.modal-body p { margin: 0; color: var(--quiet); }
+.confirm-list { margin: 0; padding-inline-start: 18px; color: var(--ink); display: grid; gap: 5px; }
+#confirm footer .button { inline-size: auto; flex: none; }
+#confirm-ok { border-color: rgb(255 140 140 / 0.55); background: rgb(195 48 56 / 0.22); }
+/* A fixed 16:9 canvas keeps the same framing on every display. */
+body:has(#bench[open].flying) :is(#panel, #rate, #about) { visibility: hidden; }
+body:has(#bench[open].flying) #view { object-fit: contain; }
+#bench-flight, #bench-end, #bench.flying > :not(#bench-flight, #bench-end) { display: none; }
+#bench.flying {
+    inline-size: 100%; block-size: 100%; max-inline-size: none; max-block-size: none; margin: 0;
+    background: transparent; border: 0; border-radius: 0; box-shadow: none; backdrop-filter: none;
+}
+#bench.flying::backdrop { background: transparent; }
+#bench.flying #bench-flight {
+    display: block; position: absolute; inset: 0; margin: auto; inline-size: min(100vw, 177.778dvh); aspect-ratio: 16/9;
+    text-shadow: 0 2px 8px #0009; background: linear-gradient(transparent 69%, #05091288);
+    font: 12px/1.3 var(--mono); color: #fff;
+}
+#bench.flying { cursor: none; }
+#bench.flying.clean #bench-controls { pointer-events: none; }
+#bench.flying:is(.preparing, .ending, .clean) #bench-flight { opacity: 0; pointer-events: none; }
+#bench.flying.ending #bench-flight { transition: opacity 550ms; }
+#bench.flying.preparing { background: #06070a; }
+#bench.flying #bench-end {
+    display: flex; position: absolute; inset: 0; margin: auto; inline-size: min(100vw, 177.778dvh); block-size: min(100dvh, 56.25vw);
+    align-items: center; flex-direction: column; pointer-events: none; opacity: var(--brand); container-type: size;
+}
+#bench-end .mark { position: absolute; inset-block-start: 10.8%; inline-size: 5.2%; block-size: auto; aspect-ratio: 1; }
+#bench-end .word { position: absolute; inset-block-start: 20%; font-size: 6.1cqw; padding-block-end: 1.4cqw; }
+#bench-end .word::before {
+    content: ''; position: absolute; inset-inline: -42%; top: 53%; block-size: 1px;
+    background: linear-gradient(90deg, transparent, #b5d3fa32, transparent);
+}
+#bench.flying.preparing #bench-end { opacity: 1; transform: translateY(min(26dvh, 14.625vw)); }
+.bench-brand { position: absolute; inset: 5% auto auto 4%; display: flex; align-items: center; gap: 7px; font: 300 clamp(16px, 1.45vw, 28px) var(--sans); letter-spacing: 0.09em; }
+.bench-brand .mark { inline-size: 1.65em; block-size: 1.65em; }
+#bench-caption { position: absolute; inset: auto auto 9% 4.5%; color: var(--mark); letter-spacing: 0.17em; text-transform: uppercase; }
+#bench-name { display: block; margin-block-start: 0.12em; font: 300 clamp(21px, 3.3vw, 64px)/1.12 var(--sans); color: #fff; letter-spacing: 0.025em; text-transform: none; }
+#bench-controls { position: absolute; inset: auto 4.5% 9% auto; display: flex; align-items: center; gap: 14px; }
+#bench-controls { animation: hide-controls 0.5s 3s both; }
+#bench-controls:is(:hover, :has(:focus-visible)) { animation: none; }
+@keyframes hide-controls { to { opacity: 0; } }
+#bench-stop { padding: 6px 11px; color: inherit; font: inherit; border: 1px solid #ffffff50; background: #12161c55; border-radius: 16px; cursor: pointer; }
+#bench-bar { position: absolute; inset: auto 4.5% 5% 4.5%; appearance: none; border: 0; inline-size: 91%; block-size: 2px; background: #ffffff42; }
+#bench-bar::-webkit-progress-bar { background: transparent; }
+#bench-bar::-webkit-progress-value { background: var(--mark); }
+#bench-result { min-inline-size: 0; display: grid; gap: 10px; }
+#bench-totals { display: flex; justify-content: space-between; color: var(--quiet); }
+#bench-totals strong { display: block; color: var(--ink); font: 300 clamp(16px, 4.7vw, 25px) var(--sans); font-variant-numeric: tabular-nums; }
+#bench-totals #bench-total { color: var(--mark); }
+#bench table { inline-size: 100%; border-collapse: collapse; font: 12.5px var(--mono); }
+#bench :is(td, th) { padding: 6px 0; border-block-end: 1px solid var(--line); text-align: end; font-weight: 400; }
+#bench th:first-child { text-align: start; font-family: var(--sans); }
+#bench thead { color: var(--sky); }
+#bench label[for] { margin-block-start: 4px; font-size: 15px; }
+#bench input { vertical-align: middle; margin: 0 5px 1px 0; accent-color: var(--mark); }
+#bench-notice strong { color: var(--ink); font-weight: 500; }
+#bench-copy { color: var(--mark); }
+@media (max-width: 520px) {
+    #bench-hint { display: none; }
+    #bench table { font-size: 11px; }
+    #bench footer { flex-wrap: wrap; gap: 5px; padding-inline: 10px; }
+}
+#bench-tweet {
+    box-sizing: border-box; inline-size: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px;
+    background: rgb(255 255 255 / 0.05); color: var(--ink); font: 12.5px/1.5 var(--mono); resize: none; user-select: text;
+}
+.modal-body p code {
+    padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: rgb(255 255 255 / 0.05);
+    color: var(--ink); font: 12px/1.45 var(--mono); overflow-wrap: anywhere; user-select: text;
+}
+#bench footer .button { inline-size: auto; flex: none; }
+#bench-spacer { flex: 1; }
 #keys-list { flex: 0 1 auto; min-block-size: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 6px 20px 14px; columns: 2 320px; column-gap: 36px; }
 #keys-list section { break-inside: avoid; padding-block-start: 8px; }
 #keys-list h3 { margin: 0 0 2px; font: 12px var(--sans); letter-spacing: 0.08em; color: var(--sky); }
@@ -248,7 +335,7 @@ kbd { font: 11px var(--mono); color: var(--quiet); }
 .key > .icon:disabled { visibility: hidden; }
 #keys-said { flex: 1; margin: 0; font: 13px/1.4 var(--sans); color: var(--mark); min-block-size: 1.4em; }
 #keys-usual { flex: none; inline-size: auto; }
-.button:disabled { color: var(--faint); cursor: default; border-color: var(--line); }
+.button:disabled, .button.danger:disabled { color: var(--faint); cursor: default; border-color: var(--line); background: transparent; }
 /* Frames a second, as plain text in a corner. A switch on the panel shows or hides it. */
 #rate {
     position: fixed; inset-block-end: 12px; inset-inline-end: 14px; pointer-events: none;
@@ -305,11 +392,11 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #keys, html:not(.js)
         <p class="word" aria-hidden="true"><span class="mote">mote</span><span class="gs">.gs</span></p>
         <progress id="bar" max="1" value="0" aria-label="Starting"></progress>
         <ol id="steps">
-            <li data-step="card" data-state="now">Checking the graphics card<output></output></li>
-            <li data-step="shaders">Compiling shaders<output></output></li>
-            <li data-step="ground">Building the first ground<output></output></li>
+            <li data-step="card" data-state="now">Checking the graphics card<output aria-live="off"></output></li>
+            <li data-step="shaders">Compiling world shaders<output aria-live="off"></output></li>
+            <li data-step="ground">Building the first ground<output aria-live="off"></output></li>
         </ol>
-        <p class="hints" aria-hidden="true"><span><kbd data-keys="forward left back right">WASD</kbd> fly</span><span><kbd data-keys="sun">L</kbd> + drag sun</span><span><kbd data-keys="orbit">O</kbd> orbit</span><span><kbd data-keys="bands">Y</kbd> twelve bands of light</span><span><kbd data-keys="bounce">Z</kbd> coloured bounce</span><span><kbd data-keys="keys">K</kbd> all keys</span></p>
+        <p class="hints" aria-hidden="true"><span><kbd data-keys="forward left back right">WASD</kbd> move</span><span><kbd data-keys="walk">F</kbd> walk or fly</span><span><kbd data-keys="sun">L</kbd> + drag sun</span><span><kbd data-keys="orbit">O</kbd> orbit</span><span><kbd data-keys="keys">K</kbd> all keys</span></p>
         <p id="said" class="visually-hidden" role="status">Checking the graphics card</p>
         <p class="note">Needs Chrome or Edge 157 or newer on a desktop computer with a compatible WebGPU graphics card. Firefox, Safari and phones cannot run it yet.</p>
     </section>
@@ -343,16 +430,82 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #keys, html:not(.js)
         <div id="keys-list"></div>
         <footer>
             <p id="keys-said" role="status"></p>
-            <button id="keys-usual" class="button" type="button">All keys as usual</button>
+            <button id="keys-usual" class="button danger" type="button">All keys as usual</button>
         </footer>
     </dialog>
-    <output id="rate" title="Frames a second" hidden></output>
+    <dialog id="bench" aria-labelledby="bench-title">
+        <div id="bench-end" aria-hidden="true">
+            <svg class="mark"><use href="#mote-mark"/></svg>
+            <p class="word"><span class="mote">mote</span><span class="gs">.gs</span></p>
+        </div>
+        <div id="bench-flight">
+            <div class="bench-brand"><svg class="mark" aria-hidden="true"><use href="#mote-mark"/></svg>mote.gs</div>
+            <div id="bench-caption">
+                <div><span id="bench-take"></span> &nbsp; · &nbsp; <span id="bench-size"></span></div>
+                <strong id="bench-name" role="status"></strong>
+            </div>
+            <progress id="bench-bar" max="1" value="0" aria-label="Flight progress"></progress>
+            <div id="bench-controls"><span id="bench-hint"></span>
+                <button id="bench-stop" type="button">Esc &nbsp; Exit</button>
+            </div>
+        </div>
+        <header>
+            <h2 id="bench-title">Flight report</h2>
+            <button id="bench-shut" class="icon" type="button" aria-label="Close" title="Close">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+        </header>
+        <div class="modal-body">
+            <div id="bench-result">
+                <div id="bench-totals">
+                    <div>Frame rate<strong id="bench-total"></strong></div>
+                    <div>Mean render time<strong id="bench-time"></strong></div>
+                    <div>99th percentile<strong id="bench-tail"></strong></div>
+                </div>
+                <table aria-label="Flight results">
+                    <thead><tr><th>Scene</th><th>Drawn</th><th id="bench-mode"></th><th>p99</th></tr></thead>
+                    <tbody id="bench-rows"></tbody>
+                </table>
+                <p id="bench-method"></p>
+                <label for="bench-tweet">Preview your post</label>
+                <textarea id="bench-tweet" rows="5" readonly aria-describedby="bench-notice" spellcheck="false"></textarea>
+                <label><input id="bench-details" type="checkbox"> Include GPU model if available, browser version and OS family</label>
+                <p id="bench-notice">Nothing is sent automatically. Hardware and performance details can identify your setup. Review the text before copying. <strong>Sharing is optional and your responsibility.</strong></p>
+            </div>
+            <p id="bench-status" role="status"></p>
+        </div>
+        <footer>
+            <button id="bench-copy" class="button" type="button" disabled>Copy result</button>
+            <button id="bench-again" class="button" type="button">Run again</button>
+            <span id="bench-spacer"></span>
+            <button id="bench-cancel" class="button" type="button">Close</button>
+        </footer>
+    </dialog>
+    <dialog id="confirm" aria-labelledby="confirm-title" closedby="any">
+        <header>
+            <h2 id="confirm-title">Reset settings?</h2>
+            <button id="confirm-shut" class="icon" type="button" aria-label="Close" title="Close">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+        </header>
+        <div class="modal-body">
+            <p id="confirm-lead"></p>
+            <ul id="confirm-list" class="confirm-list"></ul>
+            <p id="confirm-keeps" hidden></p>
+        </div>
+        <footer>
+            <span style="flex: 1"></span>
+            <button id="confirm-cancel" class="button" type="button">Cancel</button>
+            <button id="confirm-ok" class="button danger" type="button">Reset</button>
+        </footer>
+    </dialog>
+    <output id="rate" title="Frames a second" aria-live="off" hidden></output>
 
     <section id="about" aria-labelledby="about-title">
         <div>
             <svg class="mark" aria-hidden="true"><use href="#mote-mark"/></svg>
             <h2 id="about-title" class="word"><span class="mote">mote</span><span class="gs">.gs</span></h2>
-            <p class="lede">A WebGPU engine that draws whole worlds as Gaussian splats made straight from a density field, with no training, from orbit down to a pebble. Open source, in TypeScript and hand-written WGSL.</p>
+            <p class="lede">Explore an Earth-sized planet and a petrified tree in your browser. WebGPU generates Gaussian splats from a density field, from orbit down to a pebble. Open source in TypeScript and WGSL.</p>
             <noscript><p class="why">mote.gs runs in the browser and needs JavaScript. Turn it on to see the world.</p></noscript>
             <p id="why" class="why" hidden></p>
             <p class="note">Needs Chrome or Edge 157 or newer on a desktop computer with a compatible WebGPU graphics card. Firefox, Safari and phones cannot run it yet.</p>
