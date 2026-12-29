@@ -166,7 +166,7 @@ such pinholes on 35 pictures before, none now. Over 17 views, held against chart
 view where main has 1.8, and of a million pixels 1 is dark that should be lit, 76 on main.
 
 **Zooming out to orbit from inside a shadow.** Four faults, one of them brought in by this pass's own first cure for the
-flashes and found only because the owner asked about this flight. A chart drawn again before its last drawing had come in
+flashes and visible only in this flight. A chart drawn again before its last drawing had come in
 dropped the one before; two neighbours that each held half of a shadow let half the sun through; the smallest chart was
 retired with its newest drawing although the one before still showed; and between two charts, neither of which held a rock,
 there was a gap that main has too. Old and new charts are now put together separately and then blended by how much each has

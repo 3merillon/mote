@@ -3,10 +3,564 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-29 · Dried mud between levels of detail
+
+A new brick starts in its parent's colours. On level ground the parent's look
+left out dried mud, so a mud pan could open as plain sand and turn back to clay
+as the detail slid in. Both looks now use the same limits for how level the
+ground must lie. The benchmark report also counts the sky visibility pass as
+light, where it had been part of drawing. Totals and frame rates are unchanged.
+
+All 92 CPU checks passed, and so did the GPU checks of the mud and of refining
+a brick to the bit. The Boulder pasture descent still measures 7/12 against 5/9.
+
+## 2026-12-29 · Flight clearance beside the red stone span
+
+The setup of flight 9 raised the eye into an overhang. Before the first key press
+the rebuilt field gave a signed estimate of −19.28 m. The span checks now verify
+at least 4 m of clear air before moving. On flight 0 the eye really did approach
+too closely. The nearest face lay beside a ray that reached the ground below it.
+The sweep now checks both contacts when flying into a steep face. Travel along
+or away from it and the walking controls are unchanged.
+
+All 92 CPU checks passed. A focused replay of the two paths gave a minimum of
+70 mm across 600 frames. Replaying all 24 approaches at 30, 120 and 500 m/s
+gave a minimum of 42 mm against a 30 mm limit. Across 7,021 frames, all 5,681
+near-rock readings were known. No flight got stuck. For these runs a local copy
+of the verifier restricted field reconstruction to bricks around the eye. The
+controller, flight inputs and clearance threshold were the same as in the build.
+
+The production build opened at First light on both atomic paths in Chrome.
+The quick v4 benchmark rendered all three scenes at native 1920 × 1080 and
+returned to the original view and settings without browser or GPU errors.
+
+The Boulder pasture descent was accepted on visual review. The raw result of
+7/12 against 5/9 remains above the unsmoothed test limits.
+
+## 2026-12-29 · Native 1080p flight
+
+Flight v4 renders all three shots at 1920 × 1080 with temporal smoothing. The dune
+camera turns into the sunrise, then follows the ridge. At Glacial bowl it starts
+between two boulders on a sunlit slope, skims the gravel and swings out over the
+valley. The last shot and the three-second hold are unchanged.
+
+In Chrome with 64-bit atomics the production run took 53.1 seconds. Every recorded
+draw and output size was 1920 × 1080. The first visible sample at Glacial bowl had
+zero late pages and the boulders already cast shadows. The flight restored the
+previous view and settings. Compare results within v4 because v3 used a smaller
+render target on the second shot.
+
+## 2026-12-29 · Flight from the galleries to orbit
+
+The v3 benchmark spends ten seconds each over Windward dunes and Glacial bowl. The final
+24 seconds follow a single path from the lower galleries of the World Tree to the whole planet.
+The renderer prepares each view offscreen. Terrain page delays and changes in the splat
+count guide the wait. The report excludes preparation and the three-second closing hold.
+
+A 1920 × 1080 production run with 64-bit atomics took 51.5 seconds including preparation
+and the hold. The first sampled picture of each shot had zero late pages. The camera,
+quality and time returned to their starting values. The v2 and v3 routes differ, so
+their rates are not directly comparable.
+
+## 2026-12-29 · Terrain release review and benchmark flight
+
+The README opens at First light and links to six more views. The images come from the
+production build at 1600 × 900. All ten tour stops opened on the surveyed ground. Editing
+sandstone and restoring it in the console worked. The material example also built with a
+seventeenth entry in a separate copy. The contributor and engine guides cover the shared
+terrain field, the bindings and the checks for changes to a material.
+
+Two descent cases from the previous review now pass. Flying forward with C held allows
+up to 2 m more clearance over boulders and reaches that clearance by the braking horizon.
+On a vertical descent near a steep face, probes look down for ledges. Keep the horizontal
+samples for approaches that have sideways motion. All 92 CPU checks passed. The 96 landings
+kept at least 0.24 m clearance. Across 48 flights at blocks and 44 under roofs, none of
+24,288 frames placed the eye in rock.
+
+The production page opened at 1.7 m in 14.3 seconds. The loading-key check now expects the
+same standing height as the startup check. With 64-bit atomics, all sixteen outcrops matched
+their material. Filtering branches and regenerating 1,222 fields changed zero words and lost
+zero stones. One known failure remains in the targeted GPU checks. Descending over Boulder
+pasture before temporal smoothing, the 99.9th-percentile patch change measured 7/12 out of
+255 in the median/worst frame. The limits remain 5/9. The material boundary measured 5/8.
+The full GPU suite was not run.
+
+A separate GPU collision replay was stopped during flight 16 of 24. Of the first 3,590
+near-rock queries, 209 fell below the 3 cm clearance threshold, on flights 0 and 9.
+The lowest signed field estimate was −19.19 m on frame 6 of flight 9 at 30 m/s.
+Check the starting eye against the rebuilt field before attributing this to motion.
+The setup raises a blocked start at most nine times and the terrain around this span
+has changed. This is an open issue. The camera used by the diagnostic flight has a
+separate path and does not test the player controller.
+
+The in-app benchmark follows four eight-second camera paths. At 1920 × 1080 with 64-bit
+atomics the clean run took 38.1 seconds including scene preparation. The page submitted
+114 frames/s during the flights. GPU time averaged 5.5 ms with 14.3 ms at p99. These
+numbers describe a headless run. Compare the same version, route and timing source.
+The default result used 201 characters. The copy preview matched the clipboard request,
+optional details reset on rerun and cancelling restored the window size. The diagnostic
+uses recognised device labels and sends no results.
+
+**Manual check.** Start at First light, open Quality and performance and run the benchmark.
+Press H to hide and reveal the titles. Check the pullback from the crown and the return to
+the original view. Toggle extra details, inspect the preview and cancel a second run.
+At `?at=pasture`, descend towards the rocks with U off and on. In free flight, hold W and C
+over boulders and try C alone beside a steep face. Look for a sudden jump in detail,
+a blocked descent or a frame through the ground.
+
+## 2026-12-29 · Recording and terrain reveals
+
+Use `mote.cinematic(true)` to record. The normal level and free cameras
+integrate horizontal and vertical mouse turns through two exponential
+stages. Flight input eases before the normal collision response. Direct
+placement, walking physics and the saved glide setting stay intact.
+Lose focus or unlock to cancel pending turns. The console accepts a pan delay in
+seconds (0.02 to 0.5, default 0.16). `mote.cinematic(false)` restores the
+ordinary controls and the previous panel and FPS settings. The mode lasts
+until disabled or reloaded. The synthetic alternating two-pixel test measured
+a peak step of 8.1% of direct input, with the same final yaw at 30, 60 and
+144 Hz in both flight modes. Drag, pointer lock, unlock and teleport tested.
+
+The screen rectangle and the pages that won pixels recently get priority.
+Urgent new exposures can overtake them. During turns the predicted cone,
+nearby backing detail and recent winners help on reversal. A child waiting
+for its parent can open on the frame the slide finishes. The guard band
+scales with the lens. Magnification outside the working view is capped at
+the normal 60 degree field of view. The 8× replay changes camera FOV in
+the harness. It is separate from normal flight.
+
+Bucket zero takes optional work for flanks and slopes just behind a crest.
+This fades between 12 and 50 m/s. It requires over 16% free in every store,
+normal cell size and a budget above 64 families. It can use only what
+ordinary work leaves of the first quarter of that budget. It stays out of
+the waiting count and memory pressure estimate. One spare control word now
+holds the previous frame's free fraction. No new bindings, passes or GPU
+allocations. A development control with prefetch disabled (`hillrestcoldC`)
+vs enabled (`hillrestC`) reduced pixels over 1.25× target from 1.00% to
+0.20% on a 108° turn by the snow ledge and 0.77% to 0.19% near the arch.
+Those controls isolate prefetch in an intermediate build.
+
+### Measurements
+
+Same card, browser and 1080p flight replay as below. Sprint D is the prior
+preview. Vista H is this pass. GPU median / p95 in milliseconds, 64-bit.
+
+| Build | Flight | Paced flight | Abrupt zoom | Median late pages in zoom |
+| --- | ---: | ---: | ---: | ---: |
+| Sprint D | 7.28 / 9.66 | 6.81 / 9.32 | 11.62 / 13.09 | 4,785 |
+| Vista H | 6.79 / 8.51 | 6.58 / 9.24 | 6.32 / 13.47 | 0 |
+| Vista H, tree off | 6.73 / 8.51 | 6.55 / 8.65 | 5.90 / 12.21 | 0 |
+
+Both H runs finished the zoom with no ordinary work waiting. The first
+frames can still be coarse. The held chapel cost 4.37 ms vs 3.86 before.
+In a separate diagnostic, `reach.mjs` sampled one raw winning pixel per
+12 × 12 block, including pages the skyline classified as hidden. The ratio
+is slope-adjusted cell size against unstrained target, excluding leaves
+which cannot split. Across the first 90 zoom frames, samples over 1.25×
+fell from 57.90% to 16.45%. No such samples in frames 46 through 90.
+The new full-resolution zoom check at 20 frames failed on Sprint (31.55%)
+and passed here (0.00%).
+
+In a 1440p stress replay with 40% of the normal build quota, a half-turn
+and immediate reversal took 120 frames. Samples over 1.5× during the turn
+fell from 10.13% to 4.71% at First light and 20.11% to 7.80% in Stone
+chapel. Across 70 frames after the turn the chapel went from 31.64% to
+0.11%. At the snowy wall, over 1.25× fell from 1.46% to 0.51% while over
+1.5× rose from 0.016% to 0.039%. The final short run skipped intermediate
+stops before the wall, so its cache history differs.
+
+The zoom, fast turn (2.10× worst vs 3.95× on Sprint) and GPU error checks
+passed on both atomic paths. The 64-bit skyline and full-store turn
+(zero open gaps, no lost families) passed. The production page reached
+flight in 13.9 s. The recording switch hid the cursor and panel, kept FPS
+visible and restored the previous settings with a silent console. One
+existing downhill pop check remains red. On the pasture the 99.9th-percentile
+patch change was 7/12 of 255 (middle/worst frame) vs 7/11 on Sprint and
+limits of 5/9. The material boundary was 5/8 on both. No thresholds changed.
+See the previous entry for the two outstanding CPU collision cases. Targeted
+verification only.
+
+## 2026-12-29 · World Tree performance
+
+On a tree brick, the 192 lanes mark candidate branch headers together before
+the existing barrier. Sixteen mask words cover all 512 skeleton records. A
+seventeenth word skips empty words. The 6,859 weights in a full brick can
+then skip whole runs while keeping the original order and individual box tests.
+Split jobs build the same mask in each half. Levels 2 through 13 use it.
+Queued refinement now uses 25,152 bytes of workgroup storage, up 80 bytes.
+Gather still sets the high mark of 25,328 out of 25,600. No extra pass,
+pipeline, persistent allocation or binding for the optimisation. The tree-free
+program omits the mask and both calls.
+
+The comparator
+was exported from `0bac729` (1.1). Grove is the tree before the
+optimisation. Sprint is this revision. The browser cache instructions, button,
+dialog and delayed loading hint have been removed. No browser cache overrides.
+
+### Flight replay
+
+RTX 3080, Chrome 159, 1920 × 1080, full internal resolution, temporal
+smoothing, shadows and twelve-band air on all builds. `race.mjs` uses GPU
+timestamps in separate private browsers after the idle check. The D runs
+below give median / p95 milliseconds per frame. Setup in seconds measures
+renderer creation through scene setup, excluding opening the device and
+filling the view. Each mode uses the same direction [0.2, 0.6, -0.8] and
+60 m over the floor found on that build. Terrain differs. The first run
+travels backwards and the paced run forwards to avoid reusing the same
+bricks. Both travel at 180 m/s plus 0.65 m of rise per frame for 135 frames.
+The 8× zoom lasts 90 frames. These are renderer measurements with a fixed
+budget, separate from the interactive governor or the app benchmark.
+
+| Build | Flight | Paced flight | Zoom | Setup (s) |
+| --- | ---: | ---: | ---: | ---: |
+| 1.1, 64-bit | 8.20 / 10.41 | 7.41 / 10.20 | 12.60 / 14.06 | 6.36 |
+| Tree off, 64-bit | 7.23 / 9.42 | 6.82 / 9.20 | 11.49 / 13.05 | 10.61 |
+| Tree on, 64-bit | 7.28 / 9.66 | 6.81 / 9.32 | 11.62 / 13.09 | 11.14 |
+| 1.1, 32-bit | 8.99 / 11.27 | 8.73 / 11.85 | 13.59 / 15.54 | 6.00 |
+| Tree off, 32-bit | 7.93 / 9.81 | 7.41 / 9.82 | 12.11 / 13.84 | 10.17 |
+| Tree on, 32-bit | 7.95 / 10.10 | 7.47 / 9.70 | 12.00 / 13.43 | 11.51 |
+
+Flight ended with 8.06 M splats and 20,796 bricks built en route on 1.1
+versus 8.95 M and 22,600 with the tree on (64-bit). The new shelter pass cost
+0.15 ms. Shading took 0.95 vs 2.04 ms on 1.1, while building took 3.22 vs
+2.67 ms. The gain includes the earlier sky and shadow changes. On this route
+the tree toggle changed the flight median by less than 0.06 ms.
+Live buffer and texture totals on 64-bit were 5,097,989,880 bytes on 1.1,
+4,167,607,064 off and 4,177,946,584 on. The tree adds 9.86 MiB and one
+startup survey pipeline. The tally excludes driver allocations and CPU memory.
+
+### Around the tree
+
+At identical world coordinates, 120-frame lateral passes through the fallen
+limb view, saw cut and canopy cost the following median GPU ms. The first
+two columns use the same terrain and skeleton. Turning off the tree changes
+which surfaces are visible. In particular, the saw cut ended on 12.29 M
+splats with the tree and 2.97 M without it.
+
+| 64-bit view | Grove B | Sprint D | Tree off D | 1.1 D |
+| --- | ---: | ---: | ---: | ---: |
+| Fallen limb | 6.67 | 5.13 | 3.50 | 3.55 |
+| Saw cut | 7.08 | 5.79 | 3.96 | 3.25 |
+| Canopy | 4.81 | 4.28 | 2.92 | 2.12 |
+
+A repeat of Grove after Sprint measured 6.86, 7.00 and 4.92 ms.
+The 32-bit passes went from 7.21, 7.61 and 5.21 ms to 5.39, 6.13 and
+4.12 ms. A separate 1922 × 1082 moving replay (`motionfinalHD`, 104 frames)
+put airway, pipes and bough at 5.00, 4.33 and 4.24 ms vs 6.58, 5.26 and
+5.45 ms before. All eleven settled views reported zero open pixels after
+filling. Raw isolated empty samples totalled 3,515 vs 3,474 before filling.
+This does not rule out gaps during motion.
+
+### Verification and follow-up
+
+The old shader regenerated 81,864 retained fields from the new run across
+the fallen limb, cut, crown, chapel and mineral ivy with zero differing
+words and zero lost stones (`sprint-tour-64-16-fieldsN`). The repository
+check `World tree branch filtering` compares against all 124 runs. Both
+atomic modes passed on the default seed. The 64-bit run at seed 17 also
+matched in all 1,235 fields. The standalone round-world and parent refinement
+checks now bind tree resources just as the renderer does. They passed on
+64-bit, as did field regeneration, adjacent brick checks and the GPU error
+check. One pasture pair differed by 0.4375 cells at level 24, within the
+existing tolerance. No changes to test thresholds.
+
+TypeScript, production build, offline WGSL checks and the production page
+test passed. Switching the tree off and on from `?at=fallen` passed on both
+paths. The off state has no skeleton or wood bindings. The full GPU suite
+was not run. Of 91 CPU checks, 89 passed. Both failures reproduced on
+1.1 and on `2006926`. Holding forward and down over simulated boulders can
+stall. Holding down by a block face produced up to 119.2 mm of late movement
+with no observed penetration. Keep the collision margin.
+
+Startup remains the largest regression. The first run of the new shader
+took 16.81 s to set up. Repeats took about 11 s, mostly queued refinement
+compilation. Fresh browser profiles do not isolate driver caches. The actual
+production page test reached flight in 15.3 s. During the abrupt 8× zoom,
+the 64-bit median count of visible pages still too coarse was 4,785 with
+the tree and 4,858 without, versus 1,716 on 1.1. The later holds had zero
+median late pages but reached the 310-frame settling cap with background
+work still queued. Check refinement latency separately from GPU frame time.
+
+## 2026-12-29 · Production world tree switch
+
+The build-only WGSL comment filter kept `//! uses` but discarded the block
+directives. Disabling the tree removed the fossil module and left the call
+on line 828 of refine.wgsl. The development server and source validation
+missed the error. The filter now preserves all `//!` directives.
+
+Rebuilt with `npm run build`. The served bundle retains all 16 block pairs.
+A production browser test clicked the panel switch off and on
+from the fallen limb on both 32-bit and 64-bit paths. The fallback was
+Boulder meadow. The tree uniform went from 16,384 bytes to absent and
+back, with no wood bindings while off and no WebGPU or page errors.
+No changes to visuals.
+
+## 2026-12-29 · Granite crosscut and fallen limb
+
+Mineral ivy now grows on
+40 of 79 eligible runs. Eleven transition between minerals. All 22 standing granite
+runs are bare. A CPU check exercised 55,104 granite samples, including 503 near
+another growth region. The fourth RGBA8 slab adds 2,580,480 bytes. The standing
+skeleton still fills 512 records. Two curved courses use the last two slots.
+
+Added paired growth rings, a terrain survey to fit a broken fork at each planting,
+granite bark and raised iron seams spreading from underneath. The first buried version
+inherited the rounded coarse cap. A later attempt to delay refinement clipped off the
+top of the fork. Reinstating early coverage and refining the surface independently
+of its bed restored the silhouette. Ordinary breakup is suppressed on both cut faces.
+The public tour stays at ten stops. Direct shots include fallen, sawcut, years and sap.
+
+Default seed 64-bit, 1200 × 630, grove-scan-64-16-card14. Eleven settled shots
+reported zero open pixels, including a foot sample with 1.70 m below the eye.
+Seed 17 on 64-bit and seed 5 on 32-bit used different resting axes and both
+settled shots for each also reported zero open pixels. These stills do not
+measure cracks during motion. The final sap and years shortcuts were added
+after the camera sweep. The bare 32-bit preview showed the empty basin and sky
+at the old tree coordinates. Naga passed eleven tree-free shader assemblies after
+the final changes. TypeScript and the local production build passed. The reload
+switch itself and performance of this revision remain to be checked in the app.
+
+## 2026-12-29 · First light and mineral ivy
+
+The ten panel stops use measured standing eyes.
+First light supplies the provisional 1200 × 630 card from an unedited production canvas capture.
+Travel holds the last picture while terrain arrives and keeps walking, level or free flight and speed.
+The console still has the sixteen numbered rock surveys. Non-default sites omit the five tree views.
+
+The tree remains terrain. A third RGBA8 slab in the existing material texture stores normalized
+offset from the nearest branch axis and local radius. It adds 2,580,480 bytes, once per world.
+Colour edits upload only the original slabs. The same twisted coordinates feed raised shoulders,
+columnar caps, fine longitudinal splits and iron staining. The intrinsic veins cross material
+boundaries, fill narrow tips and engulf a few organ pipe limbs. Do not change the 510-record
+skeleton without checking its 512-record limit. The third slab does not add segment records,
+workgroup storage or bindings. The caps and shoulders together project at most 900 m within
+the 1.1 km search margin. Use a constant surface colour to check relief in isolation.
+
+Removed the old overhead sky-light charts, their programs and tests specific to their layout.
+The terrain visibility skyline and direct sunlight charts remain. The explicit sky-off setting
+uses the analytical fallback. Validate sky against rays on the surveyed snow ledges, since
+the previous close boulder camera yielded no open points. On 640 open points none were over
+half an opening too dark. After descent the same 22,400 samples held steady.
+The 32-bit motion replay summit-demo-32-16-settledHD had no sky jumps over ten percentage
+points at the ledges (16,264 samples), interior (31,080), or rim (1,225). Direct shadow edges
+and snow during initial refinement can still change. On 1,024 paired 64-bit frames at 1922 ×
+1082 (summit-price-64-16-fullHD), median paired GPU delta for sky on versus off was 0.236 ms
+or 8.4 percent. This is the sky cost only.
+
+The nine original tree views at 1922 × 1082 had 4,321 isolated empty pixels before the overlap
+change, 2,213 with it before mineral ivy, 3,626 with the new geometry and 3,055 after limiting
+the extra upper crown footprint to the existing 1.20-cell bound. These are raw samples before
+gap filling, not counts of holes visible on screen. No gaps were reported open on the eleven
+final checks. The upper adjustment added 0.004 ms to the mean splat medians.
+See horizon-holes-64-16-oldHD, gallery-holes-64-16-newHD, summit-holes-64-16-motionHD and
+summit-holes-64-16-motionfinalHD. Compare that last run with motionunveinedHD, the same
+skeleton with vein geometry and colour disabled and the earlier 1.17-cell crown footprint.
+GPU medians over 104 moving frames for airway, pipes and bough went from 6.304, 4.949,
+5.467 ms to 6.442, 5.269, 5.762 ms. Snow ledges went from 6.761 to 6.720 ms. The same eye
+at Mineral ivy was in midair in the control, so 3.652 to 5.368 ms there compares different
+workloads. It built 21 versus 3,547 bricks. Treat all of these as short route samples.
+
+Cards3 (64-bit) and cards4 (32-bit) each checked startup and all ten destinations in three modes.
+The second includes the final footprint adjustment. Walking always acquired support within 1 cm
+of the selected eye. The targeted check suite covered frame layout, controls, chart scheduling,
+workgroup storage and sky. All 16 selected checks passed. The production page check also passed with the
+new picker, initial height and benchmark restoration. The full suite has not run. Fly to bloodline, pinch, airway and pipes,
+then return to daybreak and try the picker in each movement mode.
+
+## 2026-12-29 · Snow ledges and sky cost
+
+Use a shared world-aligned horizon at 256 m density spacing for
+landscape lighting. Fade to the local answer over six octaves on approach. At the
+nearest grid, interpolation uses probes -6 through 7. Including the 3.1-cell rays
+fits a 36 cubed density grid, 16 cubed probes, 4,951,296 bytes vs 7,392,000.
+No history to invalidate on teleport. Keep the direct shadows and snow paint.
+The Vite-only softsun variant reduced flight drift but worsened repeatability
+on return. With subpixel motion disabled, all 64 large coverage changes among
+6,935 white pixels on return were different splats. All matched after 8 frames.
+
+In frost.mjs compare lantern-demo-32-16-settledHD with horizon-demo-32-16-settledHD.
+At 1922 × 1082 over 128 frames flying up to ±576 m, peak number of points whose
+sky share changed by over 0.10 fell from 75 of 16,282 to zero of 16,264. Peak
+99th percentile relative to start fell from 0.082 to 0.059. Hall and alpine wall
+also zero over threshold. Direct shadow edges still change. Paired GPU timestamps
+from lantern-price-64-16-baseHD and horizon-price-64-16-leanHD via price.mjs.
+128 poses still and 128 moving per view, AB then BA, 1,024 pairs at 1922 × 1082.
+Median grid plus paired shade delta 0.314 → 0.236 ms. Median paired whole GPU
+delta 0.322 → 0.237 ms. Both builds allocate the volumes even with sky disabled.
+Not an FPS prediction. Vite production build and Naga validation passed.
+
+## 2026-12-29 · Sky visibility in motion
+
+Scratch lantern, from canopy. Retain the signed crown depth and flight changes.
+The shared GPU comparison produced 705 points
+with more than 0.10 sky-share drift after the return in all three policies.
+With terrain builds frozen the count was 490 in each. Extending the fallback
+fade alone did not fix the hall. See experiment/results/hall-64-1280-*.
+
+Instead sample the existing terrain hierarchy on a world-aligned 3D lattice.
+Use a canonical field scale where present and interpolate coarser fields where
+needed. Look for openings in twelve directions through nested grids, sample
+the two appropriate resolutions and weight by surface normal and directional
+sky radiance. This is an approximation. Narrow openings can close, and changing
+available geometry or query scale can affect brightness. Local colour and an
+aperture estimate stand in for the old bounced light. No GI solver. This prototype enables it by default. The light switch disables it, and ?sky=charts
+selects the previous experimental chart algorithm for comparison.
+
+The two extra RGBA8 volumes total 7,392,000 bytes. Each active frame refreshes
+them. In lantern-cost-64-16-speed2 at 1920 × 1080 that pass alone took median
+0.19–0.26 ms across the tested views. Shading has an additional cost. Travel
+timings also included different terrain build work on the second visit.
+See rays.js and the paired stills and motion tests. Priority is stable shelter,
+even if the hall is dark. Test backlit moving forward, backward and at rest,
+then snowledge and rim. Check the three windows and the broad wall separately.
+
+## 2026-12-29 · Orbital tree shadows and Shift
+
+Scratch copy canopy, from collars. Keep experimental sky occlusion off. Only offset
+the two texture coordinates when reading the sun-facing tree chart. Its depth is
+signed around HEART. The former +0.5 moved the comparison by 131,072 m. Blend from
+100 to 215 km, before the ordinary coarse charts lose the trunk.
+
+reach.js and results/{collars,canopy}-demo-64-16-pull.json, 1280 × 720. During the
+320-frame out-and-back dusk0 flight, the same 51 facing ground samples 28–92 km
+down-sun and within 5.5 km of the axis stayed shaded on all 81 readings. Previously
+all received full sun at 7,500 km. The 178 off-axis controls averaged at least
+98.6% sun on each reading in both versions. Compare dusk3 and over5 in views
+collars-demo-64-16-sun and canopy-demo-64-16-center.
+
+Give Shift its own margin above cruise near the tree. Use the latest sampled
+clearance in empty cells without a surface normal. Allow more braking time in the
+closing direction. Earlier trials clipped the east wall and a passage at high
+speed. In canopy-crash-64-16-safety4pilot at 800 × 450 the 16 short replays had no
+negative probe, least 0.43 m. The 12 at east, impact and channel included wheel
+2000 at 30 Hz with three frames of delay. On flyby with wheel 560 at 60 Hz and
+five frames of delay, pressing right Shift at frame 36 raised level speed from
+9.2 km/s at frame 35 to 29.8 at 40 and free flight from 9.3 to 26.7. The backlit
+moving interior check tracked 5,372 points. These are sampled paths only.
+
+## 2026-12-29 · Fork, root transition, flight and sky occlusion
+
+The prototype picker now includes views at
+pinch and backlit, plus rootbank, airway and channel.
+
+At the high fork, the leaning trunk crossed the axis used for its angular displacement.
+The smaller grooves kept up to 394 m of displacement as their spacing shrank to zero.
+Fade each band by radius and resolvable wavelength and fade the matching pigment.
+The remaining large opening disappeared when the seventh set of passages was omitted
+in the control (collars-demo-64-16-solid). Leave that passage open. The beach mask drew
+a narrow contour across steep roots. Broaden and perturb its soil transition locally
+on both footprints. Compare baseE in limbs-demo-64-16-cameraHD and collars-demo-64-16-shapeHD.
+
+Give the cruise filter the first actual distance reading and a shorter acceleration
+scale between branches. The first faster run clipped the east root by 3.08 m on a
+delayed answer. Reduce speed in the last metres even with boost held. The rerun
+collars-crash-64-16-brakes had 46 runs with no negative probe, minimum 0.52 m.
+At airway the level run with wheel 40 covered 1,607 m against 32 m previously in
+limbs-crash-64-16-speed. Those short replays start on arrival and include braking.
+They do not prove that every wall approach is safe.
+
+Sky occlusion is opt-in in Light. Leave direct sun shadows independent. Skip the
+overhead chart updates when off. The fallback uses surface orientation, local
+colour and a broad world-space attenuation inside the hollow trunk. It loses fine
+ambient shelter on cliffs and in caves. The original occlusion path remains available
+for diagnosis. The existing lighting and chart suites request it explicitly.
+
+See fork.js and shuttle-report.mjs, with results and views named collars-demo-64-16-switch
+and collars-demo-32-16-switch. The 1280 × 720 replay moves 576 m each side of the reported
+position and returns. With the switch on, up to 990 of 13,807 fixed points in the gallery
+and 261 of 7,233 on snowledge changed in sky visibility by more than 0.10 on the 64-bit run.
+Off, both were zero. At snowledge about 270 direct-light samples still exceeded 0.10 in
+either mode. On the 32-bit gallery run the sky counts were 815 and zero. No reported GPU
+errors. This is a mitigation, with the source of instability under separate investigation.
+
+Compare the starting JPEG to the return after settling, reduced to 160 × 90 grayscale.
+On the 64-bit run, patches changing by at least 3 of 255 went from 1,276 to 6 in the hall,
+1,372 to 39 on snowledge and zero to zero at rim. Image differences include sampling,
+surface detail, JPEG and temporal filtering. No frame-time or exact parity claim.
+
+## 2026-12-29 · Leaning crown and travertine galleries
+
+The lower hall keeps its open centre with three levels of
+travertine arches on the sides. The upper vault stays open. The crown bends away from the old
+granite fan. All sixteen rock names occur along limbs, with the four unusual kinds on short
+outer forks. A 112 × 80 × 144 RGBA8 volume holds mechanics and pigment in two halves
+(5,160,960 bytes before allocation overhead). The skeleton occupies 510 of 512 records.
+The host check found overlap at the start of all 123 offshoots before surface erosion.
+
+On the same high approach at 40 m/s, release travel over 24 frames fell from 4.68 to 0.41 m
+in free flight and 0.81 to 0.15 m in level flight. See bark-crash-64-16-jelly and
+limbs-crash-64-16-direct. On the revised crown 18 delayed-probe runs at 800 × 450
+recorded no negative distances (limbs-crash-64-16-traverse). Three 32-bit walks at perch,
+dais and trail went about five metres each and finished grounded (limbs-crash-32-16-walk).
+These short tests cannot rule out clipping during other approaches.
+
+The 1280 × 720 replays limbs-demo-64-16-review, limbs-demo-32-16-caps and
+limbs-demo-64-16-handoff had no GPU errors or wide or over-eight-pixel winners at settled
+stops. Keep the explicit jump guard. The raw replay still sees coarse splats during rebuilding,
+including at frame 8 on a jump to worldtree. The 17 final views include the new summit stop
+and cloister. Shadowed halls remain dark. Timing and exact atomic parity remain unverified
+for this preview. The local production bundle and nine offline shader checks passed.
+
+## 2026-12-29 · Granite fan and branch shadows
+
+The left scaffold is shorter,
+pale and fractured, with a new sandstone crown above it. 490 of 512 uniform records are occupied.
+Tapers share a tangent at bends. The finer field and the colour reference the same succession
+of bark splits and resistant stone lenses. Flight speed near the crown now accounts for nearby surfaces.
+
+The shadow-only control showed a filled curtain beneath the branch tips when the sun-facing map
+gave way to the height sweep. Planetary sweeps now omit high wood and the unused paired layer
+of level 23 takes a tree-centred light projection instead. Its 1024 pixels span 262144 metres.
+Check Branch shadows and The limb of the planet in motion, especially the ends of the twigs.
+The distinct deep-space veil was not reliably reproduced.
+
+Local Chrome at 1280 x 720. See results/bark-demo-64-16-launch.json for 25 cameras and
+results/bark-demo-32-16-seed17.json for four on another planting, both with no reported GPU errors.
+No pixel winner above eight pixels radius was recorded at these stops. These were different views,
+so this does not establish atomic parity. The landing stop was lifted after its probe reported rock.
+The production bundle built again. The seed changes the tree site within the existing planet.
+One hundred integer seeds gave one hundred reproducible axes. Close camera surveys belong to seed 0.
+
+The delayed-probe flights before the speed change showed a level run accelerating to 432164 m/s
+after leaving a high twig with Shift held and the wheel at 420. The flight adjustment still needs
+a repeat of those routes and a wall impact check. These are visual checks, not a performance sign-off.
+
+## 2026-12-29 · Petrified tree prototype
+
+This early prototype was based on `2006926`.
+A single uniform describes 93 runs of tapering wood. Ordinary refinement joins them to the dry basin
+and cuts the leaning arcade, halls and windows. Retain the parent field through vaults until the
+cuts resolve. The walker checks a local box as well as the 22 km relief sphere. A local silhouette
+rule took the whole-planet view from zero crown pixels to 62 at 1080p.
+
+The production walker landed in the basin, in two places in the gallery and on the high tip at
+135,992 m above datum. At four views 54,471 reconstructed fields matched and none of 98,506 pairs
+exceeded a quarter cell. Large discs on a jump came from the wide pass and ordinary coarse terrain
+pages. Keep the old view during a long explicit jump until the new one is ready, for at most 103
+hidden frames. Across 25 sampled production frames on both atomic paths no wide or over-8-pixel
+radius splat won. The longest wait was 866 ms. Ordinary flight is continuous.
+
+Use the light-axis depth through the crown on sun charts up to level 23. Seven 1080p flights
+gave a worst mean difference of 1.33% on refreshing the charts at the stop. At most
+0.99% of sites differed by over 0.25. The cave controls passed on both paths.
+Sky is too dark on exposed steep faces. Next test a second surface or lateral sky view against
+the same rooms before increasing the number of openings.
+
+The matched remote 64-bit flight measured 8.17 / 10.79 ms median and p95 against the two mountain
+controls at 8.04 / 10.38 and 7.97 / 9.93 ms. Forced 32-bit gave 9.15 / 12.15 against 9.24 / 12.16.
+Tracked allocation rose 16 KiB. The 64-bit shade pass still costs about 0.2 ms more. The general
+sunlight sweep failed over the sea of peaks at 1.01% leaks against a limit of 0.8% on both the
+mountain control and this experiment. The same two CPU contact checks fail. Keep the reversal
+and descent gates below open as well.
+
+To inspect, enter `?at=worldtree`, follow the ground shadow, jump to `gallery`, fly round the pier
+and use F at `floor`. Turn back through the door. Look for broad round discs or sudden changes in
+the sky in the opening. Repeat on the far side of a bough and from `perch`.
+
 ## 2026-12-29 · Regional mountains, dry basins and terrain review
 
-The owner flew the local build through the seasonal snow and fossil fixes. Keep the mountain work
-local. The world tree is a separate feasibility experiment. There is no water or forest pass here.
+This revision includes the seasonal snow and fossil fixes. At this point the World Tree was still a
+separate experiment. The terrain renderer has no water or forest pass.
 
 The relief budget aims for roughly 1.3 times the old peak height above datum and 0.7 below it.
 These are shaping targets. They are not bounds on the final field. Range, valley and trench waves
@@ -89,12 +643,12 @@ still use absolute positions and need their subjects checked before release. Kee
   The walking reversal test now measures response from touchdown because a jump carries momentum.
   The relocation test now uses the same placement step as the page.
 
-## 2026-12-29 · Sixteen rocks, local material review
+## 2026-12-29 · Sixteen rocks and regional palettes
 
-The owner flew the material tour and accepted this pass for the next terrain experiment. Three regional
+Three regional
 palettes use six roles and fixed rock IDs. The GPU table has 32 slots (8,288 bytes including the rules and
 materials). Refinement computes only the joints it uses. The same mineral bands drive colour and erosion on
-the rock and in the ground query for a stone. The tour and comparison controls remain for local review.
+the rock and in the ground query for a stone.
 
 One replay per path, median / p95 in ms, in flight, paced flight and zoom respectively.
 With 64-bit atomics, 7.30 / 9.21, 8.66 / 11.45 and 15.04 / 16.67. With 32-bit atomics,
@@ -112,7 +666,7 @@ The same test on 1.1 also missed the target at 6 and 7. Keep the original thresh
 ### Where the time went
 
 The reference is the integrated terrain build flown immediately before this pass, including its rocks, controls,
-painted snow and glints. It is preserved locally in `scratch/pre-deep-pass`. The older public revision differs
+painted snow and glints. The older public revision differs
 in both geometry and light. This pass leaves the store, split budget, page selection, chart schedule, view
 distances, samples, filters, history and drawing resolution alone. There is no new readback, device buffer, texture or dispatch.
 
@@ -145,8 +699,8 @@ distances, samples, filters, history and drawing resolution alone. There is no n
 ### Matched runs
 
 Installed headless Chrome 159 on Windows, RTX 3080, WebGPU timestamp queries, 64-bit atomics enabled,
-1920 × 1080. Replayed the same start, ridge, sun, flight and cliff route as the preceding terrain release with
-`node scratch/compare.mjs scratch/pre-deep-pass` and `node scratch/compare.mjs .`. Both found the same
+1920 × 1080. Replayed the same start, ridge, sun, flight and cliff route as the preceding terrain release.
+Both runs found the same
 ground radius of 6,372,324.358 m. The GPU figures include all passes. They measure GPU work, independent
 of the display's refresh interval. Each run started only after the idle guard passed.
 
@@ -168,7 +722,7 @@ Separating chart dispatches for diagnosis put the splat draw near 3.1 ms from 3.
 overhead charts near 1.17 from 1.44. These isolated measurements change pass boundaries. There are no
 hardware cache-miss or occupancy counters in this run.
 
-The longer replay, measured before the final invalid-light guard (`scratch/extendedtest11.mjs`) continued into a leap under the leaning rock,
+The longer replay, measured before the final invalid-light guard continued into a leap under the leaning rock,
 a full turn, a paced canvas flight and an abrupt eightfold zoom into the ground. The zoom and arrival
 include filling the view. The second cliff window shows it after the light settles.
 
@@ -303,7 +857,7 @@ atomic paths, workgroup storage checks and chart scheduling checks passed.
 For the hand flight, follow the base of a sandstone cliff at speed and reverse. Move the sun low across its ledges.
 Check a boulder seat for light leaks, then crouch-sprint along a face and stand under a shelf. In the Alps, vary
 the year and painted cover while watching the same edge. Look for a hole, a shifted contact, a sudden step in
-colour or a single frame of sky. Owner review is pending.
+colour or a single frame of sky. Manual review was pending at this point.
 
 ## 2026-12-24: straight down with C, a panel in sections, and keys that can be changed
 
@@ -400,7 +954,7 @@ Most of it is the shading, 2.52 to 2.72 ms and 3.90 to 4.35 ms with every pixel 
 ground is what it was.
 
 **The colours stay as they were.** The pull request worked out the ground's colours from pigments, the air in twelve bands, and
-the picture along the AgX curve. The owner flew both: dusk had lost its red, and the ground its strength. So the ground keeps its
+the picture along the AgX curve. On comparing both versions in flight, dusk had lost its red and the ground its strength. So the ground keeps its
 own colours, and the bands and the curve wait behind key Y (`mote.bands`).
 
 **Why patches of bare earth lit up round the eye.** With a low sun, bare patches shone pale out to a kilometre and more, and past a line
@@ -492,7 +1046,7 @@ rock.
 ## 2026-12-22: cards without 64-bit atomics
 
 Measured on an M1 Max (32 cores, macOS 27.3), with the desktop and one browser window open behind it. What
-64-bit cards and `?atomics=32` cost on the RTX 3080 was measured by the owner and stands in
+64-bit cards and `?atomics=32` cost on the RTX 3080 was measured separately and appears in
 [#9](https://github.com/3merillon/mote/issues/9).
 
 **Nearest wins in two 32-bit words** (`nearest32.wgsl`, `ties.wgsl`). Apple's M1 has no `atomic-vec2u-min-max`. The plan was
@@ -603,7 +1157,7 @@ again comes out as before. Levels without beds differ in 10 to 50 weights of a m
 0.016 of a cell at most. Four splats in ten moved, nearly all by one step of a sixteenth of a cell. No level is lighter or
 darker by more than 0.1 of 255.
 
-**Shadows.** What the owner asked for: no spots of light in shadows, and no popping when the eye flies out to orbit from
+**Shadows.** The aim was to avoid spots of light in shadows and popping when the eye flies out to orbit from
 inside one; and the sun's motion should not show the charts.
 
 | | Main | Now |
@@ -794,7 +1348,7 @@ checks alone.
 
 ## 2026-12-20: square steps in the shade beside a boulder
 
-The owner found the shade of a boulder on snow ending, close to the rock, in a lighter band whose edge went in square steps.
+Close to a boulder on snow, its shadow ended in a lighter band with a stepped edge.
 Two things made it.
 
 A chart from above took a roof where there was none. When a chart is filled from the next smaller one it keeps the upper
@@ -812,7 +1366,7 @@ shone with the sunny snow beyond. `glow_around` is now asked at the chart the pl
 A first try judged each of the four texels by its own height before blending them, in `dome.wgsl`. It made no difference to the
 picture or the checks, so it was taken out again: the steps were the roof, not the blending.
 
-The new check, "The shade of a boulder has no steps", stands at the owner's view, draws every chart afresh, and asks for each
+The new check, "The shade of a boulder has no steps", stands at the reported viewpoint, draws every chart afresh, and asks for each
 point how buried the sky light took it to be (`buried`, a fourth number of `Sky` that only the check reads) and whether the
 chart from above sees anything standing over it. No point may be buried with nothing over it. With the fix, 264 of 21,383 points
 are taken for buried and none is open above; with roofs passed down as before, 471, of which 44 are open above, and it fails.
@@ -826,7 +1380,7 @@ digit on all four, so the change is real, and it is well inside the limits.
 `npm run bench`, two runs against two on main: the charts pass 0.01 to 0.02 ms either way, within the noise between runs,
 in every view; whole frames likewise.
 
-Photographed against main at the owner's view at 09:00, 16:56 and 18:24, from behind the boulder, from 40 m up and under the
+Photographed against main at the reported viewpoint at 09:00, 16:56 and 18:24, from behind the boulder, from 40 m up and under the
 leaning rock: the steps are gone at all three hours, and the only other change is a crescent at the foot of each stone.
 
 Left as it was: under the bulge itself, where the rock does roof the snow, the place still takes the skyline of a chart in
@@ -974,14 +1528,14 @@ further in when shut, "moved 21,21 to 23,21"): it failed both times.
 The README opens with six seconds of the launch film, from orbit down to the stones, as an animated WebP (960 wide, 30 a
 second, 2.9 MB), and six stills taken from the same film (`assets/media/`).
 
-Dead code: the `EYE_MOVES` flag, which no shader had read since the neon pass.
+Dead code: the `EYE_MOVES` flag, which no shader had read since the shadow blending pass.
 
-**Unproven.** The about card was seen only in a Chromium without 64-bit atomics; Firefox and Safari wait for the owner. Phones
+**Unproven.** The about card was seen only in a Chromium without 64-bit atomics; Firefox and Safari were untested. Phones
 were not tried. The message for a card with no room for the store was never seen on a real card.
 
 ## 2026-12-19: holes along the faults in the beds
 
-Found by the owner at one spot: sky through a cliff in streaks, its edge ragged against the sky, lines that cut the ground up.
+At one location the sky showed through a cliff in streaks and its silhouette was ragged.
 
 **Cause.** Two faults slip the beds, 31 m and 8.5 m, where two noises cross zero. Inside a zone a few metres wide the beds of one
 side were pushed through the whole slip: that crowded them 10 to 18 times, down to about one cell of the level that cuts them. The
@@ -994,7 +1548,7 @@ two fault bands with bricks left unmade.
 than four cells of the level that cuts the beds of that size (`field.wgsl`, `sides`). Away from the faults nothing changed; the
 two largest bed sizes fade over a wider zone than before.
 
-New check, `Ground against the exact picture, where beds cut holes`, at the owner's eye and heading:
+New check, `Ground against the exact picture, where beds cut holes`, at the reported eye position and heading:
 
 | | 2560 x 1440, holes | sky through | 800 x 450, holes | sky through | empty bricks with ground in them |
 | --- | --- | --- | --- | --- | --- |
@@ -1003,14 +1557,14 @@ New check, `Ground against the exact picture, where beds cut holes`, at the owne
 
 Brightness off the exact picture went from 3.2 to 0.6. The one pixel of sky left is at the tip of a thin spire, where a bit of
 ground a cell or two wide hangs free of the rest in the exact picture too; the check allows two. Those detached bits are left for
-later: the owner's floating stones may be stones standing on them.
+later: the reported floating stones may be stones standing on them.
 
 **Stones that hang.** `check-missed.wgsl`, `hanging`: a stone with its own shape, wholly in its brick, hangs if the ground and
-every other stone stay over a cell from its surface at 26 points round it. 0 of 11,442 hang at the owner's spot, and 0 of 90,587
+every other stone stay over a cell from its surface at 26 points round it. 0 of 11,442 hang at the reported location, and 0 of 90,587
 in the new `No stone hangs in the air` (views under 100 m up and under the leaning rock). With every stone lifted off the ground
 by twice its size, 314 of 532 hang, so the count can see one. It cannot see a stone standing on a detached bit of ground.
 
-**Flight.** The owner also saw the inside of rock when flying fast into a crevasse. New check, `Fast flight into the rock never
+**Flight.** A fast flight into a crevasse exposed the inside of a rock. New check, `Fast flight into the rock never
 goes in`: 24 flights at 30, 120 and 500 m/s round the leaning rock, 7,200 frames; at every one of the 1,458 frames within 8 m of
 rock the eye was asked against the exact ground. It was never inside or within 3 cm (nearest 0.253 m) and never stuck. Nothing
 was changed: what looked like the inside of rock was most likely these holes. A chain of balls surely free of rock, to hold the
@@ -1030,7 +1584,7 @@ changed from frame to frame: charts drawn twice in a row with nothing moved disa
 (1.2 to 2.4 % with the ground held), and on none from 700 m, where the store is lighter. The check compares the charts with such a
 truth, so it read 0.92 to 2.52 % for an hour dragged by in a second (limit 2 %), in two runs whose charts were the same age to the
 frame, and 0.50 to 1.90 % for the slow day. The scheduling in `charts.ts` was not the cause and is unchanged. This is also the likely
-cause of the owner's shadows missing for single frames while the sun is moved with L.
+cause of shadows missing for single frames while the sun is moved with L.
 
 The list now holds one batch for every chunk of the store, as the main draw's list in `frame.ts` already did (`charts.ts`, `attach`):
 7.9 MB for the usual store and 15.7 MB for the 4K one, against 4.2 MB. The check also draws the truth twice and asks that it agree
@@ -1084,12 +1638,12 @@ frame, at most 0.023 against 0.027 %. The one-level-a-frame stepping and the fad
 The 0.2 to 0.6 ms is the bricks the charts left out, drawn now. It is paid only while many charts are drawn in one frame, and grows
 with how full the store is. The whole frame at 4K, still, is the same (17.85 to 17.98 ms before and after).
 
-**Unproven.** That the flashes the owner saw while dragging the sun with L are gone: the cause measured fits them, but nobody has
+**Unproven.** That the reported flashes while dragging the sun with L are gone: the cause measured fits them, but nobody has
 looked yet. The checks run at 2560 x 1440; at 4K the list is longer still, and only the demand was measured there.
 
 ## 2026-12-19: a walker thrown into space
 
-Found by the owner: on foot, with rock against the head, the eye leapt straight up into space and fell back. A ray down that starts
+On foot, with rock against the head, the eye leapt straight up into space and fell back. A ray down that starts
 in rock knows nothing, and `feet.wgsl` answers 1e9 for it. The walker mixed the four rays round the eye and threw the mix away
 only if it came to over 1e8, so a ray in rock with under a tenth of the weight passed: the ground, and the eye, went up by that
 tenth of 1e9 metres. Under a ceiling or against a wall the rays half a metre from the eye start in rock all the time. The rays that
@@ -1102,7 +1656,7 @@ rays in rock.
 ## 2026-12-18: step 7, smoothing over time and the upscaler
 
 Each frame that is shown is drawn shifted by under a pixel, a different shift every frame (`F.shift`), and gathered into a history at
-the size shown. With every pixel drawn, the default the owner asked for, that is anti-aliasing. With fewer lines drawn (key I, two
+the size shown. With every pixel drawn, the default, that is anti-aliasing. With fewer lines drawn (key I, two
 thirds of the window's; `?height=1440`; `mote.height`) it is an upscaler as well. Key U turns it off: one frame, stretched.
 
 **How.** One pass at the size shown (`upscale.wgsl`, 0.96 ms at 4K): this frame's 3 x 3 through a Lanczos window at where its samples
@@ -1151,7 +1705,7 @@ not shrink with it: the same bricks are made.
   smoothed, 3.26 with two thirds of the lines, 4.29 with every pixel drawn and nothing kept. Shifted with no history: 5.00, a fail.
 - Upscaling: 1.73 against a stretch's 2.93. Without the shift 3.77 against 3.81, a fail.
 
-Not proven: the owner's flight from orbit to the pebble, by eye, on the 4K screen; how the sharpening looks (0.5 is FidelityFX's
+Not proven: the flight from orbit to the pebble, by eye, on the 4K screen; how the sharpening looks (0.5 is FidelityFX's
 middle); flight faster than 18 m/s. The pop meter judges the picture before smoothing. Anything that will move on its own (water,
 bodies, falling pieces) needs motion of its own: the history knows only the eye's.
 
@@ -1159,20 +1713,20 @@ Open: the hull is now the dearest pass at 1440 lines (1.2 to 3.6 ms standing).
 
 The full check: 70 of 70. The sky among stones was 2.4 points off the rays in it, against a limit of 3.
 
-## 2026-12-18: Neon's pass, and ground that settles
+## 2026-12-18: Shadow blending and terrain convergence
 
-**Neon's pass** (`061bbb2`, another agent, at the owner's request): old and new shadow charts are combined before they are
+**Shadow blending** (`061bbb2`). Old and new shadow charts are combined before they are
 blended, so a stone moving into the next chart no longer flashes half lit; the finest sun charts step one level a frame and fade out
 while zooming out; shadows follow the sun between two drawings of a chart; ground within 10 to 25 m of the eye stays whole out of
 sight; the sky and the light thrown back under overhangs and far off were reworked; 24 and 18 spare layers keep the charts going
-out (about 225 MB more). The owner found it a substantial improvement. Its full check, before the changes below: 61 of 62. The worst
+out (about 225 MB more). Full check, before the changes below: 61 of 62. The worst
 change of the sun in one frame fell from 12.0 to 3.5 % walking, 25 to 4.3 % flying low, 2.2 to 1.6 % turning. Failed: the sky among
 stones, 83.2 % against 86.2 % by rays (limit 2 points; 0.6 before the pass).
 
-**Every pixel is drawn by default** now, so the owner can time the real 4K picture; `?height=1440` draws fewer lines and stretches them.
+**Every pixel is drawn by default** now, so 4K timing reflects the native resolution; `?height=1440` draws fewer lines and stretches them.
 
-**Ground that settles.** The owner saw rocks come in for seconds after a start, and again after travelling and stopping. Measured in
-headless Chrome with the governor told the beat of the owner's 120 Hz screen: the time until the ground on screen is fine enough
+**Ground that settles.** Rocks continued to appear for seconds after a start, and again after travelling and stopping. Measured in
+headless Chrome with the governor told the beat of a 120 Hz screen: the time until the ground on screen is fine enough
 (no more than 0.2 % of its bricks too coarse), and how much coarser all of it became afterwards (`strain`):
 
 | | 1440 before | 1440 after | 4K before | 4K after |
@@ -1190,7 +1744,7 @@ What held it back, and what changed:
 - **The governor starved the making.** Above 85 % of a beat it cut the ground made to 64 families a frame. At 4K every frame was over,
   with nothing made at all. Now making gets the time a frame has left, and at least 6 ms while ground on screen is too coarse
   (`mote.making`): 3 ms took 9.3 s and 3.4 s at 4K.
-- **The governor made cells coarser**, while moving or slow, and finer again later: the owner's in-and-out. At 4K, where no frame was
+- **The governor made cells coarser**, while moving or slow, and finer again later: a visible shift in detail. At 4K, where no frame was
   short enough to sharpen again, a walk left cells three times too large for good. It no longer touches the detail.
 - **The store was full** at 1.9 GB before the ground on screen was done, and then all of it grew coarser (`strain`), a second or two
   after it had come. It is 3.8 GB now, a setting (`?room=`, `mote.room`, at most about 2.6 times where a buffer stops at 2 GB); ground
@@ -1223,10 +1777,10 @@ several seconds after the ground on screen is done, 32 families a frame, about 0
   in two parts now. The app's own dispatches lay their groups out in rows of 256 or are capped far below it.
 - *Sky among stones* and *shadows keep up with the sun* turned the eye from wherever the check before had left it. Fixed to one way,
   shadows keep up: 1.54 % of points more than a quarter off with an hour dragged by in a second (1.23 % looking another way; 2.24 %
-  from the way the suite had left it, the limit is 2 %). The sky is a real cost of Neon's pass: from four ways the charts saw 1.0 to
+  from the way the suite had left it, the limit is 2 %). The shadow blending pass reduced sky visibility: from four ways the charts saw 1.0 to
   3.0 points less sky than the rays, 2.0 together alone and 2.2 in the full run; at step 6, within half a point from all four. Each of three files of the pass
   (`dome.wgsl`, `chart-top.wgsl`, `chart-cut.wgsl`) gives back about a point when put back alone, and with them the light bleeding
-  into shade. The check judges that place from four ways now, with a limit of 3 points there; the owner may want the point back.
+  into shade. The check judges that place from four ways now, with a limit of 3 points there.
 
 The full check: 62 of 62.
 
@@ -1280,7 +1834,7 @@ worked out, never measured, so the picture never drifts by itself; evening stays
   open and close as one walks, and their stones slide in with their shadows. Frozen, the ground leaves the light 0.2 to 0.6 % of
   movement on the mean point.
 
-**The owner's first flight** found shadow patches, white dots, lit stones and spiky cliffs. Reproduced and fixed:
+**The first manual flight** found shadow patches, white dots, lit stones and spiky cliffs. Reproduced and fixed:
 
 - Pulling away fast, patches of shadow on the snow. A chart is a few frames older than the ground, and ground that has become coarser
   since lies up to a cell below what the chart holds, so it shaded itself. With no chart drawn at all and the ground made coarser, a
@@ -1298,20 +1852,20 @@ worked out, never measured, so the picture never drifts by itself; evening stays
 - The smallest chart followed the nearest rock, which changes at every step near rock. It now changes only when a whole level off.
 - Dragged, the sun's charts are now drawn eight in a frame, so all twenty are fresh within three frames.
 
-**The owner's second flight** found brown patches with ragged edges in shaded cliffs, lines in the colour of the shade that swept
-past on the way in, and shadows that changed all at once whenever a chart was drawn anew. The owner also found the speed good and
-asked for the targets to be reviewed: they are now in the plan, under "How a frame works" (11 ms, 90 fps the aim, 60 the floor).
+**The second manual flight** found brown patches with ragged edges in shaded cliffs, lines in the colour of the shade that swept
+past on the way in, and shadows that changed all at once whenever a chart was drawn anew. The revised frame targets are
+in the plan under "How a frame works" (11 ms, 90 fps the aim, 60 the floor).
 
 - Brown patches in the shade. Not the sun: a hunt over 120 views against rays to the sun found it wrongly on at most 0.9 % of points,
   all where light turns to shade on rock. It was the light thrown back by the ground. On a wall under a ledge the test for a roof
   raises the place's level, and the sun on the ground close by was then read from much coarser charts, which see the sunny top
-  above the wall. Where that test switched, a stepped edge ran between blue and brown, as on the owner's pictures; it showed on the
+  above the wall. Where that test switched, a stepped edge ran between blue and brown, as on the reference pictures; it showed on the
   shaded face of the leaning rock at half past three. Now the ground close by is read at the place's own level, ground seen from
   above that stands over the place is passed over, and where none is left a sun test just out from the place stands in. That face
   is an even blue grey now.
 - Lines in the colour of the shade. Three things jumped by a whole chart level at fixed distances from the eye: the levels the light
   close by was read from, the size of texel the roof test measured in, and the step to a larger chart where the ground is hidden from
-  above. All three now go smoothly from one level to the next. These are the jumps the code had; no picture of the owner's lines was
+  above. All three now go smoothly from one level to the next. These are the jumps the code had; no picture of the reported lines was
   made, so the hand test decides.
 - Shadows and shade that changed at once. A chart drawn anew now comes in from the one before it over 8 frames. The one going out is
   kept in a spare layer: 10 for the sun's charts, 6 for those from above, 190 MB. When none is free, as when flying fast, the new one
@@ -1331,7 +1885,7 @@ asked for the targets to be reviewed: they are now in the plan, under "How a fra
 - On the way, the chart going out was read with 4 taps instead of 12, to save time. Every shadow edge then jumped the moment a chart
   gave way, and 1 % of points changed by 7 % in every frame. The checks caught it: one going out is read exactly as before.
 
-**The owner's third look** found faint light streaks in the shadow of hills at mid range, gone on the way in, and rock
+**The third manual check** found faint light streaks in the shadow of hills at mid range, gone on the way in, and rock
 shadows that came all at once when turning quickly or moving about.
 
 - Streaks in a hill's shadow: the lift. A shadow test lifts a place off its own ground the way the ground faces, up to 3.6
@@ -1395,8 +1949,8 @@ Open:
 
 ## 2026-12-17: step 5, smooth flight and layered rock
 
-The owner found the flight pumping like an accordion and the stripes on cliffs too regular, and then asked for layers in some places
-only, more warping, and beds that erode differently.
+Flight speed oscillated near rough terrain. Cliff bands looked too regular, so the next pass varied the
+location, curvature and erosion of the beds.
 
 **Flight: the speed followed the rock.** It was tied to the distance to the nearest ground on any side. Over the same hills with the same
 keys held, first as it was, then now:
@@ -1420,7 +1974,7 @@ Together they are tilted and folded in waves of 4 km to 16 m and broken by fault
 banded, and whole massifs have no layers. Light beds are hard: each size is cut into the ground once, at the level whose cells can hold
 it, so they stand out as ledges, and snow lies on them.
 
-The owner saw the ledges go on in loose stones. Stones come from elsewhere, so the beds now stop at them, also at those the ground has
+Ledges continued into loose stones. Stones come from elsewhere, so the beds now stop at them, also at those the ground has
 swallowed.
 
 `npm run bench`, card free (2 % before and after), in ms:
@@ -1442,7 +1996,7 @@ Open:
 
 ## 2026-12-17: step 5, under arches and overhangs
 
-The owner flew step 5 and found two faults near arches: the eye was thrown up on top of the rock when it came close under an overhang,
+A flight in step 5 revealed two faults near arches: the eye was thrown up on top of the rock when it came close under an overhang,
 and ground near an underpass stayed blurred. Both were reproduced at a rock of a hundred metres that leans out over the snow.
 
 **Thrown on top: the sensor took the ground to be below.** It looked down from two metres above the eye. Under a ceiling that point is
@@ -1465,8 +2019,8 @@ Moss no longer grows on stones in the snow, in the desert or above the tree line
 ## 2026-12-17: step 5, as large as the Earth
 
 Built: a world of 6,371 km radius, from 60,000 km away down to grit, in 29 levels; places in whole numbers; a landscape with ranges,
-valleys, dry land and snow; a skyline that says which ground cannot be seen; a governor that keeps frames short. The owner
-flew it and found two faults near arches (above); while it was being built they had found the four below.
+valleys, dry land and snow; a skyline that says which ground cannot be seen; a governor that keeps frames short. Flight tests
+revealed two faults near arches (above) and the four below.
 
 **The plan's test: 100 m up at 1 km/s, then a hard stop.** In the live page at 2560 x 1440 on a screen of 120 Hz, card free (11 %
 before):
@@ -1499,7 +2053,7 @@ costs the same. Cells were 1.6 times too large at eye height. Of 104,000 bricks 
 horizon. The skyline (how high the ground reaches, in 512 directions and 64 distances) lets hidden ground be up to eight times coarser.
 Cells are back to the size asked for. At most 0.02 % of the ground on screen is taken for hidden by mistake.
 
-Faults the owner found:
+Issues found in flight:
 
 - **Detail breathed with a still camera.** The governor followed every slow frame, and lines of detail wandered. Splats drawn swung between
   3.7 and 7.4 million. With a still eye the picture may now come into focus once, and then not one splat changes.
@@ -1524,8 +2078,8 @@ Open:
 ## 2026-12-17: step 4, down to the pebble
 
 Built: stones of every size, from boulders of 5 m to grit of 1.4 mm, by one rule; their colour and that of the ground averaged for the
-size of each splat; splats that bend with their stone; kneeling (C). **The owner's full flight is still owed.** While it was being
-built the owner looked in and said the stones on the ground look perfect, and found two faults in rocks that lie on rocks (below).
+size of each splat; splats that bend with their stone; kneeling (C). Initial tests found two faults in rocks that
+lie on rocks (below). A full flight had yet to be tested.
 
 **How stones work.** Each level scatters its own class on a grid, eight cells apart. A stone first shows at 1.4 to 3 cells in radius,
 half sunk. For three levels it is an exact shape beside the ground; then the ground swallows it, and it gets finer detail like any
@@ -1557,7 +2111,7 @@ frame and 7 in the worst; the limit was 3. Bare ground read 2 and 4 in single pi
 two or three pixels wide, whose few splats are dealt anew when detail changes. Single pixels read 11, from hard outlines. Step 7 smooths
 over time; measure again then.
 
-Faults the owner found in rocks that lie on larger rocks:
+Issues found in flight in rocks that lie on larger rocks:
 
 - **They appeared late, already large, and had holes.** Most are left out on purpose, but only the pass that makes bricks knew that, not
   the one that splits them. So the ground swallowed stones that had never been shown.
@@ -1580,9 +2134,9 @@ Open:
 - The store is nearly full when standing (88 to 94 %). Kneeling among stones makes cells up to 1.2 times larger than asked for.
 - Stones have no shadows and no dark foot yet. That is step 6.
 
-## 2026-12-17: step 3, two faults found by the owner's flight
+## 2026-12-17: step 3, two faults found in flight
 
-The owner flew step 3 and called it awesome, with two faults: at extreme speed the picture went blank for seconds, with holes close by
+The first flight revealed two faults. At extreme speed the picture went blank for seconds, with holes close by
 on the ground; and, rarely, a small white dot flickered on the ground. Both were reproduced before anything was changed.
 
 **Blank picture: the eye was inside the world.** It fell through the ground, down to 799 m deep, the very middle. The rays that look
@@ -1599,7 +2153,7 @@ after gap closing before, 20 after, none of them showing sky.
 
 **White dot: rounding.** Looking exactly away from the sun, a cosine came out as 1.0000002 and the highlight as 40 times too bright.
 Of 67 million tries, 88,534 were far too bright, up to 125; now none, brightest 0.95. The dot itself was never caught live, so that this
-was the owner's dot is very likely but not seen.
+was the reported dot remains likely but unconfirmed.
 
 **Ground that streams past may be coarser**: while a brick's picture moves more than 32 of its cells in a hundredth of a second,
 finer cells are not asked for. `npm run check` flies at 1/60 s a frame with answers five frames late, at 2560 x 1440:
@@ -1617,9 +2171,9 @@ Frame times at these speeds were not measured: the card was busy with another pr
 ## 2026-12-17: step 3, detail that follows you
 
 Built: a small world of 800 m radius, from orbit down to cells of half a millimetre. Which ground exists, which is drawn and what
-is made next is decided on the card. Detail slides in. A pop meter (K). **The owner flew it and accepted it**, with the two faults above.
+is made next is decided on the card. Detail slides in. A pop meter (K). The first flight exposed the two faults above.
 
-The owner had walked step 2 and found coarse ground and cracks at every turn of the head, also when turning back, at the edges of
+Walking in step 2 revealed coarse ground and cracks at every turn of the head, also when turning back, at the edges of
 the screen and where a valley came into view. Measured in the live page at 2560 x 1440, before and after:
 
 | Movement | Worst brick, before | Worst brick, now | Bricks late, now |
@@ -1672,7 +2226,7 @@ Learned:
   difference, moss jumped to rock.
 - Colour waves shorter than 4 cells are left out. At 3 they shimmer at each change of detail.
 
-**Decision (owner): the exact view is gone from the engine.** It was too slow for the screen and broke the browser. A small copy
+**Decision: the exact view is gone from the engine.** It was too slow for the screen and broke the browser. A small copy
 remains for `npm run check`, where it proves that there are no holes.
 
 Open:
@@ -1687,7 +2241,7 @@ Open:
 
 Built: a hillside of 256 m whose field is a pyramid of bricks, made on the card as you walk; a hidden hull of solid blocks;
 gap closing; a filter that uses each splat's true position; the exact view (T) and a hole meter; walking.
-The owner walked it: solid, but coarse at every turn of the head (see step 3).
+In walking tests the ground stayed solid but became coarse at every turn (see step 3).
 
 `npm run check`, 800 x 450, splats against rays marched through the same bricks:
 
@@ -1714,7 +2268,7 @@ The owner walked it: solid, but coarse at every turn of the head (see step 3).
 
 Learned:
 
-- **A marble used to shrink at one distance** (found by the owner). Small splats were round dots, larger ones discs lying on
+- **A marble used to shrink at one distance**. Small splats were round dots, larger ones discs lying on
   the surface, and dots reach further at an outline. Now every splat wider than a pixel is a disc. The outline is 0.3 to
   0.6 pixels too large at every distance; before, 0.4 to 1.7 with a jump of 0.65. Discs that face away are skipped too, so
   the "3 pixels each" test now takes 0.55 ms, but it also writes less than it did.
@@ -1734,7 +2288,7 @@ Open, all for step 3:
 ## 2026-12-17: step 1, ten million splats
 
 Built: the repo, the cut, splat, shade and present passes, a field of marbles, the panel, the checks and the benchmark.
-The owner flew it, found the shrinking marbles (see step 2), and went on.
+Flight tests revealed the shrinking marbles described in step 2.
 
 `npm run bench`, card idle before and after (4 % and 3 %):
 
