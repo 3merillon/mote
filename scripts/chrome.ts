@@ -1,9 +1,8 @@
 /**
- * WHY: opens a page in the installed Chrome, without a window, on the real graphics card, so checks and
- * timings run in exactly what the owner uses. Talks to it over the DevTools protocol; no packages.
- *
- * Adapted from a harness in the author's other projects. It starts Chrome with no unsafe
- * switches: if a feature needs one, the check must fail, because the owner's browser would too.
+ * Run a private windowless instance of the installed browser on the real GPU.
+ * Use the DevTools protocol directly. Feature checks must pass with the same
+ * WebGPU features available to visitors, without experimental browser flags.
+ * Adapted from a test harness in another project by the same author.
  */
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';

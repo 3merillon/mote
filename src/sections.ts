@@ -3,6 +3,7 @@
  * it and how to set it. The panel (panel.ts) does the rest: it draws them, keeps them up to date, shows their keys and remembers which
  * sections are open. A switch that has a key needs a line in the table of keys too (keys.ts), and is then found in the list of keys.
  */
+import { worldTree } from './world/tree-site.ts';
 import { SLOWEST, SPRINT_LIMIT, WALK_LIMIT, type Camera } from './camera.ts';
 import { called, type ActionName } from './keys.ts';
 import type { Lighting } from './lighting.ts';
@@ -78,6 +79,18 @@ export function timeSection(camera: Camera, day: Day, does: {
         // In a low window two open sections would not fit.
         id: 'time', title: 'Place, time and season', open: window.innerHeight >= 900, items: [
             { kind: 'choice', label: 'Place', options: does.places, value: does.place, set: does.go },
+            {
+                kind: 'switch', label: 'World tree', state: () => worldTree,
+                hint: 'Reloads the planet. With the tree off, its terrain and shadow passes are skipped.',
+                act: () => {
+                    const url=new URL(location.href);
+                    if (worldTree) url.searchParams.set('worldTree','0');
+                    else url.searchParams.delete('worldTree');
+                    const key=does.place();
+                    if (key) url.searchParams.set('at',key);
+                    location.assign(url);
+                },
+            },
             { kind: 'slider', label: 'Time of day', least: 0, most: 23.98, step: 0.02, value: () => day.hours, said: () => day.clock, set: does.at },
             { kind: 'switch', label: 'Let the day run', key: 'day', state: () => day.running, act: () => day.toggle() },
             { kind: 'slider', label: 'Time of year', least: 0, most: 1, step: 0.002, value: () => season().year, said: () => dateOf(season().year, camera.eye[1] < 0), set: (year) => { season(Math.min(year, 0.9999)); } },
@@ -155,6 +168,10 @@ export function lightSection(light: Lighting): Section {
                 hint: 'What is bright goes softly to white and keeps its hue. Colours are quieter, and dark places lighter.',
             },
             {
+                kind: 'switch', label: 'Sky occlusion', state: () => light.now.skyline, act: () => light.set({ skyline: !light.now.skyline }),
+                hint: 'Samples the visible sky around ledges, cliffs and branches. Sun shadows work independently.',
+            },
+            {
                 kind: 'switch', label: 'Coloured light from the ground', state: () => light.now.colouredBounce, act: () => light.set({ colouredBounce: !light.now.colouredBounce }),
                 hint: 'Shade beside red rock, soil or snow has some of their colour.',
             },
@@ -168,13 +185,14 @@ export function lightSection(light: Lighting): Section {
             },
             {
                 kind: 'button', label: 'Reset light', act: () => light.reset(),
-                hint: 'Restores default sky bands, tone curve, bounce and shadow softness.',
+                hint: 'Restores the default sky, tone curve, bounce and shadow settings.',
                 confirm: {
                     title: 'Reset lighting settings?',
                     lead: 'This clears saved lighting preferences and restores:',
                     clears: [
                         'Air in twelve bands turned on',
                         'Tone of film (AgX) turned off (default tone curve)',
+                        'Sky occlusion turned on',
                         'Coloured bounce light from the ground turned on',
                         'Shadow softness and lighter shade returned to usual',
                     ],
@@ -190,10 +208,10 @@ export function lightSection(light: Lighting): Section {
  * so that no share is in force; `share` ends that. `room`: the store of the ground, times 1.5 GB; another one needs a new start. */
 export function qualitySection(settings: Settings, does: {
     size(): string; lines(): boolean; share(): void;
-    bench?(): void; cacheBrief?(): void;
+    bench?(): void;
     room?: { readonly now: number; readonly most: number; begin(times: number): void };
 }): Section {
-    const { room, bench, cacheBrief } = does, share = (name: keyof typeof SPAN, label: string, said: (q: Quality) => string, hint: string): Item =>
+    const { room, bench } = does, share = (name: keyof typeof SPAN, label: string, said: (q: Quality) => string, hint: string): Item =>
         ({ kind: 'slider', label, least: SPAN[name][0], most: SPAN[name][1], step: 0.05, value: () => settings.now[name], said: () => said(settings.now), set: (v) => settings.set({ [name]: v }), hint });
     let wanted = room?.now ?? 0, shadowed: Quality['shadows'] = 'all';
     const near = (n: number): string => String(INSIDE.find((s) => Math.abs(s - n) < 0.005) ?? n);
@@ -215,8 +233,7 @@ export function qualitySection(settings: Settings, does: {
                 keys: { shadows: () => { const { shadows } = settings.now; if (shadows !== 'none') shadowed = shadows; settings.set({ shadows: shadows === 'none' ? shadowed : 'none' }); } },
             },
             { kind: 'switch', label: 'Smooth over time', key: 'smooth', state: () => settings.now.smooth, act: () => settings.set({ smooth: !settings.now.smooth }), hint: 'Takes the stairs off edges. Without it, fewer lines are only stretched.' },
-            ...(bench ? [{ kind: 'button', label: 'Run benchmark', act: bench, hint: 'Runs the same 1080p performance test on every computer and formats a short summary to copy.' } as const] : []),
-            ...(cacheBrief ? [{ kind: 'button', label: 'Faster start-up', act: cacheBrief, hint: 'How to enlarge Chrome or Edge shader cache so visits start without recompiling.' } as const] : []),
+            ...(bench ? [{ kind: 'button', label: 'Run benchmark', act: bench, hint: 'Three flights in about 50 seconds, from ground level to orbit. Use the panel key to hide readouts. Results stay local unless you share them.' } as const] : []),
             {
                 kind: 'button', label: 'Reset quality',
                 act: () => { wanted = Math.min(2, room?.most ?? 2); shadowed = 'all'; does.share(); settings.reset(); },

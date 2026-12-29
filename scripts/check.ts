@@ -9,7 +9,8 @@ import { serve } from './serve.ts';
 
 interface Outcome { name: string; pass: boolean; detail: string }
 
-const only = process.argv[2]?.toLowerCase();
+// npm can split a quoted filter into separate words on Windows.
+const only = process.argv.slice(2).join(' ').trim().toLowerCase() || undefined;
 const named = (name: string): boolean => !only || only.split('|').some((w) => name.toLowerCase().includes(w));
 
 /** The page a visitor opens (index.html): behind its start-up screen until the ground is in, then the world and the panel,
@@ -39,13 +40,15 @@ async function checkPage(url: string): Promise<Outcome> {
                 && button.getAttribute('aria-expanded') === String(yes) && at('panel-body').inert !== yes && at('links').inert !== yes;
             expect(open(true), 'the panel did not come with its button');
             expect(!seen('about') && !seen('trouble'), 'the page shows trouble: ' + at('why').textContent + at('trouble').textContent);
-            const picker = at('panel').querySelector('select:has(option[value="pasture"])');
-            const rockStops = picker?.querySelectorAll('optgroup[label="Rocks"] option');
+            const picker = at('panel').querySelector('select:has(option[value="daybreak"])');
+            const tour = ['daybreak','buttresses','chapel','bloodline','heavens','upland','cirque','keystone','relic','windward'];
+            expect(picker?.value === tour[0] && picker.options.length === tour.length
+                && [...picker.options].every((o,i) => o.value === tour[i]), 'incorrect starting view or tour order');
+            const rocks = ['granite','gneiss','slate','limestone','sandstone','basalt','syenite','serpentinite',
+                'shale','dolomite','redbeds','andesite','organpipe','marl','ironstone','travertine'];
             const menu = window.mote.relocate();
-            expect(picker?.value === 'pasture' && rockStops?.length === 16
-                && [...rockStops].every((o, i) => menu[i] === (i + 1) + '. ' + o.value),
-                'the place picker and relocation list disagree');
-            expect(!at('geology') && !document.querySelector('select:not(#panel select):has(option[value="pasture"])'),
+            expect(rocks.every((rock,i) => menu[i] === (i+1)+'. '+rock), 'the rock surveys have changed order');
+            expect(!at('geology') && !document.querySelector('select:not(#panel select):has(option[value="daybreak"])'),
                 'a second place picker is floating over the world');
             const physics = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Physical snow'));
             expect(physics?.disabled && physics.getAttribute('aria-checked') === 'false', 'snow switch should be unavailable');
@@ -81,7 +84,7 @@ async function checkPage(url: string): Promise<Outcome> {
                 await new Promise((done) => setTimeout(done, 50));
             }
             expect(!window.mote.camera.walking && level?.checked, 'the eye does not fly at the start, with a level horizon');
-            expect(Math.abs(above - 30) < 2, 'the eye did not start near the ground: ' + above + ' m above it');
+            expect(Math.abs(above - 1.7) < 0.3, 'the eye did not start near the ground: ' + above + ' m above it');
             // B: free flight, and back; whichever is chosen is kept for the next visit.
             const flies = () => window.mote.camera.flight + ' ' + JSON.parse(localStorage.getItem('mote')).flight.flies;
             key('KeyB');
@@ -89,7 +92,7 @@ async function checkPage(url: string): Promise<Outcome> {
             expect(free?.checked && flies() === 'free free', 'B did not bring free flight, or it was not kept: ' + flies());
             key('KeyB');
             expect(flies() === 'level level', 'B did not bring level flight back: ' + flies());
-            // Y, as it is talked about: the key lets the year run at once, and its switch says so.
+            // The year shortcut and its panel switch must agree immediately.
             const time = at('time'), yearRuns = [...time.querySelectorAll('button')].find((b) => b.textContent.startsWith('Let the year run'));
             for (const on of [true, false]) {
                 key(shown.keys('year')[0]);
@@ -106,6 +109,16 @@ async function checkPage(url: string): Promise<Outcome> {
             const rate = [...numbers.querySelectorAll('button')].find((b) => b.textContent.startsWith('Frame rate'));
             rate?.click();
             expect(rate && !seen('rate') && rate.getAttribute('aria-checked') === 'false', 'the switch did not hide the frame rate');
+            const cinematic = window.mote.cinematic, cursor = () => getComputedStyle(at('view')).cursor;
+            const pointer = cursor();
+            expect(cinematic() === 0 && cinematic(true) === 0.16, 'recording mode did not start');
+            key('KeyH');
+            key('KeyV');
+            await frames(3);
+            expect(!seen('panel') && seen('rate') && cursor() === 'none' && !window.mote.renderer.watch,
+                'recording should leave only the frame rate and stop timing hidden readouts');
+            expect(cinematic(0.25) === 0.25 && cinematic(false) === 0 && open(true) && seen('panel')
+                && !seen('rate') && cursor() === pointer, 'recording mode lost the display preferences');
             rate?.click();
             expect(rate && seen('rate') && rate.getAttribute('aria-checked') === 'true', 'the switch did not show the frame rate again');
             expect(JSON.parse(localStorage.getItem('mote')).open.numbers === true, 'it was not kept that the section is open');
@@ -167,7 +180,7 @@ async function checkPage(url: string): Promise<Outcome> {
                 expect(window.mote.renderer.time > timeBefore && window.mote.renderer.time - timeBefore < 3,
                     'the shader clock jumped or stalled on wake: ' + timeBefore + ' to ' + window.mote.renderer.time);
             }
-            // The one-click 1080p benchmark runs all four stages, formats a tweetable summary <= 280 chars, and restores the visitor's view and settings.
+            // Run the three short shots, check the exact copy preview and return to the same view.
             {
                 const quality = at('quality');
                 if (!quality.open) quality.querySelector('summary').click();
@@ -176,11 +189,18 @@ async function checkPage(url: string): Promise<Outcome> {
                 const eyeBefore = [...window.mote.camera.eye];
                 const aheadBefore = [...window.mote.camera.view().ahead];
                 const shownBefore = [window.mote.renderer.shownWidth, window.mote.renderer.shownHeight];
-                const result = await window.mote.benchmark({ quick: true });
+                const flight = window.mote.benchmark({ quick: true, clean: true });
+                expect(at('bench').classList.contains('clean'), 'clean flight did not hide its titles');
+                const result = await flight;
                 expect(at('bench').open, 'benchmark dialog did not open');
-                expect(Boolean(result) && result.stages?.length === 4 && result.tweet?.length > 40 && result.tweet?.length <= 280
+                expect(Boolean(result) && result.stages?.length === 3 && result.stages.every(s => s.drawn === 1080)
+                    && result.tweet?.length > 40 && result.quick && result.tweet?.length <= 256
                     && at('bench-tweet').value === result.tweet && !at('bench-copy').disabled,
                     'benchmark result invalid: ' + JSON.stringify(result?.tweet));
+                expect(!at('bench-details').checked && !at('bench').classList.contains('clean'), 'unexpected sharing or display mode');
+                at('bench-details').click();
+                at('bench-details').click();
+                expect(at('bench-tweet').value === result.tweet, 'device details stayed in the preview');
                 at('bench-shut').click();
                 expect(!at('bench').open, 'benchmark dialog did not close');
                 await frames(2);
@@ -189,13 +209,6 @@ async function checkPage(url: string): Promise<Outcome> {
                 expect(moved < 0.05 && turned < 1e-3
                     && window.mote.renderer.shownWidth === shownBefore[0] && window.mote.renderer.shownHeight === shownBefore[1],
                     'benchmark did not restore visitor view or size: moved=' + moved + ' turned=' + turned);
-                const cacheBtn = [...quality.querySelectorAll('button')].find((b) => b.textContent.includes('Faster start-up'));
-                expect(Boolean(cacheBtn), 'no Faster start-up button in Quality and performance');
-                cacheBtn?.click();
-                expect(at('cache').open && at('cache-flags').textContent.includes('--gpu-program-cache-size-kb=262144'),
-                    'shader cache brief did not open with flags');
-                at('cache-done').click();
-                expect(!at('cache').open, 'shader cache brief did not close');
             }
             // Last, for nothing goes on after it: a frame that fails is told of. The picture once stood still without a word.
             camera.step = () => { throw new Error('this frame fails on purpose'); };
@@ -217,7 +230,7 @@ async function checkPage(url: string): Promise<Outcome> {
 const BEHIND = 'Keys pressed behind the loading screen neither hold it up nor do anything odd afterwards';
 async function checkBehind(url: string): Promise<Outcome> {
     const page = await openPage(url), wrong: string[] = [], said: string[] = [];
-    // One key after the other, down and up, from when the page listens until it is ready. The start-up screen gives up on ground that does not come after 30 s.
+    // The default stop is the same standing view as in checkPage, even with keys pressed during loading.
     // `sooner`: these all at once before that, while the programs are still being compiled.
     const start = async (words: string, sooner: readonly string[], codes: readonly string[], over: boolean): Promise<void> => {
         let began = 0;
@@ -260,7 +273,7 @@ async function checkBehind(url: string): Promise<Outcome> {
             const list = document.getElementById('keys'), shut = document.getElementById('panel').classList.contains('shut');
             if (list.open) list.close();
             for (let i = 0; i < 80 && camera.walking; i++) await new Promise((done) => setTimeout(done, 50));
-            if (camera.walking || camera.flight !== 'level' || !(Math.abs(walker.clearance - 30) < 2)) wrong.push('the eye does not fly level near the ground: ' + camera.flight + ', on foot ' + camera.walking + ', ' + walker.clearance + ' m up');
+            if (camera.walking || camera.flight !== 'level' || !(Math.abs(walker.clearance - 1.7) < 0.3)) wrong.push('the eye does not fly level near the ground: ' + camera.flight + ', on foot ' + camera.walking + ', ' + walker.clearance + ' m up');
             if (shut || !look.shadows || time() !== hours || camera.held.size) wrong.push('panel shut ' + shut + ', shadows ' + look.shadows + ', the day runs ' + (time() !== hours) + ', keys held ' + [...camera.held]);
             localStorage.removeItem('mote');
             return wrong;

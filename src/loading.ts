@@ -31,7 +31,6 @@ export class Loading {
     private step: Step = 'card';
     private raf = 0;
     private lastDraw = 0;
-    private shadersBegan = 0;
 
     /** The hints name keys (`data-keys`): each gets what is printed on the one that does it now. What has no key any more is not hinted at. */
     name(keys: Keys): void {
@@ -44,7 +43,6 @@ export class Loading {
 
     /** Moves on to `step`, marking those before it done. */
     begin(step: Step, detail?: string): void {
-        if (step === 'shaders' && this.shadersBegan === 0) this.shadersBegan = performance.now();
         this.step = step;
         const here = ORDER.indexOf(step);
         for (const item of this.root.querySelectorAll<HTMLLIElement>('#steps li')) {
@@ -80,10 +78,6 @@ export class Loading {
         if (start.asked > 0) this.detail('shaders', `${start.made} of ${start.asked}`);
         if (this.step === 'shaders' && start.asked > 0) {
             this.share(start.made / start.asked);
-        }
-        if (this.step === 'shaders' && this.shadersBegan > 0 && performance.now() - this.shadersBegan >= 2500) {
-            const hint = document.getElementById('cache-hint');
-            if (hint && hint.hidden) hint.hidden = false;
         }
     }
 

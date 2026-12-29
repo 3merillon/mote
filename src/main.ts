@@ -89,8 +89,8 @@ async function start(loading: Loading): Promise<void> {
     const stage = await (options.get('scene') === 'marbles' ? marbles : ground)(gpu, renderer, camera, listed);
     let started = false;
 
-    // Every pixel of the window is drawn unless fewer lines are asked for: the owner times the real 4K picture, and a
-    // picture drawn smaller and stretched hid what 4K costs. 0 means the share of the window's own lines that the settings say.
+    // With no height override, the quality setting controls resolution.
+    // High draws at native resolution, including on 4K displays.
     let lines = options.has('height') ? Math.round(number('height', 0)) : 0;
     let pace = new Pace();
     // In the screen's own pixels. A size of the page times its scale is a rounding off at 125 or 150 %, and a window moved to a screen of another scale never heard of it.
@@ -123,35 +123,8 @@ async function start(loading: Loading): Promise<void> {
         try { return context.getCurrentTexture().createView(); }
         catch { reconfigure(); return context.getCurrentTexture().createView(); }
     };
-    const cacheBox = document.getElementById('cache') as HTMLDialogElement | null;
-    const openCacheBrief = (): void => {
-        camera.releaseKeys();
-        document.exitPointerLock?.();
-        const said = document.getElementById('cache-said');
-        if (said) said.textContent = '';
-        if (cacheBox && !cacheBox.open) cacheBox.showModal();
-    };
-    if (cacheBox) {
-        for (const id of ['cache-shut', 'cache-done']) document.getElementById(id)?.addEventListener('click', () => cacheBox.close());
-        for (const button of cacheBox.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
-            button.addEventListener('click', () => {
-                const targetId = button.dataset.copy ?? '';
-                const text = document.getElementById(targetId)?.textContent?.trim() ?? '';
-                const said = document.getElementById('cache-said');
-                const message = button.dataset.copied ?? 'Copied to the clipboard.';
-                void navigator.clipboard?.writeText?.(text).then(
-                    () => { if (said) said.textContent = message; },
-                    () => { if (said) said.textContent = 'Select the text above and press Ctrl+C to copy.'; },
-                );
-            });
-        }
-    }
-    const benchDialog = stage.bench ? new BenchDialog({
-        gpu, renderer, camera, settings, format, benchStage: stage.bench,
-        currentView,
-        getLines: () => lines,
-        setLines: (v) => { lines = v; },
-        fit,
+    const benchDialog = stage.room ? new BenchDialog(keys, {
+        gpu, renderer, canvas, terrainBytes: stage.room.bytes, currentView, fit,
         setPaused: (on) => {
             benching = on;
             camera.releaseKeys();
@@ -179,7 +152,6 @@ async function start(loading: Loading): Promise<void> {
             share: () => { lines = 0; },
             room: stage.room,
             ...(benchDialog ? { bench: () => { camera.releaseKeys(); void benchDialog.openAndRun(); } } : {}),
-            ...(cacheBox ? { cacheBrief: openCacheBrief } : {}),
         }),
         handsSection(camera, { list: listed, keep: () => keepFlight(camera) }),
     ], resetDefaults);
@@ -203,10 +175,18 @@ async function start(loading: Loading): Promise<void> {
     const told = renderer.timer.onWhole;
     renderer.timer.onWhole = (ms) => {
         told?.(ms);
-        if (started && lines === 0 && settings.now.inside === 0 && pace.hear(stage.load?.() ?? ms)) fit();
+        if (started && !benching && lines === 0 && settings.now.inside === 0 && pace.hear(stage.load?.() ?? ms)) fit();
     };
 
     window.mote = { ...leversOf({ gpu, renderer, camera, light, settings,
+        cinematic: (value) => {
+            const delay = camera.cinematic(value);
+            if (value !== undefined) {
+                panel.recording(delay > 0);
+                canvas.style.cursor = delay ? 'none' : '';
+            }
+            return delay;
+        },
         watch: (on) => { watched = on ?? watched; return watched; },
         height: (value) => { if (value === 0 || (value && value >= 90)) { lines = Math.round(value); fit(); } return renderer.height; },
         benchmark: (opts) => (benchDialog ? benchDialog.openAndRun(opts) : Promise.resolve(null)),
@@ -260,6 +240,10 @@ async function start(loading: Loading): Promise<void> {
         renderer.watch = watched || panel.measuring || renderer.timer.onFrame !== null || (started && (stage.learning?.() ?? false));
         if (!started && building) {
             renderer.buildStep(camera.view());
+        } else if (started && stage.arriving?.()) {
+            // Keep making the new ground and its shadows, with no old colour
+            // history in the first presented frame at the new position.
+            renderer.frame(camera.view(), null);
         } else {
             renderer.frame(camera.view(), currentView());
         }

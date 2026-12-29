@@ -17,7 +17,7 @@ export const byId = <T extends HTMLElement>(id: string): T => {
     return element as T;
 };
 
-/** `hint`: a sentence for whoever rests on it with the mouse, and for screen readers. `when`: only then is it there. */
+/** `hint` supplies the tooltip and accessible description. `when` controls visibility. */
 interface Named { readonly label: string; readonly hint?: string; readonly when?: () => boolean }
 /** What a reset confirmation dialog explains before clearing or restoring settings. */
 export interface ConfirmSpec {
@@ -66,7 +66,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, about: Partial<HTML
     return element;
 };
 const write = (at: HTMLElement, text: string): void => { if (at.textContent !== text) at.textContent = text; };
-/** After a click with the mouse the keys go back to flying: a button that kept the focus would take the space bar. Whoever came by keyboard stays where they are. */
+/** Release focus after a mouse click so Space controls flight. Preserve focus for keyboard navigation. */
 export const letGo = (event: MouseEvent): void => { if (event.detail > 0 && event.currentTarget instanceof HTMLElement) event.currentTarget.blur(); };
 
 export class Panel {
@@ -86,6 +86,7 @@ export class Panel {
     private open: boolean;
     /** Whether the start-up screen has gone and the panel been shown once. */
     private shown = false;
+    private filming = false;
     private rateShown: boolean;
 
     constructor(keys: Keys, kept: Kept, sections: readonly Section[], resetAll?: () => void) {
@@ -110,10 +111,10 @@ export class Panel {
                 lead: 'This clears all saved mote.gs data in your browser and reloads the page:',
                 clears: [
                     'Quality preset (High), 100 % internal resolution, 3 GB ground store and all shadow and smoothing settings',
-                    'Lighting preferences (sky colour bands, tone curve, ground bounce, shadow softness and shade lift)',
+                    'Lighting preferences (sky colour bands, sky occlusion, tone curve, ground bounce, shadow softness and shade lift)',
                     'All remapped keys, learned keyboard letters, mouse speed, mouse inversion and saved flight mode',
                     'Panel state and URL overrides (?room, ?height, ?at)',
-                    'Boulder pasture at 08:42, midyear, automatic weather and default snow settings',
+                    'The opening view at its own time of day, midyear, automatic weather and default snow settings',
                 ],
                 action: 'Reset all and reload',
             };
@@ -137,8 +138,14 @@ export class Panel {
         this.refresh();
     }
 
+    /** Keep both display preferences for the end of the recording. */
+    recording(on: boolean): void {
+        this.filming = on;
+        this.place();
+    }
+
     /** Whether any of it can be seen. */
-    get visible(): boolean { return this.shown && this.open; }
+    get visible(): boolean { return this.shown && this.open && !this.filming; }
     /** Whether the numbers can be: only then is each pass timed. */
     get measuring(): boolean { return this.visible && this.numbers.open; }
 
@@ -146,6 +153,7 @@ export class Panel {
     press(code: string): boolean {
         const name = this.keys.of(code), act = name && this.does.get(name);
         if (!act || !(this.shown || EARLY.includes(name))) return false;
+        if (this.filming && (name === 'panel' || name === 'rate' || name === 'keys')) return true;
         this.run(act);
         return true;
     }
@@ -210,11 +218,11 @@ export class Panel {
         const key = called(this.keys.first('panel'));
         this.toggler.title = `${this.open ? 'Hide' : 'Show'} the panel${key && ` (${key})`}`;
         if (!this.shown) return;
-        this.root.hidden = false;
+        this.root.hidden = this.filming;
         this.root.classList.toggle('shut', !this.open);
         for (const part of this.inside) part.inert = !this.open;
         this.toggler.setAttribute('aria-expanded', String(this.open));
-        this.rateText.hidden = !this.rateShown;
+        this.rateText.hidden = !this.rateShown && !this.filming;
         this.refresh();
     }
 
@@ -374,10 +382,6 @@ export const count = (n: number): string => n.toLocaleString('en-GB');
 export function showTrouble(message: string): void {
     seen.set(message, (seen.get(message) ?? 0) + 1);
     tellTrouble();
-}
-/** Unless what they say is no longer so. */
-export function takeBack(message: string): void {
-    if (seen.delete(message)) tellTrouble();
 }
 function tellTrouble(): void {
     const box = byId('trouble');

@@ -15,13 +15,14 @@ const SHOWN = { everything: 'everything', pages: 'showPages', magenta: 'magenta'
 /** What they turn. `watch` and `height` are the page's own: whether each pass is timed, and how many lines are drawn. */
 export interface Turned {
     readonly gpu: Gpu; readonly renderer: Renderer; readonly camera: Camera; readonly light: Lighting; readonly settings: Settings;
+    cinematic(value?: boolean | number): number;
     watch(on?: boolean): boolean;
     height(lines?: number): number;
-    benchmark?(options?: { quick?: boolean }): Promise<unknown>;
+    benchmark?(options?: { quick?: boolean; clean?: boolean }): Promise<unknown>;
     reset?(): void;
 }
 
-export function leversOf({ gpu, renderer, camera, light, settings, watch, height, benchmark, reset }: Turned): Record<string, unknown> {
+export function leversOf({ gpu, renderer, camera, light, settings, cinematic, watch, height, benchmark, reset }: Turned): Record<string, unknown> {
     const { look } = renderer;
     const lever = <K extends 'radius' | 'spacing' | 'widest' | 'blend' | 'detail' | 'build' | 'bounce' | 'exposure'>(name: K) => (value?: number): number => {
         if (value !== undefined && value > 0) look[name] = value;
@@ -53,24 +54,25 @@ export function leversOf({ gpu, renderer, camera, light, settings, watch, height
         /** How soft shadows are, times what the breadth of the sun makes them. */
         softness: (value?: number) => { if (value !== undefined) light.set({ softness: value }); return look.softness; },
         haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
-        skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },
+        skyline: (on?: boolean) => { if (on !== undefined) light.set({ skyline: on }); return look.skyline; },
         upscale: (on?: boolean) => { if (on !== undefined) settings.set({ smooth: on }); return look.upscale; },
         /** One of the sets, or any of the values that make one: src/quality.ts. */
         quality: (wanted?: Preset | Partial<Quality>) => { if (wanted !== undefined) settings.set(wanted); return { set: settings.preset ?? 'own', ...settings.now }; },
-        /** Has each pass timed although no numbers are shown, for whoever reads `renderer.timer`. */
+        /** Keep pass timings available through `renderer.timer` while the panel is hidden. */
         watch,
         sharpen: (value?: number) => { if (value !== undefined && value >= 0 && value <= 1) renderer.upscaler.sharpness = value; return renderer.upscaler.sharpness; },
         history: (frames?: number) => { if (frames !== undefined && frames >= 1) renderer.upscaler.most = frames; return renderer.upscaler.most; },
         ages: (on?: boolean) => { renderer.upscaler.showAge = on ?? renderer.upscaler.showAge; return renderer.upscaler.showAge; },
         shownDetail: (share?: number) => { if (share !== undefined && share >= 0 && share <= 1) look.shownDetail = share; return look.shownDetail; },
         height,
-        benchmark: (options?: { quick?: boolean }) => (benchmark ? benchmark(options) : Promise.resolve(null)),
+        benchmark: (options?: { quick?: boolean; clean?: boolean }) => (benchmark ? benchmark(options) : Promise.resolve(null)),
         reset: () => reset?.(),
         sun: (x?: number, y?: number, z?: number) => {
             if (x !== undefined && y !== undefined && z !== undefined) look.sun = [x, y, z];
             return look.sun;
         },
         errors: gpu.errors,
+        cinematic,
         camera, renderer, gpu,
     };
 }

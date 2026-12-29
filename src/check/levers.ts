@@ -1,7 +1,4 @@
-/**
- * WHY: whoever turns something in the browser's console has README.md to go by. A lever without a line there is one that nobody finds, and a value that has moved on in the code alone sends people
- * back to a picture that never was. So the tables are read here beside the levers themselves.
- */
+/** Check that the README lists each public console control and its default value. */
 import README from '../../README.md?raw';
 import { DEFAULT_LOOK } from '../gpu/look.ts';
 import { leversOf, type Turned } from '../levers.ts';
@@ -12,7 +9,7 @@ import { must } from './tools.ts';
 /** What is missing from this text or wrong in it. */
 function wrongs(readme: string): string[] {
     const said: string[] = [], all = Object.keys(leversOf({ renderer: { look: { ...DEFAULT_LOOK }, upscaler: {} }, gpu: { errors: [] } } as unknown as Turned));
-    // Those of the ground can only be had with a card: from the text, as they stand in `levers`.
+    // Read the terrain controls from source so the check runs without a GPU.
     const own = /\n( +)levers: \{\n([\s\S]*?)\n\1\},/.exec(STAGE)![2]!, step = /^ */.exec(own)![0];
     for (const line of own.split('\n').filter((l) => l.startsWith(step)).map((l) => l.slice(step.length))) {
         if (/^\w/.test(line)) for (const part of line.includes('(') ? [line] : line.split(', ')) all.push(/^\w+/.exec(part)![0]);
@@ -38,7 +35,7 @@ export async function leverChecks(check: Check): Promise<void> {
     await check('README names every lever, with the value each starts at', async () => {
         const said = wrongs(README);
         must(said.length === 0, said.join('; '));
-        // And it can see: a lever without its line, and a value that has moved.
+        // Verify that removing a documented control actually fails the check.
         const spoilt = wrongs(README.replace(/\n\| `mote\.haze[^\n]*/, ''));
         must(spoilt.some((s) => s.includes('haze has no line')), 'Did not catch a missing haze lever');
         return 'all of them';

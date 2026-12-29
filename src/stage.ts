@@ -3,20 +3,10 @@
  */
 import type { Panel, Section } from './panel.ts';
 
-export interface BenchStage {
-    readonly roomShare: number;
-    snapshot(): unknown;
-    restore(saved: unknown): Promise<void>;
-    configureStage(spec: { place: string; hours: number; year: number; govern: boolean; above: number; pitch: number; flySpeed: number }): Promise<void>;
-    stepStage(seconds: number, gap: number, flySpeed: number): void;
-    ready(): boolean;
-}
-
 /** What a scene adds to the page. */
 export interface Stage {
     readonly sections: readonly Section[];
     readonly levers: Readonly<Record<string, unknown>>;
-    readonly bench?: BenchStage;
     /** How much of the first ground is in, 0 to 1, a few frames late. 1: the start-up screen may go. */
     settled(): number;
     /** Behind the start-up screen only the ground is made at first (`Renderer.buildStep`), until the eye has come down to it. */

@@ -2,6 +2,7 @@
  * WHY: says what the passes cost, the same way every time. Frames run back to back, so the card keeps
  * its full speed, and each figure is the median of many frames.
  */
+import { browserTag, gpuTag } from './report.ts';
 import { Camera, type Vec3 } from '../camera.ts';
 import { openGpu, type Gpu } from '../gpu/device.ts';
 import { Renderer } from '../gpu/frame.ts';
@@ -233,7 +234,7 @@ async function run(): Promise<Report> {
         scene.destroy();
     }
     const { rows: groundRows, upscale } = await ground(gpu, renderer, camera);
-    return { card: gpu.card, atomicsBits: gpu.atomics64 ? 64 : 32, browser: navigator.userAgent, size: `${renderer.width} x ${renderer.height}`, rows, ground: groundRows, upscale, rays: await rays(gpu), errors: gpu.errors };
+    return { card: gpuTag(gpu.info), atomicsBits: gpu.atomics64 ? 64 : 32, browser: browserTag(navigator.userAgent), size: `${renderer.width} x ${renderer.height}`, rows, ground: groundRows, upscale, rays: await rays(gpu), errors: gpu.errors };
 }
 
 run().then((report) => {

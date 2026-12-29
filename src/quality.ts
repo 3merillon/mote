@@ -1,9 +1,4 @@
-/**
- * WHY: how much is drawn, in the few values a person can judge by eye, and five sets of them to begin with. Each is a share of what the
- * engine is made for, so 1 is always the usual, whatever figure stands behind it. Only what changes the time a frame takes on the card
- * is here. Other
- * figures are levers on `window.mote`.
- */
+/** Presets and adjustable rendering costs. A factor of one matches the High preset. */
 import { DEFAULT_LOOK, type Look } from './gpu/look.ts';
 import { group, oneOf, within, type Kept } from './store.ts';
 

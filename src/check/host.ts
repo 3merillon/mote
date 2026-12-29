@@ -2,7 +2,7 @@
  * WHY: what the page works out for itself, proved without a card: numbers that are written down although they follow from others, and the times of the passes, over a card that only pretends to work.
  * `node scripts/hands.ts` runs these in seconds; the full run has them too.
  */
-import { browserTag, formatBenchTweet, gpuTag, parseBenchTweet, type BenchResult } from '../bench/profile.ts';
+import { browserTag, formatBenchTweet, gpuTag, parseBenchTweet, type BenchResult } from '../bench/report.ts';
 import type { Gpu } from '../gpu/device.ts';
 import { PassTimer } from '../gpu/timing.ts';
 import type { Check } from './hands.ts';
@@ -55,6 +55,13 @@ export async function hostChecks(check: Check): Promise<void> {
             const frames = async (n: number, of: (i: number) => typeof passes): Promise<void> => {
                 for (let i = 0; i < n; i++) { passes = of(i); timer.begin(true); for (const [name] of passes) timer.pass(name); timer.collect(); for (let k = 0; k < 4; k++) await Promise.resolve(); }
             };
+            // A readback that arrives after a change of speed belongs to its original frame.
+            let fast = 0;
+            timer.onWhole = ms => { fast += ms; };
+            const pending = frames(1, () => [['shade', 3]]);
+            timer.onWhole = null;
+            await pending;
+            must(fast === 3, 'Missing time for the last fast frame');
             const ground = ['shade', 3] as const, build = ['build', 2] as const, seldom = ['charts', 6] as const;
             await frames(300, (i) => (i % 3 === 0 ? [ground, build, seldom] : [ground, build]));
             const on = new Map(timer.mean);
@@ -67,40 +74,27 @@ export async function hostChecks(check: Check): Promise<void> {
         } finally { [all['GPUBufferUsage'], all['GPUMapMode']] = had; }
     });
 
-    await check('The shareable 1080p benchmark summary stays within 280 characters and parses back', async () => {
-        const sampleStages: BenchResult['stages'] = [
-            { id: 'terrain', label: 'Terrain 1080p', drawn: '1920x1080', fps: 94, meanMs: 10.64, p99Ms: 13.82, splatsM: 6.4, passes: { ground: 1.42, light: 2.18, shade: 2.93 } },
-            { id: 'upscale', label: 'Upscale 67%', drawn: '1280x720', fps: 142, meanMs: 7.04, p99Ms: 8.91, splatsM: 5.9, passes: null },
-            { id: 'cliffs', label: 'Cliffs 1080p', drawn: '1920x1080', fps: 168, meanMs: 5.95, p99Ms: 7.20, splatsM: 4.8, passes: null },
-            { id: 'stream', label: 'Stream 1080p', drawn: '1920x1080', fps: 88, meanMs: 11.36, p99Ms: 15.10, splatsM: 6.1, passes: null },
-        ];
-        const shortLine = formatBenchTweet({
-            version: 'v1',
-            gpu: gpuTag({ card: 'nvidia ampere', info: { vendor: 'nvidia', architecture: 'ampere', description: 'NVIDIA GeForce RTX 3080 (TM) Graphics', maxBufferGb: 2 } }),
-            atomicsBits: 64,
-            roomGb: 3,
-            timed: true,
-            browser: browserTag('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/159.0.0.0 Safari/537.36'),
-            stages: sampleStages,
-        });
-        const parsedShort = parseBenchTweet(shortLine);
-        must(shortLine.length <= 280 && parsedShort !== null && parsedShort.gpu === 'RTX 3080' && parsedShort.browser === 'Chrome 159 Win'
-            && parsedShort.terrain.fps === 94 && parsedShort.upscaleFps === 142 && parsedShort.cliffsFps === 168 && parsedShort.streamFps === 88
-            && parsedShort.passes !== null && Math.abs(parsedShort.passes.ground - 1.4) < 1e-6, `short summary failed: ${shortLine}`);
-
-        const longGpu = 'Ultra Verbose Custom Workstation Graphics Processor Architecture Series 9999 XTX Extreme Edition With 128Bit Memory Bus And Extra Words';
-        const longLine = formatBenchTweet({
-            version: 'v1',
-            gpu: longGpu,
-            atomicsBits: 32,
-            roomGb: 1.5,
-            timed: false,
-            browser: browserTag('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 Chrome/158.0.0.0 Edg/158.0.2.1'),
-            stages: [{ ...sampleStages[0], passes: null }, sampleStages[1], sampleStages[2], sampleStages[3]],
-        });
-        const parsedLong = parseBenchTweet(longLine);
-        must(longLine.length <= 280 && parsedLong !== null && parsedLong.atomicsBits === 32 && !parsedLong.timed && parsedLong.browser === 'Edge 158 Mac' && parsedLong.passes === null,
-            `long summary (${longLine.length} chars) failed: ${longLine}`);
-        return `short ${shortLine.length} chars, verbose card ${longLine.length} of 280 chars, both round-trip cleanly`;
+    await check('The flight summary uses recognised labels, fits in one post and parses back', async () => {
+        const info = { vendor: 'nvidia', architecture: 'ampere', description: 'NVIDIA GeForce RTX 3080 (TM) | private-name #01234', maxBufferGb: 2 };
+        const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/159.0.0.0 private-name';
+        const sample: Omit<BenchResult, 'tweet'> = {
+            version: 'v4', escapeFps: 138, gpu: gpuTag(info), browser: browserTag(ua), quick: false,
+            atomicsBits: 64, roomGb: 3.1, timed: true, meanMs: 10.64, p99Ms: 13.82, shown: 60,
+            stages: [94, 142, 88].map(fps => ({ fps, name: 'Test', drawn: 1080, meanMs: 10, p99Ms: 12, shown: 60 })),
+            passes: { ground: 1.42, light: 2.18, draw: 2.93 },
+        };
+        const line = formatBenchTweet(sample);
+        const parsed = parseBenchTweet(line);
+        must(line.length <= 256 && !/private|3080|159|Win/.test(line) && parsed?.gpu === 'NVIDIA Ampere' &&
+            parsed.browser === 'Chrome' && parsed.fps.join() === '94,142,88' && parsed.escapeFps === 138 && parsed.passes?.ground === 1.4, line);
+        const detailed = formatBenchTweet({ ...sample, gpu: gpuTag(info, true), browser: browserTag(ua, true),
+            quick: true, escapeFps: null, timed: false, atomicsBits: 32, passes: null });
+        const other = parseBenchTweet(detailed);
+        must(detailed.length <= 256 && !/private|01234/.test(detailed) && other?.quick === true && other.gpu === 'NVIDIA RTX 3080' &&
+            other.browser === 'Chrome 159 Win' && other.atomicsBits === 32 && !other.timed && !other.passes, detailed);
+        must(gpuTag({ ...info, vendor: 'private' }, true) === 'WebGPU' &&
+            gpuTag({ ...info, description: 'unknown-private', architecture: 'test-private' }, true) === 'NVIDIA' &&
+            !parseBenchTweet(line + ' | extra'), 'unrecognised fields');
+        return line.length + ' characters, plus an optional hardware breakdown';
     });
 }

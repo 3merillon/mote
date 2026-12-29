@@ -1,6 +1,6 @@
 /**
- * WHY: `npm run bench`. Times the passes in real Chrome. A card that is busy with something else gives
- * wrong numbers and gets in the owner's way, so this looks first and leaves a busy card alone.
+ * Time the rendering passes in Chrome. A shared GPU distorts the results,
+ * so check for an existing workload before starting a benchmark.
  */
 import { execFileSync } from 'node:child_process';
 import type { Report } from '../src/bench/bench.ts';
