@@ -5,12 +5,12 @@
  */
 import type { Vec3 } from '../camera.ts';
 import { bind, computeProgram } from '../gpu/programs.ts';
-import { PLACES } from '../world/places.ts';
+import { PLACES, VISITS } from '../world/places.ts';
 import type { Tools } from './light.ts';
 
 const SPOTS = 1 << 16;
 /** Steep mountains, all of them. The last: high ones just below where the snow stays. */
-const STEEP: Record<string, Vec3> = { cliff: PLACES.cliff.at as Vec3, gneiss: PLACES.gneiss.at as Vec3, high: [-0.591035, -0.617194, -0.519373] };
+const STEEP: Record<string, Vec3> = { cliff: PLACES.cliff.at as Vec3, gneiss: VISITS.gneiss.at as Vec3, high: [-0.591035, -0.617194, -0.519373] };
 
 export async function screeChecks(t: Tools): Promise<void> {
     const { gpu, ground, renderer, check, must, read, stand, settle } = t;

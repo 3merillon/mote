@@ -1,7 +1,5 @@
 /**
- * WHY: which light the picture is drawn in. The air of twelve bands and the AgX tone curve change how every colour looks, and the colours of leaves, rock and
- * snow were chosen under what was there before: so the page begins with that, and whoever likes the other better turns it on in the panel, where it stays.
- * Apart from the quality (quality.ts): none of it costs time.
+ * The sky starts with twelve bands. Keep an explicit lighting choice across visits.
  */
 import { DEFAULT_LOOK, type Look } from './gpu/look.ts';
 import { group, within, type Kept } from './store.ts';

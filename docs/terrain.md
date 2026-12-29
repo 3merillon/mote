@@ -4,10 +4,23 @@ Start in [world/rocks.ts](../src/world/rocks.ts) to change a rock. In the browse
 `mote.go('sandstone')` takes you to a representative outcrop. `mote.rock('sandstone')` reads its
 settings and `mote.rocks()` reads the rules shared by the catalogue. Passing changes rebuilds the ground.
 
-Use `mote.relocate()` to list the sixteen stops. `mote.relocate(2)` goes to the second one and
-`mote.relocate('gneiss', 'foot')` lands you on an outcrop. Use `[` and `]` to move through the tour,
-`\` to hide or show it, and **Relief** to compare erosion at the same spot. On a particular rock,
-`erosion` sets how strongly the minerals that colour its streaks stand out from the surface.
+Open **Place, time and season** in the panel. The world starts above Boulder pasture with twelve
+sky bands enabled. The first sixteen entries of `mote.relocate()` are the rock catalogue, ordered by
+stable ID. `mote.relocate(2)` visits gneiss and `mote.relocate('gneiss', 'foot')` lands on the outcrop.
+Use `'air'` or `'ridge'` for other heights over surveyed ground. A stop with only a sea-level altitude
+keeps its overlook for those options. R returns to the selected place. The picker lives in the panel.
+
+For a short flight, start at `?at=pasture`, turn back over the boulders and check that the slope stays
+continuous. Try `?at=span` and fly under the roof. Watch the far wall for light leaks, then look up
+for large discs as the ceiling comes closer. At `?at=snowline` drag the season through the thaw and
+check for a hard moving outline. At `?at=rings` look for stray bark on ordinary soil. Use `?at=strand`
+to zoom across the coast and `?at=trench` to follow the dry ocean floor. There is no water pass.
+
+`VISITS` in `world/places.ts` supplies the interactive cameras. Keep the reference directions in
+`PLACES` for comparisons across versions. After a change to relief, survey the ground again.
+The rock-stop check samples a 128 m square at each outcrop. The colour check samples farther afield,
+using the same sixteen stops and seven historical regions. For each material, `erosion` sets how
+strongly the minerals in its streaks stand out from the surface.
 
 ## From a field to a picture
 
@@ -17,6 +30,8 @@ names its dependencies. [gpu/programs.ts](../src/gpu/programs.ts) combines those
 | Change | Start here | What must keep working |
 | --- | --- | --- |
 | Extent and spacing of terrain | `world/ground.ts`, `forest.wgsl`, `choose.wgsl`, `show.wgsl` | The spatial tree groups eight child bricks. Keep siblings together and leave the parent visible until its replacement is ready. Movement prediction comes from `world/looking.ts` and `world/walker.ts`. |
+| Ranges and drainage | `field.wgsl`, `refine.wgsl` | Keep the broad uplift radial. Reuse the regional waves for the ridge, tributary and trench terms. The channels approximate erosion without simulating flow. |
+| Natural arches | `refine.wgsl`, `bands.wgsl` | Check both banks against parent heights, then follow a strong bed out from the higher bank. Carry the footing through refinement so the span survives a change of level. |
 | Shape of a cliff | `world/rocks.ts`, `field.wgsl`, `blocks.wgsl`, `bands.wgsl` | Neighbours must agree on their shared samples. A shape change also affects the collision field, the shadow caster and where stones can stand. |
 | Refinement | `refine-core.wgsl`, `refine.wgsl`, `refine-plain.wgsl`, `refine-more.wgsl` | Shared formulas belong in the core. A brick with simple ground can take the shorter path only if its field and saved material data agree with the full path. A discarded field must rebuild exactly. |
 | Stones and rubble | `gather.wgsl`, `stones.wgsl`, `stone-form.wgsl`, `scree.wgsl`, `gravel.wgsl` | Gather reads supporting ground once per distinct support. Check both sides of a brick boundary, including where an older stone has joined the field. |

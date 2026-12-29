@@ -636,7 +636,12 @@ fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
         let moss = 0.5 + kept(3.0, h) * 0.5 * own_.moss;
         // In large cells the height is that of the waves: the same that the winter's snow asks for. With that of the splat itself the snow kept another outline at each
         // size of cells, and lines ran over the planet as one flew out.
-        var place_ = place_of(spot, h, land, high_in(normalize(metres(spot)), land.relief, high, h), n, grain, waves, rock, moss, beds_in(list, high, land, h, own_));
+        let radial = normalize(metres(spot));
+        var heights = high_in(radial,land.relief,high,h);
+        // The coarse colour belongs to the surface at the far end of the
+        // slide. A few metres of shelf relief can change the entire material.
+        heights.y += h * (dot(q-p,radial) + left) * (1.0-smoothstep(LAND_FROM.x,LAND_FROM.y,2.0*A_PIXEL*h));
+        var place_ = place_of(spot, h, land, heights, n, grain, waves, rock, moss, beds_in(list, high, land, h, own_));
         if (job.level >= FANS_SEEN) { place_.fans += fans_shown(place_, hollows_between(list, spot, p, job.level), spot, h); }
         let elder_place = for_parent(place_);
         let stuff = stuff_of(lies_in(place_, 0u));

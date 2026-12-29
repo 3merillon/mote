@@ -11,7 +11,7 @@ import { LIST_BYTES } from './figures.ts';
 const PART = 2048;      // nodes at a time
 
 /** The pass that refines, but the fields it makes go to a store of their own, binding 4. */
-export const refineElsewhere = (gpu: Gpu, constants: Record<string, number> = {}): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine', { constants, change: (text) => {
+export const refineElsewhere = (gpu: Gpu, constants: Record<string, number> = {}, entry = 'main'): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine', { entry, constants, change: (text) => {
     const store = /\bfield\[([^\]\n]+)\]\s*=(?!=)/g;
     const changed = text.replace(store, 'fresh[$1] =')
         .replace('\n@compute', '\n@group(0) @binding(4) var<storage, read_write> fresh : array<u32>;\n@compute');

@@ -62,7 +62,7 @@ made on the graphics card, from the field that defines the world, at the moment 
 - **Checked against the truth.** `npm run check` compiles every shader in real Chrome on the real card and compares the
   picture, pixel by pixel, with exact spheres and with rays marched through the same ground.
 
-In Chrome 159 on an RTX 3080 with 64-bit atomics, median GPU time at 1920 x 1080 was 4.1 ms at the start,
+For the 1.1 build in Chrome 159 on an RTX 3080 with 64-bit atomics, median GPU time at 1920 x 1080 was 4.1 ms at the start,
 7.4 ms during a fast flight and 10.5 ms with the sun moving quickly over a ridge. Before the 1.1 optimisations,
 the two standing views in `npm run bench` took 11.8 and 15.4 ms at native 4K or 6.3 and 8.3 ms drawing 1440 lines
 with the ground prepared for 4K. [Measurement notes](docs/log.md) describe the views and limits of these comparisons.
@@ -73,8 +73,8 @@ each brick's field made in one workgroup, and fields that are let go and made ag
 GB. What was done and what it brought, piece by piece: [docs/performance-pass.md](docs/performance-pass.md).
 
 The coloured light that ground throws back is Yowshi's too ([#12](https://github.com/3merillon/mote/pull/12)), and so are the
-quicker way to make plain ground and shadow charts that hold twice as many bounds in the same room. Key Y shows another sky
-of the same pull request: air worked out in twelve bands of light, with the AgX curve.
+quicker way to make plain ground and shadow charts that hold twice as many bounds in the same room. The same pull request brought a sky computed in twelve bands of light and the AgX tone curve.
+The twelve-band sky starts on. Key Y switches the sky, and the Lighting panel controls the tone curve.
 
 Ava ([@Ava14281](https://github.com/Ava14281)) built a living planet on mote in [#13](https://github.com/3merillon/mote/pull/13):
 seeded worlds and the real Earth, an open sea and breakers on the shore, forests, grass and flowers out to the horizon, clouds
@@ -148,6 +148,8 @@ The panel has a section each for flight, for place and time, for the light, for 
 numbers. The passes on the card are timed only while the numbers are shown, and for a few seconds until mote knows what making ground costs on your card. What you set there is kept in your browser: which sections are
 open, the keys, the light, the quality, the way to fly. The place and the time begin anew with each visit.
 
+**Exploring the terrain.** Open the place picker in the panel to move from Boulder pasture to a mountain range, an arch, a cave, a coast or a dry ocean bed. The sixteen rock stops have their own viewpoints. R returns to the current stop. Direct links work too, for example `?at=ribs` and `?at=trench`. The basins and shorelines are exposed for exploration. There is no water simulation.
+
 **Quality and performance.** High is what mote is made for, and what it starts with: every pixel of the window is drawn.
 
 | | Lines drawn | Detail of the ground |
@@ -195,8 +197,9 @@ In the browser's console. Without an argument each one tells you its value.
 | `mote.haze(1)` | Dust in the air, times what is usual. 0 is the clearest air there is | 1 |
 | `mote.bounce(1)` | Light thrown back by the ground, times what is true | 1 |
 | `mote.colouredBounce(true)` | That light takes on the colour of the ground around it (key Z). Kept, as with the key | true |
-| `mote.bands(true)` | Air worked out in twelve bands of light, and the AgX curve (key Y). Kept, as with the key | false |
-| `mote.go('cliff')` | Start at a [named place](src/world/places.ts), or pass three numbers for a direction from the centre. R returns there | `start` |
+| `mote.bands(false)` | Twelve bands of light (key Y). Kept between visits | true |
+| `mote.go('cliff')` | Start at a [named place](src/world/places.ts), or pass three numbers for a direction from the centre. R returns there | `pasture` |
+| `mote.relocate(1)` | Visit a rock by number (1–16) or a landmark by name. Call `mote.relocate()` for the ordered list | |
 | `mote.rocks()` | Inspect the common geology settings. Pass a partial object to rebuild with new values | [Rules](src/world/rocks.ts) |
 | `mote.rock('granite')` | Inspect one rock. A second argument changes its shape or colour and rebuilds the ground | [Rock types](src/world/rocks.ts) |
 | `mote.weather('rain')` | Pick weather by name. Use `'own'` to let it vary with place and time | own |

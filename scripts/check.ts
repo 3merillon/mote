@@ -39,6 +39,14 @@ async function checkPage(url: string): Promise<Outcome> {
                 && button.getAttribute('aria-expanded') === String(yes) && at('panel-body').inert !== yes && at('links').inert !== yes;
             expect(open(true), 'the panel did not come with its button');
             expect(!seen('about') && !seen('trouble'), 'the page shows trouble: ' + at('why').textContent + at('trouble').textContent);
+            const picker = at('panel').querySelector('select:has(option[value="pasture"])');
+            const rockStops = picker?.querySelectorAll('optgroup[label="Rocks"] option');
+            const menu = window.mote.relocate();
+            expect(picker?.value === 'pasture' && rockStops?.length === 16
+                && [...rockStops].every((o, i) => menu[i] === (i + 1) + '. ' + o.value),
+                'the place picker and relocation list disagree');
+            expect(!at('geology') && !document.querySelector('select:not(#panel select):has(option[value="pasture"])'),
+                'a second place picker is floating over the world');
             const physics = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Physical snow'));
             expect(physics?.disabled && physics.getAttribute('aria-checked') === 'false', 'snow switch should be unavailable');
             const links = [...at('links').querySelectorAll('a')].filter((a) => a.getClientRects().length > 0).map((a) => a.href);
@@ -73,7 +81,7 @@ async function checkPage(url: string): Promise<Outcome> {
                 await new Promise((done) => setTimeout(done, 50));
             }
             expect(!window.mote.camera.walking && level?.checked, 'the eye does not fly at the start, with a level horizon');
-            expect(above > 1 && above < 3, 'the eye did not start near the ground: ' + above + ' m above it');
+            expect(Math.abs(above - 30) < 2, 'the eye did not start near the ground: ' + above + ' m above it');
             // B: free flight, and back; whichever is chosen is kept for the next visit.
             const flies = () => window.mote.camera.flight + ' ' + JSON.parse(localStorage.getItem('mote')).flight.flies;
             key('KeyB');
@@ -252,7 +260,7 @@ async function checkBehind(url: string): Promise<Outcome> {
             const list = document.getElementById('keys'), shut = document.getElementById('panel').classList.contains('shut');
             if (list.open) list.close();
             for (let i = 0; i < 80 && camera.walking; i++) await new Promise((done) => setTimeout(done, 50));
-            if (camera.walking || camera.flight !== 'level' || !(walker.clearance > 1 && walker.clearance < 3)) wrong.push('the eye does not fly level near the ground: ' + camera.flight + ', on foot ' + camera.walking + ', ' + walker.clearance + ' m up');
+            if (camera.walking || camera.flight !== 'level' || !(Math.abs(walker.clearance - 30) < 2)) wrong.push('the eye does not fly level near the ground: ' + camera.flight + ', on foot ' + camera.walking + ', ' + walker.clearance + ' m up');
             if (shut || !look.shadows || time() !== hours || camera.held.size) wrong.push('panel shut ' + shut + ', shadows ' + look.shadows + ', the day runs ' + (time() !== hours) + ', keys held ' + [...camera.held]);
             localStorage.removeItem('mote');
             return wrong;

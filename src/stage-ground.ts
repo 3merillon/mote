@@ -1,4 +1,3 @@
-import { geology } from './geology.ts';
 /**
  * WHY: the ground as a scene of the page: the planet with its weather, the day and the year, where the walk begins and how the eye comes down to it.
  * What the panel shows of all that, and what `window.mote` can turn, is handed to the page from here.
@@ -13,14 +12,14 @@ import type { Stage } from './stage.ts';
 import { within } from './store.ts';
 import { failed, keepFlight, kept, number, options } from './visit.ts';
 import { Day, sunHeight } from './world/day.ts';
-import { MOST_FAMILIES, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf, type Ground } from './world/ground.ts';
-import { PLACES, gaze, placeOf, type Place } from './world/places.ts';
+import { MOST_FAMILIES, HIGHEST_LAND, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf, type Ground } from './world/ground.ts';
+import { PLACES, VISITS, LANDMARKS, gaze, placeOf, type Place } from './world/places.ts';
 import { ROCKS, type RockChange, type RockName } from './world/rocks.ts';
 import type { SnowFigures } from './world/snow.ts';
 import { Walker } from './world/walker.ts';
 import { Weather } from './world/weather.ts';
 
-const HOURS = 15.5;                         // when the walk begins; where: src/world/places.ts
+const HOURS = 15.5;                         // fallback for places without a surveyed time
 const YEAR_PACE = 0.5;                      // years a minute when the year runs
 const STAND = 8;                            // seconds on the ground before taking off, at most
 const LEAST_ROOM = 0.1;                     // of the usual store for the ground, however little is asked for: with less there is no ground at all
@@ -42,7 +41,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
     camera.round = true;
     renderer.round = true;
     const walker = new Walker();
-    let place: Place = placeOf(options.get('at') ?? 'start') ?? PLACES.start;
+    let place: Place = placeOf(options.get('at') ?? 'pasture') ?? VISITS.pasture;
     let date = { year: 0.5, pace: 0 };
     const weather = new Weather();
     const season = (year?: number, pace?: number): { year: number; pace: number } => {
@@ -84,24 +83,17 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
     const at = (away: number): Vec3 => place.at.map((v) => v / Math.hypot(...place.at) * away) as Vec3;
     // Preset overlooks use the surveyed ground radius. Foot views use normal terrain-following landing.
     const visit = (view?: string): void => {
-        // Keep the first survey as a repeatable comparison after moving the
-        // featured ironstone stop to the petrified grove.
-        if (place === PLACES.ironstone && view === 'original') {
-            place = PLACES.oldiron;
-            day.move(place.at);
-            at_(PLACES.oldiron.hours);
-        }
-        const current = place === PLACES.oldiron ? PLACES.ironstone : place;
-        showTour(tour.findIndex(n => PLACES[n] === current),place === PLACES.oldiron ? 'original' : view);
         const survey = place.survey;
+        // An altitude over sea level doesn't tell us how far we can descend safely.
+        if (survey?.ground === undefined && view !== 'foot') view = undefined;
         const lift = view === 'air' ? 225 : view === 'ridge' ? 26 : view === 'foot' ? 0 : survey?.above ?? 0;
         const overhead = !!survey && lift > 0;
-        const eye = at(overhead ? survey.ground + lift : RADIUS + 15000);
+        const eye = at(overhead ? (survey.ground ?? RADIUS) + lift : RADIUS + HIGHEST_LAND);
         const ahead = gaze(place);
         camera.look(eye, eye.map((v, k) => v + ahead[k]!) as Vec3);
         walk(!overhead);
         if (survey) camera.pitch = view === 'air' ? -0.32 : view === 'ridge' ? -0.45 : view === 'foot' ? -0.15 : survey.pitch;
-        camera.speeds = { foot: 3, air: FLIGHT_SPEED };
+        camera.speeds = { foot: 3, air: lift > 5000 ? 560 : FLIGHT_SPEED };
         landing = !overhead;
         stood = still = height = 0;
         walker.forget();
@@ -128,30 +120,30 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         }
         return true;
     };
-    const stops = (Object.keys(ROCKS) as RockName[]).sort((a,b) => ROCKS[a].id - ROCKS[b].id);
-    const checks = ["hatch","contact","folds"] as const;
-    const tour = [...stops,...checks];
-    const relocate = (where?: number | string, view?: 'air' | 'ridge' | 'foot' | 'original') => {
+    const rocks = (Object.keys(ROCKS) as RockName[]).sort((a,b) => ROCKS[a].id - ROCKS[b].id);
+    const landmarks = Object.keys(LANDMARKS) as (keyof typeof LANDMARKS)[];
+    const stops = [...rocks, ...landmarks];
+    const names: Record<string, string> = { start: 'Original start', redbeds: 'Red beds', organpipe: 'Organ pipes' };
+    const places = (['start','valley','cliff','lowland','dry','rainforest','desert','snowfield',...landmarks, ...rocks]).map(key => {
+        const landmark = Object.hasOwn(LANDMARKS, key) ? LANDMARKS[key as keyof typeof LANDMARKS] : undefined;
+        const group = rocks.some(x => x === key) ? 'Rocks' : landmark?.[1] ?? 'Landscapes';
+        return [key, landmark?.[0] ?? names[key] ?? key[0]!.toUpperCase() + key.slice(1), group] as const;
+    });
+    // Keep the numeric relocation order stable, but group picker options together.
+    const sections = ['Landscapes','Mountain ranges','Stone arches','Caves and cliffs','Coasts and dunes','Ocean beds','Rocks'];
+    places.sort((a,b) => sections.indexOf(a[2])-sections.indexOf(b[2]));
+    const relocate = (where?: number | string, view?: 'air' | 'ridge' | 'foot') => {
         const menu = stops.map((name,i) => (i+1) + '. ' + name);
         if (where === undefined) return menu;
         const key = String(where).trim().toLowerCase();
         const name = /^\d+$/.test(key) ? stops[Number(key)-1] : stops.find(x => x === key);
-        if (!name) {
-            const point = checks.find(x => x === key);
-            if (!point) return menu;
-            place = PLACES[point];
-            day.move(place.at);
-            at_(place.hours ?? HOURS);
-            visit();
-            return point;
-        }
-        place = PLACES[name];
+        if (!name) return menu;
+        place = VISITS[name];
         day.move(place.at);
         at_(place.hours ?? HOURS);
         visit(view);
         return menu[stops.indexOf(name)];
     };
-    const showTour = geology(stops,camera.keys,relocate,checks,() => scene.rocks({ mineralRelief: !scene.rocks().mineralRelief }).mineralRelief);
     visit(options.get('view') ?? undefined);
     /** The page starts again with another store for the ground. `keep`: on the next visits too, and not only at this address. */
     const again = (times: number, keep: boolean): void => {
@@ -202,7 +194,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
             configureStage: async (spec) => {
                 landing = false;
                 day.running = false;
-                const next = placeOf(spec.place) ?? PLACES.valley;
+                const next = PLACES[spec.place as keyof typeof PLACES] ?? PLACES.valley;
                 place = next;
                 day.move(place.at);
                 at_(spec.hours);
@@ -217,7 +209,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
                 const dir: Vec3 = [place.at[0] / len, place.at[1] / len, place.at[2] / len];
                 const atR = (r: number): Vec3 => [dir[0] * r, dir[1] * r, dir[2] * r];
                 const ahead = gaze(place);
-                let high = RADIUS + 8000;
+                let high = RADIUS + HIGHEST_LAND;
                 for (const stepH of [2000, 200, 15]) {
                     const pos = atR(high);
                     camera.look(pos, [pos[0] + ahead[0], pos[1] + ahead[1], pos[2] + ahead[2]]);
@@ -226,10 +218,10 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
                     for (let i = 0; i < 64; i++) {
                         renderer.buildStep(camera.view());
                         if (i % 4 === 3) await gpu.device.queue.onSubmittedWorkDone();
-                        if (Number.isFinite(groundDepth) && Math.abs(groundDepth) < 25000 && scene.stats.waiting === 0) break;
+                        if (Number.isFinite(groundDepth) && Math.abs(groundDepth) < HIGHEST_LAND + 10000 && scene.stats.waiting === 0) break;
                     }
                     await gpu.device.queue.onSubmittedWorkDone();
-                    if (Number.isFinite(groundDepth) && Math.abs(groundDepth) < 25000) high += groundDepth + stepH;
+                    if (Number.isFinite(groundDepth) && Math.abs(groundDepth) < HIGHEST_LAND + 10000) high += groundDepth + stepH;
                 }
                 renderer.feet = null;
                 const eye = atR(high - 15 + spec.above);
@@ -304,11 +296,11 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
                 },
             }),
             timeSection(camera, day, {
-                places: Object.keys(PLACES), place: () => Object.entries(PLACES).find(([, p]) => p === place)?.[0] ?? '', go, at: at_,
+                places, place: () => Object.entries(VISITS).find(([, p]) => p === place)?.[0] ?? '', go, at: at_,
                 season, yearRuns: (on) => { season(undefined, on ? YEAR_PACE : 0); },
                 reset: () => {
                     day.running = false;
-                    at_(HOURS);
+                    at_(place.hours ?? HOURS);
                     season(0.5, 0);
                 },
             }),
@@ -331,7 +323,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
             snow: (more?: number | Partial<Pick<SnowFigures, 'falls' | 'more' | 'glints' | 'swept'>>) => Object.assign(renderer.snow, typeof more === 'number' ? { more } : more),
             /** To another place, by its name in places.ts or as three numbers. R comes back to it, and the clock is that of the new place. */
             go: (...where: [string] | [number, number, number] | []) => (where.length === 0 || go(where.join()) ? place.at.join(', ')
-                : `No such place. There are ${Object.keys(PLACES).join(', ')}; or three numbers, a direction from the middle of the world`),
+                : `No such place. There are ${Object.keys(VISITS).join(', ')}; or three numbers, a direction from the middle of the world`),
             govern: (on?: boolean) => { governed = on ?? governed; return governed; },
             making: (ms?: number) => { if (ms !== undefined && ms >= 0) governor.seenMs = ms; return governor.seenMs; },
             // A new size of store means a new store: the page starts again with it.

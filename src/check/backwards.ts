@@ -7,7 +7,7 @@ import type { Camera, Vec3 } from '../camera.ts';
 import { dot, unit } from '../vectors.ts';
 import { approach, halt, type Probe, type Round } from '../world/approach.ts';
 import { contact } from '../world/contact.ts';
-import { bearing, PLACES } from '../world/places.ts';
+import { bearing, VISITS } from '../world/places.ts';
 import { nearest, type Side } from '../world/slide.ts';
 import { Behind } from './behind.ts';
 import { MOMENTS, type Moment } from './cleft-answers.ts';
@@ -119,6 +119,9 @@ export async function backwardsChecks(check: Check): Promise<void> {
                 if (left-- <= 0) { left = (0.4 + next() * 1.2) * beat; keys = next() < 0.5 ? ['KeyW'] : KEYS[Math.floor(next() * KEYS.length)]!; hold(camera, keys); rule.keys(); }
                 const before = [...camera.eye] as Vec3, deep = world.far < -1;
                 world.frame(1 / beat);
+                // In flight after a jump, momentum carries through a key reversal.
+                // Measure the usual response time from touchdown in that case.
+                if (way === 'on foot' && !world.walker.grounded) rule.keys();
                 rule.now(camera, keys, before, deep, 1 / beat);
                 on += Math.max(0, dot(camera.motion, meant(camera, keys)));
             }
@@ -144,7 +147,7 @@ function answer(m: Moment, wish: Vec3): Vec3 {
 /** The same over the ground that the card makes, before rock that is broken as nothing in pretend.ts is, with answers that come five pictures late. */
 export async function backwardsOverGround({ renderer, camera, check, stand, settle, idle }: Tools): Promise<void> {
     for (const place of ['gneiss', 'sandstone', 'granite'] as const) await check(`No key leads backwards over the real ground, ${place}`, async () => {
-        const { at, look } = PLACES[place], up = unit(at as unknown as Vec3), all: Backwards[] = [];
+        const { at, look } = VISITS[place], up = unit(at as unknown as Vec3), all: Backwards[] = [];
         await stand(up, 2, 0.4, 0);
         const ground = Math.hypot(...camera.eye) - 2;
         let on = 0;
@@ -172,6 +175,7 @@ export async function backwardsOverGround({ renderer, camera, check, stand, sett
                         const before = [...camera.eye] as Vec3, deep = walker.nearest < -1;
                         camera.step(1 / 60);
                         await picture();
+                        if (way === 'on foot' && !walker.grounded) rule.keys();
                         rule.now(camera, keys, before, deep, 1 / 60);
                         on += Math.max(0, dot(camera.motion, meant(camera, keys)));
                     }

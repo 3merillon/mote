@@ -48,9 +48,12 @@ fn globe_at(up: vec3f) -> Globe {
 }
 fn swing_at(up: vec3f, front: f32) -> f32 {
     let lat = abs(up.y);
-    if (lat < 0.08) { return 0.0; }
-    // On low land winter reaches down to where Spain or Texas would lie, and in tongues (`front_at`). It once had one half of the world white up to a line as if ruled.
-    return F.snow_swing * smoothstep(0.24, 0.62, lat + front);
+    // The equatorial divide used to sit entirely inside the no-season belt.
+    // A short mountain winter still leaves the lowlands warm. Taper to zero
+    // at the equator where the two hemispheres exchange their dates.
+    let highland = 0.37 * smoothstep(0.0,0.095,lat);
+    let winter = smoothstep(0.24,0.62,lat + front);
+    return F.snow_swing * max(highland,winter);
 }
 
 // `over`: how far a place lies over the line, in steps of 3200 m. `full`: metres that lie in a hollow there now. `thaws`: `Heap`.
@@ -86,23 +89,28 @@ const BELOW_LINE = -0.6;
 fn clear_for_any_front(up: vec3f, high: f32) -> bool {
     if (F.snow_more > 0.0 || abs(up.y) > 0.71) { return false; }
     let lowest = max(F.snow_swing, LEAST_SWING) * min(F.snow_line[u32(up.y < 0.0)], 0.0);
-    return high / 3200.0 + polar(up, 0.0) - SNOW_FROM - lowest < BELOW_LINE - 0.001;
+    return climate_height(up, high) / 3200.0 + polar(up, 0.0) - SNOW_FROM - lowest < BELOW_LINE - 0.001;
 }
 fn is_far_from_snow(g: Globe, up: vec3f, high: f32) -> bool {
     if (F.snow_more > 0.0) { return false; }
     let south = u32(up.y < 0.0);
     let line = max(g.swing, LEAST_SWING) * mix(LINE_THERE, F.snow_line[south], smoothstep(0.0, LEAST_SWING, g.swing));
-    return high / 3200.0 + g.cold - SNOW_FROM - line < BELOW_LINE;
+    return climate_height(up, high) / 3200.0 + g.cold - SNOW_FROM - line < BELOW_LINE;
 }
 fn winter_on(g: Globe, up: vec3f, high: f32, wanders: f32) -> Winter {
     if (F.snow_deep <= 0.0) { return Winter(-9.0, 0.0, 0.0); }
     let south = u32(up.y < 0.0);
     let much = smoothstep(0.0, LEAST_SWING, g.swing);
     let wide = max(g.swing, LEAST_SWING);
-    let cold = high / 3200.0 + g.cold + wanders - SNOW_FROM;
+    let cold = climate_height(up, high) / 3200.0 + g.cold + wanders - SNOW_FROM;
     let over = cold - wide * mix(LINE_THERE, F.snow_line[south], much);
     if (over + 3.0 * IN_HOLLOWS + IN_SHADE < -0.5) { return Winter(over, 0.0, 0.0); }
-    let x = (cold + IN_HOLLOWS) / wide;
+    // 'over' controls what fraction is white, with slope, hollows and
+    // unresolved terrain still to come. Evaluate the snow *on that
+    // fraction* at least as cold as the seasonal line. Sampling only
+    // the centre made every colder hollow vanish when it first thawed.
+    let covered = cold - min(over,0.0);
+    let x = (covered + IN_HOLLOWS) / wide;
     var full = 0.0;
     var thaws = 0.0;
     if (much > 0.0) { let heap = piled(x, F.snow_date[south]); full = much * metres_of(heap.lies); thaws = much * heap.thaws; }
@@ -148,10 +156,11 @@ fn holds_at(level: f32) -> f32 { return smoothstep(HOLDS.x, HOLDS.y, level); }
 // How much of it is, where it is uneven by `spread` more than can be seen: the slopes of all waves too short to show, as one number (`unseen_in`). Without that a large cell in the mountains
 // took its walls for a gentle hillside, and lost its rock.
 fn share_held(level: f32, spread: f32) -> f32 {
-    if (spread < 0.02) { return holds_at(level); }
-    let seen = 1.0 / max(level * level, 0.01) - 1.0;
+    if (spread <= 0.012 || level <= 0.0) { return holds_at(level); }
+    let seen = max(0.0,1.0 / max(level * level, 0.01) - 1.0);
     let half_ = 0.5 * spread * spread;
-    return 1.0 / (1.0 + exp(-1.7 * (1.10 - sqrt(seen + half_)) / sqrt(0.029 + half_)));
+    let broad = 1.0 / (1.0 + exp(-1.7 * (1.10 - sqrt(seen + half_)) / sqrt(0.029 + half_)));
+    return mix(holds_at(level),broad,smoothstep(0.012,0.104,spread));
 }
 // What large cells do not show of the land, as spreads: the slopes of all waves too short for cells of `h`, and how far peaks and valleys too small for pixels of that width stand out of the
 // land, metres. Both come from the waves that the land is made of, level by level (`steepness`), so what goes out of the picture comes back here.

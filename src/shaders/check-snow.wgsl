@@ -16,6 +16,13 @@ fn shares(@builtin(global_invocation_id) id: vec3u) {
     let at = up * RADIUS + e[0] * (12000.0 * unit(hash(2u * id.x))) + e[1] * (12000.0 * unit(hash(2u * id.x + 1u)));
     let s = Spot(vec3i(floor(at / STEP)), vec3f(0.0));
     let high = 400.0 + 100.0 * f32(id.y);
+    if (id.z == 3u) {
+        // A hard seasonal threshold can be invisible in the mean cover of a whole mountain.
+        let a = snow_over(s, up, up, 0.4, high, 512.0, 512.0, up).white;
+        let b = snow_over(s, up, up, 0.4, high + 2.0, 512.0, 512.0, up).white;
+        answers[(id.z * ROWS + id.y) * SPOTS + id.x] = abs(a - b);
+        return;
+    }
     let width = select(0.05, 60.0, id.z == 1u);
     let n = select(up, e[0], id.z == 2u);
     answers[(id.z * ROWS + id.y) * SPOTS + id.x] = snow_over(s, up, n, 0.4, high, width, width, n).white;

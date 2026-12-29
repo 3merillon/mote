@@ -5,7 +5,7 @@
  */
 import type { Vec3 } from '../camera.ts';
 import { dot, minus, unit } from '../vectors.ts';
-import { PLACES } from '../world/places.ts';
+import { VISITS } from '../world/places.ts';
 import { Behind } from './behind.ts';
 import { halfway, hold, meant, pace, type Key } from './level.ts';
 import type { Tools } from './light.ts';
@@ -30,8 +30,8 @@ interface Flown {
 export async function approachChecks(t: Tools & { truthAt(places: Vec3[]): Promise<{ metres: number; known: boolean }[]> }): Promise<void> {
     const { renderer, camera, check, must, stand, settle, idle, truthAt } = t;
     let ground = NaN, up: Vec3 = [0, 1, 0];
-    const at = async (place: keyof typeof PLACES): Promise<void> => {
-        const { at } = PLACES[place];
+    const at = async (place: keyof typeof VISITS): Promise<void> => {
+        const { at } = VISITS[place];
         up = unit(at as unknown as Vec3);
         await stand(up, 2, 0.4, 0);
         ground = Math.hypot(...camera.eye) - 2;

@@ -9,7 +9,7 @@ import { constant } from '../gpu/layout.ts';
 import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { along, cross, gap } from '../vectors.ts';
 import { Day } from '../world/day.ts';
-import { PLACES } from '../world/places.ts';
+import { VISITS } from '../world/places.ts';
 import { SNOW } from '../world/snow.ts';
 import { Weather } from '../world/weather.ts';
 import type { Ground } from '../world/ground.ts';
@@ -903,10 +903,10 @@ export async function lightChecks(t: Tools): Promise<void> {
         renderer.resize(1920, 1080);
         const said: string[] = [];
         for (const [name, place, above, pitch, hour] of [
-            ['standing', PLACES.start.at, 1.7, -0.14, 16.8], ['over boulders and hills', PLACES.start.at, 700, -0.2, 17.6], ['in the mountains', PLACES.alps.at, 1.7, -0.17, 16.8], ['over a sea of peaks', PLACES.gneiss.at, 12000, -0.52, 17],
-            ['at the foot of a wall', PLACES.cliff.at, 1.7, -0.14, 16.8], ['over ranges', PLACES.alps.at, 40000, -0.61, 17], ['from orbit', PLACES.valley.at, 150000, -0.79, 17],
+            ['standing', VISITS.start.at, 1.7, -0.14, 16.8], ['over boulders and hills', VISITS.start.at, 700, -0.2, 17.6], ['in the mountains', VISITS.alps.at, 1.7, -0.17, 16.8], ['over a sea of peaks', VISITS.gneiss.at, 12000, -0.52, 17],
+            ['at the foot of a wall', VISITS.cliff.at, 1.7, -0.14, 16.8], ['over ranges', VISITS.alps.at, 40000, -0.61, 17], ['from orbit', VISITS.valley.at, 150000, -0.79, 17],
             // What hides the sun here stands far beyond the edge of the charts that are asked: without what they hear from the larger ones, this ground lies in the sun.
-            ['in the shade of far mountains', PLACES.gneiss.at, 1.7, -0.2, 16.4], ['and early in the day', PLACES.limestone.at, 1.7, -0.2, 6.8],
+            ['in the shade of far mountains', VISITS.gneiss.at, 1.7, -0.2, 16.4], ['and early in the day', VISITS.limestone.at, 1.7, -0.2, 6.8],
         ] as [string, Vec3, number, number, number][]) {
             camera.heading = [0, 0, 1];
             await stand(place, above, 0.5, pitch);
@@ -965,7 +965,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         renderer.resize(1868, 1038);
         camera.look(eye, along(eye, 1, ahead, 100));
         const view = { ...camera.view(), ahead, up, right: cross(ahead, up) };
-        look.sun = new Day(PLACES.valley.at, 15.67627701).sun;
+        look.sun = new Day(VISITS.valley.at, 15.67627701).sun;
         renderer.deep = 10.095;
         const cols = Math.floor(renderer.width / APART);
         try {
@@ -1027,7 +1027,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         const cols = Math.floor(renderer.width / APART), rows = Math.floor(renderer.height / APART);
         try {
             for (const s of scenes) {
-                const day = new Day(PLACES.valley.at, s.hour);
+                const day = new Day(VISITS.valley.at, s.hour);
                 look.sun = day.sun;
                 renderer.deep = s.deep;
                 Object.assign(renderer.snow, { falls: s.snow, winter: 0.72 });
@@ -1207,17 +1207,16 @@ export async function lightChecks(t: Tools): Promise<void> {
         return [v[0] / len, v[1] / len, v[2] / len];
     };
 
-    const cliffEye: Vec3 = [1258718.84023, 3735876.92647, -5007926.96768];
-    const cliffWall: Vec3 = [1258386.67, 3735749.81, -5007912.11];
-    const cliffView: Vec3 = [-0.8952728, -0.4318004, -0.1097042];
-    // The sun shines through two gaps here. The near floor lies in the open, the far wall is
-    // itself under a roof. Looking only for leaks passes even when both are completely black.
+    // Basalt shelter in morning light. The wall contains both lit and shaded points.
+    const cliffEye: Vec3 = [-5828538.803, 928890.184, -2408359.113];
+    const cliffWall: Vec3 = [-5828517.204, 928866.562, -2408437.465];
+    const cliffView: Vec3 = [0.02740885, -0.62823725, -0.77753888];
     await check('Sunlight through the cliff reaches the floor and wall while flying in', onPaintedSnow(async () => {
         renderer.resize(1000, 750);
         const eye = cliffEye, wall = cliffWall;
-        const floor: Vec3 = [1258434.57, 3735768.74, -5007841.06];
+        const floor: Vec3 = [-5828518.568, 928848.402, -2408426.555];
         camera.look(eye, along(eye, 1, cliffView, 100));
-        look.sun = new Day(PLACES.valley.at, 15.5).sun;
+        look.sun = new Day(VISITS.shelter.at, VISITS.shelter.hours).sun;
         renderer.deep = 80;
         await settle();
         await afresh();
@@ -1262,12 +1261,12 @@ export async function lightChecks(t: Tools): Promise<void> {
     // Direct sun alone misses the orange flash reflected from the upper storey.
     await check('Light in a stacked cave holds on approach and after stopping', onPaintedSnow(async () => {
         renderer.resize(1200, 664);
-        const outside: Vec3 = [1269584.3943, 3764777.8588, -4983676.3773];
-        const inside: Vec3 = [1269268.6295, 3765246.3817, -4983331.5164];
-        const ahead: Vec3 = [-0.48507153, 0.71835509, 0.49866981];
-        const wall = along(inside, 1, ahead, 100);
+        // The near ceiling of the red rock span, looking up from the passage.
+        const outside: Vec3 = [657938.648, -2331499.514, 5895425.514];
+        const inside = t.under(0, 0, 26);
+        const wall = t.leaning;
         camera.look(inside, wall);
-        look.sun = new Day(PLACES.valley.at, 15.5).sun;
+        look.sun = new Day(VISITS.span.at, VISITS.span.hours).sun;
         renderer.deep = 14;
         await settle();
         await afresh();
@@ -1316,9 +1315,10 @@ export async function lightChecks(t: Tools): Promise<void> {
         // then move the eye and ask the new charts about those exact world coordinates.
         renderer.resize(1000, 750);
         const said: string[] = [];
+        const cliffEye = t.under(0, 235, 67), cliffWall = t.under(0, 0, 52);
         const distance = gap(cliffEye, cliffWall);
-        camera.look(cliffEye, along(cliffEye, 1, cliffView, 100));
-        look.sun = new Day(PLACES.valley.at, 15.5).sun;
+        camera.look(cliffEye, cliffWall);
+        look.sun = new Day(VISITS.span.at, VISITS.span.hours).sun;
         renderer.deep = 80;
         await settle();
         await afresh();
@@ -1359,8 +1359,8 @@ export async function lightChecks(t: Tools): Promise<void> {
         // High-altitude and orbital twilight terminator across Earth's curved limb.
         for (const [label, high, pitch, hour] of [['high limb', 180000, -0.72, 18.05], ['orbital terminator', 3200000, -1.25, 18.2]] as const) {
             camera.heading = [0, 0, 1];
-            await stand(PLACES.alps.at, high, 0.5, pitch);
-            look.sun = new Day(PLACES.alps.at, hour).sun;
+            await stand(VISITS.alps.at, high, 0.5, pitch);
+            look.sun = new Day(VISITS.alps.at, hour).sun;
             await settle();
             await afresh();
             const f = await Followed.here(t);

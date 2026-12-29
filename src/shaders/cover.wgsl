@@ -58,8 +58,9 @@ struct Place {
     sanded : vec2f,     // for the eye: `sanded_in`
     deep   : f32, meadow : vec2f,       // where turf closes: `deep_soil`
     snow   : vec2f,     // how cold it is: `snow_on`, field.wgsl
-    alpine : vec2f,     // too high for moss
-    province : f32, climate : f32,
+    alpine : vec2f,     // too high or too deep for moss
+    abyss : vec2f,      // shelf sediment gives way to dark silt
+    province : f32, climate : f32, strata : f32,
     bedded : vec2f,
     lime   : vec2f,     // of folded beds, how much is lime and not slate
     contact : vec2f,    // how wide the lines between rocks are
@@ -89,7 +90,7 @@ struct Place {
 
 // The same place with the parent's numbers first: so one piece of a program does for both, one after the other. All parts are named, for one left out would go unseen.
 fn for_parent(p: Place) -> Place {
-    return Place(p.up, p.relief, p.dry, p.sand, p.sanded.yx, p.deep, p.meadow.yx, p.snow.yx, p.alpine.yx, p.province, p.climate, p.bedded.yx, p.lime.yx, p.contact.yx, p.mixed.yx, p.rock.yx, p.crops.yx,
+    return Place(p.up, p.relief, p.dry, p.sand, p.sanded.yx, p.deep, p.meadow.yx, p.snow.yx, p.alpine.yx, p.abyss.yx, p.province, p.climate, p.strata, p.bedded.yx, p.lime.yx, p.contact.yx, p.mixed.yx, p.rock.yx, p.crops.yx,
         Gravel(p.gravel.tone.yx, p.gravel.gap.yx), p.bare,
         p.steep.yx, p.beds.yx, p.rust.yx, p.moss.yx, p.grain.yx, p.speck.yx, p.wander.yx, p.tone.yx, p.seam.yx, array<Lichen, 2>(p.lichen[1], p.lichen[0]), p.tongue.yx,
         p.clump.yx, p.loose.yx, p.shard.yx, p.grit.yx, p.fans.yx, Clay(p.clay.share.yx, p.clay.light.yx, p.clay.level.yx));
@@ -148,7 +149,7 @@ fn place_of(s: Spot, h: f32, land: Land, highs: vec2f, n: vec3f, g: Grains, wave
     r.bare = bare_on_the_whole(land.relief);
     r.steep = kept(16.0, h);
     r.moss = moss;
-    r.beds = beds.tone;
+    r.beds = beds.tone * (1.0 - 0.27 * smoothstep(vec2f(1600.0), vec2f(4500.0), highs));
     r.rust = beds.rust;
     r.dry = sand_from(land.arid);
     r.deep = deep_soil(land.relief, land.arid);
@@ -157,16 +158,33 @@ fn place_of(s: Spot, h: f32, land: Land, highs: vec2f, n: vec3f, g: Grains, wave
     let broad = 1.0-kept(2048.0,h);
     let spread = vec2f(0.16) + 0.14*broad;
     let water = 0.092*g.wander - 0.042*land.kind.y + 0.087*g.crust_a;
-    r.meadow = (1.0-smoothstep(0.35,0.89,land.relief)) *
+    // Apply to both footprints so the deposit is continuous through a slide.
+    let footprint = vec2f(h,2.0*h);
+    let spread_h = sqrt(vec2f(31.0*31.0) + 0.25*footprint*footprint);
+    let seafloor = 1.0-smoothstep(-spread_h,spread_h,highs+19.5+7.0*g.wander);
+    r.abyss = 1.0-smoothstep(-2180.0-spread_h,-180.0+spread_h,highs+130.0*g.wander);
+    r.beds *= 1.0-0.55*r.abyss*(1.0-kept(90.0,h));
+    r.meadow = (1.0-seafloor) * (1.0-smoothstep(0.35,0.89,land.relief)) *
         (1.0-smoothstep(-0.04-spread,-0.04+spread,vec2f(land.arid)-water));
+    // Tree line follows the valleys. Drainage offsets the turf limit at both
+    // footprints, while the local surface normal keeps cliff faces bare.
+    let pasture = upland_soil(land.relief,land.arid,highs-1080.0*water-260.0*land.kind.y);
+    r.meadow = max(r.meadow, (1.0-seafloor)*pasture*
+        (0.77+0.23*smoothstep(vec2f(-0.14),vec2f(0.09),water-0.38*land.arid)));
     let lies = 1.0 - 0.8 * land.relief;
     r.sand = lies * r.dry;
     // Where soil lies deep enough for a meadow no sand does: green country a day's walk from a desert was one half dunes.
     r.sanded = lies * sanded_in(land.arid, g.wander, h) * (1.0 - R.rule.meadows * r.meadow);
-    r.snow = highs / 3200.0 + polar_at(r.up);       // `snow_on`, for both
-    r.alpine = smoothstep(vec2f(1300.0), vec2f(2600.0), highs);
-    r.climate = district(land.relief,r.dry,land.kind);
-    r.province = province_of(land.province, land.relief, sand_from(land.arid), land.kind);
+    r.province = province_of(land.province, land.relief, r.dry, land.kind);
+    r.strata = layered(land.kind);
+    r.climate = district(land.relief,land.arid,land.kind,r.province);
+    let exposed = headland_share(land.relief,r.province,r.climate);
+    let cliff = exposed * (1.0-smoothstep(vec2f(38.0),190.0+spread_h,abs(highs)));
+    let bank = clamp(0.86+0.26*g.wander,vec2f(0.54),vec2f(1.0));
+    r.sanded = mix(r.sanded,bank,seafloor)*(1.0-0.85*cliff);
+    r.snow = vec2f(climate_height(r.up, highs.x), climate_height(r.up, highs.y)) / 3200.0 + polar_at(r.up);       // `snow_on`, for both
+    r.alpine = max(seafloor,smoothstep(vec2f(1300.0), vec2f(2600.0), highs));
+
     let unseen = unseen_of(h);
     // Their pieces lie mixed where they are loose. On a wall rock is in its place, and one bed is of this kind and the next of that: there it was the hide of a giraffe.
     let level = dot(n, r.up);
@@ -251,7 +269,7 @@ const PATINA = vec3f(0.205, 0.198, 0.182);
 fn ground_shares(s: Place, level: f32, k: u32) -> vec2f {
     let grain = s.grain[k] + 0.22 * s.tongue[k];
     let low = 1.0 - smoothstep(0.08, 0.50, s.relief);
-    let rich = R.rule.meadows * s.meadow[k];
+    let rich = R.rule.meadows * s.meadow[k] * smoothstep(0.60,0.86,level);
     // The pastures of the high valleys are as green as those below, up to where there is no soil.
     let flat_ = smoothstep(0.62, 0.86, level + 0.12 * grain) * (1.0 - 0.75 * s.alpine[k] * (1.0 - 0.8 * rich));
     // Meadow, and stretches of bare ground in it from a stone's throw to miles across. With the rock's own waves of 16 m alone a hillside
@@ -263,10 +281,11 @@ fn ground_shares(s: Place, level: f32, k: u32) -> vec2f {
     // Of what turf leaves free, `earth - bared * open` is soil and the rest is stone.
     let earth = mix(0.35, 0.92, low * flat_);
     let bared = mix(0.35, 0.50, low * flat_);
-    let turf = flat_ * green;
+    let turf = flat_ * green * (1.0-s.abyss[k]);
     // Hardly anything grows on fresh rubble, and there is no soil in it.
-    let share_moss = turf * (1.0 - 0.8 * open) * (1.0 - 0.96 * s.fans[k]);
-    let share_stone = mix((1.0 - turf) * (1.0 - earth) + open * ((1.0 - turf) * bared + 0.8 * turf * (1.0 - earth) + 0.64 * turf * bared), 0.93, s.fans[k]);
+    let scree = s.fans[k]*(1.0-0.68*rich);
+    let share_moss = turf * (1.0 - 0.8 * open) * (1.0 - 0.96 * scree);
+    let share_stone = mix((1.0 - turf) * (1.0 - earth) + open * ((1.0 - turf) * bared + 0.8 * turf * (1.0 - earth) + 0.64 * turf * bared), 0.93, scree);
     let of_moss = lies_where(share_moss, s.clump[k], s.loose[k]);
     return vec2f(of_moss, (1.0 - of_moss) * lies_where(share_stone / max(1.0 - share_moss, 0.02), s.shard[k], s.grit[k]));
 }
@@ -298,8 +317,13 @@ fn oxidised(colour: vec3f, l: Lichen, grain: f32) -> vec3f {
 // Colour in linear light, likewise.
 // The rings and the iron veins share an axis. At a distance they converge on
 // the weathered wood colour. Moss thrives on broken, upward-facing heartwood.
-fn fossil_colour(base: vec3f, l: Lichen, slope: f32, grain: f32, stuff: Stuff) -> vec3f {
-    let form = select(5u,3u,stuff.ferric>stuff.fossil);
+fn fossil_colour(base: vec3f, l: Lichen, slope: f32, grain: f32, p: Place) -> vec3f {
+    // A contact can carry iron pigment onto neighbouring ground. Only
+    // the structural rock can grow a trunk. Use the same land before
+    // surface mixing, level, palette and form as the main lift in landmark.
+    let rock = style_at(R.rule,p.climate,p.province,p.strata,BANDS_AT);
+    let form = R.shapes[rock.kind].form;
+    if ((form!=3u && form!=5u) || rock.much<=0.0) { return base; }
     let site = relic_at(ways_at_(l.spot),l.spot,form);
     let r = length(site.p);
     if (site.width==0.0 || r>39.0) { return base; }
@@ -308,8 +332,10 @@ fn fossil_colour(base: vec3f, l: Lichen, slope: f32, grain: f32, stuff: Stuff) -
     let root = buttress_at(a,r,site);
     let spur = smoothstep(-2.3,0.87,root.x)*smoothstep(0.0,0.38,root.y);
     let radial = r/site.width;
-    let visible = kept(108.0,l.h).x * far_from_turn(l.spot.at+vec3i(floor(l.spot.rest/STEP)),16384.0);
-    let extent = visible*smoothstep(0.36,0.71,stuff.ferric+stuff.fossil)*max(spur,1.0-smoothstep(1.13,1.43,radial-0.04*bark));
+    let held = soil_holds(R.rule.meadows*p.deep,1.0-slope);
+    let raised = banded_there(p.relief,held)*R.rule.breaks*rock.much;
+    let visible = kept(80.0,l.h).x * smoothstep(0.018,0.19,raised) * far_from_turn(l.spot.at+vec3i(floor(l.spot.rest/STEP)),16384.0);
+    let extent = visible*max(spur,1.0-smoothstep(1.13,1.43,radial-0.04*bark));
     let rim = smoothstep(0.65,0.77,radial + 0.093*splinter(a,site.phase)+0.033*grain-0.02*bark);
     let cap = smoothstep(0.38,0.80,slope+0.08*grain)*(1.0-rim);
     let drift = r*(1.0+0.032*sin(a*4.0+site.phase)+0.01*bark);
@@ -328,7 +354,7 @@ fn fossil_colour(base: vec3f, l: Lichen, slope: f32, grain: f32, stuff: Stuff) -
     let core = vec3f(0.43,0.245,0.134)*(1.0+rings-0.51*checks);
     let wood = mix(bole,core,cap)*(1.0+0.49*grain);
     let bed = smoothstep(-0.22,0.19,noise_in(l.spot,11u,4437u)+0.14*bark+0.32*grain+0.12);
-    let moss = moss_on(vec3f(0.093,0.142,0.032)*(1.0+0.32*grain),l,grain);
+    let moss = moss_on(vec3f(0.093,0.142,0.032)*(1.0+0.32*grain),l,grain,0.0);
     return mix(base,mix(wood,moss,bed*cap),0.94*extent);
 }
 
@@ -360,7 +386,7 @@ fn ground_colour(s: Place, stuff: Stuff, n: vec3f, k: u32) -> vec3f {
     // Turf is deep green where it is moist, paler on dry rises, in stretches of any size.
     let rich = R.rule.meadows * s.meadow[k];
     let dry = clamp(0.5 + 0.8 * s.wander[k] + 0.12 * s.clump[k], 0.0, 1.0);
-    let sward = mix(vec3f(0.062, 0.112, 0.024), vec3f(0.114, 0.152, 0.035), 0.45 * s.moss[k] + 0.55 * dry);
+    let sward = mix(vec3f(0.034, 0.098, 0.026), vec3f(0.103, 0.174, 0.042), 0.45 * s.moss[k] + 0.55 * dry);
     let moss = mix(mix(vec3f(0.085, 0.130, 0.035), vec3f(0.175, 0.190, 0.060), s.moss[k]), sward, rich) * (1.0 + 0.7 * grain);
     let has = ground_shares(s, level, k);
     if (stuff.ferric > 0.0) {
@@ -370,18 +396,24 @@ fn ground_colour(s: Place, stuff: Stuff, n: vec3f, k: u32) -> vec3f {
     let thin = stuff.turf.w * (1.0 - 0.83*rich) * mix(0.67,1.0,smoothstep(0.13,0.58,s.relief));
     let deposit = mix(0.62*stone + 0.38*stuff.turf.xyz*(1.0 + 0.64*grain),
                       stone * vec3f(0.83,0.69,0.61), stuff.ferric);
-    let cushion = moss_on(moss, s.lichen[k], grain);
+    let cushion = moss_on(moss, s.lichen[k], grain, rich);
     let ground = has.y * stone + has.x * mix(cushion,deposit,thin) + (1.0-has.x-has.y)*soil;
     let own = mix(vec3f(0.41,0.323,0.216), mix(stuff.light,stuff.stain,0.35),R.rule.taint);
     // Clay is what was finest in it: paler, less red, and without its grain. It lies as flat as the water it came in.
     let clay = s.clay.share[k] * smoothstep(s.clay.level.x, s.clay.level.y, level + 0.05 * grain);
     let sand = mix(own * (1.0 + 0.25 * grain), mix(own, vec3f(0.44, 0.37, 0.27), 0.65) * (1.0 + 0.06 * grain) * s.clay.light[k], clay);
-    var colour = mix(ground, sand, s.sanded[k] * smoothstep(0.55, 0.8, level));
-    if (stuff.ferric+stuff.fossil>0.29 && s.lichen[k].h<16.0) {
-        colour = fossil_colour(colour,s.lichen[k],level,grain,stuff);
+    let depth = s.abyss[k];
+    let silt = mix(sand, (0.22*stone+vec3f(0.066,0.062,0.059))*(1.0+0.38*grain+0.17*s.wander[k]),depth);
+    let sediment = s.sanded[k] * smoothstep(0.55+0.22*depth, 0.80+0.16*depth, level);
+    var colour = mix(mix(ground,stone,0.83*depth),silt,sediment);
+    if (stuff.ferric+stuff.fossil>0.0 && s.lichen[k].h<20.0) {
+        colour = fossil_colour(colour,s.lichen[k],level,grain,s);
     }
     // The larger the footprint, the more weathered debris and soil share its colour.
-    let haze = 0.18*(1.0-kept(240.0,s.lichen[k].h).x) + 0.24*(1.0-kept(2800.0,s.lichen[k].h).x);
+    // The colour of distant debris is an average over several scales. A
+    // one-octave cutoff bleached the blue channel in a ring at 32 and 256 m.
+    let h = s.lichen[k].h;
+    let haze = 0.18*h/(h+45.0) + 0.24*h/(h+520.0);
     let grey = dot(colour,vec3f(0.28,0.59,0.13));
     return clamp(mix(colour,grey*vec3f(1.09,0.99,0.88),haze),vec3f(0.0),vec3f(1.0));
 }

@@ -9,6 +9,8 @@ import type { Scene } from '../scene/scene.ts';
 import { ROCKS, ROCK_RULE, rockFigures, type RockChange, type Rock, type RockName, type RockRule } from './rocks.ts';
 
 /** Of the world, metres. The shaders say it once. */
+// Metres above datum reserved for relief in the walker, shadow charts and survey flights.
+export const HIGHEST_LAND = 22000;
 export const RADIUS = Number(/const RADIUS\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
 const STEP = Number(/const STEP\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
 /** A brick's weights: 16-bit floats, two to a word, on every card (field.wgsl). */

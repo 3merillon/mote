@@ -94,11 +94,11 @@ fn rock_at(s: Spot, high: f32, relief: f32, arid: f32, dice: f32) -> u32 {
     return rock_of(s, high, relief, arid, there.kind, there.province, dice);
 }
 fn rock_of(s: Spot, high: f32, relief: f32, arid: f32, kind: vec3f, province_: f32, dice: f32) -> u32 {
-    let province = province_of(province_, relief, arid, kind);
+    let province = province_of(province_, relief, sand_from(arid), kind);
     let soft = contact_on(relief);
     var lime = 0.0;
     if (province > R.rule.borders.y - soft && province < R.rule.borders.z + soft) { lime = lime_at(high + folds(s, 17u, 30u), kind, SMEARED); }
-    let l = Lies(province, bedded_of(kind), lime, soft, district(relief,arid,kind));
+    let l = Lies(province, bedded_of(kind), lime, soft, district(relief,arid,kind,province));
     let reg = regions(l);
     let shares = shares_of(l);
     var left = dice;
@@ -278,6 +278,7 @@ fn marks_at(s: Spot, h: f32, kind: u32, deep: f32, bent: vec4f, n: vec3f, up: ve
 fn breaks_at(s: Spot, level: u32, d: f32, slope: vec3f, province: f32, kind: vec3f, much: f32, relief: f32, climate: f32, land: vec3f) -> f32 {
     let size = u32(block_level(level));
     let ways = ways_at_(s);
+    var column = vec2f(0.0);
     let rock = style_at(R.rule, climate, province, layered(kind), level);
     if (rock.much <= 0.0) { return 0.0; }
     var turned = 0u;
@@ -290,11 +291,15 @@ fn breaks_at(s: Spot, level: u32, d: f32, slope: vec3f, province: f32, kind: vec
             if (raised >= 0.0) { return raised * rock.much; }
         }
         let spire = R.shapes[rock.kind].form == 1u || R.shapes[rock.kind].form == 3u;
-        if (level < BANDS_AT || (!spire && (level == BANDS_AT || (level == LOW_AT && shows <= 0.0 && R.shapes[rock.kind].form != 4u)))) {
-            return bands_out(s, level, d, slope, kind, ways, joints_of(ways, R.shapes[rock.kind], 0u, turned), vec3f(R.rule.bands, R.rule.gullies, R.rule.piers), R.shapes[rock.kind].strata, rock, much, relief);
+        if (spire && level>=BANDS_AT && level<=22u) {
+            column = colonnade(R.shapes[rock.kind],ways,s,level,d,slope,much);
+            if (column.y>=1.0) { return column.x*rock.much; }
+        }
+        if (level < BANDS_AT || level == BANDS_AT || (level == LOW_AT && shows <= 0.0 && R.shapes[rock.kind].form != 4u)) {
+            return mix(bands_out(s, level, d, slope, kind, ways, joints_of(ways, R.shapes[rock.kind], 0u, turned), vec3f(R.rule.bands, R.rule.gullies, R.rule.piers), R.shapes[rock.kind].strata, rock, much, relief),column.x*rock.much,column.y);
         }
     }
-    if (R.shapes[rock.kind].form != 0u && R.shapes[rock.kind].form < 5u && level >= BANDS_AT && level <= 22u) {
+    if ((R.shapes[rock.kind].form == 2u || R.shapes[rock.kind].form == 4u) && level >= BANDS_AT && level <= 22u) {
         return formation(R.shapes[rock.kind],ways,s,level,d,slope,much) * rock.much;
     }
     var out = 0.0;
@@ -314,7 +319,7 @@ fn breaks_at(s: Spot, level: u32, d: f32, slope: vec3f, province: f32, kind: vec
     if (cuts_lines(level)) {
         out += wear_at(R.shapes[rock.kind],ways,s,level,d,folds(s,0u,99u),slope,much)*rock.much;
     }
-    return in_all(out + moved(d, built.want)) * far_from_turn(s.at + vec3i(floor(s.rest / STEP)), 16384.0);
+    return mix(in_all(out + moved(d, built.want)) * far_from_turn(s.at + vec3i(floor(s.rest / STEP)), 16384.0),column.x*rock.much,column.y);
 }
 // Smooth, overlapping mineral grains. A fragment near a cell edge must disappear before
 // the set of eight contributors changes. Compact support fits inside the search radius.

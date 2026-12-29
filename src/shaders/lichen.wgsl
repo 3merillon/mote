@@ -110,12 +110,13 @@ fn with_crusts(stone: vec3f, bears: vec3f, old: f32, l: Lichen) -> vec3f {
 
 // Shaded moss pillows, tiny lighter shoot tips and bare creases. Both present and parent
 // reuse the existing filtered grains. The broad colour survives when the detail disappears.
-fn moss_on(colour: vec3f, l: Lichen, grain: f32) -> vec3f {
-    let tuft = kept(0.27,l.h).x;
+fn moss_on(colour: vec3f, l: Lichen, grain: f32, meadow: f32) -> vec3f {
+    // Each band inherits its own footprint filter from the surface grains.
+    // Keep the octave means neutral, especially across a continuous meadow.
+    let tuft = 0.32*kept(0.98,l.h).x + 0.40*kept(0.47,l.h).x + 0.28*kept(0.21,l.h).x;
     if (tuft <= 0.0) { return colour; }
-    let raised = smoothstep(-0.58,0.70,0.56*l.a-0.32*l.b+0.40*grain+0.35*l.speck);
-    let velvet = smoothstep(-0.29,0.52,l.speck+0.10*l.a);
-    let light = mix(vec3f(0.53,0.62,0.49),vec3f(1.38,1.32,1.04),raised);
-    let tips = kept(0.023,l.h).x*velvet*(0.22+raised);
-    return mix(colour,colour*(light+vec3f(0.43,0.30,0.07)*tips),tuft);
+    let raised = smoothstep(-0.83,0.83,0.56*l.a-0.32*l.b+0.24*grain+0.35*l.speck) - 0.5;
+    let tips = kept(0.023,l.h).x*(smoothstep(-0.48,0.48,l.speck+0.10*l.a)-0.5);
+    let light = vec3f(0.74,0.63,0.44)*raised*tuft + vec3f(0.36,0.26,0.08)*tips;
+    return colour * (1.0 + light * mix(1.0,0.28,meadow));
 }

@@ -150,7 +150,18 @@ fn arid_at(s: Spot) -> f32 { return sand_from(arid_in(s)); }
 // a place is steep it does not say: who asks knows the slope. It follows from what is known of a
 // place already, and costs no wave of its own. `arid`: `arid_of`.
 fn deep_soil(relief: f32, arid: f32) -> f32 { return smoothstep(0.80, 0.42, relief) * smoothstep(0.03, -0.11, arid); }
-// How rocky a place is, 0 to 1, in waves of 16 and 8 m, and more so in the mountains.
+// Snow-free shoulders can hold deep turf even in a district of high relief.
+// Both ground colour and the boulder beds follow the same broad growing zone.
+fn upland_soil(relief: f32, arid: f32, high: vec2f) -> vec2f {
+    let valley = smoothstep(0.27,0.72,relief)*(1.0-smoothstep(0.06,0.36,arid));
+    return valley*smoothstep(vec2f(90.0),vec2f(480.0),high)*
+        (1.0-smoothstep(vec2f(1580.0),vec2f(2870.0),high));
+}
+// Bare continental edges and sheltered sand belts share this exposure
+// measure from the rock province, regional relief and climate.
+fn headland_share(relief: f32, province: f32, climate: f32) -> f32 {
+    return smoothstep(0.08,0.39,relief + 0.36*province + 0.13*climate);
+}
 fn rockiness_of(n: vec2f, relief: f32) -> f32 { return smoothstep(-0.05, 0.30, n.x + 0.4 * n.y + 0.4 * (relief - 0.4)); }
 // The same, for cells too large to show it.
 fn rocky_on_the_whole(relief: f32) -> f32 { return smoothstep(-0.35, 0.60, 0.4 * (relief - 0.4)); }
@@ -173,13 +184,171 @@ fn steepness(level: u32, relief: f32, rock: f32, high: f32) -> vec2f {
     if (level <= 3u) { return vec2f(0.0015, 0.0); }
     let wild = select(clamp((high - 100.0) / 1900.0, 0.25, 1.5), 1.0, level < 7u);
     let mountain = 0.165 * wild * exp2(-0.62 * max(0.0, 8.0 - e));
-    let plain = max(0.0030, 0.042 * exp2(-0.36 * (14.0 - e)));
-    return vec2f(mix(plain, mountain, relief), 0.75 * relief);
+    // Broken hills and long swales inland. Only the strand near the
+    // reference sphere loses part of this relief to coastal planation.
+    let rolling = smoothstep(5.3,8.0,e)*(0.32+0.68*smoothstep(65.0,510.0,abs(high)));
+    let beach = (1.0-smoothstep(18.0,125.0,abs(high)))*smoothstep(6.0,9.0,e);
+    let plain = (max(0.0030, 0.042 * exp2(-0.36 * (14.0 - e))) +
+                 rolling*(0.026+0.024*smoothstep(8.0,12.0,e))) * (1.0-0.42*beach*(1.0-smoothstep(0.04,0.33,relief)));
+    // Only the upper ridgelines grow sharper. Small rocks retain the same spectrum.
+    let crest = smoothstep(2600.0, 6100.0, high) * smoothstep(6.0, 8.0, e);
+    return vec2f(mix(plain, mountain * (1.0 + 0.055 * crest), relief), (0.75 + 0.10 * crest) * relief);
 }
 // Mountain ranges stand on land that is lifted as a whole. One level does it, coarse enough to hold it and fine
 // enough for the shape of the ranges.
 const LIFTED = 6u;              // cells of 4 km
-fn lift(relief: f32) -> f32 { return 2300.0 * relief * relief; }
+// The same two waves as province_of (131 and 33 km). Sample them along the
+// radius at sea level so the field and its distant height estimate see one belt.
+// The longer wave separates uplift and quiet country. The fourth bends the crests.
+fn range_waves(up: vec3f) -> vec4f {
+    let at = Spot(vec3i(up * (RADIUS / STEP)), vec3f(0.0));
+    return waves_in(at, vec4u(25u, 23u, 27u, 24u), vec4u(75u, 76u, 8417u, 8419u));
+}
+fn margin(n: vec4f) -> f32 { return n.x + 0.39 * n.y + 0.19 * n.w; }
+// Main valleys are the low contours of the warped province wave. A tributary
+// has a lower bound that climbs away from the main stem, so at a junction both
+// beds meet and the side valley begins to rise immediately. This is an elevation
+// field, not a claim that flow accumulation or lake outlets have been solved.
+fn basin_share(n: vec4f) -> f32 { return 1.0 - smoothstep(-0.17, 0.13, n.z + 0.16 * n.w); }
+fn basin_height(n: vec4f) -> f32 {
+    let trunk = abs(n.x + 0.18 * n.w + 0.065 * n.y);
+    let fork = abs(n.w - 0.36 * n.x + 0.21 * n.y);
+    let finger = abs(n.y + 0.31 * n.w + 0.11 * n.x);
+    let valley = min(trunk, 0.31 * trunk + 0.69 * fork);
+    let floor_ = min(valley, 0.64 * valley + 0.36 * finger);
+    return 180.0 + 3700.0 * (1.0 - exp(-4.7 * floor_));
+}
+// Ease the deepest basins toward their limit before carving local relief.
+fn deep_floor(high: f32) -> f32 {
+    let excess = max(0.0,-3860.0-high);
+    return high + excess*excess/(1250.0+excess);
+}
+fn range_lift(n: vec4f, relief: f32) -> f32 {
+    // The 524 km wave separates continents from the deep province. The
+    // valleys, outer shelf, spreading ridges and troughs share the shorter
+    // waves. Move down by a distance here, leaving later octaves free.
+    let sea = 0.14 - n.z - 0.35*n.x - 0.15*n.w - 0.12*n.y;
+    let land = 1.0 - smoothstep(-0.11,0.105,sea);
+    let shelf = -58.0 - 180.0*smoothstep(0.02,0.23,sea);
+    let ridge = 1.0 - smoothstep(0.026,0.22,abs(n.x-0.47*n.w));
+    let trench = 1.0 - smoothstep(0.025,0.14,abs(n.y+0.23*n.x+0.18));
+    let floor_ = -3280.0 + 880.0*n.w + 690.0*n.y + 890.0*ridge - 1320.0*trench;
+    let sea_bed = mix(shelf,floor_,smoothstep(0.195,0.43,sea));
+    let inland = 690.0 + 510.0*n.y + 275.0*n.w - 160.0*n.x;
+    let base = 2300.0*relief*relief + (1.0-smoothstep(0.06,0.56,relief))*mix(sea_bed,inland,land);
+    if (relief <= 0.32) { return base; }
+    let belt = margin(n);
+    let uplift = smoothstep(-0.09, 0.44, n.z + 0.24 * n.y) * smoothstep(0.56, 0.98, relief);
+    // Two offset thrusts. The lower one breaks into spurs and leaves gaps along the valley.
+    let front = 1.0 - smoothstep(0.017, 0.255, abs(belt + 0.16));
+    let back = (1.0 - smoothstep(0.025, 0.23, abs(belt + 0.48 - 0.19 * n.w))) *
+               (0.33 + 0.49 * smoothstep(-0.33, 0.28, n.y - n.w));
+    // Along the other margin, broad tablelands with an intermittent raised rim.
+    let edge = 1.0 - smoothstep(0.03, 0.22, abs(belt - 0.44));
+    let shield = smoothstep(0.08, 0.47, belt) * (0.49 + 0.19 * n.w) +
+                 edge * (0.10 + 0.28 * smoothstep(-0.27, 0.44, n.w - n.y));
+    let chain = max(front * (0.78 + 0.22 * smoothstep(-0.34, 0.18, n.w + n.y)), back);
+    let young = base + 3000.0 * uplift * min(1.0, max(chain, shield));
+    let old = mix(base, basin_height(n) * relief, smoothstep(0.32, 0.78, relief));
+    return mix(young, old, basin_share(n));
+}
+
+// On a folded margin, steep crests and irregular shoulders. Shields are built
+// more from signed rolling waves. In between, incised slopes predominate.
+// The two masks overlap. Neither assumes a specific rock ID or cuts at a border.
+fn ranges_at(n: vec4f) -> vec2f {
+    let plate = smoothstep(-0.10, 0.34, margin(n));
+    let valleys = basin_share(n);
+    return vec2f(plate, valleys);
+}
+fn mountain_wave(wave: vec2f, terrain: vec2f, much: f32) -> vec2f {
+    let angular = 1.0 - terrain.x;
+    let wild = vec2f(wave.x * (0.80 + 0.32 * angular), 0.28 + 0.62 * angular);
+    let shape = mix(wild, vec2f(0.34 * wave.x, 0.08), terrain.y);
+    return mix(wave, shape, much);
+}
+// The folded side of a young belt. Stable over whole massifs, including the passes.
+fn alpine_belt(n: vec4f, relief: f32) -> f32 {
+    return smoothstep(0.51,0.88,relief) * smoothstep(-0.07,0.18,n.z)
+        * (1.0 - smoothstep(-0.10,0.16,n.x + 0.24*n.w));
+}
+// Trace the same divide and transverse spurs through several refinements.
+// Narrow at their tops, broad at the foot, with horns at the junctions.
+// Work on the radial direction so a crest doesn't move with altitude.
+fn divide_at(up: vec3f, n: vec4f, h: f32) -> f32 {
+    let s = Spot(vec3i(up * (RADIUS / STEP)),vec3f(0.0));
+    let q = waves_in(s,vec4u(22u,21u,20u,19u),vec4u(8530u,8531u,8532u,8533u));
+    let across_ = n.y + 0.31*n.w - 0.14*n.x + 0.145*q.y + 0.043*q.z;
+    let branch = q.x - 0.32*n.y + 0.20*n.w + 0.16*q.z;
+    // A narrow arête can meet a broad back along the same divide.
+    // Change the two sides separately, leaving the crest and its
+    // tributary junctions fixed. Do not pull up the floor of the valley.
+    let pinch = smoothstep(-0.41,0.42,q.x-0.39*n.w);
+    let dip = 0.37*clamp(1.95*q.y+0.56*n.y,-1.0,1.0);
+    let a = max(0.0,1.0-2.42*abs(across_));
+    let b = max(0.0,1.0-2.21*abs(branch));
+    let ridge = a*(1.0+(1.0-a)*(0.75-1.50*pinch+select(dip,-dip,across_>0.0)));
+    let buttress = b*(1.0+(1.0-b)*clamp(1.28*q.y-0.41*n.w,-0.74,0.76));
+    let rib = max(0.0,1.0-2.85*abs(q.z + 0.40*q.y + 0.22*q.w));
+    let horn = 1.0 + 0.31*q.y + 0.21*n.w;
+    // Broad troughs, then rolling lateral shoulders below the sharp divides.
+    // The rounded foot of a spur occupies more ground than its craggy head.
+    let rolls = 345.0*q.y + 162.0*q.z + 67.0*q.w;
+    let valley = 990.0 + 530.0*n.w + 270.0*q.x + rolls*(1.0-smoothstep(0.22,0.84,max(a,b)));
+    let shoulder = smoothstep(0.10,0.52,a);
+    let flank = mix(0.57,1.0,smoothstep(0.36,0.87,a));
+    let spur = mix(0.39,1.0,smoothstep(0.42,0.96,b));
+    return valley + horn*(3830.0*ridge*ridge*flank + (1310.0+1280.0*a)*buttress*buttress*spur) +
+        (68.0 + 770.0*a*shoulder + 447.0*b*spur) * rib * rib * (1.0-smoothstep(512.0,2048.0,h));
+}
+// Limit changes to the support of the parent. Later levels continue with
+// sharper breaks and do not steer the surface back through old overhangs.
+fn alpine_wave(up: vec3f, n: vec4f, level: u32, high: f32, raw: f32, normal: f32, belt: f32) -> f32 {
+    if (belt <= 0.0) { return normal; }
+    let h = cell_size(level);
+    let tooth = abs(raw)*1.5 - 0.34;
+    var face = (1.20*tooth + 0.32*raw) * (0.25+0.75*smoothstep(1050.0,4100.0,high));
+    // Low relief in the troughs, with signed waves instead of sharp teeth.
+    let pasture = 1.0-smoothstep(1360.0,3080.0,high);
+    face = mix(face,0.31*raw,pasture);
+    if (level <= 10u) {
+        let goal = divide_at(up,n,h);
+        let correction = clamp((high-goal)/h,-1.85,1.85);
+        face = correction * mix(0.91,0.57,smoothstep(7.0,10.0,f32(level))) + mix(0.76,0.45,pasture)*face;
+    }
+    return mix(normal,face,belt);
+}
+// Shared contour for the deep trough and the elevated arc on its steep
+// side. The longer continental waves still decide where a basin can occur.
+fn abyss_wave(up: vec3f, n: vec4f, level: u32, high: f32, raw: f32, base: f32, amount: f32) -> f32 {
+    if (amount <= 0.0) { return base; }
+    let h = cell_size(level);
+    let s = Spot(vec3i(up*(RADIUS/STEP)),vec3f(0.0));
+    let q = waves_in(s,vec4u(22u,21u,20u,19u),vec4u(8570u,8571u,8572u,8573u));
+    let axis = n.x + 0.23*n.w + 0.143*n.y + 0.043*q.x + 0.015*q.z + 0.11;
+    let span = select(0.095,0.051,axis > 0.0);
+    let slot = max(0.0,1.0-abs(axis)/span);
+    let trench = slot * (0.68+0.32*slot);
+    let shoulder = 1.0-smoothstep(0.0,0.087,abs(axis-0.082+0.032*q.x));
+    let cone = max(0.0,1.0-2.6*abs(q.x+0.39*q.y+0.10*q.w));
+    let seam = max(0.0,1.0-abs(n.x-0.47*n.w+0.045*q.y)/0.071);
+    let rib = max(0.0,1.0-2.7*abs(q.y+0.48*q.z));
+    let plain = -2940.0 + 760.0*n.w + 540.0*n.y + 380.0*q.x;
+    let relief = shoulder*(1190.0+1960.0*cone*cone) + seam*(640.0+880.0*rib)
+        + (175.0+410.0*shoulder)*rib*rib + 110.0*q.w;
+    let bottom = mix(plain+relief,-4840.0+160.0*q.z,trench);
+    let correction = clamp((high-bottom)/h,-1.35,1.35);
+    let face = (0.41*(abs(raw)-0.21) + 0.31*raw)*(1.0+1.38*shoulder);
+    return mix(base,0.74*correction+face,amount);
+}
+fn deep_zone(level: u32, high: f32) -> f32 {
+    if (level < 7u || level > 11u) { return 0.0; }
+    return 1.0-smoothstep(-2420.0,-740.0,high);
+}
+fn high_country(level: u32, relief: f32, height: f32) -> f32 {
+    if (level <= LIFTED || level > 12u) { return 0.0; }
+    return smoothstep(0.38, 0.76, relief) * smoothstep(175.0, 1320.0, height);
+}
 
 fn octave(n: f32, steep: vec2f) -> f32 {
     let ridge = 0.34 - abs(n) * 1.5;
@@ -212,19 +381,24 @@ fn land_face(s: Spot, relief: f32) -> vec3f {
 const RIDGE_MEAN = 0.043;       // of `ridge` in `octave`, over all of the noise
 fn land_height(up: vec3f, relief: f32, h: f32) -> f32 {
     var high = 0.0;
+    let waves_ = range_waves(up);
+    let terrain = ranges_at(waves_);
     for (var level = 1u; level <= 11u; level++) {
         let bits = ROOT_BITS - 1u - level;
         let keep = smoothstep(3.0, 7.0, f32(1u << bits) * STEP / h);
-        let steep = steepness(level, relief, 0.0, high);
+        let steep = mountain_wave(steepness(level, relief, 0.0, high), terrain, high_country(level, relief, high));
         var wave = 8.0 * steep.x * steep.y * RIDGE_MEAN;
         if (keep > 0.0) {
             let p = up * (RADIUS + high) / STEP;
             let at = vec3i(floor(p));
             let f = vec3f(at & vec3i((1 << bits) - 1)) / f32(1u << bits);
-            wave = mix(wave, octave(0.9 * noise(at >> vec3u(bits), f, 200u + level), steep), keep);
+            let raw = 0.9 * noise(at >> vec3u(bits), f, 200u + level);
+            let belt = high_country(level,relief,high) * alpine_belt(waves_,relief);
+            let mountain = alpine_wave(up,waves_,level,high,raw,octave(raw,steep),belt);
+            wave = mix(wave,abyss_wave(up,waves_,level,high,raw,mountain,deep_zone(level,high)),keep);
         }
         high -= cell_size(level) * wave;
-        if (level == LIFTED) { high += lift(relief); }
+        if (level == LIFTED) { high = deep_floor(high + range_lift(waves_, relief)); }
     }
     return high + 200.0 * relief;
 }
@@ -471,7 +645,17 @@ fn folds_from(level: u32) -> u32 { return ROOT_BITS + 4u - level; }
 // How far a slope turns from the noon sun, -1 to 1: snow stays longer there.
 fn from_noon(n: vec3f, up: vec3f) -> f32 { return dot(n, vec3f(0.0, 1.0, 0.0) - up * up.y) * sign(up.y) * smoothstep(0.05, 0.4, abs(up.y)); }
 // How cold it is on the whole over the year, in heights of 3200 m. Where snow lies, and when: snow.wgsl.
-fn snow_on(up: vec3f, high: f32) -> f32 { return high / 3200.0 + polar_at(up); }    // more than 1: all white
+// Only stretch the altitude above the foothills. Dry equatorial ranges expose
+// more of their faces than wet or polar ones. Keep the same law in the distance,
+// across parent and child splats and when ruling snow out before shading.
+fn alpine_rate(up: vec3f) -> f32 {
+    let wet = smoothstep(-0.54, 0.68, 2.0 * up.x * up.z + 0.31 * up.y);
+    return mix(0.27, 0.48, wet) + 0.27 * smoothstep(0.49, 0.90, abs(up.y));
+}
+fn climate_height(up: vec3f, high: f32) -> f32 {
+    return min(high, 1760.0) + alpine_rate(up) * max(0.0, high - 1760.0);
+}
+fn snow_on(up: vec3f, high: f32) -> f32 { return climate_height(up, high) / 3200.0 + polar_at(up); }    // more than 1: all white
 fn polar_at(up: vec3f) -> f32 {
     var front = 0.0;            // `polar` asks for it only there
     if (abs(up.y) > 0.71) { front = front_at(up); }

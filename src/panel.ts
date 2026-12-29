@@ -38,7 +38,7 @@ export interface Slider extends Named {
 }
 /** One of several: side by side if they are few, else in a list. `value` may be none of them. `keys`: what its keys do. */
 export interface Choice extends Named {
-    readonly kind: 'choice'; readonly options: readonly (readonly [value: string, label: string])[];
+    readonly kind: 'choice'; readonly options: readonly (readonly [value: string, label: string, group?: string])[];
     readonly value: () => string; readonly said?: () => string; readonly set: (value: string) => void;
     readonly keys?: Partial<Record<ActionName, () => void>>;
 }
@@ -113,7 +113,7 @@ export class Panel {
                     'Lighting preferences (sky colour bands, tone curve, ground bounce, shadow softness and shade lift)',
                     'All remapped keys, learned keyboard letters, mouse speed, mouse inversion and saved flight mode',
                     'Panel state and URL overrides (?room, ?height, ?at)',
-                    'Time of day (15:30), season (midsummer), automatic weather, snow sliders and starting place (Valley)',
+                    'Boulder pasture at 08:42, midyear, automatic weather and default snow settings',
                 ],
                 action: 'Reset all and reload',
             };
@@ -303,7 +303,17 @@ export class Panel {
         const caps = (Object.entries(item.keys ?? {}) as [ActionName, () => void][]).map(([name, act]) => { this.does.set(name, act); return this.cap(name); });
         if (item.said) follow.push(() => write(said, item.said!()));
         if (item.options.length > FEW) {
-            const list = make('select', {}, ...item.options.map(([value, words]) => make('option', { value }, words)));
+            const list = make('select');
+            let group: HTMLOptGroupElement | undefined;
+            for (const [value, words, section] of item.options) {
+                if (section && section !== group?.label) {
+                    group = make('optgroup', { label: section });
+                    list.append(group);
+                }
+                (section && group ? group : list).append(make('option', { value }, words));
+            }
+            // A closed section skips refresh until it opens.
+            list.value = item.value();
             // Chosen with the mouse it lets go of the keys at once. With the arrows one goes on to the next: there only letters steer (`belongsTo`).
             let typed = false;
             list.addEventListener('pointerdown', () => { typed = false; });

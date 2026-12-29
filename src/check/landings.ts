@@ -3,7 +3,7 @@
  * kept the eye twelve metres up however hard one flew at the ground, and stones and cliffs threw it up. Here is ground of that kind (pretend.ts), and heights are worked out from its shape.
  */
 import { Camera, type Vec3 } from '../camera.ts';
-import { RADIUS } from '../world/ground.ts';
+import { HIGHEST_LAND, RADIUS } from '../world/ground.ts';
 import { gaze, PLACES } from '../world/places.ts';
 import type { Check } from './hands.ts';
 import { pilot, type Pretend } from './pretend.ts';
@@ -275,12 +275,13 @@ export async function landingChecks(check: Check): Promise<void> {
             const { camera, world } = pilot(1e7, 3000);
             world.lag = lag;
             for (let i = 0; i < 30; i++) world.frame();
-            const place = camera.eye.map((v, k) => v / Math.hypot(...camera.eye) + [0.01, -0.004, 0.006][k]!) as Vec3, far = Math.hypot(...place), eye = place.map((v) => v / far * (RADIUS + 15000)) as Vec3;
+            const place = camera.eye.map((v, k) => v / Math.hypot(...camera.eye) + [0.01, -0.004, 0.006][k]!) as Vec3, far = Math.hypot(...place), eye = place.map((v) => v / far * (RADIUS + HIGHEST_LAND)) as Vec3;
             camera.look(eye, eye.map((v, k) => v + gaze({ at: place })[k]!) as Vec3);
             camera.walking = true;
             camera.speed = 3;
             world.walker.forget();
-            for (let i = 0; i < 60; i++) { world.frame(); lowest = Math.min(lowest, world.high); }
+            // Match stage-ground's relocation. Walking alone never teleports an eye out of orbit.
+            for (let i = 0; i < 60; i++) { world.frame(1 / 60, true); lowest = Math.min(lowest, world.high); }
             must(lowest > 1 && world.high < 2, `from orbit to a place on hills of 3 km, answers ${lag} pictures late: ${lowest.toFixed(1)} m over the ground at the lowest, ${world.high.toFixed(2)} m after a second`);
         }
         let steepest = 0;

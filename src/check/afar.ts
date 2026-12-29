@@ -2,6 +2,7 @@
  * WHY: a place must look from afar as it does from near by: no stone comes late, none changes its colour, and the mean of a hillside stays where it is.
  */
 import type { Vec3 } from '../camera.ts';
+import { VISITS } from '../world/places.ts';
 import { DEFAULT_LOOK } from '../gpu/look.ts';
 import { keepPicture, picture, type Seen } from './exact.ts';
 import type { Tools } from './light.ts';
@@ -133,7 +134,7 @@ export async function afarChecks({ gpu, renderer, camera, check, must, stand, se
     });
     const heights: [string, Vec3, number][] = [
         ['moss and rock', [0.2, 0.6, -0.8], 0.5], ['moss and rock', [0.2, 0.6, -0.8], 6], ['moss and rock', [0.2, 0.6, -0.8], 70],
-        ['sand', [0.1, 0.5, -0.85], 0.5], ['sand', [0.1, 0.5, -0.85], 6], ['hills', [-0.2, 0.35, -0.9], 70], ['hills', [-0.2, 0.35, -0.9], 1500], ['mountains', [0.2, 0.6, -0.8], 40000], ['mountains', [0.2, 0.6, -0.8], 600000], ['half the world', [0.2, 0.6, -0.8], 5e6],
+        ['sand', VISITS.dunes.at, 0.5], ['sand', VISITS.dunes.at, 6], ['hills', VISITS.highlands.at, 70], ['hills', VISITS.highlands.at, 1500], ['mountains', VISITS.alps.at, 40000], ['mountains', VISITS.alps.at, 600000], ['half the world', [0.2, 0.6, -0.8], 5e6],
     ];
     // Mountains are judged from four ways, and never from whichever way the check before happened to leave the eye looking: with cells 32 times
     // too large, one way alone moves by 0.2 to 2.9, before there were kinds of rock by 0.2 to 2.2.

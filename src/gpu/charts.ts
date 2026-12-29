@@ -5,7 +5,7 @@
  */
 import type { Vec3 } from '../camera.ts';
 import type { Scene } from '../scene/scene.ts';
-import { RADIUS } from '../world/ground.ts';
+import { HIGHEST_LAND, RADIUS } from '../world/ground.ts';
 import { along, cross, dot, further, gap, square, unit } from '../vectors.ts';
 import { ANCHORED, CHART, Layers, ROW, SNAP, ahead, evened, halfOf, onGrid, strayed, writeChart, writeRow, type Laid } from './chart-layers.ts';
 import type { Gpu } from './device.ts';
@@ -76,7 +76,6 @@ const NOTHING = { tops_sure: 0, tops_new: 0, suns_held: 0, suns_two: 0, suns_due
 /** Where the k-th chart of a frame is drawn: those of the land in `heights` (u32), those of the sky in `topHits` (vec2u). */
 export const placeOf = (k: number): number => (k < ROOMS.sun ? k * SUN_SIZE ** 2 : (k - ROOMS.sun) * TOP_SIZE ** 2);
 
-const HIGHEST_LAND = 15000;         // metres
 /** Is the sun so far down that it lights no ground the eye can see, not even a peak that stands beyond the horizon and looks over its own? */
 export function sunGone(eye: Vec3, sun: Vec3): boolean {
     const r = Math.max(RADIUS, Math.hypot(...eye));

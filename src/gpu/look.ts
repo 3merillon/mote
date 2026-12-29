@@ -67,7 +67,7 @@ export const DEFAULT_LOOK: Readonly<Look> = {
     radius: 1.1, spacing: 1, widest: 96, blend: 0.35, sun: [-0.52, 0.66, -0.54],
     everything: false, showPages: false, magenta: false, closing: true, filter: true,
     slide: true, detail: 1.5, build: 384, pops: false, upscale: true, shownDetail: 1,
-    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, softness: 1, wet: null, bands: false, tone: 0, punch: 0.6, open: 0, exposure: 1,
+    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, softness: 1, wet: null, bands: true, tone: 0, punch: 0.6, open: 0, exposure: 1,
 };
 
 /** Where rays look for the ground: down from `at`, and down along the way. */

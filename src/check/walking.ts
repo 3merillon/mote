@@ -147,8 +147,25 @@ export async function walkingChecks(check: Check): Promise<void> {
         return `three gaps, five frames late, 90 ms hitches, nearest rock ${least.toFixed(3)} m`;
     });
 
+    await check('A level flight waits for the first terrain reading after moving to a new place', async () => {
+        const { camera, world } = pilot(12, 0, 0);
+        world.lag = 5;
+        camera.flight = 'level';
+        camera.speed = 2000;
+        camera.held.add('KeyW');
+        camera.held.add('ShiftLeft');
+        const start: Vec3 = [...camera.eye];
+        for (let n = 0; n < 4; n++) world.frame();
+        must(Math.hypot(...minus(camera.eye, start)) < 0.01, 'moved before the ground was known');
+        for (let n = 0; n < 20; n++) world.frame();
+        must(dot(minus(camera.eye, start), camera.heading) > 1, 'still waiting after the ground arrived');
+        return 'held at 12 m, then set off';
+    });
+
     await check('On foot, maximum wheel and Shift stay bounded at repeated contacts', async () => {
-        const { camera } = approach();
+        // Exercise the wheel's full range above terrain. At low altitude a new level
+        // flight must first wait for the ground rather than spending that speed.
+        const { camera } = approach(undefined, 30000);
         const panel = flightSection(camera, { home() {}, list() {}, keep() {}, walk(on) { camera.walking = on; } });
         const slider = panel.items.find(item => item.label === 'Speed (wheel)');
         if (slider?.kind !== 'slider') throw new Error('missing speed slider');

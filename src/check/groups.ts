@@ -7,7 +7,7 @@ import { Renderer } from '../gpu/frame.ts';
 import { buildMarbles, marbleField } from '../scene/marbles.ts';
 import { along, unit } from '../vectors.ts';
 import { buildGround, RADIUS, roomOf } from '../world/ground.ts';
-import { PLACES } from '../world/places.ts';
+import { VISITS } from '../world/places.ts';
 import type { Check } from './hands.ts';
 import { standIn, type StandIn } from './stand-in.ts';
 import { must } from './tools.ts';
@@ -15,9 +15,9 @@ import { must } from './tools.ts';
 /** Startup, terrain, weather, resizing, pop meter and marbles. */
 async function everything(card: StandIn): Promise<void> {
     const { gpu, target } = card, renderer = new Renderer(gpu, 'bgra8unorm'), camera = new Camera(), { look } = renderer;
-    const place = PLACES.granite.at, up = unit(place), aside: Vec3 = [-up[2], 0, up[0]];
+    const place = VISITS.granite, up = unit(place.at), aside: Vec3 = [-up[2], 0, up[0]];
     let gone = 0;
-    const eye = (): Vec3 => up.map((v, k) => v * (RADIUS + 300) + aside[k]! * gone) as Vec3;
+    const eye = (): Vec3 => up.map((v, k) => v * (place.survey.ground + 300) + aside[k]! * gone) as Vec3;
     const frames = async (many: number, pace: number, onto: GPUTextureView | null = target.createView()): Promise<void> => {
         for (let i = 0; i < many; i++) {
             gone += pace;

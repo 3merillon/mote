@@ -12,7 +12,7 @@ import type { Feet } from '../gpu/look.ts';
 import { contact, OVERHANG } from './contact.ts';
 import { approach, goesOn, halt, LEAST, WALL, learn, see, still, suits, wary, type Probe, type Round, type Sight, type Wall } from './approach.ts';
 import { Regain } from './regain.ts';
-import { RADIUS } from './ground.ts';
+import { HIGHEST_LAND, RADIUS } from './ground.ts';
 import { nearest } from './slide.ts';
 import { EYE, fall, Foot, KNEELING, running, STEP_UP } from './foot.ts';
 import { BLOCKED, Footing, underWay } from './footing.ts';
@@ -28,7 +28,7 @@ const SIGHTS = 8;       // answers that are kept for how far they saw. The groun
 const SAME = 0.995;     // two ways that are nearer to each other than this (cosine) are one to a level flight
 const MARGIN = 0.20;   // eye clearance in metres while waiting for a new column of rays
 const STEEP = 0.45;     // ground that leans more than this (cosine) is a wall to a walker
-const TOP = RADIUS + 16000;     // metres from the middle of the world: no ground is higher
+const TOP = RADIUS + HIGHEST_LAND;     // metres from the middle of the world: no ground is higher
 /**
  * And no eye goes further than this. The world is a disc of some 20 pixels from there, so one always sees the way back. Speed grows with the height, and
  * without an end a few seconds more took one to where the world was no longer in the picture, the numbers of the sky ran over, and the card gave up.
@@ -220,6 +220,7 @@ export class Walker {
     private wasFree = false;
     private switched: number | null = null;
     private foot: Foot | null = null;
+    get grounded(): boolean { return this.foot?.grounded === true; }
     private afterDrag = 1;
     private recovering = false;
     private grid: Footing | null = null;
@@ -241,7 +242,7 @@ export class Walker {
         // Even a flight above the reach of the probes starts a fall when switched to walking.
         if (camera.walking && this.flying) this.known = true;
         this.flying = !camera.walking;
-        // Home starts 15 km up. The coarse ground may still move metres under a stationary eye.
+        // Unsurveyed visits start above the tallest peaks. The coarse ground may still move metres under a stationary eye.
         const settle = placing && !camera.jump && Math.hypot(...camera.motion) < 0.01;
         const start = camera.walking && this.foot ? this.start : null;
         this.stand(camera, seconds, settle);
@@ -680,6 +681,10 @@ export class Walker {
         this.climbs = camera.walking ? 0 : Math.max(0, camera.lift + rise);
         if (!camera.walking && !camera.free) {
             this.wish = along(wish, 1, camera.up, -dot(wish, camera.up));
+            // A new camera has no observations. In level flight the wheel can
+            // still carry its orbital speed through the first picture. Stay in
+            // place until the first measurement, just as on an initial landing.
+            if (!this.answered && Math.hypot(...camera.eye) <= TOP) return [0, 0, 0];
             const lift = camera.lift - this.follow(camera, wish), round = this.round(camera);
             const v = this.regain.motion(wish, camera.up, camera.held, seconds, (way) => contact(round, way, lift, this.held, Math.exp(-this.beat * BEND)));
             this.held = Math.max(0, dot(v, camera.up) - dot(wish, camera.up) - lift);
@@ -1312,7 +1317,7 @@ export class Walker {
     private stand(camera: Camera, seconds: number, placing: boolean): void {
         const before: Vec3 = [camera.eye[0], camera.eye[1], camera.eye[2]];
         const t = travel(camera);
-        // On arrival the first rays may see only the sea sphere. Close half the gap per
+        // On arrival the first rays may see only the sea sphere. Keep a fifth of the gap per
         // answer until the ground is near. If finer rock has overtaken the eye, the rays
         // down are blind. Rise by the depth of the point instead and ask again in air.
         // Both moves start at the question, so a late answer never moves us twice.
@@ -1320,7 +1325,7 @@ export class Walker {
             const drop = -this.heights[12]!, far = this.probes[0]!.far;
             if (far < 0 || (drop > 2 * EYE && drop < 1e8)) {
                 const origin = this.from.way.r;
-                const target = far < 0 ? Math.max(t.r, origin - far + EYE) : Math.min(t.r, origin - drop / 2);
+                const target = far < 0 ? Math.max(t.r, origin - far + EYE) : Math.min(t.r, origin - drop + Math.max(EYE, 0.2 * drop));
                 camera.eye = times(t.up, target);
                 this.foot = null;
                 this.hill = null;

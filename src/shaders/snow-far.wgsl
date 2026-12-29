@@ -43,12 +43,13 @@ fn snow_over(s: Spot, up: vec3f, n: vec3f, relief: f32, high: f32, cells: f32, p
     if (pixel < 1.0 && is_far_from_snow(g, up, high)) { return Stretch(0.0, 0.0); }
     let wanders = wanders_at(s, pixel);
     var w = winter_on(g, up, high, wanders.by);
-    if (w.full <= 0.0 && F.snow_more <= 0.0) { return Stretch(0.0, 0.0); }
+    // Wider pixels can still contain snowy peaks above the mean.
+    if (F.snow_more <= 0.0 && (F.snow_deep<=0.0 || w.over < BELOW_LINE-0.05-0.001*pixel)) { return Stretch(0.0, 0.0); }
     var unseen = Unseen(0.0, 0.0);
     if (cells > 1.0 || pixel > 1.0) { unseen = unseen_in(relief, high, cells, pixel); }
-    let peaks = unseen.metres / 3200.0;
+    let peaks = (climate_height(up, high + unseen.metres) - climate_height(up, high - unseen.metres)) / 6400.0;
     // Far above the line all is white, and far below it nothing, whichever way it faces.
-    if (w.over < 0.6 && w.over > -0.6 - 2.0 * peaks) { w.over += IN_SHADE * from_noon(n, up); }
+    w.over += IN_SHADE * from_noon(n, up);
     let hollow = hollow_at(s, pixel);
     let hidden = vec4f(IN_HOLLOWS * hollow.unseen, peaks, 0.5 * IN_SHADE * unseen.slopes, wanders.unseen);
     let share = white_on(w, hollow.deep, length(hidden));

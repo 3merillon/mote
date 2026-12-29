@@ -5,7 +5,7 @@
 import { constant, Records, structLayout } from '../gpu/layout.ts';
 import { bind, COMMON, computeProgram, shaderText } from '../gpu/programs.ts';
 import { times, unit } from '../vectors.ts';
-import { PLACES } from '../world/places.ts';
+import { VISITS } from '../world/places.ts';
 import { SNOW, snowNow } from '../world/snow.ts';
 import { Weather } from '../world/weather.ts';
 import { picture } from './exact.ts';
@@ -19,21 +19,23 @@ export async function snowChecks(t: Tools): Promise<void> {
         const program = await computeProgram(gpu, 'check-snow', { entry: 'shares' });
         const { STORAGE, COPY_SRC, COPY_DST, UNIFORM } = GPUBufferUsage;
         const figures = device.createBuffer({ size: frame.bytes.byteLength, usage: UNIFORM | COPY_DST });
-        const answers = device.createBuffer({ size: 3 * rows * spots * 4, usage: STORAGE | COPY_SRC });
+        const answers = device.createBuffer({ size: 4 * rows * spots * 4, usage: STORAGE | COPY_SRC });
         const mountain = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
         const means: number[] = [];
-        let apart = 0, wall = 0;
+        let apart = 0, wall = 0, edge = 0;
         try {
             const group = bind(gpu, program, figures, answers, mountain);
-            device.queue.writeBuffer(mountain, 0, new Float32Array([...PLACES.alps.at, 0]));
-            for (const year of [0.04, 0.42, 0.5]) {
+            device.queue.writeBuffer(mountain, 0, new Float32Array([...VISITS.alps.at, 0]));
+            // The current Alpine lookout is in the southern hemisphere.
+            for (const date of [0.04, 0.42, 0.5, 0.604]) {
+                const year = (date + (VISITS.alps.at[1] < 0 ? 0.5 : 0)) % 1;
                 for (const [name, value] of Object.entries(snowNow({ ...SNOW, year }))) frame.set(name, value);
                 frame.set('rock_breaks', 1);
                 device.queue.writeBuffer(figures, 0, frame.bytes);
                 const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
                 pass.setPipeline(program);
                 pass.setBindGroup(0, group);
-                pass.dispatchWorkgroups(spots / 64, rows, 3);
+                pass.dispatchWorkgroups(spots / 64, rows, 4);
                 pass.end();
                 device.queue.submit([encoder.finish()]);
                 const out = new Float32Array(await read(answers));
@@ -45,12 +47,14 @@ export async function snowChecks(t: Tools): Promise<void> {
                     apart = Math.max(apart, Math.abs(near - mean(row + rows)));
                     wall = Math.max(wall, mean(row + 2 * rows));
                 }
+                for (const change of out.subarray(3 * rows * spots)) edge = Math.max(edge, change);
                 means.push(sum / rows);
             }
         } finally { for (const buffer of [figures, answers, mountain]) buffer.destroy(); }
-        const report = 'alpine cover in winter, thaw and summer ' + means.map(v => v.toFixed(3)).join(', ')
-            + ', largest change from 5 cm to 60 m cells ' + apart.toFixed(3) + ', upright wall ' + wall.toFixed(3);
-        must(means[0]! > means[2]! + 0.15 && means[2]! > 0.05 && apart < 0.1 && wall === 0, report);
+        const report = 'alpine cover in winter, thaw, summer and late summer ' + means.map(v => v.toFixed(3)).join(', ')
+            + ', largest change from 5 cm to 60 m cells ' + apart.toFixed(3) + ', upright wall ' + wall.toFixed(3)
+            + ', largest change over 2 m with 512 m cells ' + edge.toFixed(4);
+        must(means[0]! > means[2]! + 0.15 && means[2]! > 0.05 && apart < 0.1 && wall === 0 && edge < 0.02, report);
         return report;
     });
 
@@ -81,10 +85,10 @@ export async function snowChecks(t: Tools): Promise<void> {
         };
         try {
             renderer.look.plain = false;
-            renderer.look.sun = unit(PLACES.start.at);
+            renderer.look.sun = unit(VISITS.start.at);
             Object.assign(renderer.snow, SNOW, { falls: 0 });
             camera.heading = [0, 0, 1];
-            await t.stand(PLACES.start.at, 6, 0, 0);
+            await t.stand(VISITS.start.at, 6, 0, 0);
             camera.look(camera.eye, [0, 0, 0]);
             const ground = await sample();
             const weather = new Weather();

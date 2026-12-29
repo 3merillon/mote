@@ -269,7 +269,10 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
             let last = atomicLoad(&sight[e]);
             if (last != 0u && F.clock - last < 70u) { unwanted = false; }
         }
-        if (unwanted) { atomicAdd(&control.dropping, 1u); }
+        // Count only the families retire can return this frame. An unwanted
+        // parent with live grandchildren may stay for the entire view under
+        // a roof and cannot give its slot to the bricks waiting for it.
+        if (unwanted && !grandkids) { atomicAdd(&control.dropping, 1u); }
         // Its family goes, or its field comes back, or its field goes: never two of them. A place taken for the field of a brick that
         // `retire` lets go in the same frame went straight to the next one, and two bricks were made into it at once: slabs of
         // other ground stood in a meadow on the way of a fast flight.
@@ -323,7 +326,7 @@ fn govern(@builtin(local_invocation_index) i: u32) {
     // Cells grow larger everywhere only when ground in view waits for room that nothing on its way out will free, and
     // ground out of view has already given what it can. Waiting for the drops to stop as well, a store that was always
     // turning never grew coarser, and settled with a few bricks in view left behind.
-    if (short_ && seen > dropping && control.keep >= KEEP_MOST - 0.01) { control.strain = min(4.0, control.strain * 1.008); }
+    if (short_ && (seen > dropping || (room == 0.0 && all > 0 && dropping == 0)) && control.keep >= KEEP_MOST - 0.01) { control.strain = min(4.0, control.strain * 1.008); }
     // Back to finer cells only when the queue is clear and there is room to hold them without bouncing back.
     if (all == 0 && room > 0.08) { control.strain = max(1.0, control.strain * 0.997); }
 

@@ -56,9 +56,11 @@ fn hollow_in(e: Elders, s: Spot) -> vec4f {
 const FANS_FROM = 0.02;         // `relief`: where there are no mountains there are no fans
 // How much of the ground is a fan there, and how level it lies. Most ground is none, so what costs waves of noise is asked for in hollows only.
 // `arid`: `arid_at`.
-fn fan_at(s: Spot, up: vec3f, relief: f32, arid: f32, snow: f32) -> vec2f {
-    if (relief <= FANS_FROM) { return vec2f(0.0, 1.0); }
+fn fan_at(s: Spot, up: vec3f, relief: f32, arid: f32, snow: f32) -> vec3f {
+    if (relief <= FANS_FROM) { return vec3f(0.0, 1.0, 0.0); }
     let lie = hollow_in(elders_of(s), s);
-    if (lie.x <= FAN_DEEP.x) { return vec2f(0.0, 1.0); }
-    return vec2f(fans_of(lie, s, up, arid, snow), dot(lie.yzw, up));
+    if (lie.x <= FAN_DEEP.x) { return vec3f(0.0, 1.0, 0.0); }
+    let level = dot(lie.yzw, up);
+    let fan = fans_of(lie, s, up, arid, snow);
+    return vec3f(fan,level,lie.x);
 }

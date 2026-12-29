@@ -63,6 +63,197 @@ var<workgroup> leans : array<vec2f, 8>;            // how the land rises on the 
 var<workgroup> soils : array<f32, 8>;              // and how deep soil lies, where a meadow closes
 var<workgroup> sorts : array<vec3f, 8>;             // which province of rock the corners lie in, and how layered it is there
 var<workgroup> ways : Ways;     // one orientation for the whole brick
+// A continuous spur in the existing distance field. One of three sizes
+// per region. A rejected site never cuts into the ground at finer levels.
+struct Headland {
+    origin: vec3i, scale: f32,
+    up: vec3f, width: f32,
+    across_: vec3f, deep: f32,
+    through: vec3f, height: f32,
+    grade: f32, flatness: f32, weather: f32, seed: u32,
+    footing: u32, dip: f32, offset: vec3f,
+}
+var<workgroup> coast: Headland;
+
+// Interpolate the actual inherited rock at a proposed abutment. The
+// parent's eleven samples are two steps apart in this level's cells.
+fn bank_at(p: vec3f) -> f32 {
+    let at = clamp(0.5*p+5.0,vec3f(0.0),vec3f(9.99));
+    let f = fract(at);
+    var value = 0.0;
+    for (var j = 0u; j < 8u; j++) {
+        let o = vec3u(j,j>>1u,j>>2u)&vec3u(1u);
+        let g = select(1.0-f,f,o!=vec3u(0u));
+        let i = vec3u(at)+o;
+        let word = (i.x>>1u)+6u*(i.y+11u*i.z);
+        value += g.x*g.y*g.z*unpack2x16float(src[word])[i.x&1u];
+    }
+    return 2.0*value;
+}
+
+fn seek_headland(job: Job) -> Headland {
+    var out: Headland;
+    let patch_ = corner_hash(job.at >> vec3u(job.level-9u),9481u);
+    let birth = 10u + patch_ % 3u;
+    if (job.level < birth || job.level > birth+2u) { return out; }
+    let site = job.at >> vec3u(job.level-birth);
+    let seed = corner_hash(site,9483u+birth);
+    let draw = unit(seed);
+    let odds = (0.09+0.37*unit(hash(patch_)))/exp2(f32(birth-10u));
+    if (draw > odds || RULE.rule.breaks == 0.0) { return out; }
+    let centre = corner_of(site,birth)+(1 << (ROOT_BITS-1u-birth));
+    let up = normalize(vec3f(centre));
+    let tangent = beside(up);
+
+    // Seven bits of bearing, four of grade and three of altitude. Reuse the
+    // spare half word beyond the 19 cubed field, only for these coarse jobs.
+    // The encoded half is finite and within NEAR just as zero padding was.
+    var footing = 0u;
+    if (job.level == birth) {
+        let mid = unpack2x16float(src[362]);
+        if (abs(mid.y)>0.55) { return out; }
+        let g = 0.5*vec3f(unpack2x16float(src[363]).x-mid.x,
+            unpack2x16float(src[368]).y-unpack2x16float(src[356]).y,
+            unpack2x16float(src[428]).y-unpack2x16float(src[296]).y);
+        let radial = dot(g,up);
+        if (radial<0.56 || radial>1.65) { return out; }
+        let down = g/radial-up;
+        let slope = length(down);
+        let high = -2.0*mid.y/radial;
+        if (slope<0.29 || slope>0.89 || high< -0.70 || high>0.91) { return out; }
+        let azimuth = atan2(dot(down,tangent[1]),dot(down,tangent[0]));
+        let angle = azimuth+0.33*(unit(hash(seed+1u))-0.5);
+        let bearing = u32(round(128.0*fract(angle/6.2831853)))&127u;
+        let grade = u32(round((slope-0.22)*22.0));
+        footing = bearing | (grade<<7u) | (u32(round(4.0*high+3.0))<<11u);
+    } else {
+        footing = field[job.source*WORDS + WORDS-1u]>>16u;
+        if (footing == 0u) { return out; }
+    }
+    let angle = f32(footing&127u)*(6.2831853/128.0);
+    let grade = 0.22+f32((footing>>7u)&15u)/22.0;
+    let altitude_ = 0.25*(f32(footing>>11u)-3.0);
+    let across_ = tangent[0]*cos(angle)+tangent[1]*sin(angle);
+    let through = cross(up,across_);
+    // Offset along the surveyed slope before checking either bank. Keep
+    // identical centres through refinement using the inherited grade.
+    let slide = 1.44*(unit(hash(seed+11u))-0.5);
+    let lateral = 2.84*(unit(hash(seed+12u))-0.5);
+    let shift = through*lateral + across_*slide + up*(altitude_-grade*slide);
+    let spot = Spot(centre,vec3f(0.0));
+    let land = land_there(spot,HOW_HIGH|HOW_DRY|WHICH_KIND|WHICH_ROCKS);
+    let dry = sand_from(land.dry);
+    let reach = province_of(land.province,land.relief,dry,land.kind);
+    let rock = style_at(RULE.rule,district(land.relief,land.dry,land.kind,reach),reach,layered(land.kind),19u);
+    let bed = unpack4x8unorm(RULE.shapes[rock.kind].strata);
+    let resistant = smoothstep(0.33,0.65,bed.x);
+    let ledge = smoothstep(0.03,0.71,bed.w);
+    let chance = (0.14+0.50*resistant+0.24*ledge+0.16*land.kind.x)*rock.much;
+    if (draw >= odds*chance) { return out; }
+    let span = 1.89+0.73*unit(hash(seed+2u))+0.22*resistant;
+    if (job.level == birth) {
+        let arm = across_*(span+0.82);
+        let upper = bank_at(shift-arm);
+        let lower = bank_at(shift+arm);
+        if (upper> -1.04 || lower<0.44 || lower-upper<1.55) { return out; }
+        if (bank_at(shift+arm-up*3.45)> -0.38) { return out; }
+        if (max(abs(upper+grade*length(arm)),abs(lower-grade*length(arm)))>1.17) { return out; }
+        // A spur has space on both sides of the future opening.
+        let path = shift+up*1.45;
+        if (min(bank_at(path-through*3.7),bank_at(path+through*3.7))<0.24) { return out; }
+    }
+    let h = cell_size(birth);
+    let start = centre + vec3i(round(shift*(h/STEP)));
+    // Follow the actual folded strata into the back wall. Pick a substantial
+    // unit near its brow, not any thin seam. Both strata generation and this
+    // survey use the same variable bed spacing and the same 69 seed.
+    let back = -3.85*across_ + up*(3.85*grade);
+    let anchor = Spot(start+vec3i(round(back*(h/STEP))),vec3f(0.0));
+    let at_tip = Spot(start+vec3i(round((span*across_+up*2.2)*(h/STEP))),vec3f(0.0));
+    let rock_here = rock_kind(anchor);
+    let interval = great_interval(anchor);
+    let fold = great_fold(anchor)+great_shift(interval);
+    let slip = select(0.0,SLIPS.x,rock_here.y>0.0)+select(0.0,SLIPS.y,rock_here.z>0.0);
+    let depth = altitude(anchor)+fold+slip;
+    let desired = depth+(2.58-3.85*grade)*h;
+    var crown = 0.0;
+    var power = -1.0;
+    var thick = 0.0;
+    for (var j=0; j<3; j++) {
+        let bed_ = laid_at(desired/interval+0.80*f32(j-1),69u);
+        let width = bed_.high-bed_.low;
+        let hard = 0.5+0.5*bed_.tone*abs(bed_.tone);
+        let reach_ = (interval*bed_.high-desired)/h;
+        let score = 0.62*hard+0.42*width+0.23*resistant-0.27*abs(reach_);
+        if (width>=0.72 && score>power) {
+            crown = 2.58+reach_;
+            power = score;
+            thick = width;
+        }
+    }
+    if (power<0.34) { return out; }
+    let dip = clamp((fold-great_fold(at_tip)-great_shift(great_interval(at_tip)))/(h*(3.85+span)),-0.18,0.13);
+    // The cap grades into the cliff within a few metres of the chosen bed.
+    let high = clamp(crown+3.85*dip,2.44,3.07);
+    let deep = 1.09+0.59*unit(hash(seed+3u))+0.45*bed.z;
+    let section = clamp(0.36*thick+0.24*ledge+0.17*land.kind.x,0.16,0.90);
+    let wear = 0.38+0.68*bed.y+0.12*unit(hash(seed+7u))-0.20*resistant;
+    return Headland(start,h,up,span,across_,deep,through,high,grade,section,wear,seed,footing,dip,vec3f(start-centre)*(STEP/h));
+}
+
+fn join_rock(a: f32, b: f32, radius: f32) -> f32 {
+    let t = max(0.0,radius-abs(a-b));
+    return min(a,b)-0.25*t*t/radius;
+}
+fn weather_bridge(at: vec3i, d: f32, level: u32) -> f32 {
+    let b = coast;
+    let p = vec3f(at-b.origin)*(STEP/b.scale);
+    let radius = length(p);
+    if (radius>=6.0) { return d; }
+    // Always return to the unmodified parent before a shared sample.
+    let extent = abs(p+b.offset);
+    let rim = (1.0-smoothstep(4.27,6.0,radius))*
+        (1.0-smoothstep(5.55,6.95,max(max(extent.x,extent.y),extent.z)));
+    let x = dot(p,b.across_);
+    let y = dot(p,b.through);
+    let z = dot(p,b.up);
+    let scale = b.scale/cell_size(level);
+    let phase = 6.2831853*unit(hash(b.seed+17u));
+    let bend = 0.22*x+0.42*sin(0.91*x+phase);
+    let cross_ = y-bend;
+    let cut = b.weather*(0.17*sin(1.86*x+phase+0.78*y)+0.14*cos(2.47*y+z-phase));
+    let out = b.width+0.62;
+    let heel = 1.0-smoothstep(-4.45,-0.45,x);
+    // Project the resistant bed across the drop. Its struck edge varies
+    // with the local bedding dip and the less durable beds below it.
+    let top = b.height+b.dip*x+0.11*sin(1.67*x+phase)+cut-0.08*cross_*cross_;
+    let depth = top-z;
+    let thickness = 0.82+0.53*b.flatness+0.90*heel+0.24*cut;
+    let fascia = abs(cross_)-b.deep-1.54*heel-0.27*cut;
+    let lip = x-out-0.83+0.17*cross_*cross_+0.28*cut;
+    let beam = max(max(fascia,lip),max(-depth,depth-thickness));
+    // A battered pier descends from the outer lip. Widen at the foot
+    // and again where it fans into the bed. The other end remains buried.
+    let foot = 1.0-smoothstep(-0.50,1.53,z+b.grade*x);
+    let neck = 1.0-smoothstep(0.54,2.73,depth);
+    let lean = (unit(hash(b.seed+8u))-0.5)*0.37;
+    let dx = x-out+lean*depth+0.26*cut+0.14*sin(1.81*z+phase);
+    let dy = cross_+0.16*sin(phase+depth)+0.30*cut;
+    let half_ = vec2f(0.91+0.31*b.flatness,b.deep-0.19) +
+        vec2f(0.76,0.91)*foot+vec2f(0.67,0.29)*neck;
+    let q = abs(vec2f(dx,dy))/half_;
+    let wall = mix(length(q),max(q.x,q.y)+0.13*min(q.x,q.y),b.flatness);
+    let footwall = max((wall-1.0)*half_.x+0.25*cut,-depth+0.06);
+    let buttress = max(max(x+b.width+0.37+0.30*cut-0.92*neck,fascia+0.09),-depth);
+    let natural = join_rock(beam,min(footwall,buttress),0.52+0.44*b.weather);
+    // Union only. No subtraction from the hillside, no tunnel end or
+    // implicit horizontal floor. Refinement resolves the lip in stages.
+    let budget = select(1.63,2.40,scale==1.0);
+    let spur = scale*natural;
+    return d + rim*clamp(join_rock(d,spur,0.34*scale)-d,-budget,0.0);
+}
+
+
 @compute @workgroup_size(GROUP)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
     refine_brick(LIST_BASE + select(group.x, group.x >> 1u, HALVES), select(0u, group.x & 1u, HALVES), l, HALVES, KEEP_LAND);
@@ -103,6 +294,9 @@ fn refine_brick(list: u32, part: u32, l: u32, halves: bool, kept: bool) {
     // A weight is a mean of its parent's: if those are all far off on one side, so is it. Then the brick is its parent's surface and no more,
     // and nobody asks what the land is there but the stones that stand up into it.
     let busy = job.source != NONE && (job.level < 14u || atomicLoad(&meets) == 3u);
+    if (busy && job.level >= 10u && job.level <= 14u && l == 0u) {
+        coast = seek_headland(job);
+    }
     let asks = busy || job.level < LAND_SMOOTH || job.source == NONE || (kept && lists[list].near > 0u);
     if (kept && !asks && l == 0u) { made[list].rock = 0u; }
     // The wide waves at the corners of the brick, a thread for each. With one thread a corner the other 184 waited until these eight
@@ -114,7 +308,7 @@ fn refine_brick(list: u32, part: u32, l: u32, halves: bool, kept: bool) {
             // Relief (0 to 2) and how rocky it is (9, 10); and where ledges are cut the kind of rock (5 to 8), its folds (11 to 14) and the brick's middle.
             want = (cuts_lines(job.level) && of_>=11u && of_<=14u) || of_ < 3u || of_ == 9u || of_ == 10u || (k >= 0 && ((of_ >= 5u && of_ <= 8u) || (of_ >= 11u && of_ <= 14u) || l >= 184u))
                 // Blocks read which rock it is, mud and sand how dry it is, whether splats are made of the brick or not.
-                || (block_level(job.level) >= 0 && ((of_ >= 3u && of_ <= 8u) || of_ >= 21u)) || (job.level >= CLAY_FROM && (of_ == 3u || of_ == 4u));
+                || ((block_level(job.level) >= 0 || hollow_level(job.level)) && ((of_ >= 3u && of_ <= 8u) || of_ >= 21u)) || (job.level >= CLAY_FROM && (of_ == 3u || of_ == 4u));
         } else if (l >= 120u && l < 168u) {
             want = WIDE[of_].x >= land_from(job.level);
         }
@@ -199,14 +393,15 @@ fn refine_brick(list: u32, part: u32, l: u32, halves: bool, kept: bool) {
         if (breaks || (busy && of_loose)) { break_out(job, origin, l, turn, above, breaks); }
         workgroupBarrier();
         if (mine) { rest_of(list, job, origin, first, row, busy, close, k); }
-        // Two weights to a word, which is all a card without 16-bit floats can write. The second half of a brick's last word is padding.
+        // Two weights to a word, which is all a card without 16-bit floats can write. An arch passes its original bearing down in the spare last half.
         // Both halves start on an even row. Adjacent lanes can now write adjacent pairs, even across a row end.
         workgroupBarrier();
         let count = min(HALF, ROWS - above) * SIDE;
         let dest = job.target_ * WORDS + above * SIDE / 2u;
         for (var i = 2u * l; i < count; i += 2u * GROUP) {
             let pair = clamp(vec2f(weight(i), select(0.0, weight(i + 1u), i + 1u < count)), vec2f(-60.0), vec2f(60.0));
-            field[dest + i / 2u] = pack2x16float(vec2f(nearest_half(pair.x), nearest_half(pair.y)));
+            let packed = pack2x16float(vec2f(nearest_half(pair.x), nearest_half(pair.y)));
+            field[dest + i / 2u] = packed | select(0u, coast.footing << 16u, i+1u == count);
         }
         workgroupBarrier();
     }
@@ -377,6 +572,145 @@ fn ground_row(list: u32, job: Job, origin: vec3i, first: u32, yz: vec2u, of_loos
     return close;
 }
 
+// Erode across the contour of the parent field. Each scale inherits the larger
+// valleys and turns its tributaries down their flanks. Reset the phase at noisy
+// lattice points and blend the overlapping waves to interrupt parallel furrows.
+// All positions are radial and world fixed. The same parent stencil reaches the
+// shared weights from either brick. Positive distance excavates rock.
+fn channel_at(up: vec3f, contour: vec3f, level: u32, h: f32, roll: f32) -> f32 {
+    let q = up * (RADIUS / (16.0 * h));
+    let base = vec3i(floor(q));
+    let t = fract(q);
+    let g = t * t * (3.0 - 2.0 * t);
+    var a = 0.0;
+    for (var k = 0u; k < 8u; k++) {
+        let c = vec3i(vec3u(k, k >> 1u, k >> 2u) & vec3u(1u));
+        let w = select(1.0 - g, g, c != vec3i(0));
+        let lot = corner_hash(base + c, 7081u + level);
+        let phase = unit(lot);
+        let pitch = 1.03 + 0.71 * unit(hash(lot));
+        let across_ = dot(t - vec3f(c), contour);
+        a += w.x * w.y * w.z * cos(6.2831853 * (across_ * pitch + phase + 0.08 * roll));
+    }
+    // A narrow bed and broader interfluves, close to zero mean on each slope.
+    return (smoothstep(-0.16, 0.64, a) - 0.31) + 0.39 * a;
+}
+
+fn hollow_level(level: u32) -> bool { return level==11u || level==12u || level==14u; }
+
+fn friable(tone: f32) -> f32 { return 1.0-smoothstep(-0.39,0.53,tone); }
+fn roof_strength(interval: f32, index: i32, base: f32, lid: vec3f) -> f32 {
+    let hard = 0.5+0.5*lid.y*abs(lid.y);
+    let thick = interval*(f32(index)+lid.x-base);
+    return smoothstep(0.18,0.65,hard)*smoothstep(50.0,156.0,thick);
+}
+
+// Large shelters occupy a run of weak rock, not every occurrence of a bed.
+// Follow the same folded units as the great walls. Three refinements
+// resolve the same void. Each moves the ground by at most 1.16 of its own
+// cells so it stays inside the normal parent hull.
+fn retreat_at(s: Spot, level: u32, d: f32, slope: vec3f, relief: f32, f: vec3f) -> f32 {
+    let up = normalize(vec3f(s.at));
+    let rise = dot(normalize(slope),up);
+    // Only cut a supported, outward-facing bank. Spare thin spurs and the
+    // underside of a lip the preceding refinement has already exposed.
+    let steep = (1.0-smoothstep(0.39,0.77,rise))*smoothstep(-0.52,-0.08,rise);
+    let toe = smoothstep(0.44,0.73,rise)*(1.0-smoothstep(0.89,0.987,rise));
+    let backing = smoothstep(0.32,0.80,length(slope));
+    if (max(steep,toe)*backing<=0.0) { return d; }
+    let sort = mix(mix(mix(sorts[0], sorts[1], f.x), mix(sorts[2], sorts[3], f.x), f.y), mix(mix(sorts[4], sorts[5], f.x), mix(sorts[6], sorts[7], f.x), f.y), f.z);
+    let carbonate = smoothstep(-0.09,0.10,sort.x)*(1.0-smoothstep(0.23,0.55,sort.x));
+    let damp = noise_in(s,18u,9061u)+0.16*carbonate+0.06*sort.z;
+    if (damp<=-0.08) { return d; }
+    let strike = noise_in(s,17u,9062u);
+    let lace = noise_in(s,16u,9063u);
+    let kind = mix(mix(mix(kinds[0].yz,kinds[1].yz,f.x),mix(kinds[2].yz,kinds[3].yz,f.x),f.y),mix(mix(kinds[4].yz,kinds[5].yz,f.x),mix(kinds[6].yz,kinds[7].yz,f.x),f.y),f.z);
+    let interval = great_interval(s);
+    let at = altitude(s)+great_fold(s)+great_shift(interval)+select(0.0,SLIPS.x,kind.x>0.0)+select(0.0,SLIPS.y,kind.y>0.0);
+    let unit_ = laid_at(at/interval,69u);
+    let roof = unit_.high*interval - at;
+    let lid = bed_of(unit_.i+1,69u);
+    let span = roof_strength(interval,unit_.i+1,unit_.high,lid)*friable(unit_.tone);
+    let run = smoothstep(-0.04,0.28,damp+0.21*lace);
+    let wet = 1.0-smoothstep(0.11,0.44,abs(strike+0.28*lace));
+    let depth = 0.19+0.51*friable(unit_.tone)+0.42*span;
+    let floor_ = min((unit_.high-unit_.low)*interval-15.0,82.0+125.0*wet+65.0*span+50.0*lace);
+    let chamber = min(min(roof-12.0-17.0*abs(lace),floor_-roof),305.0*(wet*depth-0.39));
+    // Occasionally a second weak bed fails under the same roof, taking
+    // most of a spur with it. Evaluate the seam from either side.
+    let next = bed_of(unit_.i+2,69u);
+    let above = f32(unit_.i+1)+lid.x;
+    let below = bed_of(unit_.i-1,69u);
+    let top = interval*above-at;
+    let bottom = at-interval*(f32(unit_.i-2)+bed_of(unit_.i-2,69u).x);
+    let divot = interval*(unit_.high-unit_.low)-roof;
+    let lower = span*friable(below.y);
+    let upper = roof_strength(interval,unit_.i+2,above,next)*friable(lid.y)*friable(unit_.tone);
+    let broken = max(min(roof-29.0,bottom-31.0)-410.0*(1.0-lower),
+                     min(top-29.0,divot-31.0)-410.0*(1.0-upper));
+    let failure = min(broken,495.0*(wet-0.32)+112.0*lace);
+    let cleft = 68.0*friable(unit_.tone)-585.0*abs(strike-0.49+0.16*lace);
+    let h = cell_size(level);
+    let open = max(failure,max(chamber,min(cleft,roof-14.0)))/h;
+    let scale = select(1.0,max(span,upper),level==11u);
+    let share = run*backing*smoothstep(0.48,0.85,relief)*(1.0-smoothstep(1.1,2.3,abs(d)));
+    let gone = steep*scale*smoothstep(-0.32,0.34,open)*clamp(open-d,0.0,1.16);
+    // The load comes to rest where the slope eases below the scarp.
+    // Start with a bank, then break the bank up into tilted, buried slabs.
+    var pile = 0.0;
+    if (toe>0.0 && level!=11u && wet>0.0) {
+        let lower_edge = 1.0-smoothstep(20.0,159.0,abs(divot-11.0));
+        let joint = abs(noise_in(s,select(15u,14u,level==14u),9074u));
+        let slab = 1.0-smoothstep(0.07,0.49,joint);
+        pile = toe*wet*max(span,upper)*lower_edge*select(0.27+0.47*slab,0.12+0.98*slab,level==14u);
+    }
+    return d+min(1.0,RULE.rule.gullies*RULE.rule.breaks)*share*(gone-pile);
+}
+
+// Five overlapping scales of wave-cut bench. The same resistant rock that makes
+// the cap of a mountain stands proud in interrupted reefs on the shelf.
+// Port the regional rock choice through the existing corner samples.
+fn shelf_cut(level: u32, f: vec3f, high: f32, wave: f32, d: f32, relief: f32, at: vec3i) -> f32 {
+    let sort = mix(mix(mix(sorts[0], sorts[1], f.x), mix(sorts[2], sorts[3], f.x), f.y), mix(mix(sorts[4], sorts[5], f.x), mix(sorts[6], sorts[7], f.x), f.y), f.z);
+    let exposed = headland_share(relief,sort.x,sort.z);
+    var dune = 0.0;
+    if (level>=14u && high > -18.0 && high < 310.0 && exposed<0.98) {
+        let dry = 1.0-smoothstep(-0.27,0.20,sort.z-0.62*relief);
+        let strand = smoothstep(-18.0,12.0,high)*(1.0-smoothstep(96.0,310.0,high));
+        let drift = (1.0-exposed)*dry*strand;
+        if (drift > 0.0) {
+            let s = Spot(at,vec3f(0.0));
+            let wind = noise_in(s,18u,9013u);
+            let warp = noise_in(s,16u,9015u);
+            // Exact integer projection, then a skewed windward ramp and
+            // shorter slip face. Broad crests come in before the small ones.
+            let axis = select(vec3i(2,1,-3),vec3i(3,1,-2),level<=15u);
+            let bits = 32u-level;
+            let f = f32(dot(at,axis)&((1<<bits)-1))/f32(1u<<bits);
+            let t = fract(f + 1.68*wind + 0.32*warp + 0.13*wave);
+            let lee = min(t/0.73,(1.0-t)/0.27);
+            let run = smoothstep(-0.32,0.23,wind+0.52*warp+0.36*wave);
+            dune = drift*run*(lee*lee-0.33)*mix(1.05,0.39,smoothstep(14.0,17.0,f32(level)))*RULE.rule.ripples;
+        }
+    }
+    let rock = style_at(RULE.rule,sort.z,sort.x,sort.y,level);
+    let hard = smoothstep(0.31,0.66,unpack4x8unorm(RULE.shapes[rock.kind].strata).x);
+    let face = mix(0.42,hard,rock.much);
+    let shelf = smoothstep(-240.0,-72.0,high)*(1.0-smoothstep(-18.0,35.0,high));
+    let tooth = smoothstep(-0.30,0.34,sort.y-0.32+0.38*wave);
+    let crest = 1.0-smoothstep(0.01,0.36,abs(wave+0.17*sort.x-0.13*sort.z));
+    let strength = smoothstep(11.0,14.5,f32(level));
+    let ribs = mix(0.66*wave,crest-0.29,0.28 + 0.51*strength);
+    let ledge = (0.19+0.81*tooth)*ribs*(0.36+0.84*face)*(0.44+0.94*strength);
+    let wash = (1.0-exposed)*(1.0-face)*(1.0-smoothstep(0.0,37.0,abs(high-4.0)));
+    // Resist erosion in a discontinuous, warped band close to sea level.
+    let shore = high + (17.0+cell_size(level)*0.43)*wave;
+    let wall = (2.0*smoothstep(-38.0,38.0,shore)-1.0)*(1.0-smoothstep(43.0,177.0,abs(high)));
+    let edge = exposed*(0.19+0.54*face)*wall*(1.0-0.74*strength);
+    let outcrop = shelf*ledge*(0.59+0.59*exposed);
+    return (dune+min(1.0,RULE.rule.bands)*(edge+outcrop-0.115*wash))*(1.0-smoothstep(2.0,4.0,abs(d)));
+}
+
 // The same for a coarse brick, where only the wide waves can be told from the corners, and below `LAND_SMOOTH` none.
 fn rough_row(list: u32, job: Job, origin: vec3i, first: u32, yz: vec2u, turn: u32) -> u32 {
     let steps = 1 << (ROOT_BITS - 4u - job.level);
@@ -414,9 +748,76 @@ fn rough_row(list: u32, job: Job, origin: vec3i, first: u32, yz: vec2u, turn: u3
                 if (stones) { apart = off_both(first / SIDE, x); }
                 steep = on_faces(steep, broken * apart.x, job.level);
             }
-            value += octave(own_at(own, x), steep);
+            let wave = own_at(own, x);
+            let country = high_country(job.level, land.x, high);
+            let abyss = deep_zone(job.level,high);
+            var detail = octave(wave,steep);
+            let gorges = job.level>=9u && job.level<=13u && high < -240.0;
+            // The shelf, drainage and trench share the same radial coordinates.
+            // Ask for the four continent waves once, including on the trench walls.
+            let mountains = (country > 0.0 || gorges) && abs(value) < 6.0;
+            let basin = abyss > 0.0 && abs(value) < 6.0;
+            let up = normalize(vec3f(at));
+            var region = vec4f(0.0);
+            if (mountains || basin || job.level == LIFTED) { region = range_waves(up); }
+            if (mountains) {
+                let terrain = ranges_at(region);
+                let fade = 1.0 - smoothstep(3.0,6.0,abs(value));
+                let show = country*fade;
+                steep = mountain_wave(steep, terrain, show);
+                let alpine = show * alpine_belt(region,land.x);
+                detail = alpine_wave(up,region,job.level,high,wave,octave(wave,steep),alpine);
+                let across_ = cross(up, slope_here(vec3u(x, yz)));
+                let grade = length(across_);
+                // Several spurs in one range can share a softer flank.
+                // Carry the same choice from skyline to individual gullies.
+                let mature = smoothstep(1250.0,3070.0,high)*show*smoothstep(9.8,11.8,f32(job.level));
+                var crag = 0.0;
+                if (mature>0.0) {
+                    let site = Spot(vec3i(up*(RADIUS/STEP)),vec3f(0.0));
+                    crag = mature*clamp(2.45*noise_in(site,21u,9085u)+0.61*region.y,-1.0,1.0);
+                    detail *= 1.0+crag*mix(0.13,0.47,smoothstep(8.0,11.0,f32(job.level)));
+                }
+                let valley = alpine*(1.0-smoothstep(1500.0,3100.0,high));
+                let erosion = (0.23+1.27*terrain.y+0.52*alpine)*show*(1.0-0.76*valley)*(1.0+0.54*crag);
+                let scour = (1.0-smoothstep(-1320.0,-240.0,high))*fade*smoothstep(0.11,0.68,grade);
+                let rain = erosion*smoothstep(0.03,0.39,grade) + 0.97*scour;
+                if (rain > 0.0) {
+                    let cut = channel_at(up, across_ / grade, job.level, cell_size(job.level), wave);
+                    // Small valleys have room to branch before they reach the higher divides.
+                    let intensity = mix(0.55, 1.11, smoothstep(7.0, 9.5, f32(job.level)));
+                    value += intensity * rain * cut;
+                }
+            }
+            if (abyss > 0.0 && abs(value)<6.0) {
+                detail = abyss_wave(up,region,job.level,high,wave,detail,abyss*(1.0-smoothstep(3.0,6.0,abs(value))));
+            }
+            if (job.level == GREAT_AT && high < -145.0 && abs(value)<4.0) {
+                let tilt = mix(rubble.own.x,rubble.own.y,between_corners(x));
+                broken = max(broken,RULE.rule.breaks*smoothstep(0.043,0.23,tilt)*(1.0-smoothstep(-950.0,-145.0,high)));
+            }
+            if (job.level >= 12u && job.level <= 17u && abs(value) < 4.0) {
+                if (job.level >= 14u) { high = altitude(Spot(at,vec3f(0.0))) - value*cell_size(job.level); }
+                if (high > -240.0 && high < 310.0) {
+                    value -= shelf_cut(job.level,vec3f(between_corners(x),f),high,wave,value,land.x,at);
+                }
+            }
+            value += detail;
+            if (hollow_level(job.level) && abs(value)<2.6 && land.x>0.48 &&
+                RULE.rule.gullies*RULE.rule.breaks>0.0) {
+                value = retreat_at(Spot(at,vec3f(0.0)),job.level,value,slope_here(vec3u(x,yz)),land.x,vec3f(between_corners(x),f));
+            }
+            if (job.level >= 10u && job.level <= 14u && coast.scale > 0.0) {
+                value = weather_bridge(at, value, job.level);
+            }
             if (broken * max(apart.x, apart.y) > least_broken(job.level) && abs(value) < goes_by(job.level)) { bits |= 1u << x; line[first + x] = put_aside(value, broken * apart / RULE.rule.breaks, false); continue; }
-            if (job.level == LIFTED) { value -= lift(land.x) / cell_size(LIFTED); }     // no rock is broken yet at that level
+            if (job.level == LIFTED) {
+                // Anchor the uplift to a direction. Sampling local relief at every
+                // altitude exaggerated cliffs and exposed broad horizontal bands.
+                let regional = relief_at(Spot(vec3i(up * (RADIUS / STEP)), vec3f(0.0)));
+                let moved_ = high - cell_size(LIFTED)*detail + range_lift(region, regional);
+                value = (altitude(Spot(at, vec3f(0.0))) - deep_floor(moved_)) / cell_size(LIFTED);
+            }     // no rock is broken yet at that level
         }
         line[first + x] = bitcast<u32>(value);
     }
@@ -563,6 +964,7 @@ fn breaks_here(job: Job, origin: vec3i, w: vec3u, d: f32, much: vec2f) -> f32 {
     if (cuts_lines(level) || (size >= COLUMNS_IN && size <= COLUMNS_IN + 1u)) { face = mix(mix(mix(facing[0], facing[1], f.x), mix(facing[2], facing[3], f.x), f.y), mix(mix(facing[4], facing[5], f.x), mix(facing[6], facing[7], f.x), f.y), f.z); }
     let sort = mix(mix(mix(sorts[0], sorts[1], f.x), mix(sorts[2], sorts[3], f.x), f.y), mix(mix(sorts[4], sorts[5], f.x), mix(sorts[6], sorts[7], f.x), f.y), f.z);
     let relief = mix(mix(mix(corners[0].x, corners[1].x, f.x), mix(corners[2].x, corners[3].x, f.x), f.y), mix(mix(corners[4].x, corners[5].x, f.x), mix(corners[6].x, corners[7].x, f.x), f.y), f.z);
+    var column = vec2f(0.0);
     let rock = style_at(RULE.rule, sort.z, sort.x, sort.y, level);
     if (rock.much <= 0.0) { return 0.0; }
     var out = 0.0;
@@ -585,11 +987,15 @@ fn breaks_here(job: Job, origin: vec3i, w: vec3u, d: f32, much: vec2f) -> f32 {
         if (raised >= 0.0) { return raised * rock.much; }
     }
     let spire = RULE.shapes[rock.kind].form == 1u || RULE.shapes[rock.kind].form == 3u;
-    if (level < BANDS_AT || (!spire && (level == BANDS_AT || (level == LOW_AT && shows <= 0.0 && RULE.shapes[rock.kind].form != 4u)))) {
-        let kind = mix(mix(mix(kinds[0].xyz, kinds[1].xyz, f.x), mix(kinds[2].xyz, kinds[3].xyz, f.x), f.y), mix(mix(kinds[4].xyz, kinds[5].xyz, f.x), mix(kinds[6].xyz, kinds[7].xyz, f.x), f.y), f.z);
-        return bands_out(at, level, d, slope, kind, ways, joint_for(rock.kind, 0u, false, turned), vec3f(RULE.rule.bands, RULE.rule.gullies, RULE.rule.piers), RULE.shapes[rock.kind].strata, rock, much.x, relief);
+    if (spire && level>=BANDS_AT && level<=22u) {
+        column = colonnade(RULE.shapes[rock.kind],ways,at,level,d,slope,max(much.x,much.y));
+        if (column.y>=1.0) { return column.x*rock.much; }
     }
-    if (RULE.shapes[rock.kind].form != 0u && RULE.shapes[rock.kind].form < 5u && level >= BANDS_AT && level <= 22u) {
+    if (level < BANDS_AT || level == BANDS_AT || (level == LOW_AT && shows <= 0.0 && RULE.shapes[rock.kind].form != 4u)) {
+        let kind = mix(mix(mix(kinds[0].xyz, kinds[1].xyz, f.x), mix(kinds[2].xyz, kinds[3].xyz, f.x), f.y), mix(mix(kinds[4].xyz, kinds[5].xyz, f.x), mix(kinds[6].xyz, kinds[7].xyz, f.x), f.y), f.z);
+        return mix(bands_out(at, level, d, slope, kind, ways, joint_for(rock.kind, 0u, false, turned), vec3f(RULE.rule.bands, RULE.rule.gullies, RULE.rule.piers), RULE.shapes[rock.kind].strata, rock, much.x, relief),column.x*rock.much,column.y);
+    }
+    if ((RULE.shapes[rock.kind].form == 2u || RULE.shapes[rock.kind].form == 4u) && level >= BANDS_AT && level <= 22u) {
         return formation(RULE.shapes[rock.kind],ways,at,level,d,slope,max(much.x,much.y)) * rock.much;
     }
     // The larger pieces first, for the smaller lie on their faces.
@@ -610,7 +1016,7 @@ fn breaks_here(job: Job, origin: vec3i, w: vec3u, d: f32, much: vec2f) -> f32 {
         let b = mix(mix(kinds[4].w,kinds[5].w,f.x),mix(kinds[6].w,kinds[7].w,f.x),f.y);
         out += wear_at(RULE.shapes[rock.kind],ways,at,level,d,mix(a,b,f.z),face,much.x)*rock.much;
     }
-    return in_all(out + moved(d, built.want)) * far_from_turn(at.at, 16384.0);
+    return mix(in_all(out + moved(d, built.want)) * far_from_turn(at.at, 16384.0),column.x*rock.much,column.y);
 }
 // One of their waves, from the slopes kept. These lie where their numbers modulo 4 say, so nobody needs to know where the brick begins.
 fn break_wave(wave: u32, at: vec3i, bits: u32, seed: u32) -> f32 {
@@ -861,7 +1267,8 @@ fn corner(list: u32, job: Job, l: u32, kept: bool) {
     let at = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
     let arid = arid_of(at, vec2f(wide[24u + l], wide[32u + l]));
     soils[l] = RULE.rule.meadows * deep_soil(relief, arid);
-    sorts[l] = vec3f(province_of(wide[168u + l] + 0.5 * wide[176u + l], relief, sand_from(arid), kind), layered(kind), district(relief,sand_from(arid),kind));
+    let reach = province_of(wide[168u + l] + 0.5 * wide[176u + l], relief, sand_from(arid), kind);
+    sorts[l] = vec3f(reach, layered(kind), district(relief,arid,kind,reach));
     if (job.level >= CLAY_FROM) {
         let flat_ = RULE.rule.pans * pans_in(sand_from(arid), relief);
         var clay = 0.0;

@@ -25,7 +25,16 @@ class Memory implements Shelf {
 
 /** The camera listens on a window and asks the document what lies open. Where there is no browser these stand in for both, for as long as `run` takes. */
 async function onPage<T>(run: () => Promise<T>): Promise<T> {
-    if ('window' in globalThis) return run();
+    if ('window' in globalThis) {
+        // A real document inherits a read-only getter. Shadow it only while
+        // the synthetic pointer-lock events run, without capturing the mouse.
+        const old = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
+        Object.defineProperty(document, 'pointerLockElement', { value: null, writable: true, configurable: true });
+        try { return await run(); } finally {
+            if (old) Object.defineProperty(document, 'pointerLockElement', old);
+            else Reflect.deleteProperty(document, 'pointerLockElement');
+        }
+    }
     const stand = { window: new EventTarget(), document: Object.assign(new EventTarget(), { querySelector: () => null, pointerLockElement: null as unknown }), HTMLElement: class {}, HTMLInputElement: class {}, HTMLSelectElement: class {} };
     Object.assign(globalThis, stand);
     try { return await run(); } finally { for (const name of Object.keys(stand)) Reflect.deleteProperty(globalThis, name); }

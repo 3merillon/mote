@@ -6,13 +6,19 @@ import type { Vec3 } from '../camera.ts';
 import { constant } from '../gpu/layout.ts';
 import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import type { Ground } from '../world/ground.ts';
-import { CLASSIC, ROCKS, ROCK_RULE, type Rock, type RockName } from '../world/rocks.ts';
+import { VISITS } from '../world/places.ts';
+import { RADIUS } from '../world/ground.ts';
+import { ROCKS, ROCK_RULE, type Rock, type RockName } from '../world/rocks.ts';
 import type { Tools } from './light.ts';
 
 const SPOTS = constant(shaderText('check-rocks'), 'SPOTS');
 const NAMES = [...new Set([...ROCK_RULE.palette,...ROCK_RULE.plains,...ROCK_RULE.summits])].sort((a,b) => ROCKS[a].id-ROCKS[b].id);
-/** One of each kind, in the order of the table, and one with snow. */
+/** Each stop in the live picker, followed by the seven historical control regions. */
 const PLACES: readonly (readonly [number, number, number, number])[] = [
+    ...NAMES.map(name => {
+        const p = VISITS[name];
+        return [...p.at, p.survey.ground - RADIUS] as const;
+    }),
     [0.43067, -0.60977, -0.66536, 1000], [0.62917, -0.38788, 0.67357, 350], [0.87372, -0.15996, -0.45938, 1730],
     [0.72435, -0.05594, 0.68715, 1290], [-0.70607, 0.66731, 0.23698, 1700], [-0.6552, -0.38576, 0.64954, 1290], [-0.54391, -0.68065, 0.49078, 2400],
 ];
@@ -43,6 +49,18 @@ export async function rockChecks(t: Tools & { picture(): Promise<Vec3> }): Promi
         return f;
     };
 
+    await check('Rock stops overlook the advertised materials', async () => {
+        const samples = await ask('outcrop', NAMES.length);
+        const shares = NAMES.map((name, j) => {
+            let hits = 0;
+            for (let i = 0; i < SPOTS; i++) if (samples[4 * (j * SPOTS + i)] === ROCKS[name].id) hits++;
+            return hits / SPOTS;
+        });
+        const report = NAMES.map((name, i) => name + ' ' + (100 * shares[i]!).toFixed(0) + '%').join(', ');
+        must(shares.every(x => x > 0.5), report);
+        return report;
+    });
+
     await check('Rock keeps its colour in cells of every size', async () => {
         const f = await ask('colours', PLACES.length * 12), said: string[] = [];
         let good = true;
@@ -60,7 +78,7 @@ export async function rockChecks(t: Tools & { picture(): Promise<Vec3> }): Promi
                 if (!(off <= most) && !Number.isNaN(most)) { most = off; at = k; }
                 if (!(off <= (k > 3 && k < 10 ? 0.05 : 0.06))) good = false;
             }
-            said.push(`${CLASSIC[place] ?? 'snowy'} ${(100 * most).toFixed(1)} % (${0.25 * 2 ** (at - 1)} to ${0.25 * 2 ** at} m)`);
+            said.push(`${NAMES[place] ?? `control ${place - NAMES.length + 1}`} ${(100 * most).toFixed(1)} % (${0.25 * 2 ** (at - 1)} to ${0.25 * 2 ** at} m)`);
         });
         const text = `most that a doubling of the cells changes: ${said.join(', ')}`;
         must(good, text);
@@ -81,7 +99,7 @@ export async function rockChecks(t: Tools & { picture(): Promise<Vec3> }): Promi
             }
             const tied = Math.abs(ab - a * b / SPOTS) / Math.sqrt((aa - a * a / SPOTS) * (bb - b * b / SPOTS)), ragged = near / far;
             if (!(ragged > 0.45 && tied < 0.45)) good = false;
-            said.push(`${CLASSIC[place] ?? 'snowy'} ${ragged.toFixed(2)} and ${tied.toFixed(2)}`);
+            said.push(`${NAMES[place] ?? `control ${place - NAMES.length + 1}`} ${ragged.toFixed(2)} and ${tied.toFixed(2)}`);
         });
         const text = `half a metre apart the ground differs by so much of what it does 16 m apart, and so far it follows the wave that brings rock: ${said.join(', ')}`;
         must(good, text);
@@ -129,7 +147,7 @@ export async function rockChecks(t: Tools & { picture(): Promise<Vec3> }): Promi
     });
 
     await check('A figure of the rocks that is turned shows at once', async () => {
-        await t.stand(PLACES[4]!.slice(0, 3) as unknown as Vec3, 30, 0.5, -0.6);
+        await t.stand(VISITS.sandstone.at, 30, 0.5, -0.6);
         await t.settle();
         const first = await t.picture(), were = NAMES.map((name) => [name, ground.rock(name)] as [RockName, Rock]);
         for (const name of NAMES) ground.rock(name, { light: [0.1, 0.1, 0.6], dark: [0.02, 0.02, 0.3], stained: 0 });

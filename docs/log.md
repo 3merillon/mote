@@ -3,6 +3,92 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-29 · Regional mountains, dry basins and terrain review
+
+The owner flew the local build through the seasonal snow and fossil fixes. Keep the mountain work
+local. The world tree is a separate feasibility experiment. There is no water or forest pass here.
+
+The relief budget aims for roughly 1.3 times the old peak height above datum and 0.7 below it.
+These are shaping targets. They are not bounds on the final field. Range, valley and trench waves
+share the same radial coordinates. Regional beds tilt, tear and resist erosion, leaving ledges and
+occasional roofs. A span grows from a bank selected on the parent field. Its opposite foot follows
+the lower ground. The same field serves the camera, the loose stones and the shadow charts.
+
+The page opens over Boulder pasture with the twelve-band sky on for a new visitor. Use the panel
+for places. The picker and console have 16 numbered rock stops and 43 landmarks. The first survey
+found a mixed marl stop and a limestone stop outside its bed. After moving both, 4,096 samples per
+stop in a 128 m square all named the intended material. This tests the ground assignment at the
+survey height. A mountain in the background can still be made of a different rock.
+
+### Flight replay against 1.1
+
+Local RTX 3080, Chrome, 1920 × 1080. The five-sample idle check passed before each run. The two
+64-bit runs are individual pairs. Times are GPU median / p95 in milliseconds. The flight uses 135
+frames, the zoom 90. The paced flight also requests presentation. This is a replay over the same
+direction with the same movement and each build's defaults, including the new sky. The rock and
+the starting height changed. Omit old fixed cliff cameras that ended up below ground.
+
+| Build and atomics | Fast flight | Paced flight | Zoom | Startup in s |
+| --- | --- | --- | --- | --- |
+| 1.1 64-bit A | 7.41 / 9.97 | 9.38 / 12.76 | 14.77 / 16.34 | 6.57 |
+| Mountains 64-bit A | 7.89 / 10.76 | 9.56 / 13.23 | 14.25 / 15.50 | 10.66 |
+| 1.1 64-bit B | 7.40 / 9.75 | 9.26 / 12.57 | 14.44 / 16.06 | 6.02 |
+| Mountains 64-bit B | 8.38 / 10.31 | 9.85 / 13.90 | 14.64 / 16.48 | 10.56 |
+| 1.1 32-bit | 8.49 / 11.04 | 10.67 / 14.19 | 15.77 / 17.44 | 6.47 |
+| Mountains 32-bit | 9.06 / 11.70 | 10.66 / 14.82 | 15.11 / 17.17 | 10.61 |
+
+Fast flight ended on 8.53 million splats against 7.34–7.35 million. The 64-bit path allocated
+5,097,996,648 bytes in buffers and textures, 6,768 more than 1.1, with the same 47 compute pipelines.
+These figures omit driver allocations. Workgroup memory peaks at 25,328 bytes in gather and
+25,072 in queued refinement, inside the 25,600 allowance. Shader compilation is the main startup
+cost. Sharing the regional waves and tuning early refinement cut the first trial's 11.92 s startup.
+The real page took 13 s to reach flight in the browser check.
+
+### What the checks caught
+
+- A full cache counted parents that still had grandchildren as space about to be freed. At one
+  arch this left 9,553 families waiting with no progress. Count only families that can retire and
+  let the governor see a completely stalled queue. All four angles settled at 2560 × 1440.
+- A fresh level flight near ground now waits for the first probe. In the fast low flight the
+  nearest rock was 1.14 m away on the 64-bit run. The tiny cache reached 97.7% on a turning
+  flight over the new start, with no open gaps or holes at rest. The historical ridge still
+  showed a few one-pixel sky leaks in the artificial tiny cache and needs a separate check.
+- The material and slope tests use surveyed terrain. Air above the dry seafloor is real space.
+  The close cliff control now sees actual rock and the hanging-stone check found none out of
+  75,405 stones. Field rebuilds matched bit for bit. The boundary check passed with one pasture
+  mismatch beyond a quarter cell in the last 64-bit run, within the existing limit of eight.
+- Replaced empty lighting samples with a sunlit basalt shelter and a flight under the red rock
+  span. The near approach followed 1,376 shaded points. At 1.8 km the span kept all 806 sampled
+  shaded points out of direct sun. The seasonal check follows the hemisphere and also measures
+  the largest change in snow over 2 m of altitude in 512 m cells.
+- Across 6,720 columns on the new marl slope, 266 walls had a median height of 5.6 m and a
+  98th percentile of 30 m. With bands and gullies off this fell to 8 m. The level control
+  found no walls. An empty field above the terrain no longer counts as a flat surface.
+
+The final forced 32-bit run passed all 15 targeted checks with no GPU errors. A separate browser
+run against the production bundle opened at Boulder pasture and switched to limestone, marl and
+the red rock span. All four had visible terrain, positive clearance and the expected picker label.
+
+### Release checks still open
+
+This is a local checkpoint. The production build and both browser startup checks pass. The GPU
+runs were targeted, not a full run of every historical camera. Some old close lighting fixtures
+still use absolute positions and need their subjects checked before release. Keep these gates open.
+
+- A 2560 × 1440 reversal over the original direction showed no open gaps but 1.37% of bricks
+  late and an isolated worst ratio of 3.91. The goal is under 2.2 or less than 0.1% late.
+  More aggressive retention helped the worst case only slightly and competed for space.
+- The unsmoothed descent from 60 to 3 m at Boulder pasture gave a 99.9th percentile patch
+  change of 7/255 in the middle frame and 11/255 at worst, against goals of 5 and 9. Disabling
+  the slide gave 14 and 24. At the marl contact the normal slide measured 5 and 8. A longer
+  logarithmic slide did not help the pasture. Keep the existing curve. The older camera also
+  exceeded the middle-frame threshold in 1.1.
+- 89 of 91 CPU checks passed. Two synthetic flights reproduce the same failures on 1.1.
+  Holding forward and down over boulders can stall. Holding down at a broken face still moved
+  up to 119.2 mm in a late frame, with zero samples inside the rock. Keep the collision margin.
+  The walking reversal test now measures response from touchdown because a jump carries momentum.
+  The relocation test now uses the same placement step as the page.
+
 ## 2026-12-29 · Sixteen rocks, local material review
 
 The owner flew the material tour and accepted this pass for the next terrain experiment. Three regional

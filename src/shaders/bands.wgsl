@@ -23,6 +23,23 @@ const FERRIC = 8u;
 const RILLED = 9u;
 const POROUS = 10u;
 
+// Neighbouring massifs accumulate different thicknesses of rock. Scale
+// about the same contact near 2 km so a small change in thickness cannot
+// shift every seam of a valley. The arch survey and cavities use it too.
+fn great_interval(s: Spot) -> f32 {
+    let basin = noise_in(s,22u,9082u)+0.32*noise_in(s,21u,9083u);
+    return 208.0+153.0*smoothstep(0.055,0.45,basin)-83.0*smoothstep(0.055,0.47,-basin);
+}
+// In a thrust belt, short folds bend a resistant layer up out of
+// several neighbouring faces. A gentler province can flatten those folds.
+fn great_fold(s: Spot) -> f32 {
+    let strain = smoothstep(-0.21,0.39,noise_in(s,21u,9090u));
+    let buckle = noise_in(s,17u,61u);
+    let bend = mix(77.0,274.0,strain)*buckle+83.0*strain*buckle*abs(buckle);
+    return 1.31*(folds(s,18u,21u)+folds(s,0u,17u))+bend;
+}
+fn great_shift(width: f32) -> f32 { return 10.0*(width-208.0); }
+
 struct Stratum { low : f32, high : f32, hard : f32, lot : u32 }         // from where to where, metres in the beds
 struct BedAt { low : f32, high : f32, tone : f32, thin : f32, i : i32 }
 fn laid_at(t: f32, seed: u32) -> BedAt {
@@ -91,9 +108,51 @@ fn wall_of(f: Face, l: Layout, how: vec3f, b: Stratum, at: f32, i: i32) -> f32 {
     let middle = 0.5 * (pier_end(i - 1) + pier_end(i)) * l.pier;
     return (f.d + f.rise * ((at - f.deep) + k * (0.5 * (b.low + b.high) - at)) + k * (out + f.aside * clamp(middle - f.x, -0.6 * l.pier, 0.6 * l.pier))) / mix(1.0, along, k);
 }
+// Undercuts follow weak beds under a stronger cap. The same fold controls
+// the back wall, the roof and the abutments. Fractures run across beds.
+// Work in the current level's cells on both the 32 m and 8 m passes.
+fn recess(s: Spot, f: Face, bed_: Stratum, l: Layout, d: f32, wall: f32, cell: f32, soluble: f32) -> f32 {
+    if (l.size>1u || f.tilt<0.045 || f.rise< -0.76) { return wall; }
+    let exposure = smoothstep(0.16,0.53,f.tilt)*(1.0-smoothstep(1.06,1.54,f.tilt));
+    let coarse = l.size==0u;
+    let bits = select(15u,17u,coarse);
+    let flow = noise_in(s,bits,9017u+3u*l.size);
+    let split = noise_in(s,bits-1u,9018u+3u*l.size);
+    let reach = flow+0.57*f.more+0.22*split;
+    let side = smoothstep(0.01,0.34,reach+0.14*soluble);
+    let weak = 1.0-smoothstep(0.24,0.73,bed_.hard);
+    let strength = side*weak;
+    let thickness = (bed_.high-bed_.low)/cell;
+    let roof = (bed_.high-f.deep)/cell + 0.46*split;
+    let foot = min(thickness-0.75,mix(2.1,4.35,side))+0.50*flow;
+    let taper = min(roof-0.39,foot-roof)-0.97*split*split;
+    // A broken roof projects over the retreating layer. Only the rock
+    // continuous with the parent wall can project or recede here.
+    let cut = min(taper,d + l.most*(0.70+0.52*side));
+    let shelter = mix(wall,max(wall,cut),strength);
+    let cap = side*smoothstep(0.49,0.83,bed_.hard)*smoothstep(0.0,1.22,thickness-roof);
+    var value = mix(shelter,min(shelter,d-0.61*l.most),0.72*cap);
+    // Water follows a narrow cross-joint, opening occasional steep slots.
+    let joint = abs(split+0.23*flow+0.09*f.more);
+    let seam = (1.0-smoothstep(0.035,0.178,joint))*smoothstep(0.14,0.48,-reach);
+    value = mix(value,max(value,d+l.most*(0.87+0.19*weak)),seam);
+    let face = mix(wall,value,exposure);
+    // Leave the strongest members in relief as the adjoining rock
+    // retreats. A rib follows its actual contact down a dipping slope.
+    // The height dies away at each edge and where gullies break it.
+    let hold = smoothstep(0.49,0.79,bed_.hard+0.19*f.more);
+    let tilt = smoothstep(0.045,0.215,f.tilt)*(1.0-smoothstep(0.86,1.18,f.tilt));
+    let dry = smoothstep(-0.09,0.42,0.72*flow-0.78*f.more+0.46*split);
+    let edge = min(bed_.high-f.deep,f.deep-bed_.low)/cell;
+    let crest = smoothstep(0.0,0.98,edge)*hold*tilt*dry*(1.0-f.cut);
+    let shoulder = min(edge*1.2,l.most*(0.88+0.37*hold));
+    let spine = max(d-shoulder,0.13-edge);
+    return mix(face,min(face,spine),crest);
+}
+
 // Where the ground should come to lie, `d_` and that in metres. `slope`: how it lies there, by the parent's weights. `kind`: `rock_kind`, field.wgsl. `joints`: of the blocks that the next levels break out. `how`: `bands`, `gullies` and `piers` of
 // `RockRule`.
-fn bands_at(s: Spot, d_: f32, slope: vec3f, kind: vec3f, ways: Ways, joints: Ways, how: vec3f, l: Layout) -> f32 {
+fn bands_at(s: Spot, d_: f32, slope: vec3f, kind: vec3f, ways: Ways, joints: Ways, how: vec3f, l: Layout, cell: f32, soluble: f32) -> f32 {
     let up = normalize(vec3f(ways.c));
     let n = normalize(slope);
     let rise = dot(n, up);
@@ -107,7 +166,10 @@ fn bands_at(s: Spot, d_: f32, slope: vec3f, kind: vec3f, ways: Ways, joints: Way
     let to_b = cross(up, a) / dot(b, cross(up, a));
     let by_a = abs(dot(n, to_a)) > abs(dot(n, to_b));
     let place = vec3f(s.at & vec3i(0xffffff)) * STEP + s.rest;      // within its block of the world, where the joints run straight on
-    let deep = altitude(s) + folds(s, 0u, 99u) + select(0.0, SLIPS.x, kind.y > 0.0) + select(0.0, SLIPS.y, kind.z > 0.0);
+    var fold = 0.0;
+    if (l.size==0u) { fold = great_fold(s)+great_shift(l.beds.x); }
+    else { fold = folds(s,0u,99u); }
+    let deep = altitude(s) + fold + select(0.0, SLIPS.x, kind.y > 0.0) + select(0.0, SLIPS.y, kind.z > 0.0);
     let f = Face(d_ + GULLY * max(how.y, 1.0) * cut, rise, dot(n, select(to_b, to_a, by_a)), dot(n, select(to_a, to_b, by_a)), tilt, cut, deep, dot(place, select(a, b, by_a)), l.lasts.y * noise_in(s, u32(l.lasts.x), 960u));
     // Of four parts it lies in one: of two piers and two beds. As far as the nearest that is not what the place itself is.
     var i = i32(round(f.x / l.pier));
@@ -140,7 +202,10 @@ fn bands_at(s: Spot, d_: f32, slope: vec3f, kind: vec3f, ways: Ways, joints: Way
         let far = length(select(vec2f(0.0), off, vec2<bool>(up_, across_)));
         r = min(r, select(length(vec2f(there, far)), far, (there < 0.0) != (here < 0.0)));
     }
-    return select(r, -r, here < 0.0);
+    let wall = select(r, -r, here < 0.0);
+    if (how.y<=0.0 || l.size>1u) { return wall; }
+    let worn = recess(s,f,bed_,l,d_/cell,wall/cell,cell,soluble);
+    return mix(wall,cell*worn,min(1.0,how.y)*smoothstep(0.36,0.84,length(slope)));
 }
 // The same as a level does it, in its cells and outwards. `much`: how far there are any (`breaks_there`); the walls of a mountain have no low ones on them. `rock`: which it is, as in `style_at`.
 fn bands_out(s: Spot, level: u32, d: f32, slope: vec3f, kind: vec3f, ways: Ways, joints: Ways, how: vec3f, profile: u32, rock: Broken, much: f32, relief: f32) -> f32 {
@@ -148,13 +213,34 @@ fn bands_out(s: Spot, level: u32, d: f32, slope: vec3f, kind: vec3f, ways: Ways,
     var there = smoothstep(LEAST_BROKEN, ALL_BROKEN, much) * rock.much;
     if (level == LOW_AT) { there *= 1.0 - smoothstep(0.08, 0.25, tilt_of(slope, vec3f(ways.c) / WAY)); }
     if (there <= 0.0) { return 0.0; }
+    if (level == GREAT_AT) {
+        // Broad walls survive in resistant outcrops, with breaks between them.
+        // Fade at least the one shared 32 m sample on either side of a turn.
+        let resist = noise_in(s, 18u, 3781u) + 0.47 * noise_in(s, 16u, 3784u);
+        let exposed = 1.0-smoothstep(0.37,0.81,dot(normalize(slope),normalize(vec3f(ways.c))));
+        there *= mix(0.27 + 0.71 * smoothstep(-0.04, 0.49, resist),1.0,exposed) *
+                 smoothstep(0.50, 1.0, far_from_turn(s.at + vec3i(floor(s.rest / STEP)), 16384.0));
+    }
     let bed = unpack4x8unorm(profile) * vec4f(vec3f(255.0/256.0), 1.0);
     var l = layout_of(level, rock.role == 0u && bed.w == 0.0, smoothstep(0.5, 1.0, relief));
+    if (level == GREAT_AT) {
+        // Resistant units run wider, while the small beds still track the painted seams.
+        l.beds.x = great_interval(s);
+        l.out *= 1.25;
+    }
+    if (level == BANDS_AT) {
+        // Leave the thin painted beds in place. Some cliffs break on
+        // almost every contact, others expose several as a single face.
+        let massif = smoothstep(-0.39,0.43,noise_in(s,20u,9084u));
+        l.need.y += (massif-0.40)*0.67;
+        l.out *= mix(0.69,1.48,massif);
+    }
     // Keep levels, painted bed boundaries and the movement budget. Resistance changes which beds survive.
     l.need -= vec4f(vec2f((bed.x - 0.5) * 0.56), 0.0, 0.0);
     l.pier *= bed.z * 2.0;
     let strength = how * vec3f(1.0, bed.y * 2.0, 1.0);
-    var out = d - bands_at(s, d * cell, slope, kind, ways, joints, strength, l) / cell;
+    let soluble = select(0.0,1.0,rock.role==LIMESTONE || rock.role==SANDSTONE);
+    var out = d - bands_at(s, d * cell, slope, kind, ways, joints, strength, l, cell, soluble) / cell;
     if (level == GREAT_AT && bed.w > 0.0) {
 
         // Make a few of the resistant, folded beds into caps. Anchor to the parent
@@ -285,20 +371,28 @@ fn formation(sh: Shape, w: Ways, s: Spot, level: u32, d: f32, slope: vec3f, much
         // Porous limestone forms chambers and short arcades beneath a common roof.
         // Each 32 m pocket picks its own axis. The field reaches zero before the
         // coordinate wraps, even for a group of two doors and a high opening.
-        let cell = q >> vec3u(19u);
-        let seed = hash2(cell.x+12011u*cell.y,cell.z+3149u);
-        let centre = vec3f(q & vec3u(0x7ffffu))/IN_A_METRE - 16.0;
-        let bend = drawn_out(q,18u,3121u);
         let apron = drawn_out(q,20u,3112u);
+        let sweep = drawn_out(q,21u,3134u);
+        let drift = drawn_out(q,20u,3135u);
+        // Bend the coordinates of whole galleries before selecting a site.
+        // The support tapers in those same coordinates, before rotation.
+        let bent = q + vec3u(vec3i(round(IN_A_METRE*vec3f(22.0*sweep,14.0*drift,16.0*apron))));
+        let cell = bent >> vec3u(19u);
+        let seed = hash2(cell.x+12011u*cell.y,cell.z+3149u);
+        let centre = vec3f(bent & vec3u(0x7ffffu))/IN_A_METRE - 16.0;
+        let bend = drawn_out(q,18u,3121u);
         let fine = drawn_out(q,16u,3111u);
-        let local = select(centre,centre.yxz,(seed&4u)!=0u);
         let chance = unit(hash(seed+1u));
-        let strength = smoothstep(0.0,0.09,min(0.98,0.88+0.25*apron)-chance);
-        let frame_ = 1.0-smoothstep(12.0,15.8,max(max(abs(local.x),abs(local.y)),abs(local.z)));
+        let cluster = smoothstep(-0.24,0.31,sweep+0.46*apron-0.29*drift);
+        let strength = smoothstep(0.0,0.11,0.08+0.89*cluster-chance);
+        let frame_ = 1.0-smoothstep(12.0,15.8,max(max(abs(centre.x),abs(centre.y)),abs(centre.z)));
         if (strength*frame_>0.0) {
+            let t = select(centre,centre.yxz,(seed&4u)!=0u);
+            let axis = normalize(vec2f(1.0,1.14*(unit(hash(seed+8u))-0.5)));
+            let local = vec3f(dot(t.xy,axis),dot(t.xy,vec2f(-axis.y,axis.x)),t.z);
             let pair = unit(hash(seed+3u))<0.64;
-            let ax = local.x + 1.24*bend + 0.110*local.y + 3.3*(unit(hash(seed+2u))-0.5);
-            let az = local.z + 5.8*(unit(hash(seed+4u))-0.5) + 0.76*apron + 0.39*fine;
+            let ax = local.x + 1.24*bend + 0.110*local.y + 6.2*(unit(hash(seed+2u))-0.5);
+            let az = local.z + 9.4*(unit(hash(seed+4u))-0.5) + 0.76*apron + 0.39*fine;
             let rib = abs(local.y - 1.55*bend - 0.12*ax);
             let span = mix(4.0,5.25,unit(hash(seed+5u)));
             let x_ = select(ax,abs(ax)-span,pair);
@@ -331,27 +425,42 @@ fn formation(sh: Shape, w: Ways, s: Spot, level: u32, d: f32, slope: vec3f, much
         let flow = 0.32*bend+0.21*fine;
         return amount*clamp(mix(flow,rim,gentle),-1.02,0.80);
     }
+    return 0.0;
+}
+
+// Outside a grove the same parent rock continues to fracture and weather.
+// x is the pillar displacement, y its weight against ordinary jointed rock.
+fn colonnade(sh: Shape, w: Ways, s: Spot, level: u32, d: f32, slope: vec3f, much: f32) -> vec2f {
+    let h = cell_size(level);
+    let q = vec3u(across_way(w.a,s,0.0),across_way(w.b,s,0.0),across_way(w.c,s,0.0));
+    let reach = drawn_out(q,22u,3491u);
+    let field = drawn_out(q,21u,3411u) + 0.63*reach;
+    let grove = smoothstep(0.045,0.265,field);
+    if (grove<=0.0) { return vec2f(0.0); }
+    let amount = min(1.0,1.45*much)*far_from_turn(s.at + vec3i(floor(s.rest / STEP)),16384.0);
+    let rise = dot(slope,normalize(vec3f(w.c)));
     // High shafts in scattered groves, with empty hillsides between them.
     // A second, finer colonnade only outcrops along distinct belts.
     let iron = sh.form == 3u;
-    let field = drawn_out(q,21u,3411u);
+    let drift = vec2u(vec2i(round(IN_A_METRE*vec2f(19.0*reach,8.0*field))));
     let sidewall = smoothstep(-0.26,0.23,rise);
     var lift = 0.0;
     for (var band=0u; band<2u; band++) {
         let close = band==1u;
-        if (close && (level<16u || field < -0.14)) { break; }
+        if (close && (level<16u || field < 0.13)) { break; }
         let pitch = select(vec2u(32u,56u),vec2u(6u,10u),close);
         let tile = pitch*u32(IN_A_METRE);
-        let c = q.xy+tile/2u;
+        let place = q.xy + drift;
+        let c = place+tile/2u;
         let u = vec2f(c%tile)/IN_A_METRE-vec2f(pitch)*0.5;
-        let v = vec2f(q.xy%tile)/IN_A_METRE-vec2f(pitch)*0.5;
+        let v = vec2f(place%tile)/IN_A_METRE-vec2f(pitch)*0.5;
         let first = dot(u,u)<dot(v,v);
-        let ij = select(q.xy/tile,c/tile,first);
+        let ij = select(place/tile,c/tile,first);
         let seed = hash2(ij.x*12011u+ij.y*16229u,select(3757u,3761u,first)+band);
-        let chance = smoothstep(-0.18,0.34,field);
+        let chance = smoothstep(0.10,0.41,field);
         let t = unit(seed);
-        let density = select(mix(0.007,0.23,chance),mix(0.08,0.98,chance),close)*select(1.0,0.49,iron);
-        let presence = smoothstep(-0.05,0.04,density-t);
+        let density = select(mix(0.01,0.29,chance),mix(0.01,0.96,chance),close)*select(1.0,0.49,iron);
+        let presence = smoothstep(0.0,0.084,density-t);
         if (presence==0.0) { continue; }
         let size = unit(hash(seed+4u));
         let offset = (vec2f(unit(hash(seed+6u)),unit(hash(seed+7u)))-0.5)*select(5.6,0.25,close);
@@ -362,10 +471,10 @@ fn formation(sh: Shape, w: Ways, s: Spot, level: u32, d: f32, slope: vec3f, much
         let limit = select(1.46,3.05,level==BANDS_AT || level==LOW_AT);
         let shoulder = select(min(2.5,0.32*h),min(0.24,0.13*h),close);
         let raised = min(limit*height,d+(edge+shoulder)/h);
-        lift = max(lift,raised*presence*select(1.0,smoothstep(-0.14,0.15,field),close));
+        lift = max(lift,raised*presence*select(1.0,smoothstep(0.13,0.27,field),close));
         if (!close && edge>0.0 && presence>0.8) { break; }
     }
-    return amount * min(1.0,2.0*much) * lift * mix(0.25,1.0,sidewall);
+    return vec2f(amount * min(1.0,2.0*much) * lift * mix(0.25,1.0,sidewall),grove);
 }
 
 // How rock is split: joints, columns and layers are families of planes (`Ways`, blocks.wgsl).

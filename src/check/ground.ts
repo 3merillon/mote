@@ -9,9 +9,9 @@ import { constant, structLayout } from '../gpu/layout.ts';
 import { DEFAULT_LOOK, type Pops } from '../gpu/look.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { cross, dot, minus, times, unit } from '../vectors.ts';
-import { RADIUS, buildGround, type Ground } from '../world/ground.ts';
+import { HIGHEST_LAND, RADIUS, buildGround, type Ground } from '../world/ground.ts';
 import { lookingSoon } from '../world/looking.ts';
-import { PLACES, gaze } from '../world/places.ts';
+import { VISITS, gaze } from '../world/places.ts';
 import { afarChecks } from './afar.ts';
 import { makeAgain, openTwins } from './again.ts';
 import { approachChecks } from './approach.ts';
@@ -68,7 +68,7 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
         let depth = NaN;
         renderer.onFeet = (_, h) => { depth = h[12]!; };
         // From far up the ground is known to a few metres only. So down in steps.
-        let high = RADIUS + 15000;
+        let high = RADIUS + HIGHEST_LAND;
         for (const next of [2000, 150, 12, above]) {
             renderer.feet = { at: times(up, high), down: times(up, -1) };
             camera.look(times(up, high), [0, 0, 0]);
@@ -76,23 +76,27 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
             await settle(gpu, renderer, ground, camera);
             await pause(60);
             must(Number.isFinite(depth) && depth > -1e8, 'no ground found under this place');
-            if (next < high - RADIUS || next === above) high += depth + next;
+            // A shelf or trench can be kilometres below the reference sphere.
+            // The ray measures the ground directly, including below sea level.
+            high += depth + next;
         }
         renderer.feet = null;
         renderer.onFeet = null;
         renderer.deep = Math.max(0.1, above);
-        camera.look(times(up, high), [0, 0, 0]);
+        // Looking straight down inherits the previous test's bearing. Start each route the same way.
+        const eye = times(up, high), direction = gaze({ at: up });
+        camera.look(eye, eye.map((v, i) => v + direction[i]!) as Vec3);
         camera.pitch = pitch;
         camera.turn(side);
     };
     const views: [string, Vec3, number, number, number, number?][] = [       // name, place, metres up, side, pitch, and a roll in free flight
-        ['standing on sand', [0.1, 0.5, -0.85], 1.7, 0.4, -0.05],
+        ['standing on sand', VISITS.dunes.at, 1.7, 0.4, -0.05],
         ['looking at your feet', [0.2, 0.6, -0.8], 1.7, 1.0, -1.1],
         ['ground at a shallow angle', [0.2, 0.6, -0.8], 0.5, 2.5, -0.04],
         ['in the hills', [-0.2, 0.35, -0.9], 1.7, 4.0, 0.05],
         ['from 60 m up', [0.25, 0.4, -0.9], 60, 1.2, -0.5],
         ['from orbit', [0.1, 0.5, -0.85], 9e6, 0, -1.57],
-        ['mountains from 2 km up', [0.2, 0.6, -0.8], 2000, 0.5, -0.2],
+        ['mountains from 2 km up', VISITS.alps.at, 2000, 0.5, -0.2],
         ['flying freely with a wing down', [-0.2, 0.35, -0.9], 9, 4.0, -0.2, 1.1],
     ];
     for (const [name, place, above, side, pitch, roll] of views) {
@@ -138,10 +142,12 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
             for (const [width, height, lift] of [[800, 450, false], [2560, 1440, false], [800, 450, true]] as const) {
                 liftStones(lift);
                 renderer.resize(width, height);
-                const eye: Vec3 = [4837594.8848240785, -114622.19218561605, 4148094.9714992084];
-                const heading: Vec3 = [-0.3571777036656082, -0.8472710713192588, 0.39313587944841466];
-                camera.look(eye, eye.map((v, k) => v + heading[k]!) as Vec3);
-                camera.pitch = 0.046293881714928334;
+                // Reacquire height from the field each time. The 1.1 camera is now inside a cliff.
+                const face = VISITS.sandstone;
+                await stand(face.at, 2, 0, 0);
+                const heading = gaze(face);
+                camera.look(camera.eye, camera.eye.map((v, k) => v + heading[k]!) as Vec3);
+                camera.pitch = 0.046;
                 renderer.deep = 2;
                 await settle(gpu, renderer, ground, camera);
                 const m = await compare(gpu, renderer, ground, camera);
@@ -216,8 +222,8 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
         const wasEye: Vec3 = [...camera.eye], wasAhead = camera.view().ahead, wasDeep = renderer.deep;
         try {
             renderer.resize(1600, 900);
-            for (const [name, above, pitch] of [['sandstone', 45, -0.30], ['limestone', 55, -0.32], ['cliff', 165, -0.28]] as const) {
-                const place = PLACES[name];
+            for (const [name, above, pitch] of [['sandstone', 35, -0.22], ['limestone', 55, -0.32], ['cliff', 165, -0.16], ['green', 195, -0.32]] as const) {
+                const place = name === 'cliff' ? VISITS.ribs : VISITS[name];
                 await stand(place.at as unknown as Vec3, above, 0, 0);
                 const way = gaze(place);
                 camera.look(camera.eye, camera.eye.map((v, k) => v + way[k]!) as Vec3);
@@ -241,9 +247,9 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
                 for (let o = 0; o < w * h; o++) if (seenU[2 * o + 1]! !== 0) mask[o] = 1;
                 const islands = skyIslands(mask, w, h);
                 floating += islands;
-                if (name === 'cliff') {
+                if (!detectorFound) {
                     const copy = mask.slice();
-                    for (let y = 12; y < 80 && !detectorFound; y += 4) for (let x = w - 120; x < w - 16 && !detectorFound; x += 4) {
+                    for (let y = 12; y < 80 && !detectorFound; y += 4) for (let x = 12; x < w - 16 && !detectorFound; x += 4) {
                         let clear = true;
                         for (let dy = -2; dy <= 5; dy++) for (let dx = -2; dx <= 5; dx++) if (copy[(y + dy) * w + x + dx]) clear = false;
                         if (!clear) continue;
@@ -276,12 +282,12 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
                     const away = Math.hypot(...p);
                     const ratio = (rootCell / 2 ** level) * focal / (away * renderer.look.detail);
 
-                    if (name === 'cliff' && away > 180 && level >= 13 && level <= 18) {
+                    if ((name === 'cliff' || name === 'green') && away > 180 && level >= 13 && level <= 18) {
                         const crag = owner >>> 28;
                         if (crag >= 10) cragPages.set(page, Math.max(cragPages.get(page) ?? 0, ratio));
                         else if (crag <= 2) smoothPages.set(page, Math.max(smoothPages.get(page) ?? 0, ratio));
                     }
-                    if (name === 'cliff' || uneven < 0.38 || -dot(unit(p), up) > 0.72) continue;
+                    if (name === 'cliff' || name === 'green' || uneven < 0.38 || -dot(unit(p), up) > 0.72) continue;
                     const px0 = pointAt(x - 1, y), px1 = pointAt(x + 1, y), py0 = pointAt(x, y - 1), py1 = pointAt(x, y + 1);
                     if (!px0 || !px1 || !py0 || !py1) continue;
                     const z = 1 / seenF[2 * o + 1]!;
@@ -364,7 +370,9 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
     // rock stands higher in the same direction, and an eye that flies under it has ground above and below.
     // From the start towards the snowy range.
     const MOUNTAINS: Vec3 = [-0.62, 0.45, 0.18];
-    const LEANING: Vec3 = [1230440.8, 3758763.2, -5000556.1];
+    // The ceiling of the red rock span. The 1.1 overhang is buried under the new mountains.
+    const LEANING: Vec3 = [658273.197, -2331656.379, 5895398.543];
+    const MARL: Vec3 = [1230440.8, 3758763.2, -5000556.1];
     const under = (turn: number, away: number, lower: number): Vec3 => {
         const up = unit(LEANING);
         const e1 = unit([0, 0, 1].map((v, k) => v - up[k]! * up[2]) as Vec3);
@@ -378,15 +386,17 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
     await check('Ground under an overhang is as sharp as any', async () => {
         renderer.resize(2560, 1440);
         const said: string[] = [];
+        let good = true;
         try {
             for (const [turn, away, lower] of [[0, 170, 30], [0, 70, 45], [4.7, 170, 30], [5.5, 60, 50]] as const) {
                 renderer.deep = 20;
                 camera.look(under(turn, away, lower), LEANING);
                 await settle(gpu, renderer, ground, camera);
                 const { hidden, coarse } = await takenForHidden();
+                good &&= hidden < 0.01 && coarse < 0.001;
                 said.push(`${away} m away: ${(100 * hidden).toFixed(2)} % taken for hidden, ${(100 * coarse).toFixed(2)} % too coarse for it`);
             }
-            must(said.every((t) => Number(/away: ([\d.]+)/.exec(t)![1]) < 1 && Number(/hidden, ([\d.]+)/.exec(t)![1]) < 0.1), said.join('; '));
+            must(good, said.join('; '));
         } finally { renderer.resize(800, 450); }
         return said.join('; ');
     });
@@ -468,7 +478,7 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
     });
     await afarChecks(tools);
     await check('Coarse ground at your feet is covered', async () => {
-        await stand([0.2, 0.6, -0.8], 150, 0.7, -1.2);
+        await stand(VISITS.pasture.at, 150, 0.7, -1.2);
         await settle(gpu, renderer, ground, camera);
         renderer.look.build = 0;                // nothing finer comes, as when you arrive too fast
         renderer.resize(2560, 1440);
@@ -531,7 +541,12 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
     await check('After all that flying every brick still knows its family', () => treeHolds(gpu, ground));
     // A field is let go and made again, and what stands on the first one must fit what is made from the second.
     await check('Fields made again are the same to the bit', async () => {
-        await stand(under(0, 6, 1.5), 1.7, 0.7, -0.4);       // among boulders
+        // The old boulder site is now a marl wall. Retain that field comparison
+        // and exercise the omission control on the surveyed moraine as well.
+        await stand(MARL, 1.7, 0.7, -0.4);
+        await settle(gpu, renderer, ground, camera);
+        const old = await makeAgain(gpu, ground), oldBare = await makeAgain(gpu, ground, true);
+        await stand(VISITS.pasture.at, 1.7, 0.7, -0.4);
         await settle(gpu, renderer, ground, camera);
         const a = await makeAgain(gpu, ground), bare = await makeAgain(gpu, ground, true);
         // As a fast flight sets out, much is dropped and much asked for again in the same frames. Two fields were made into one place then,
@@ -570,17 +585,17 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
             flown.wrong += after.wrong;
         }
         const sent = await twins.count();
-        const report = `${count(a.bricks)} fields made again, ${count(a.wrong)} of them different, in ${count(a.words)} words (${count(bare.wrong)} with their stones left out); `
+        const report = `marl ${count(old.bricks)} fields, ${old.wrong} different (${oldBare.wrong} without stones), ${old.lost} lost; moraine ${count(a.bricks)} fields made again, ${count(a.wrong)} of them different, in ${count(a.words)} words (${count(bare.wrong)} with their stones left out); `
             + `${a.most} stones on one brick, ${a.lost} lost for want of room; as a fast flight sets out ${count(flown.wrong)} of ${count(flown.bricks)} different, `
             + `and of ${count(sent.fields)} made on the way ${count(sent.twins)} went into the place of another`;
-        must(a.bricks > 1000 && a.words === 0 && bare.wrong > 20 && a.lost === 0 && flown.wrong === 0 && sent.fields > 1000 && sent.twins === 0, report);
+        must(old.bricks > 1000 && old.words === 0 && old.lost === 0 && a.bricks > 1000 && a.words === 0 && bare.wrong > 20 && a.lost === 0 && flown.wrong === 0 && sent.fields > 1000 && sent.twins === 0, report);
         return report;
     });
     // Broken rock is worked out weight by weight, and two bricks that share a weight must come to the same: a step between them is a hole for good.
     await check('Two bricks side by side have the same ground where they touch', async () => {
         const said: string[] = [];
         let pairs = 0, steps = 0;
-        for (const [name, at, above, yaw, pitch] of [['where the flights set out', [0.2, 0.6, -0.8], 12, 0.7, -0.3], ['the edge of a fault', [0.1960937, 0.5883214, -0.7844904], 8, 0.7, -0.4], ['mountains', MOUNTAINS, 40, 0.7, -0.3], ['boulders', under(0, 6, 1.5), 1.7, 0.7, -0.4]] as const) {
+        for (const [name, at, above, yaw, pitch] of [['where the flights set out', [0.2, 0.6, -0.8], 12, 0.7, -0.3], ['the edge of a fault', [0.1960937, 0.5883214, -0.7844904], 8, 0.7, -0.4], ['mountains', MOUNTAINS, 40, 0.7, -0.3], ['marl', MARL, 1.7, 0.7, -0.4], ['boulder pasture', VISITS.pasture.at, 1.7, 0.7, -0.4]] as const) {
             await stand(at as Vec3, above, yaw, pitch);
             await settle(gpu, renderer, ground, camera);
             const { pairs: all, each } = await apart(gpu, ground, 0.25);
@@ -601,7 +616,8 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
         // Only deep soil reliably exercises the plain path. Keep enough fine bricks for the comparison when run on its own.
         renderer.resize(1280, 720);
         try {
-            for (const [name, place] of ['start', 'lowland', 'gneiss', 'rainforest'].map((n) => [n, PLACES[n as keyof typeof PLACES].at] as [string, Vec3])) {
+            for (const name of ['rainforest', 'green', 'strand'] as const) {
+                const place = VISITS[name].at as Vec3;
                 await stand(place, 1.7, 0.7, -0.4);
                 await settle(gpu, renderer, ground, camera);
                 const a = await plainAsFull(gpu, ground);
@@ -616,7 +632,7 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
         return said.join('; ');
     });
     await check('Detail slides in without a pop', async () => {
-        const fall = async (slide: boolean, at: Vec3 = [0.2, 0.6, -0.8]): Promise<{ middle: number; worst: number; single: number; largest: number }> => {
+        const fall = async (slide: boolean, at: Vec3 = VISITS.pasture.at): Promise<{ middle: number; worst: number; single: number; largest: number }> => {
             renderer.look.slide = slide;
             await stand(at, 60, 0, -1.2);
             renderer.resize(2560, 1440);
@@ -643,8 +659,9 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
         const tell = (f: Awaited<ReturnType<typeof fall>>): string => `${f.middle} in the middle frame, ${f.worst} in the worst, the worst patch of all ${f.largest}, single pixels ${f.single}`;
         const slide = await fall(true);
         const step = await fall(false);
-        // Where sandstone, lime and slate meet: once a splat gave its parent a mixture of rocks that the parent never had.
-        const border = await fall(true, PLACES.sandstone.at);
+        // The earlier marl lookout straddles a contact. Marl dominates 24% of
+        // the 128 m survey square. The old sandstone point no longer tests a border.
+        const border = await fall(true, [0.9702639789540014, 0.08025757246376812, -0.2283561542997517]);
         const report = `99.9 % of patches change by at most ${tell(slide)}, of 255; switching at once ${tell(step)}; where rocks meet ${tell(border)}`;
         // Bare ground reads 2 and 4. Stones two or three pixels wide still change more than the 3 that were aimed at:
         // see docs/log.md, step 4. This holds what is reached.
@@ -670,20 +687,20 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
     await lightChecks(tools);
     await chartChecks(tools);
     await upscaleChecks(tools);
-    ground.destroy();
 
     // Walks and turns with room for far too little, so that bricks are let go and made again all the time.
     await check('Turning with a full store leaves no holes', async () => {
+        // Follow the same 800 m height sweep even where a new ridge now exceeds the old low point.
+        const up = unit(VISITS.pasture.at);
+        await stand(up, 1200, 0, -0.4);
+        const centre = Math.hypot(...camera.eye);
         const small = await buildGround(gpu, { families: 2500, fields: 1075, chunks: 40000 }, true);
         await renderer.setScene(small);
         let open = 0, full = 0, strain = 0;
         try {
-            const up = unit([0.2, 0.6, -0.8]);
-            camera.look(times(up, RADIUS + 2500), [0, 0, 0]);
-            camera.pitch = -0.4;
             for (let i = 0; i < 600; i++) {
                 camera.turn(0.045);
-                camera.eye = times(unit(camera.eye.map((v, k) => v + camera.heading[k]! * 8) as Vec3), RADIUS + 2500 + 400 * Math.sin(i * 0.02));
+                camera.eye = times(unit(camera.eye.map((v, k) => v + camera.heading[k]! * 8) as Vec3), centre + 400 * Math.sin(i * 0.02));
                 renderer.frame(camera.view(), null);
                 if (i % 2 === 1) await idle(gpu);
                 if (i > 100) { open += renderer.meter.open; full = Math.max(full, small.stats.full); strain = Math.max(strain, small.stats.strain); }
@@ -703,4 +720,5 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
             small.destroy();
         }
     });
+    ground.destroy();
 }

@@ -63,6 +63,18 @@ fn lichen(@builtin(global_invocation_id) id: vec3u) {
     answers[id.y * SPOTS + id.x] = vec4f(with_crusts(vec3f(0.18), bears, 1.0, p.lichen[0]), 0.0);
 }
 
+// A 128 m square around each surveyed outcrop, at its measured altitude.
+@compute @workgroup_size(64)
+fn outcrop(@builtin(global_invocation_id) id: vec3u) {
+    let place = places[id.y];
+    let up = normalize(place.xyz);
+    let e = beside(up);
+    let patch_ = e[0] * (at_random(2u * id.x) - 0.5) + e[1] * (at_random(2u * id.x + 1u) - 0.5);
+    let s = Spot(vec3i(floor((up * (RADIUS + place.w) + patch_ * 128.0) / STEP)), vec3f(0.0));
+    let rock = dominant(lies_in(place_at(s, 1.0, place.w, up), 0u));
+    answers[id.y * SPOTS + id.x] = vec4f(f32(rock.kind));
+}
+
 // Anywhere in the world: the rock there is most of, how far it is alone, and the rock a stone there would be of.
 @compute @workgroup_size(64)
 fn kinds(@builtin(global_invocation_id) id: vec3u) {
@@ -70,8 +82,8 @@ fn kinds(@builtin(global_invocation_id) id: vec3u) {
     let z = 2.0 * at_random(3u * i) - 1.0; let turn = 6.2831853 * at_random(3u * i + 1u); let r = sqrt(1.0 - z * z);
     let s = Spot(vec3i(vec3f(r * cos(turn), z, r * sin(turn)) * RADIUS / STEP), vec3f(0.0));
     let up = normalize(metres(s));
-    let relief = relief_at(s); let arid = arid_at(s);
-    let high = lift(relief);
+    let relief = relief_at(s); let arid = arid_in(s);
+    let high = range_lift(range_waves(up), relief);
     let p = place_at(s, 1.0, high, up);
     let most = dominant(lies_in(p, 0u));
     answers[i] = vec4f(f32(most.kind), most.alone, f32(rock_at(s, high, relief, arid, at_random(3u * i + 2u))), relief);

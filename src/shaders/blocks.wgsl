@@ -188,17 +188,30 @@ fn on_faces(steep: vec2f, broken: f32, level: u32) -> vec2f {
 // round a line have it a hair apart. The strip is a cell or two wide at each level. With the same width in metres for
 // all, a smooth chute ran down every hill where lime meets slate. `province` comes from province_of and `laid` from layered.
 struct Broken { kind : u32, much : f32, role : u32 }
-// Both the dry ranges and the damp ones should reach mountain country.
-// Bend the boundaries with the 2 km and 512 m folds already available to
-// refinement, stone selection and emission. Use a different projection for each.
-fn district(relief: f32, dry: f32, kind: vec3f) -> f32 {
-    return 0.36 + 0.62*relief - 0.86*dry + 0.105*kind.y - 0.047*kind.z;
+// Broad wet districts expose the exceptional formations. In the basalt
+// province they are restricted further to the interior of the volcanic belt.
+// Use the long climate and province waves already shared by every query.
+// Short folds can fray a margin but cannot seed a new district.
+fn district(relief: f32, arid: f32, kind: vec3f, province: f32) -> f32 {
+    let base = 0.36 + 0.62*relief - 0.86*sand_from(arid);
+    let climate = base + 0.105*kind.y - 0.047*kind.z;
+    let interior = 1.0 - 0.91*smoothstep(-0.59,-0.25,province)*(1.0-smoothstep(-0.25,-0.075,province));
+    let wet = (1.0-smoothstep(-0.33,-0.025,arid))*interior;
+    // Keep the dry sedimentary basins independent of the wet volcanic and
+    // carbonate belts. Fine marl weathers into flutes there, with very little
+    // loose stone. It gives way gradually to blocky sandstone at the margin.
+    let basin = smoothstep(0.30,0.55,province);
+    let upland = min(climate,0.46) + wet*max(0.0,base-0.46+0.043*kind.y-0.019*kind.z);
+    return mix(upland,climate,basin);
 }
 fn style_at(rule: RockRule, climate: f32, province: f32, laid: f32, level: u32) -> Broken {
+    // Fade displacement over a few samples, independently of the broad colour
+    // contact. A fixed transition in metres erased every smaller bed too.
     let soft = exp2(2.0 * (16.0 - f32(level)));
+    let cell = exp2(16.0 - f32(level));
     let off = vec3f(province) - rule.borders;
-    var edge = min(min(abs(off.x), abs(off.y)), abs(off.z)) / max(0.0001 * soft, 0.013);
-    if (off.x > 0.0 && off.z < 0.0) { edge = min(edge, abs(laid - select(MOSTLY_LIME, BANDED, off.y < 0.0)) / max(0.002 * soft, 0.105)); }
+    var edge = min(min(abs(off.x), abs(off.y)), abs(off.z)) / max(0.0001 * soft, 0.00004 + 0.00078 * cell);
+    if (off.x > 0.0 && off.z < 0.0) { edge = min(edge, abs(laid - select(MOSTLY_LIME, BANDED, off.y < 0.0)) / max(0.002 * soft, 0.0002 + 0.008 * cell)); }
     var r = 5u;                                                         // basalt
     if (off.z > 0.0) { r = 4u; }                                        // sandstone
     else if (off.y > 0.0) { r = select(2u, 3u, laid > MOSTLY_LIME); }        // slate, limestone
@@ -207,7 +220,7 @@ fn style_at(rule: RockRule, climate: f32, province: f32, laid: f32, level: u32) 
     let a = assigned(select(rule.palette, rule.plains, near),r);
     let b = assigned(select(rule.summits, rule.palette, near),r);
     let off_ = climate - select(0.68,0.24,near);
-    if (a != b) { edge = min(edge, abs(off_) / max(0.0001 * soft, 0.053)); }
+    if (a != b) { edge = min(edge, abs(off_) / max(0.0001 * soft, 0.00008 + 0.00155 * cell)); }
     return Broken(select(a,b,off_>0.0), smoothstep(0.0, 1.0, edge), r);
 }
 fn layered(kind: vec3f) -> f32 { return kind.x + 0.42 * kind.z - 0.15 * kind.y; }
@@ -407,7 +420,7 @@ fn build(made: Built, kind: u32, joints: Ways, sh: Shape, s: Spot, level: u32, k
     let first = own && ((level - BLOCKS_FROM) & 1u) == 0u;
     // The level that breaks a size out may cut through anything. The later ones only put its edges right, and where the ground hardly changes on the way from rock to air there is no face but a neck or a thin rim: that they leave as it
     // is. One that was cut through left the piece that it held in the air.
-    let part = smoothstep(LEAST_BROKEN, ALL_BROKEN, much) * broken_so(sh, k, level, whole) * shows * select(smoothstep(0.15, 0.40, length(slope)), 1.0, first);
+    let part = smoothstep(LEAST_BROKEN, ALL_BROKEN, much) * broken_so(sh, k, level, whole) * shows * select(smoothstep(0.15, 0.40, length(slope)), smoothstep(0.12, 0.46, length(slope)), first);
     if (part <= 0.0) { m.known.cells = 0u; return m; }
     let fine = exp2(f32(level) - f32(BLOCKS_FROM + 2u * k));
     let from_ = select(m.want, surely(d, length(slope)), m.kind == NONE_YET);
@@ -558,8 +571,8 @@ fn relic_at(w: Ways, s: Spot, form: u32) -> Relic {
     let cell = at >> vec2u(21u);
     let seed = hash2(cell.x + 11717u*cell.y, 4111u);
     let pocket = unit(hash2((cell.x>>2u) + 16001u*(cell.y>>2u),4199u));
-    let chance = select(0.045,0.39,pocket>0.61);
-    let keep = select(chance,0.012,form==5u);
+    let chance = 0.008 + 0.32*smoothstep(0.58,0.92,pocket);
+    let keep = select(chance,0.003,form==5u);
     if (unit(seed) >= keep) { return Relic(vec2f(128.0),0.0,0.0,0.0); }
     let p = vec2f(at & vec2u(0x1fffffu))/IN_A_METRE - 64.0
         - 47.0*(vec2f(unit(hash(seed+1u)),unit(hash(seed+2u)))-0.5);

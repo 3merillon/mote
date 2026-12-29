@@ -171,7 +171,7 @@ export async function worldIsRound(gpu: Gpu): Promise<string> {
 /**
  * Far from the surface a brick gets no detail, so there refine.wgsl must give back its parent's surface and nothing else: a sum over
  * 3 x 3 x 3 of the parent's weights, worked out here the plain way. For weights kept as halves these sums need no rounding before
- * the last, so they must be the same to the bit, in whatever order the pass adds them up. By both its programs.
+ * the last, so they must be the same to the bit, in whatever order the pass adds them up. By both queue paths.
  */
 export async function refinesExactly(gpu: Gpu): Promise<string> {
     const { device } = gpu;
@@ -187,7 +187,7 @@ export async function refinesExactly(gpu: Gpu): Promise<string> {
     }
     const { STORAGE, COPY_DST, COPY_SRC } = GPUBufferUsage;
     const own = (size: number): GPUBuffer => device.createBuffer({ size, usage: STORAGE | COPY_DST | COPY_SRC });
-    const field = own(halves.byteLength), fresh = own(2 * kids * FIELD_BYTES), lists = own(2 * kids * LIST_BYTES), made = own(MADE_BYTES);
+    const field = own(halves.byteLength), fresh = own(2 * kids * FIELD_BYTES), lists = own(2 * kids * LIST_BYTES), made = own(kids * MADE_BYTES);
     device.queue.writeBuffer(field, 0, halves);
     const job = new Records(structLayout(shaderText('forest'), 'Job'));
     for (let k = 0; k < 2 * kids; k++) {
@@ -199,18 +199,25 @@ export async function refinesExactly(gpu: Gpu): Promise<string> {
         job.set('at', [octant & 1, up + (octant >> 1 & 1), octant >> 2]);
         device.queue.writeBuffer(lists, k * LIST_BYTES, job.bytes);
     }
-    const programs = await Promise.all([refineElsewhere(gpu), refineElsewhere(gpu, { LIST_BASE: kids, HALVES: 1 })]), rocks = usualRocks(gpu);
-    const encoder = device.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    programs.forEach((program, k) => {
-        pass.setPipeline(program);
-        pass.setBindGroup(0, bind(gpu, program, lists, field, null, made, fresh, null, rocks));
-        pass.dispatchWorkgroups(kids * (k + 1));
-    });
+    // Exercise the shipping queue. The first jobs make both halves together and keep land,
+    // then two groups share each remaining job. The high bit selects the second half.
+    const jobs = new Uint32Array(4 + 3 * kids);
+    for (let k = 0; k < kids; k++) {
+        jobs[4 + k] = k;
+        jobs[4 + kids + 2 * k] = kids + k;
+        jobs[4 + kids + 2 * k + 1] = (kids + k) | 0x80000000;
+    }
+    const queue = own(jobs.byteLength);
+    device.queue.writeBuffer(queue, 0, jobs);
+    const program = await refineElsewhere(gpu, { MOST_KIDS: kids }, 'main_queued'), rocks = usualRocks(gpu);
+    const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
+    pass.setPipeline(program);
+    pass.setBindGroup(0, bind(gpu, program, lists, field, null, made, fresh, queue, rocks));
+    pass.dispatchWorkgroups(3 * kids);
     pass.end();
     device.queue.submit([encoder.finish()]);
     const got = new Uint16Array(await read(gpu, fresh));
-    for (const buffer of [field, fresh, lists, made, rocks]) buffer.destroy();
+    for (const buffer of [field, fresh, lists, made, queue, rocks]) buffer.destroy();
     // Of each weight along an axis: the first of the parent's it is made from, and their shares.
     const from = Array.from({ length: side }, (_, u) => (u - 1 >> 1) + (u - 1 & 1)), shares = [[1 / 8, 6 / 8, 1 / 8], [1 / 2, 1 / 2]];
     let wrong = 0, first = '';
@@ -232,7 +239,7 @@ export async function refinesExactly(gpu: Gpu): Promise<string> {
         }
     }
     must(wrong === 0, `${wrong} weights are wrong, the first of them ${first}`);
-    return `${(kids * side ** 3).toLocaleString('en-GB')} weights in all 8 octants, by both programs`;
+    return `${(kids * side ** 3).toLocaleString('en-GB')} weights in all 8 octants, by both queue paths`;
 }
 
 /** On a laptop with two cards the browser may draw on the slow one: the panel says so for Intel and AMD without 64-bit atomics. */

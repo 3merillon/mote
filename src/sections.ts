@@ -69,7 +69,7 @@ export function flightSection(camera: Camera, does: { home(): void; list(): void
 }
 
 export function timeSection(camera: Camera, day: Day, does: {
-    readonly places: readonly string[]; place(): string; go(name: string): void; at(hours: number): void;
+    readonly places: readonly (readonly [string, string, string])[]; place(): string; go(name: string): void; at(hours: number): void;
     season(year?: number, pace?: number): { year: number; pace: number }; yearRuns(on: boolean): void;
     reset?(): void;
 }): Section {
@@ -77,20 +77,20 @@ export function timeSection(camera: Camera, day: Day, does: {
     return {
         // In a low window two open sections would not fit.
         id: 'time', title: 'Place, time and season', open: window.innerHeight >= 900, items: [
-            { kind: 'choice', label: 'Place', options: does.places.map((name) => [name, name[0]!.toUpperCase() + name.slice(1)] as const), value: does.place, set: does.go },
+            { kind: 'choice', label: 'Place', options: does.places, value: does.place, set: does.go },
             { kind: 'slider', label: 'Time of day', least: 0, most: 23.98, step: 0.02, value: () => day.hours, said: () => day.clock, set: does.at },
             { kind: 'switch', label: 'Let the day run', key: 'day', state: () => day.running, act: () => day.toggle() },
             { kind: 'slider', label: 'Time of year', least: 0, most: 1, step: 0.002, value: () => season().year, said: () => dateOf(season().year, camera.eye[1] < 0), set: (year) => { season(Math.min(year, 0.9999)); } },
             { kind: 'switch', label: 'Let the year run', key: 'year', state: () => season().pace !== 0, act: () => does.yearRuns(season().pace === 0) },
             ...(reset ? [{
                 kind: 'button', label: 'Reset time and season', act: reset,
-                hint: 'Restores 15:30 and midsummer without moving the camera.',
+                hint: 'Restores the local starting time and midyear without moving the camera.',
                 confirm: {
                     title: 'Reset time and season?',
                     lead: 'Restore the original time and season?',
                     clears: [
-                        'Time of day set to 15:30 with the day clock paused',
-                        'Time of year set to midsummer with the year clock paused',
+                        'Time of day set to the starting time for this place with the clock paused',
+                        'Time of year set to midyear with the year clock paused',
                     ],
                     keeps: 'Your current camera position, place, key bindings and quality settings stay untouched.',
                     action: 'Reset time and season',
@@ -173,7 +173,7 @@ export function lightSection(light: Lighting): Section {
                     title: 'Reset lighting settings?',
                     lead: 'This clears saved lighting preferences and restores:',
                     clears: [
-                        'Air in twelve bands turned off (default three-colour sky)',
+                        'Air in twelve bands turned on',
                         'Tone of film (AgX) turned off (default tone curve)',
                         'Coloured bounce light from the ground turned on',
                         'Shadow softness and lighter shade returned to usual',

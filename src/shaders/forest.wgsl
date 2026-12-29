@@ -61,7 +61,7 @@ struct Control {
     stacks   : array<u32>,      // the free places: families, then fields from FAMILIES, then chunks from FAMILIES + FIELDS
 }
 
-const CRAG_NEED = 1.20;         // strata walls and benches move a cell by three of its widths, smooth soil by a seventh: they enter sooner
+const CRAG_NEED = 1.13;         // strata walls and benches move a cell by three of its widths, smooth soil by a seventh: they enter sooner
 
 // Ground seen at a shallow angle is pressed flat: its cells are far thinner on screen than wide. They may
 // be wider then, down to about half the detail. `slope_allows` says by how much, from the brick's normals:

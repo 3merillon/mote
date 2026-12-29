@@ -10,7 +10,7 @@ import { bind, computeProgram } from '../gpu/programs.ts';
 import { PassTimer } from '../gpu/timing.ts';
 import { buildMarbles, marbleField } from '../scene/marbles.ts';
 import { Day } from '../world/day.ts';
-import { RADIUS, buildGround } from '../world/ground.ts';
+import { HIGHEST_LAND, RADIUS, buildGround } from '../world/ground.ts';
 
 export interface Row { name: string; splats: number; cut: number; splat: number; shade: number }
 export interface RayRow { name: string; rays: number; ms: number }
@@ -131,7 +131,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<{ r
         return making;
     };
     // Down in steps: from far up the ground is known to a few metres only.
-    let high = RADIUS + 15000;
+    let high = RADIUS + HIGHEST_LAND;
     renderer.round = true;
     renderer.moving = false;
     for (const next of [2000, 150, 10]) {

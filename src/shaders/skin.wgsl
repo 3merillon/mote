@@ -157,7 +157,7 @@ fn paint(under: Skin, list: u32, which: i32, weight: f32, ground: Lie, q: vec3f,
         let l = ground.lichen;
         let tuft = smoothstep(-0.46,0.48,0.59*l.b+0.29*l.a+0.44*l.speck+0.31*ground.grain);
         let growth = top * mix(0.73,0.12+1.01*tuft,kept(0.24,l.h).x);
-        let cushion = moss_on(vec3f(0.103,0.131,0.047),l,ground.grain);
+        let cushion = moss_on(vec3f(0.103,0.131,0.047),l,ground.grain,0.0);
         own = mix(own,mix(cushion,turf.xyz*(1.0+0.54*ground.grain),turf.w),min(0.94,growth));
     }
     if (lists[list].stones[which].cuts.x == 0u) {

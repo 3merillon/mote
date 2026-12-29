@@ -238,7 +238,8 @@ var<private> footing : Footing;
 fn know_footing(spot: Spot, relief: f32) {
     let there = land_there(spot, WHICH_KIND | HOW_DRY | WHICH_ROCKS);
     let land = land_face(spot, relief);
-    footing = Footing(there.kind, province_of(there.province, relief, sand_from(there.dry), there.kind), tilt_of(land, normalize(metres(spot))), land, R.rule.meadows * deep_soil(relief, there.dry), district(relief,sand_from(there.dry),there.kind));
+    let reach = province_of(there.province, relief, sand_from(there.dry), there.kind);
+    footing = Footing(there.kind, reach, tilt_of(land, normalize(metres(spot))), land, R.rule.meadows * deep_soil(relief, there.dry), district(relief,there.dry,there.kind,reach));
 }
 
 // Slope and height at q, in cells of the class from the corner of its grid cell. `whole`: as if no rock were broken, for a first look.
@@ -385,17 +386,54 @@ fn first_look(s: Start, c: vec3i, size: u32) -> vec4f {
     let snow = snow_on(s.up, high);
     let on = fan_at(spot, s.up, relief, arid, snow);
     let fan = on.x;
-    let at_best = on_fans(stone_share(size, rock_for(size, rock, bare_on_the_whole(relief)), sand, snow), size, fan, on.y) * in_patch * askew;
+    var share = on_fans(stone_share(size,rock_for(size,rock,bare_on_the_whole(relief)),sand,snow),size,fan,on.y);
+    let marine = 1.0 - smoothstep(-92.0,-2.0,high);
+    if (marine > 0.0) {
+        // The patch lottery and ownership are unchanged. Gravel lies in the
+        // wash below a train of blocks. Long gaps expose clean sediment.
+        let outcrop = noise_in(spot,16u,8574u)+0.56*land.rocky.x-0.32*land.rocky.y;
+        let core = smoothstep(-0.04,0.48,outcrop);
+        let skirt = 1.0-smoothstep(0.08,0.44,abs(outcrop-0.06));
+        let coarse = 0.024+0.39*core*core;
+        let gravel = 0.064+0.41*skirt+0.27*core;
+        let bed = mix(coarse,gravel,smoothstep(18.0,22.0,f32(size)));
+        share = mix(share,most_share(size)*bed,marine);
+    }
+    // Glacial erratics collect in long moraine trains. Leave wide expanses
+    // between them open, especially for the smallest classes of gravel.
+    let valley = R.rule.meadows*upland_soil(relief,dry,vec2f(high)).x;
+    var moraine = 0.0;
+    if (valley>0.0) {
+        let ridge = noise_in(spot,17u,8582u) + 0.21*land.rocky.x;
+        moraine = valley*smoothstep(0.02,0.39,ridge);
+        let blocks = 0.018+0.94*moraine;
+        let gravel = 0.027+0.35*moraine;
+        let target_ = most_share(size)*mix(blocks,gravel,smoothstep(18.0,21.0,f32(size)));
+        share = mix(share,target_,valley*(1.0-0.62*fan));
+    }
+    // Same boulder grid and support rules. Fresh rockfall can fill even
+    // the largest classes, graded into a thinner apron between tongues.
+    var toe = 0.0;
+    if (size<22u && on.z>8.0 && on.y>0.68 && marine<1.0 && R.rule.fans>0.0) {
+        // A steep mountain at 128 m resolution has become a deep floor
+        // at 32 m. Heavy slabs can roll beyond the apron of fine scree.
+        let fall = smoothstep(8.0,35.0,on.z)*smoothstep(0.68,0.80,on.y);
+        let wet = smoothstep(-0.14,0.26,noise_in(spot,18u,9061u));
+        let path = 1.0-smoothstep(0.18,0.54,abs(noise_in(spot,17u,9062u)));
+        toe = fall*wet*path*min(1.0,R.rule.fans*R.rule.gullies*R.rule.breaks)*(1.0-marine);
+    }
+    share = mix(share,most_share(size),toe*(1.0-smoothstep(19.0,22.0,f32(size))));
+    let at_best = share * in_patch * askew;
     if (chance > at_best) { return none; }
     var from_ = spot;
     var kind = 0u;
     for (var carried = 0u; ; carried = CARRIED) {
-        kind = carried + rock_at(from_, high, relief, arid, unit(hash(s.last + 21u)));
+        kind = carried + rock_at(from_, high, relief, dry, unit(hash(s.last + 21u)));
         if (carried != 0u) { break; }
-        if (chance > at_best * often(R.kinds[kind].small, R.kinds[kind].large, size) * mix(above_soil(size, rock, sand, snow, deep_soil(relief, dry)), 1.0, fan)) { return none; }
+        if (chance > at_best * often(R.kinds[kind].small, R.kinds[kind].large, size) * mix(above_soil(size, rock, sand, snow, deep_soil(relief, dry)), 1.0, max(max(fan,marine),max(toe,moraine)))) { return none; }
         // Ice carried stones down from everywhere and left them on the gentle ground among the mountains: there they are of the rocks for
         // miles around. At the foot of a cliff they are the cliff's.
-        if (unit(hash(s.last + 22u)) >= R.rule.carried * (1.0 - rock) * (1.0 - fan) * smoothstep(0.10, 0.50, relief)) { break; }
+        if (unit(hash(s.last + 22u)) >= R.rule.carried * (1.0 - rock) * (1.0 - max(fan,toe)) * smoothstep(0.10, 0.50, relief)) { break; }
         let way = vec3f(unit(hash(s.last + 23u)), unit(hash(s.last + 24u)), unit(hash(s.last + 25u))) - 0.5;
         from_ = Spot(spot.at + vec3i(way * FAR_OFF / STEP), spot.rest);
     }
