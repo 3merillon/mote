@@ -8,7 +8,7 @@
 @group(0) @binding(2) var<storage, read> pages : array<Page>;
 @group(0) @binding(3) var<storage, read> seen : array<vec2u>;
 @group(0) @binding(4) var<storage, read> owners : array<u32>;
-@group(0) @binding(5) var<storage, read_write> tally : array<atomic<u32>, 4>;       // ground, hidden, hidden and coarse
+@group(0) @binding(5) var<storage, read_write> tally : array<atomic<u32>, 4>;       // ground, hidden, hidden and coarse, all behind target
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -18,7 +18,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     atomicAdd(&tally[0], 1u);
     let page = owners[(hit.x & NUMBER) / CHUNK];
     let n = nodes[page];
+    let size = too_large(n.at, n.level, vec3f(0.0), 1.0) * slope_allows(pages[page], vec3f(0.0));
+    if (size > 1.25 && n.level < DEEPEST && (n.state >> 8u) != 0u) { atomicAdd(&tally[3], 1u); }
     if ((n.state & HIDDEN) == 0u) { return; }
     atomicAdd(&tally[1], 1u);
-    if (too_large(n.at, n.level, vec3f(0.0), 1.0) * slope_allows(pages[page], vec3f(0.0)) > 2.0) { atomicAdd(&tally[2], 1u); }
+    if (size > 2.0) { atomicAdd(&tally[2], 1u); }
 }

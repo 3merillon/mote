@@ -11,12 +11,6 @@
 @group(0) @binding(6) var<storage, read_write> work : ChartWork;
 struct ChartWork { x : u32, y : u32, z : u32, used : atomic<u32>, full : atomic<u32>, brief : atomic<u32> }
 
-// Measured from the chart's middle, which stays on its grid while the eye moves. Measured from the eye, bricks at a
-// chart's edge went in and out with every step, and the light trembled.
-fn holds(c: Chart, rel: vec3f, reach: f32, share: f32) -> bool {
-    return c.half_ > 0.0 && length(rel + c.offset) + reach <= share * c.half_;
-}
-
 // A chart of the land takes all of the ground that may reach into it: what lies beside it is cut off splat by splat. But only what is no higher
 // or lower than half its edge, for further its heights do not go. What it leaves out the next larger one knows.
 fn covers(c: Chart, rel: vec3f, reach: f32) -> bool {
@@ -58,6 +52,16 @@ fn land(index: u32, page: Page, rel: vec3f, reach: f32, open: bool) {
         let c = charts[which];
         let level = i32(level_of(c));
         if (c.room == NOT_DUE) { continue; }
+//! tree-begin
+        // The sun-facing silhouette uses the tree's finer terrain pages,
+        // never a solid column inferred from the highest branch.
+        if (level==i32(CROWN_LAST) && has_beam(c) && select(last>=19,last==19,open)
+            && page.spacing<=4096.0 && all(abs(tree_local(rel-F.middle-HEART))<vec3f(75000.0,121000.0,77000.0)+reach)) {
+            var local = c;
+            local.texel = CROWN_EDGE/f32(LAND_HALF);
+            put(index,page,CROWN_ONLY,local);
+        }
+//! tree-end
         let own_level = select(level <= last, level == last, open) || (level > last && is_root);
         if (!own_level) { continue; }
         // Ground still far too coarse for it comes from the first chart whose texels are wide enough for its splats to meet. Here it would be a sieve.
@@ -80,42 +84,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let reach = page.reach;
     let open = (state & OPEN) != 0u;
     if (F.suns_due != 0u) { land(index, page, rel, reach, open); }
-    if (open || F.tops_due == 0u) { return; }
-    let guess = i32(ceil(log2(max(length(rel) + reach, 1e-6) / FIRST_HALF)));
-    // Onto the charts of the sky a brick goes into the smallest that holds it, and into the next one too while it is near that one's edge.
-    let fit = i32(ceil(log2(max(F.radius * page.spacing * f32(TOP_SIZE) / (2.0 * WIDEST * FIRST_HALF), 1.0))));
-    // The smallest takes all there is, however near. While an eye that comes down fast is ahead of the charts, what lay closest to it was too small for every one of them: each fills
-    // its middle from the one before, and so all had a hole there that stayed for many seconds. In it boulders got no light from the ground.
-    let most = F.charts_from + TOP_CHARTS;
-    var surveyed = false;
-    for (var level = max(guess - 1, i32(F.charts_from)); level <= max(guess + 2, i32(F.charts_from)) && u32(level) < most; level++) {
-        let l = u32(level);
-        // Two or three of all charts are drawn in a frame: for most bricks none of theirs. A bit says so for less than a record.
-        if (((F.tops_due >> (l % TOP_CHARTS)) & 1u) == 0u) { continue; }
-        let which = SUN_CHARTS + l % TOP_CHARTS;
-        let c = charts[which];
-        if (c.room == NOT_DUE || level_of(c) != l || !holds(c, rel, reach, 1.0)) { continue; }
-        if ((u32(c.hole) & 1u) != 0u) {
-            let f = charts[SUN_CHARTS + (l - 1u) % TOP_CHARTS];
-            if (level_of(f) == l - 1u && holds(f, rel, reach, OVERLAP) && holds(c, rel, reach, 0.5 * OVERLAP)) { continue; }
-        }
-        put(index, page, which, c);
-        surveyed = surveyed || l == CAVE_LEVEL;
-    }
-    // Survey both sides of the gap even when a finer chart takes one of
-    // them. Leave the filtered top to that chart as before.
-    let fitted = fit > max(guess + 2, i32(F.charts_from) - 1) && u32(fit) < most;
-    if (!surveyed && !(fitted && fit == i32(CAVE_LEVEL)) && F.charts_from <= CAVE_LEVEL && ((F.tops_due >> CAVE_LEVEL) & 1u) != 0u) {
-        let c = charts[SUN_CHARTS + CAVE_LEVEL];
-        if (c.room != NOT_DUE && level_of(c) == CAVE_LEVEL && holds(c, rel, reach, 1.0)) { put(index, page, CAVE_ONLY, c); }
-    }
-    // Ground still too coarse for a small chart goes into the first one whose texels are wide enough for its splats to meet, or that would be a sieve.
-    if (fitted) {
-        let which = SUN_CHARTS + u32(fit) % TOP_CHARTS;
-        if (((F.tops_due >> (which - SUN_CHARTS)) & 1u) == 0u) { return; }
-        let c = charts[which];
-        if (c.room != NOT_DUE && level_of(c) == u32(fit) && holds(c, rel, reach, 1.0)) { put(index, page, which, c); }
-    }
 }
 
 @compute @workgroup_size(1)

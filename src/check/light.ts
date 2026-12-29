@@ -9,7 +9,7 @@ import { constant } from '../gpu/layout.ts';
 import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { along, cross, gap } from '../vectors.ts';
 import { Day } from '../world/day.ts';
-import { VISITS } from '../world/places.ts';
+import { VISITS, gaze } from '../world/places.ts';
 import { SNOW } from '../world/snow.ts';
 import { Weather } from '../world/weather.ts';
 import type { Ground } from '../world/ground.ts';
@@ -38,8 +38,7 @@ export class Followed {
     private readonly t: Tools;
     private readonly points: GPUBuffer;
     private readonly answers: GPUBuffer;
-    private readonly programs: Record<'remember' | 'ask' | 'march_there' | 'march_all' | 'buried' | 'known' | 'lit_at' | 'bounce_at' | 'specks', GPUComputePipeline>;
-
+    private readonly programs: Record<'remember' | 'ask' | 'march_there' | 'march_all' | 'lit_at' | 'bounce_at' | 'specks', GPUComputePipeline>;
 
     private constructor(t: Tools, programs: Followed['programs']) {
         this.t = t;
@@ -52,13 +51,13 @@ export class Followed {
 
     static async here(t: Tools, patch?: readonly [number, number]): Promise<Followed> {
         const make = (entry: string): Promise<GPUComputePipeline> => computeProgram(t.gpu, 'check-shade', { entry });
-        const [remember, ask, march_there, march_all, buried, known, lit_at, bounce_at, specks] = await Promise.all([
+        const [remember, ask, march_there, march_all, lit_at, bounce_at, specks] = await Promise.all([
             patch ? computeProgram(t.gpu, 'check-shade', {
                 entry: 'remember', constants: { step_px: 1, left_px: patch[0], top_px: patch[1] },
             }) : make('remember'),
-            make('ask'), make('march_there'), make('march_all'), make('buried'), make('known'), make('lit_at'), make('bounce_at'), make('specks'),
+            make('ask'), make('march_there'), make('march_all'), make('lit_at'), make('bounce_at'), make('specks'),
         ]);
-        const f = new Followed(t, { remember, ask, march_there, march_all, buried, known, lit_at, bounce_at, specks });
+        const f = new Followed(t, { remember, ask, march_there, march_all, lit_at, bounce_at, specks });
         f.remember();
         return f;
     }
@@ -86,7 +85,7 @@ export class Followed {
     async ask(ray = false): Promise<Float32Array> {
         const { gpu, renderer, ground, read } = this.t;
         const size = Math.ceil(this.points.size / 48 / 64);
-        this.run('ask', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers, null, renderer.charts.rows], size);
+        this.run('ask', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers, null, renderer.charts.rows, ...Array(12).fill(null), renderer.openings.createView()], size);
         if (ray) {
             const nodes = await wholeNodes(gpu, ground);
             this.run('march_there', [renderer.uniform, nodes, ground.ground!.field, ...Array<null>(9).fill(null), this.points, this.answers], size);
@@ -129,27 +128,24 @@ export class Followed {
         return pairs;
     }
 
-    /** Four numbers a point: how buried the sky light took it to be, how many texels the chart's own top round it stands
-     *  over it, how far the ground there faces up, the share of sky. -1: no ground. */
-    async buried(): Promise<Float32Array> {
-        const { renderer, read } = this.t;
-        this.run('buried', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers, null, renderer.charts.rows],
-            Math.ceil(this.points.size / 48 / 64));
-        return new Float32Array(await read(this.answers));
+    /** Lost sky relative to a clear hemisphere, open share, normal elevation, visible share. */
+    async obstruction(): Promise<Float32Array> {
+        const a = await this.bounceAt();
+        for (let i = 0; i < a.length; i += 4) {
+            if (a[i + 2]! < 0) continue;
+            const up = a[i + 1]!, clear = 0.5 + up * 0.5;
+            a[i] = Math.max(0, clear - a[i + 2]!);
+            a[i + 3] = a[i + 2]!;
+            a[i + 2] = up;
+            a[i + 1] = clear;
+        }
+        return a;
     }
 
-    /** Four numbers a point: how much ground the chart from above has there that knows least of it, and which level that is. -1: no ground. */
-    async known(): Promise<Float32Array> {
-        const { renderer, read } = this.t;
-        const [charts, , , tops, , level] = renderer.charts.looks;
-        this.run('known', [renderer.uniform, null, null, charts!, null, null, tops!, null, level!, null, null, null, this.points, this.answers], Math.ceil(this.points.size / 48 / 64));
-        return new Float32Array(await read(this.answers));
-    }
-
-    /** Four numbers a point: `glow_around` sun bounce, `dot(n, up)`, `h.under`, and the bounce weighted by the lit ground in view. -1: no ground. */
+    /** Indirect ambient, normal elevation, sky share and sun bounce. -1 off the ground. */
     async bounceAt(): Promise<Float32Array> {
         const { renderer, read } = this.t;
-        this.run('bounce_at', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers, null, renderer.charts.rows],
+        this.run('bounce_at', [renderer.uniform, ...Array(7).fill(null), renderer.charts.looks[5]!, null, null, null, this.points, this.answers, ...Array(14).fill(null), renderer.openings.createView()],
             Math.ceil(this.points.size / 48 / 64));
         return new Float32Array(await read(this.answers));
     }
@@ -238,7 +234,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         return found;
     };
 
-    await check('Pits and slopes get the light of the sky they see', async () => {
+    await check('Open slopes get the light of the sky they see', async () => {
         await frames(2);
         return skyIsWhole(t.gpu, renderer);
     });
@@ -317,34 +313,28 @@ export async function lightChecks(t: Tools): Promise<void> {
         });
     }
 
-    // The owner's view of 2026-12-19: a boulder on snow in the afternoon, a few metres off. Each chart from above keeps a
-    // boulder's top across every texel the boulder touches. Passed down to the next smaller chart as a roof, that roofed the
-    // open snow beside it in the larger chart's squares, the sky light took the place for buried under the rock, and its
-    // shade had a band of other light that ended in steps.
-    await check('The shade of a boulder has no steps', onPaintedSnow(async () => {
+    await check('Sky occlusion over snow agrees with open directions by ray', onPaintedSnow(async () => {
         renderer.resize(1600, 900);
-        // From the side of the boulder that hangs over, since the stones are of kinds and it has another shape. With roofs passed down
-        // again whatever the smaller chart had seen, 41 of 188 points are roofed by nothing here.
-        camera.look([3351608.452, 3249950.645, -4341351.557], [3351607.337, 3249949.471, -4341351.757]);
-        renderer.deep = 0.8;
-        look.sun = [0.984286778758981, 0.17364817766693033, -0.0320288550095511];
+        // The old boulder camera is now inside a slope. Use the surveyed
+        // snow ledges and compare against rays through the current field.
+        const place = VISITS.snowledge;
+        const survey = place.survey!;
+        const eye = place.at.map(v => v * (survey.ground! + survey.above)) as Vec3;
+        const heading = gaze(place);
+        camera.look(eye,eye.map((v,k) => v+heading[k]!) as Vec3);
+        camera.pitch = survey.pitch;
+        renderer.deep = survey.above;
+        look.sun = new Day(place.at,place.hours!).sun;
         await settle();
-        // A roof comes down one chart a frame. Drawn at the page's pace, how far it had come depended on the check before.
         await afresh();
         await frames(10);
         const f = await Followed.here(t);
-        const a = await f.buried();
+        const pairs = await f.sky(8);
         f.destroy();
-        let all = 0, buried = 0, open = 0;
-        for (let i = 0; i < a.length; i += 4) {
-            if (a[i]! < 0) continue;
-            all++;
-            if (a[i]! < 0.5) continue;
-            buried++;
-            if (a[i + 1]! < 3) open++;
-        }
-        const report = `${all} points, ${buried} taken for buried under a rock, ${open} of them with nothing over them in the chart from above`;
-        must(all > 5000 && buried > 20 && open <= 0.02 * buried, report);
+        const open = pairs.filter(([, rays]) => rays > 0.85);
+        const covered = open.filter(([share, rays]) => share < rays - 0.5);
+        const report = `${pairs.length} samples, ${covered.length} of ${open.length} open points strongly occluded`;
+        must(pairs.length > 625 && open.length > 20 && covered.length <= 0.02 * open.length, report);
         return report;
     }));
 
@@ -368,7 +358,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         // Both snow bands cover few pixels. Sample four times as many, keeping the same sky bins.
         await f.sky(2);
         const sky = await f.ask();
-        const lit = await f.litAt(), lies = await f.buried();
+        const lit = await f.litAt(), lies = await f.obstruction();
         f.destroy();
         const [specks, narrow] = await anew((f) => f.specks());
         let nearN = 0, nearSum = 0, nearRed = 0, farN = 0, farSum = 0, farRed = 0;
@@ -487,8 +477,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         return report;
     }));
 
-    // Flying fast into a large shaded mountain face: lagging top charts and bricks still coarse for small top charts must
-    // hand over smoothly to larger ones rather than showing empty skylines in jagged bands or ringing square blocks.
+    // Check for bands of missing sky visibility as finer fields load on a fast approach.
     await check('Sky light holds across a shaded slope while flying fast', async () => {
         renderer.resize(1600, 900);
         const sEye: Vec3 = [3351565.0, 3249935.0, -4341385.0];
@@ -556,7 +545,7 @@ export async function lightChecks(t: Tools): Promise<void> {
             await frames(10);
             const f = await Followed.here(t);
             await f.sky();
-            const sky = await f.ask(), lies = await f.buried();
+            const sky = await f.ask(), lies = await f.obstruction();
             f.destroy();
             let n = 0, bias = 0;
             for (let i = 0; i < lies.length; i += 4) {
@@ -594,7 +583,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         const fa = await Followed.here(t);
         await fa.sky();
         const skyA = await fa.ask();
-        const burA = await fa.buried();
+        const burA = await fa.obstruction();
         const litA = await fa.litAt();
         fa.destroy();
         let bellyN = 0, bellyErr = 0, ringN = 0, ringRed = 0, openN = 0, openRed = 0;
@@ -668,7 +657,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         await frames(10);
         const fc = await Followed.here(t);
         const cFirst = await fc.ask();
-        const burC = await fc.buried();
+        const burC = await fc.obstruction();
         let wallGashes = 0;
         for (let i = 0; i < burC.length; i += 4) {
             if (burC[i]! >= 0 && Math.abs(burC[i + 2]!) < 0.25 && burC[i + 3]! < 0.22) wallGashes++;
@@ -699,7 +688,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         const wallSwing = at(wallWhole, 0.99);
         fc.destroy();
 
-        // 5. Boulder lower lip and flank while zooming out across top-chart levels: no stepped dark-lip growth.
+        // 5. Boulder lower lip and flank while zooming out across sky grid levels: no stepped dark-lip growth.
         const dEye: Vec3 = [-618375.6327062151, 6081688.651118076, -1800339.3478666334];
         const dHeading: Vec3 = [0.9951542391201127, 0.09756076914912651, -0.012244863588468083];
         lookFrom(dEye, dHeading, -0.1901);
@@ -709,7 +698,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         await frames(10);
         const fd = await Followed.here(t);
         const dFirst = await fd.ask();
-        const burD = await fd.buried();
+        const burD = await fd.obstruction();
         t.ground.prepare = undefined;
         let dLast = dFirst, lipStep = 0;
         const dAhead = camera.view().ahead;
@@ -1141,7 +1130,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         const offLit = await f.litAt();
         look.colouredBounce = true;
         await frames(4);
-        const onLit = await f.litAt(), lies = await f.buried();
+        const onLit = await f.litAt(), lies = await f.obstruction();
         f.destroy();
         look.colouredBounce = prevBounce;
         let nearN = 0, nearSum = 0, nearRed = 0, farN = 0, farSum = 0, farRed = 0, offFar = 0, changed = 0;

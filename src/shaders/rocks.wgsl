@@ -341,6 +341,5 @@ fn crystals_at(s: Spot) -> f32 {
     }
     return fleck;
 }
-// Of the two upright families the one whose planes run down the slope.
 // Where water runs down a wall and leaves it dark.
 fn wet_face(n: vec3f, up: vec3f) -> f32 { return smoothstep(0.45, 0.80, 1.0 - dot(n, up)); }

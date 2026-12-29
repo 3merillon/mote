@@ -93,7 +93,7 @@ fn for_parent(p: Place) -> Place {
     return Place(p.up, p.relief, p.dry, p.sand, p.sanded.yx, p.deep, p.meadow.yx, p.snow.yx, p.alpine.yx, p.abyss.yx, p.province, p.climate, p.strata, p.bedded.yx, p.lime.yx, p.contact.yx, p.mixed.yx, p.rock.yx, p.crops.yx,
         Gravel(p.gravel.tone.yx, p.gravel.gap.yx), p.bare,
         p.steep.yx, p.beds.yx, p.rust.yx, p.moss.yx, p.grain.yx, p.speck.yx, p.wander.yx, p.tone.yx, p.seam.yx, array<Lichen, 2>(p.lichen[1], p.lichen[0]), p.tongue.yx,
-        p.clump.yx, p.loose.yx, p.shard.yx, p.grit.yx, p.fans.yx, Clay(p.clay.share.yx, p.clay.light.yx, p.clay.level.yx));
+        p.clump.yx, p.loose.yx, p.shard.yx, p.grit.yx, p.fans.yx, Clay(p.clay.share.yx, p.clay.light.yx, p.clay.level));
 }
 
 // Of the rock at the spot, for cells of h: `Lies` for the splat and for its parent. Where a wave is too short to show, there is as much of
@@ -161,7 +161,20 @@ fn place_of(s: Spot, h: f32, land: Land, highs: vec2f, n: vec3f, g: Grains, wave
     // Apply to both footprints so the deposit is continuous through a slide.
     let footprint = vec2f(h,2.0*h);
     let spread_h = sqrt(vec2f(31.0*31.0) + 0.25*footprint*footprint);
-    let seafloor = 1.0-smoothstep(-spread_h,spread_h,highs+19.5+7.0*g.wander);
+    // The roots cross datum at a steep angle. The narrow beach mask would
+    // draw a single contour across them. Spread the soil into the silt in
+    // uneven pockets here, while leaving the coast beyond the roots alone.
+    var fringe = spread_h;
+    var rise = highs+19.5+7.0*g.wander;
+//! tree-begin
+    if (dot(r.up,TREE_UP)>0.99994) {
+        let local = tree_local(vec3f(s.at-TREE_ORIGIN)*STEP+s.rest);
+        let roots = 1.0-smoothstep(27000.0,56000.0,length(local.yz));
+        fringe += 590.0*roots;
+        rise += roots*(580.0*g.wander+285.0*g.crust_a-95.0);
+    }
+//! tree-end
+    let seafloor = 1.0-smoothstep(-fringe,fringe,rise);
     r.abyss = 1.0-smoothstep(-2180.0-spread_h,-180.0+spread_h,highs+130.0*g.wander);
     r.beds *= 1.0-0.55*r.abyss*(1.0-kept(90.0,h));
     r.meadow = (1.0-seafloor) * (1.0-smoothstep(0.35,0.89,land.relief)) *
@@ -358,6 +371,181 @@ fn fossil_colour(base: vec3f, l: Lichen, slope: f32, grain: f32, p: Place) -> ve
     return mix(base,mix(wood,moss,bed*cap),0.94*extent);
 }
 
+//! tree-begin
+fn heartwood(uv: vec2f, h: f32, grain: f32) -> vec3f {
+    let r = growth_radius(uv);
+    let edge = cambium(uv)-length(uv);
+    let p = uv-vec2f(315.0,-235.0);
+    let angle = atan2(p.y,select(1.0,p.x,length(p)>1.0));
+    let year = r*0.0374+0.16*sin(0.034*uv.x+sin(0.019*uv.y));
+    let major = kept(354.0,h).x;
+    let minor = kept(69.0,h).x;
+    let slow = sin(0.0057*r+0.7*cos(0.003*r)+0.4*cos(3.0*angle));
+    let stain = 0.38*cos(1.4+0.001*uv.x+0.0017*uv.y)+0.36*sin(0.0087*r+0.67*slow);
+    let iron = clamp(0.4+0.17*slow+0.22*sin(0.012*r)+stain,0.0,1.0);
+    let heart = smoothstep(60.0,320.0,r);
+    let gold = mix(vec3f(0.18,0.076,0.038),vec3f(0.43,0.274,0.146),iron);
+    let wood = mix(vec3f(0.106,0.038,0.015),gold,heart);
+    let sap = smoothstep(2220.0,2960.0,r);
+    let agate = mix(wood,vec3f(0.54,0.41,0.255),0.64*sap);
+    let growth = sin(year+0.47*sin(year*0.38)+0.25*cos(3.0*angle));
+    let late = smoothstep(0.32,0.99,growth);
+    let early = smoothstep(0.6,1.0,-growth);
+    let pale = vec3f(0.71,0.55,0.32);
+    let amber = mix(agate,pale,0.32*early*major);
+    let band = amber*(1.0-0.66*late*major+0.14*minor*sin(4.0*year+0.7*sin(2.1*year)));
+    // Radial checks run inwards from the rind and die at different ages.
+    let a = angle+0.012*sin(0.014*r)+0.003*sin(0.043*r);
+    let crack = abs(sin(4.0*a+0.83*sin(3.0*a)+0.58*cos(5.0*a)));
+    let depth = 0.5+0.5*cos(7.0*a+2.3*sin(3.0*a));
+    let check = (1.0-smoothstep(0.009,0.092,crack))*smoothstep(2550.0-1760.0*depth,2880.0-1760.0*depth,r);
+    let bark = vec3f(0.079,0.044,0.032)*(1.0+major*0.32*sin(53.0*angle));
+    let rind = smoothstep(102.0,155.0,edge+21.0*cos(23.0*angle));
+    // One rate for successive wet/dry periods, 4x shorter within each
+    // cycle. Eight subdivisions of 168 m end at 10.25 mm per year.
+    // Work in turns. The last octave can still address individual years.
+    var fine = 0.0;
+    var period = 42.0;
+    var age = r;
+    for (var i=0u;i<7u;i++) {
+        let gain = kept(period,h).x;
+        if (gain<=0.0) { break; }
+        let phase = 6.283185*fract(age/period);
+        let latewood = smoothstep(0.03,0.97,sin(phase+0.45*cos(phase)));
+        fine += gain*(0.5-latewood)*mix(0.16,0.34,f32(i)/6.0);
+        age += 0.026*period*sin(phase);
+        period *= 0.25;
+    }
+    return mix(bark,band,rind)*clamp(1.0+0.25*grain+fine,0.18,1.9)*(1.0-0.93*check*major);
+}
+
+fn stained_earth(l: Lichen, grain: f32, base: vec3f) -> vec3f {
+    let p = tree_local(vec3f(l.spot.at-TREE_ORIGIN)*STEP+l.spot.rest).yxz;
+    let sap = seepage(p);
+    if (sap.x<=0.0) { return base; }
+    let stone = R.kinds[14];
+    let chips = noise_in(l.spot,14u,9147u)*kept(64.0,l.h).x;
+    let ferric = mix(stone.dark,stone.stain,0.87)*vec3f(1.23,0.42,0.28);
+    let veins = noise_in(l.spot,17u,9191u)*kept(512.0,l.h).x;
+    let amber = vec3f(0.57,0.149,0.029)*(1.0+0.38*veins);
+    let core = smoothstep(0.17,0.89,sap.y+0.63*veins+0.29*grain+0.33*chips);
+    let rust = mix(ferric,amber,core);
+    let crag = mix(rust,vec3f(0.049,0.02,0.023),0.78*sap.z);
+    let colour = crag*clamp(0.84+0.62*grain+0.73*veins+0.57*chips,0.18,1.55);
+    return mix(base,colour,0.96*sap.x*kept(3100.0,l.h).x);
+}
+
+fn ancient_bark(l: Lichen, grain: f32, n: vec3f, base: vec3f) -> vec3f {
+    let tree = timber_at(l.spot);
+    if (tree.w<=0.0) { return base; }
+    let p = tree.xyz;
+    let cutface = crosscut(p.yxz);
+    if (abs(cutface.z)<clamp(1.4*l.h+10.0,14.0,290.0) && length(cutface.xy)<3600.0) {
+        let axis = normalize(select(cuts.axis.xyz,cuts.slope.xyz,p.x<25000.0));
+        let flat = smoothstep(0.36,0.85,dot(n.yxz,axis));
+        return mix(base,heartwood(section_at(l.spot,p.x<25000.0).xy,l.h,grain),flat*tree.w*kept(4700.0,l.h).x);
+    }
+    let radius = length(p.yz);
+    let a = atan2(p.z,select(1.0,p.y,radius>1.0));
+    let wrapped = smoothstep(600.0,6400.0,radius);
+    let q = p.yxz*0.001;
+    let eye = length(vec2f(q.x-3.7+0.18*sin(1.1*q.y),0.49*(q.y-15.7)));
+    let knot = length(vec2f(q.x+2.1,(q.y-23.0)*0.58));
+    let turn = a+0.032*q.y+0.09*sin(0.26*q.y+2.0*a)+0.039*cos(0.47*q.y-3.0*a);
+    let twist = 11.0*turn+0.46*sin(0.44*q.y+a)+1.72*exp(-0.088*knot*knot);
+    let burl = (1.0-smoothstep(1.3,3.0,eye))*smoothstep(4.0,10.0,q.z);
+    let rings = cos(14.0*eye+0.55*sin(q.z)+0.42*q.y);
+    let split = sin(3.0*twist+0.91*sin(twist)+0.74*sin(0.0012*p.y+0.00043*p.x));
+    let fleck = noise_in(l.spot,16u,7663u)*kept(256.0,l.h).x;
+    let fibres = sin(14.0*twist+2.0*split+fleck)*kept(470.0,l.h).x;
+    let grain_ = noise_in(l.spot,19u,7661u)*kept(2048.0,l.h).x;
+    let streak = mix(wrapped*(split+0.22*fibres)+0.42*grain_+(1.0-wrapped)*0.52*fleck,rings,burl);
+    let seam = mix(0.35,smoothstep(-0.12,0.92,streak),kept(2100.0,l.h).x);
+    let clay = mix(vec3f(0.195,0.084,0.041),vec3f(0.044,0.024,0.026),seam);
+    let sunbleached = smoothstep(-0.09,0.9,n.x+0.5*grain_);
+    let wood = mix(clay,vec3f(0.406,0.29,0.159),(0.41-0.33*seam)*sunbleached)*(1.0+0.35*grain+0.43*grain_+0.25*fleck+0.12*fibres);
+    // Mineral veins between russet heartwood and silvered wood.
+    let gold = wrapped*smoothstep(0.72,0.98,cos(6.0*twist+0.8*grain_+0.61*fibres))*kept(890.0,l.h).x;
+    let old = mix(wood,vec3f(0.40,0.235,0.118),0.33*gold);
+    let fabric = branch_fabric(p);
+    let palette = textureSampleLevel(vein_atlas,vein_sample,branch_uv(p)+vec3f(0,0,0.25),0.0);
+    let body = old*vec3f(0.84,0.78,0.72);
+    var relief = body;
+    let outcrop = stone_lens(l.spot,0.0)*kept(100.0,l.h).x;
+    let resistant = outcrop*(0.48+0.52*smoothstep(0.24,0.83,abs(n.x)));
+    let exposure = max(1.0-fabric.w,resistant);
+    let growth = lode(q,fabric,l.h<64.0);
+    let vein = growth.strand;
+    let intrusion = vein.x;
+    var fluting = 0.0;
+    var fracture = 0.0;
+    var bedded = 0.0;
+    if (l.h < 64.0) {
+        let space = bark_space(p);
+        var lines = vec2f(0.0);
+        // Reveal additional plates rather than scaling the same veins with
+        // the camera. Weight both members of the LOD pair independently.
+        for (var level=14u;level<=24u;level+=2u) {
+            let wave = 16.0*cell_size(level);
+            let part = kept(wave,l.h).x;
+            if (part<=0.0) { break; }
+            let cut = bark_split(space,level);
+            if (intrusion>0.0) {
+                let fine = vein_bark(vein,level);
+                fluting += part*(0.46*fine.y-0.63*fine.x);
+            }
+            if (exposure>0.02 && level<=22u) {
+                let rock_visible = kept(9.0*cell_size(level),l.h).x;
+                fracture += 0.53*(stone_joint(p,level)-0.32)*rock_visible;
+                bedded += flagstone(p,12.0*cell_size(level))*rock_visible;
+            }
+            lines += vec2f(0.39*cut.x-0.51*cut.y,cut.y)*part;
+        }
+        let ridges = smoothstep(0.08,0.89,-lines.x);
+        let dark = smoothstep(-0.06,0.98,lines.x);
+        let splitwood = mix(body,body*vec3f(0.33,0.27,0.26)+vec3f(0.009,0.005,0.003),dark);
+        let ash = vec3f(0.27,0.204,0.14)*(1.0+0.31*lines.y);
+        let flecks = noise_in(l.spot,4u,8197u)*kept(0.0625,l.h).x;
+        relief = mix(splitwood,ash,0.32*ridges)*(1.0+0.23*clamp(lines.y,-1.0,1.0)+0.43*flecks);
+    }
+    if (exposure>0.0) {
+        let granite = R.kinds[0];
+        let ledge = flagstone(p,2800.0)*kept(2800.0,l.h).x+0.42*flagstone(p,580.0)*kept(580.0,l.h).x;
+        let speckle = 0.8*grain_+0.41*fleck+0.75*grain+palette.a*l.speck;
+        let travertine = R.kinds[15];
+        let ivory = mix(travertine.dark,travertine.light,clamp(0.62+0.36*ledge+0.21*fleck,0.0,1.0));
+        let mineral = mix(mix(palette.rgb*0.5,mix(granite.dark,granite.light,0.53),resistant*fabric.w),
+            ivory,spring_deposit(q));
+        let cracks = (1.0-0.62*fabric.x*smoothstep(0.21,1.34,fracture));
+        let tone = clamp(0.89+0.42*speckle+0.22*streak+fabric.y*(0.37*ledge+0.18*bedded),0.26,1.61);
+        relief = mix(relief,mineral*cracks*tone,exposure);
+    }
+    if (intrusion>0.0) {
+        let basalt = R.kinds[12];
+        let oxide = R.kinds[14];
+        let face = pipe_face(q,vein);
+        let sharp = kept(830.0,l.h).x;
+        let fissure = (1.0-smoothstep(0.02,0.107,face.x))*sharp;
+        let variation = 0.22*grain_+0.11*fleck+0.085*fibres+0.13*grain;
+        let centre = smoothstep(0.25,0.59,intrusion+variation);
+        let iron = mix(oxide.dark,oxide.stain,0.72+0.22*streak)*vec3f(1.14,0.59,0.51);
+        let slate = mix(basalt.dark,basalt.light,0.16+sharp*(face.y-0.5)*0.19)*vec3f(0.48,0.59,0.81);
+        let edge = min(1.0,1.0-centre+0.37*fissure);
+        let charred = mix(slate,iron,edge)*(1.0-0.48*fissure);
+        let crest = mix(vec2f(0.5),vein_crests(vein),vec2f(kept(760.0,l.h).x,kept(1450.0,l.h).x));
+        let gneiss = R.kinds[1];
+        let serpent = R.kinds[7];
+        let sheets = mix(gneiss.dark,gneiss.light,0.19+0.78*crest.x)*vec3f(1.24,1.30,1.38);
+        let cords = mix(serpent.dark,serpent.light,0.19+0.62*crest.y)*vec3f(0.63,1.09,0.94);
+        let thread = smoothstep(0.88,1.01,crest.y+variation*0.26);
+        let jade = mix(cords,serpent.light*vec3f(1.47,1.36,1.15),thread);
+        let stone = mat3x3f(charred,sheets,jade)*growth.mineral;
+        let texture = clamp(0.87+variation+0.19*streak-0.36*fracture+0.25*l.speck,0.23,1.6);
+        relief = mix(relief,stone*texture*clamp(1.0+fluting,0.29,1.73),smoothstep(0.0,0.34,intrusion)*kept(5400.0,l.h).x);
+    }
+    return mix(base,relief,0.96*tree.w);
+}
+//! tree-end
 fn ground_colour(s: Place, stuff: Stuff, n: vec3f, k: u32) -> vec3f {
     let grain = s.grain[k] + 0.22 * s.tongue[k];
     let level = dot(n, s.up);
@@ -409,6 +597,12 @@ fn ground_colour(s: Place, stuff: Stuff, n: vec3f, k: u32) -> vec3f {
     if (stuff.ferric+stuff.fossil>0.0 && s.lichen[k].h<20.0) {
         colour = fossil_colour(colour,s.lichen[k],level,grain,s);
     }
+//! tree-begin
+    if (dot(s.up,TREE_UP)>0.9997) {
+        colour = ancient_bark(s.lichen[k],grain,tree_local(n),colour);
+        colour = stained_earth(s.lichen[k],grain,colour);
+    }
+//! tree-end
     // The larger the footprint, the more weathered debris and soil share its colour.
     // The colour of distant debris is an average over several scales. A
     // one-octave cutoff bleached the blue channel in a ring at 32 and 256 m.

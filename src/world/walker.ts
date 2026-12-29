@@ -1,11 +1,12 @@
 /**
- * WHY: feet, and wings that do not hit the ground, above, beside or over the head. The ground exists only on
- * the card, so the card is asked: 25 rays down under the eye, for a walker to stand on, and at 39 points along
- * the way how far the nearest rock is and which way is out. The answer is a few frames old, but rock does not
- * move: near a point that was asked, its distance still says how far the rock is from where the eye is now.
+ * Walking and flight share delayed GPU measurements of the terrain.
+ * A grid of 25 rays supplies footing. Another 39 samples measure distance
+ * and direction to rock along the predicted path. The surfaces are static,
+ * so nearby measurements remain useful as the camera moves.
  *
- * Nothing here takes the ground to be below. An eye that did was thrown on top of every arch it flew under.
+ * Keep ceilings distinct from floors. An arch can have both in one column.
  */
+import { treeLocal, worldTree } from './tree-site.ts';
 import { FLIGHT_SPEED, SPRINT_LIMIT, type Camera, type Vec3 } from '../camera.ts';
 import type { Renderer } from '../gpu/frame.ts';
 import type { Feet } from '../gpu/look.ts';
@@ -28,7 +29,17 @@ const SIGHTS = 8;       // answers that are kept for how far they saw. The groun
 const SAME = 0.995;     // two ways that are nearer to each other than this (cosine) are one to a level flight
 const MARGIN = 0.20;   // eye clearance in metres while waiting for a new column of rays
 const STEEP = 0.45;     // ground that leans more than this (cosine) is a wall to a walker
-const TOP = RADIUS + HIGHEST_LAND;     // metres from the middle of the world: no ground is higher
+const TOP = RADIUS + HIGHEST_LAND;
+const CROWN = RADIUS + 144000;
+
+// Lower bound on the distance to the union of the terrain sphere and the
+// crown's box. The same bound is safe for an orbital step across the box.
+function airLeft(p: Vec3): number {
+    const high = Math.hypot(...p) - TOP;
+    if (!worldTree || high <= 0) return high;
+    p = treeLocal(p);
+    return Math.min(high, Math.max(p[0] - CROWN, RADIUS - p[0], Math.abs(p[1]) - 123000, Math.abs(p[2]) - 80000));
+}
 /**
  * And no eye goes further than this. The world is a disc of some 20 pixels from there, so one always sees the way back. Speed grows with the height, and
  * without an end a few seconds more took one to where the world was no longer in the picture, the numbers of the sky ran over, and the card gave up.
@@ -126,7 +137,7 @@ const GOLDEN = 0.618034;
  * and GOLDEN they come every third to fifth time, and every second or third. `LOOKED`: how many questions are remembered.
  */
 const LOW = 8, OFTEN = [0.236, 0.382] as const, LOOKED = 30;
-/** Metres a second: whoever has got into rock is no faster under his own keys, until he is out ("stand"). */
+/** Maximum speed in m/s while recovering from an overlap with rock. */
 const STUCK = 3;
 /** Metres a second: so fast at the most rock pushes somebody out who is a little way inside it, and never faster than the keys go. It was 30, and felt like a throw. */
 const PUSH = 5;
@@ -198,7 +209,7 @@ export class Walker {
     private low = Infinity;
     /** Seconds more that a fast fall has to brake in than a slow one. */
     gentle = 0.5;
-    /** How fast a flight went along the ground, forgotten in some seconds: it keeps a little higher for it, and whoever lets go of the keys at the end of a dive stays there and sinks no further. */
+    /** Recent horizontal speed preserves clearance briefly after a dive ends. */
     private fast = 0;
     /** Metres a second by which the ground makes a level flight rise more than was asked. */
     private held = 0;
@@ -257,12 +268,14 @@ export class Walker {
         renderer.feet = this.ask(camera, t);
         this.clock += seconds;
         this.beat = seconds;
-        // Whoever never answers is not waited for.
+        // Older requests can expire before the GPU replies.
         if (this.asked.size > 60) this.asked.delete(this.asked.keys().next().value!);
         this.asked.set(renderer.feet, { when: this.clock, wished: this.wished, idle: this.idle, plain: !camera.free, guess: this.guessing, raised: this.raised });
         if (camera.walking && !camera.coasting) this.walls = [];
         this.hurry(camera, t, seconds);
-        const high = Number.isFinite(this.nearest) ? this.nearest : t.r - TOP;
+        camera.closeFlight = 0;
+        if (worldTree && !camera.walking) this.aroundWood(camera,seconds);
+        const high = Number.isFinite(this.nearest) ? this.nearest : airLeft(camera.eye);
         renderer.deep = Math.max(0.1, Number.isFinite(this.nearest) ? this.nearest : 100);
         renderer.speed = start && !settle && !this.recovering && seconds > 0 ? times(minus(camera.eye, start), 1 / seconds) : [...camera.motion];
         this.start = null;
@@ -289,7 +302,7 @@ export class Walker {
             const least = 0.6 * this.clearance, most = 1.6 * this.clearance + 200;
             this.land = r - Math.min(most, Math.max(least, r - this.land));
         }
-        this.high = Math.max(0, Number.isNaN(this.land) ? r - TOP : r - this.land);
+        this.high = Math.max(0, Number.isNaN(this.land) ? airLeft(camera.eye) : r - this.land);
         const low = Math.max(0, Math.min(this.high, this.clearance, this.ahead(t)));
         this.low = Number.isFinite(this.low) ? this.low + (low - this.low) * (1 - Math.exp(-seconds / (low < this.low ? 0.1 : 4))) : low;
         const pace = camera.walking ? 1 : freePace(this.high, camera.speed);
@@ -308,13 +321,13 @@ export class Walker {
      * speed would go in and out over every ridge; sooner where he is close to it, and as he goes down to it himself, in step with the way that is left.
      */
     private quicken(camera: Camera, { r, rise }: Travel, seconds: number): void {
-        const known = Number.isFinite(this.clearance), clear = known ? Math.max(0, this.clearance) : Math.max(0, r - TOP);
+        const known = Number.isFinite(this.clearance), clear = known ? Math.max(0, this.clearance) : Math.max(0, airLeft(camera.eye));
         if (known) {
             const ground = r - this.clearance, falls = !(ground >= this.land), left = Math.exp(-seconds * (falls ? 8 : 0.04 + 1.2 * Math.exp(-clear / 100)));
             const denom = clear - rise * seconds;
             this.land = Number.isNaN(this.land) ? ground : ground + (this.land - ground) * left * (falls || rise >= 0 || denom <= 1e-6 ? 1 : clear / denom);
         }
-        this.high = Math.max(0, Number.isNaN(this.land) ? r - TOP : r - this.land);
+        this.high = Math.max(0, Number.isNaN(this.land) ? airLeft(camera.eye) : r - this.land);
         camera.pace = freePace(this.high, camera.speed);
         camera.out = outAt(this.high);
         // The most there is: what can still be asked about and be loaded in time. Not by the way straight down alone: over the edge of a cliff that is 5 m in one picture and 300 m in the next, and
@@ -417,6 +430,7 @@ export class Walker {
     }
 
     forget(): void {
+        this.nearby = Infinity;
         this.recovering = false;
         this.switched = null;
         this.known = false;
@@ -451,7 +465,13 @@ export class Walker {
         // along the carried velocity until the feet can turn us again.
         const keys = camera.free ? this.turning(camera, t) : camera.walking && this.foot && !this.foot.grounded ?
             times(t.course, t.level) : along(camera.wants, 1, t.up, -dot(camera.wants, t.up));
-        const none = Math.hypot(...keys) < 0.01 * next, idle = flies && none, goes = Math.hypot(t.level, t.rise), same = dot(keys, t.course) * t.level + t.rise * t.rise;
+        const none = Math.hypot(...keys) < 0.01 * next;
+        // A vertical descent can stop beside a wall while the next step is
+        // still unmeasured. Keep probing down the face during that pause.
+        // Over a floor, retain the four horizontal directions for the next key.
+        const descending = flies && none && t.level < 0.1 && camera.does('down') && this.nearest < 3
+            && this.clearance > this.nearest + LEAST && Math.abs(dot(this.probes[0]!.out, t.up)) < WALL;
+        const idle = flies && none && !descending, goes = Math.hypot(t.level, t.rise), same = dot(keys, t.course) * t.level + t.rise * t.rise;
         const low = !camera.walking && this.clearance < LOW, looks = low && !none && this.looks++ * GOLDEN % 1 < (this.beat > 1 / 40 ? OFTEN[1] : OFTEN[0]);
         // The first question after a new key is about the way it asks for, and not about what is left of the one before.
         // However slowly it goes: at 1.5 m/s along a face nobody asked about its own way, and as that was not known it stayed at 1.5 m/s.
@@ -464,7 +484,7 @@ export class Walker {
         if (!idle) this.guesses = 0;
         this.guessing = -1;
         const wish = idle && !aside ? this.guess(camera, next) : looks ? this.other(camera, Math.max(next, t.level)) : keys, asked = Math.hypot(...wish), straight = asked > 0 ? along(wish, 1 / asked, wish, 0) : t.course;
-        // When the answer comes, whoever turns has turned on. So it is asked where that takes him, and not where he looks now: that lay 5 m beside the way, and on a mountainside 3 m lower.
+        // Predict the heading at readback. A turn can move the probe row 5 m sideways and 3 m down a slope.
         // The motion follows the gaze by some hundredths of a second, in free flight by more of them. The figures are measured: with them the points lie within a metre or two of the way.
         const veer = idle || camera.walking ? 0 : this.veer(camera) * (0.7 * this.late - (camera.free ? 0.05 : 0.017)), course = along(straight, Math.cos(veer), cross(straight, t.up), Math.sin(veer));
         const foot = this.foot;
@@ -473,8 +493,9 @@ export class Walker {
         const survey = camera.walking && this.answered && foot?.grounded && (this.hill || this.probes[0]!.far < 1.2);
         this.raised = !!(lowWalk || survey) && (this.asking % 2 === 1 || none && t.level < 0.1);
         const wished = !this.raised && !aside && asked > 0.5 * t.level && asked > 0, way = wished ? { ...t, level: asked, course } : { ...t };
-        // Whoever sinks to the ground goes on along it. The points went on down, under a ledge that he then flew into; how high the ground lies they say from any height.
+        // Limit the downward angle of the probe row so it still sees the next ledge.
         if (!camera.walking && Number.isFinite(this.clearance)) way.rise = Math.max(t.rise, Math.min(0, -this.clearance / 0.4));
+        if (descending) way.rise = Math.min(way.rise, -Math.min(6, this.clearance));
         this.wished = wished && wish === keys;
         this.looked = [{ course: way.course, when: this.clock }, ...this.looked.slice(0, LOOKED - 1)];
         // At a run the line of sight is several frames ahead of the feet
@@ -654,6 +675,58 @@ export class Walker {
         };
     }
 
+    // Height over the valley can jump by 100 km as we cross a twig.
+    // Keep the wheel in charge beside a wall. On departure gradually
+    // restore altitude acceleration, even when the next ray misses.
+    private nearby = Infinity;
+    private aroundWood(camera: Camera, seconds: number): void {
+        const [x,y,z] = treeLocal(camera.eye);
+        const gap = Math.max(x-CROWN,RADIUS-x,Math.abs(y)-123000,Math.abs(z)-80000);
+        if (gap>90000) { this.nearby=Infinity; return; }
+        const here = this.rock(camera.eye);
+        // A saturated distance sample still bounds a step through the void.
+        // Its zero gradient cannot supply a plane to rock(). Falling back to
+        // valley height here made us race to the next wall or hang on to a
+        // stale near-zero distance after passing one.
+        const surveyed = this.answered ? Math.max(0,this.probes[0]!.far) : this.nearest;
+        const known = Math.max(0,Math.min(this.high,this.roof(travel(camera)),here?.far ?? surveyed));
+        const now = Number.isFinite(known) ? known : Math.max(gap,0);
+        // Until the first probe the box reports zero at every altitude.
+        // Never seed the cruise filter with that provisional clearance.
+        const old = Number.isFinite(this.nearby) ? this.nearby : now;
+        const open = Math.min(1,old/80);
+        const room = Math.min(now,old+(80+250*open+old*1.5+Math.hypot(...camera.motion))*seconds);
+        this.nearby = this.answered ? room : Infinity;
+        const free = Math.max(room,gap);
+        // Scale to the space between the branches. At touching distance
+        // the wheel is literal. Looking past a tip must not suddenly grant
+        // the cruise speed of the entire drop to the ground.
+        const span = free*14000/(14000+free);
+        const w = Math.max(camera.speed,0.1);
+        const boost = Math.min(2.5,Math.sqrt(w/FLIGHT_SPEED),w/FLIGHT_SPEED);
+        const pace = 1+0.70*boost*span*span/(span+270)/w;
+        const blend = Math.max(0,Math.min(1,(gap-7000)/48000));
+        const wood = 1-blend*blend*(3-2*blend);
+        camera.pace += (pace-camera.pace)*wood;
+        // Up against a rough face the next few probes can see different
+        // normals. Keep even a boosted sideways step within their reach.
+        // Keep headroom for Shift even with a high wheel setting. Limit the
+        // distance covered before the next answers, then let besideLimb
+        // brake just the component closing on the rock.
+        const cruise = 48+132*Math.min(1,span/80)+2.8*span;
+        const headroom = Math.min(3.1,0.44/Math.max(1/60,this.late+this.beat));
+        const extra = Math.min(cruise*1.2,(headroom+8/(1+span/70))*Math.max(0,span-2));
+        const limit = cruise + (camera.does('fast') ? extra : 0);
+        camera.most = Math.min(camera.most,limit*wood+camera.most*(1-wood));
+        camera.out = Math.min(camera.out,outAt(free)+1-wood);
+        // The entire crown can be far above the valley. Give the pilot a
+        // direct response along it and a gradual return to cruise offshore.
+        const t = Math.min(1,Math.max(0,(free-3500)/17500));
+        camera.closeFlight = 1-t*t*(3-2*t);
+        const assist = suits(free,free);
+        camera.suits = camera.suits.map((v,i)=>v+(assist[i]!-v)*camera.closeFlight) as [number,number];
+    }
+
     /** The most there is for a flight, metres a second: at the ground 700, a hundred metres up 1200. */
     private top(): number { return 700 + 5 * this.high; }
 
@@ -684,18 +757,18 @@ export class Walker {
             // A new camera has no observations. In level flight the wheel can
             // still carry its orbital speed through the first picture. Stay in
             // place until the first measurement, just as on an initial landing.
-            if (!this.answered && Math.hypot(...camera.eye) <= TOP) return [0, 0, 0];
+            if (!this.answered && airLeft(camera.eye) <= 0) return [0, 0, 0];
             const lift = camera.lift - this.follow(camera, wish), round = this.round(camera);
             const v = this.regain.motion(wish, camera.up, camera.held, seconds, (way) => contact(round, way, lift, this.held, Math.exp(-this.beat * BEND)));
             this.held = Math.max(0, dot(v, camera.up) - dot(wish, camera.up) - lift);
-            return this.stick(v);
+            return this.stick(this.besideLimb(camera,v));
         }
         const v = [...wish] as Vec3, speed = Math.hypot(...v);
-        // A flight goes by the land at large, or it would slow down for every ridge.
-        // Who comes down goes by the ground that is really there: by the mean it came over the first mountain at 2000 m/s, and was thrown up its side.
+        // Use smoothed terrain height for cruise speed and the lower clearance for a dive.
+        // Using the mean for both allowed orbital speeds over the first ridge.
         const steep = Math.min(1, Math.max(0, -dot(v, camera.up) / (speed || 1) / 0.1));
         const level = this.top(), down = 700 + DOWN * Math.min(this.high, this.low);
-        const most = this.answered || Math.hypot(...camera.eye) > TOP ? level + (down - level) * steep : 50;
+        const most = this.answered || airLeft(camera.eye) > 0 ? level + (down - level) * steep : 50;
         if (speed > most) for (let k = 0; k < 3; k++) v[k]! *= most / speed;
         if (camera.walking) {
             // Limit airborne input to 3 m/s², even with Shift or a sudden turn.
@@ -813,8 +886,23 @@ export class Walker {
         }
         else {
             halt(this.round(camera), camera.motion);
-            this.stick(camera.motion);
+            this.stick(this.besideLimb(camera,camera.motion));
         }
+    }
+
+    // Keep the full tangential velocity. Only the closing component can
+    // cross a face while the next set of measurements is in flight.
+    private besideLimb(camera: Camera, v: Vec3): Vec3 {
+        if (!camera.closeFlight || camera.walking) return v;
+        const face = this.rock(camera.eye);
+        if (!face || face.far>5000 || face.far<0) return v;
+        // A coarse query can overestimate the distance to a concave fork.
+        // Keep two rounds of answers in hand for a fast head-on approach.
+        const dt = Math.max(1/45, this.beat*1.6, (this.late+this.beat)*(1+Math.min(1.6,face.far/3)));
+        const towards = -dot(v,face.out);
+        const excess = towards - Math.max(0,face.far-0.85)/dt;
+        if (excess>0) for (let i=0;i<3;i++) v[i]! += excess*face.out[i]!;
+        return v;
     }
 
     /** In rock no answer is worth anything: a hair's breadth in a cliff's face, with the key for down pressed, the ground was said to lie 80 m below, and the eye went down 400 m through the mountain. */
@@ -990,16 +1078,23 @@ export class Walker {
             const closing = -dot(way, edge.out);
             if (closing > 1e-5) limit = Math.min(1, Math.max(0, further(start, edge.at, edge.out) - LEAST) / closing);
         }
-        for (const points of [this.probes, this.older, this.overhead]) for (const p of points) {
-            const top = p.far < 0 ? 0 : p.top;
-            if (!(top <= 0)) continue;
-            const x = p.at[0] - start[0] + top * up[0], y = p.at[1] - start[1] + top * up[1], z = p.at[2] - start[2] + top * up[2];
+        const guard = (at: Vec3, axis: Vec3, offset: number): void => {
+            const x = at[0] - start[0] + offset * axis[0], y = at[1] - start[1] + offset * axis[1], z = at[2] - start[2] + offset * axis[2];
             const on = x * way[0] + y * way[1] + z * way[2];
-            if (on <= 0) continue;
+            if (on <= 0) return;
             const gap = x * x + y * y + z * z - MARGIN ** 2;
             const t = Math.min(limit, on / length2);
-            if (gap >= t * (2 * on - t * length2)) continue;
+            if (gap >= t * (2 * on - t * length2)) return;
             limit = Math.max(0, (on - Math.sqrt(Math.max(0, on * on - length2 * gap))) / length2);
+        };
+        for (const points of [this.probes, this.older, this.overhead]) for (const p of points) {
+            const top = p.far < 0 ? 0 : p.top;
+            if (top <= 0) guard(p.at, up, top);
+            // A downward ray can miss the face beside it and land on the valley floor.
+            // Guard the nearby face too, but leave a flight along it or away from it free.
+            if (this.flying && p.far > 0 && p.far < LEAST && dot(p.out, up) < STEEP && dot(way, p.out) < -1e-5) {
+                guard(p.at, p.out, -p.far);
+            }
         }
         return limit;
     }
@@ -1008,7 +1103,7 @@ export class Walker {
      * the part inside a measured open sphere, using the same conservative
      * fraction of a distant reading as flight. */
     private openAir(place: Vec3, course: Vec3, up: Vec3): number {
-        let free = Math.hypot(...place) - TOP;
+        let free = airLeft(place);
         for (const points of [this.probes, this.older]) for (const p of points) {
             if (p.hidden || !(p.far > LEAST && p.far < 1e8)) continue;
             // On level ground the independent ray down can confirm the whole
@@ -1052,7 +1147,7 @@ export class Walker {
         const course = !walking || coasting ? times(way, 1 / distance) : null;
         if (course) {
             const nearest = Math.max(0, Math.min(1, -dot(start, way) / (distance * distance)));
-            if (Math.hypot(...along(start, 1, way, nearest)) > TOP) return;
+            if (Math.hypot(...along(start, 1, way, nearest)) > TOP && airLeft(start) > distance) return;
         }
         const limit = this.untilRock(start, way, up);
         const roof = this.roof({ r: Math.hypot(...start) });
@@ -1165,7 +1260,7 @@ export class Walker {
         const way = minus(eye, start), distance = Math.hypot(...way);
         // High above the terrain the boot cannot reach the ground this frame.
         // Keep the integration independent of orbital travel distance.
-        const aloft = camera.coasting && Math.min(Math.hypot(...start), r) + Math.min(0, this.foot?.speed ?? camera.entryRise) * seconds > TOP + 10;
+        const aloft = camera.coasting && airLeft(start) - distance + Math.min(0, this.foot?.speed ?? camera.entryRise) * seconds > 10;
         const pieces = aloft ? 1 : Math.min(64, Math.max(1, Math.ceil(seconds * 120), Math.ceil(distance / 0.12)));
         const dt = seconds / pieces, move = times(way, 1 / pieces);
         const kneel = !camera.coasting && camera.does('down'), held = camera.does('up');
@@ -1341,11 +1436,12 @@ export class Walker {
         this.lost ||= this.answered && this.probes[0]!.far < 0 && !!here && here.far < 0;
         for (const p of this.leans) p.age += seconds;
         this.stays = this.lost ? this.stays + seconds : 0;
-        this.nearest = here ? here.far : t.r > TOP ? t.r - TOP : this.nearest;
+        const free = airLeft(camera.eye);
+        this.nearest = here ? here.far : free > 0 ? free : this.nearest;
         const ground = camera.walking ? NaN : this.ground(camera, t);
         if (!Number.isNaN(ground)) this.below = ground;
-        if (!Number.isNaN(this.below) && (!Number.isNaN(ground) || (t.r < TOP && !camera.walking))) this.clearance = t.r - this.below;
-        else if (t.r > TOP) this.clearance = t.r - TOP;
+        if (!Number.isNaN(this.below) && (!Number.isNaN(ground) || (free <= 0 && !camera.walking))) this.clearance = t.r - this.below;
+        else if (free > 0) this.clearance = free;
         // Whoever has flown here has seen the ground come, and goes on foot from where he is. Only who is put somewhere anew is set on the ground at once.
         if (camera.walking) this.walk(camera, t, seconds, placing, here);
         else {
@@ -1435,6 +1531,11 @@ export class Walker {
         const least = Math.min(1, Math.max(LEAST, this.nearest));
         if (rock) return rock.far < least ? along(there, 1, rock.out, least - rock.far) : there;
         const r = Math.hypot(...there);
-        return r < TOP && t.r > TOP ? along(there, TOP / r, there, 0) : there;
+        let ceiling = TOP;
+        if (worldTree) {
+            const local = treeLocal(there);
+            if (local[0] > 0 && Math.hypot(local[1],local[2]) < 128000) ceiling = CROWN;
+        }
+        return r < ceiling && t.r > ceiling ? along(there, ceiling / r, there, 0) : there;
     }
 }

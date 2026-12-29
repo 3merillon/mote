@@ -74,9 +74,7 @@ export async function chartChecks(t: Tools): Promise<void> {
         return said.join('; ');
     });
 
-    // Each chart from above fills its middle from the next finer one. What lay nearest to an eye that had come down fast was on none of them, and the hole went through all, to stay for
-    // many seconds: boulders had a dark patch there, where no light came from the ground.
-    await check('Charts from above have no hole under an eye that comes down fast', async () => {
+    await check('Sky access stabilizes after a fast descent', async () => {
         renderer.resize(1600, 900);
         const said: string[] = [];
         camera.heading = [0, 0, 1];
@@ -97,13 +95,18 @@ export async function chartChecks(t: Tools): Promise<void> {
             rise(1.7);
             await settle();
             await frames(12);
-            const f = await Followed.here(t), a = await f.known();
+            const f = await Followed.here(t), a = await f.ask();
+            await frames(12);
+            const b = await f.ask();
             f.destroy();
-            let all = 0, holes = 0;
-            const levels = new Set<number>();
-            for (let i = 0; i < a.length; i += 4) { if (a[i]! < 0) continue; all++; if (a[i]! < 0.5) { holes++; levels.add(a[i + 1]!); } }
-            said.push(`${name}: ${percent(holes / all, 2)} of ${all} places are in a hole of some chart${holes > 0 ? ` (levels ${[...levels].sort((x, y) => x - y).join(' ')})` : ''}`);
-            must(all > 5000 && holes < 0.002 * all, said.join('; '));
+            let all = 0, changed = 0;
+            for (let i = 2; i < a.length; i += 4) {
+                if (a[i]! < 0) continue;
+                all++;
+                if (!(Math.abs(a[i]! - b[i]!) < 0.01 && b[i]! >= 0 && b[i]! <= 1.001)) changed++;
+            }
+            said.push(`${name}: ${percent(changed / all, 2)} of ${all} sky samples changed by a point`);
+            must(all > 5000 && changed < 0.002 * all, said.join('; '));
         }
         return said.join('; ');
     });

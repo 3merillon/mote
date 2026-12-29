@@ -13,9 +13,11 @@ import { within } from './store.ts';
 import { failed, keepFlight, kept, number, options } from './visit.ts';
 import { Day, sunHeight } from './world/day.ts';
 import { MOST_FAMILIES, HIGHEST_LAND, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf, type Ground } from './world/ground.ts';
-import { PLACES, VISITS, LANDMARKS, gaze, placeOf, type Place } from './world/places.ts';
+import { VISITS, LANDMARKS, gaze, type Place } from './world/places.ts';
 import { ROCKS, type RockChange, type RockName } from './world/rocks.ts';
 import type { SnowFigures } from './world/snow.ts';
+import { treeLocal, worldTree } from './world/tree-site.ts';
+import { OUTLOOKS, destination, isOutlook, opening } from './world/outlooks.ts';
 import { Walker } from './world/walker.ts';
 import { Weather } from './world/weather.ts';
 
@@ -41,7 +43,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
     camera.round = true;
     renderer.round = true;
     const walker = new Walker();
-    let place: Place = placeOf(options.get('at') ?? 'pasture') ?? VISITS.pasture;
+    let place: Place = destination(options.get('at') ?? '') ?? opening;
     let date = { year: 0.5, pace: 0 };
     const weather = new Weather();
     const season = (year?: number, pace?: number): { year: number; pace: number } => {
@@ -58,8 +60,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
     window.addEventListener('keyup', (event) => { if (camera.keys.of(event.code) === 'sun') dragging = false; });
     window.addEventListener('blur', () => { dragging = false; });
     camera.grab = (x) => { if (dragging) at_(day.hours + x * DRAG); return dragging; };
-    let groundDepth = NaN;
-    renderer.onFeet = (from, heights, probes) => { groundDepth = heights[12]!; walker.hear(from, heights, probes); };
+    renderer.onFeet = (from, heights, probes) => walker.hear(from, heights, probes);
     camera.guide = (_, wish, seconds) => walker.guide(camera, wish, seconds);
     camera.halt = () => walker.halt(camera);
     // The ground on screen is fine enough once no more than 0.2 % of its bricks are too coarse: the mark the log
@@ -82,13 +83,35 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
     };
     const at = (away: number): Vec3 => place.at.map((v) => v / Math.hypot(...place.at) * away) as Vec3;
     // Preset overlooks use the surveyed ground radius. Foot views use normal terrain-following landing.
+    const crownVisits = !worldTree ? [] : Object.entries(LANDMARKS).filter(([, item]) => item[1] === 'World tree')
+        .map(([name]) => VISITS[name as keyof typeof VISITS] as Place);
+    let visited = false, jump = 0;
     const visit = (view?: string): void => {
+        // A photograph has one surveyed eye and lens direction, regardless of how
+        // the visitor moves. Preserve both wheels, flight controls and walk mode.
+        if (isOutlook(place)) {
+            const eye = at(place.radius);
+            const ahead = gaze(place);
+            camera.look(eye, eye.map((x, i) => x + ahead[i]!) as Vec3);
+            camera.pitch = place.pitch;
+            landing = false;
+            jump = visited ? 1 : 0;
+            visited = true;
+            renderer.upscaler.forget();
+            walker.forget();
+            return;
+        }
         const survey = place.survey;
         // An altitude over sea level doesn't tell us how far we can descend safely.
-        if (survey?.ground === undefined && view !== 'foot') view = undefined;
+        const tree = worldTree && (crownVisits.includes(place) || treeLocal(place.at)[0] / Math.hypot(...place.at) > 0.99979);
+        if (survey?.ground === undefined && (view !== 'foot' || tree)) view = undefined;
         const lift = view === 'air' ? 225 : view === 'ridge' ? 26 : view === 'foot' ? 0 : survey?.above ?? 0;
-        const overhead = !!survey && lift > 0;
-        const eye = at(overhead ? (survey.ground ?? RADIUS) + lift : RADIUS + HIGHEST_LAND);
+        const overhead = !!survey && (lift > 0 || (tree && lift < 0));
+        const ceiling = tree ? 144000 : HIGHEST_LAND;
+        const eye = at(overhead ? (survey.ground ?? RADIUS) + lift : RADIUS + ceiling);
+        // Only explicit jumps. Never withhold a frame during a flight or turn.
+        jump = visited && overhead && tree && Math.hypot(eye[0]-camera.eye[0],eye[1]-camera.eye[1],eye[2]-camera.eye[2]) > 120 ? 1 : 0;
+        visited = true;
         const ahead = gaze(place);
         camera.look(eye, eye.map((v, k) => v + ahead[k]!) as Vec3);
         walk(!overhead);
@@ -109,9 +132,9 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         return walker.unstick(camera);
     };
     const go = (where: string): boolean => {
-        const next = placeOf(where);
+        const next = destination(where);
         if (!next) return false;
-        if (next !== place) {
+        if (next !== place || isOutlook(next)) {
             place = next;
             day.move(place.at);
             if (place.hours !== undefined) day.set(place.hours);
@@ -121,21 +144,18 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         return true;
     };
     const rocks = (Object.keys(ROCKS) as RockName[]).sort((a,b) => ROCKS[a].id - ROCKS[b].id);
-    const landmarks = Object.keys(LANDMARKS) as (keyof typeof LANDMARKS)[];
+    const landmarks = (Object.keys(LANDMARKS) as (keyof typeof LANDMARKS)[])
+        .filter(key=>worldTree || LANDMARKS[key][1]!=='World tree');
     const stops = [...rocks, ...landmarks];
-    const names: Record<string, string> = { start: 'Original start', redbeds: 'Red beds', organpipe: 'Organ pipes' };
-    const places = (['start','valley','cliff','lowland','dry','rainforest','desert','snowfield',...landmarks, ...rocks]).map(key => {
-        const landmark = Object.hasOwn(LANDMARKS, key) ? LANDMARKS[key as keyof typeof LANDMARKS] : undefined;
-        const group = rocks.some(x => x === key) ? 'Rocks' : landmark?.[1] ?? 'Landscapes';
-        return [key, landmark?.[0] ?? names[key] ?? key[0]!.toUpperCase() + key.slice(1), group] as const;
-    });
-    // Keep the numeric relocation order stable, but group picker options together.
-    const sections = ['Landscapes','Mountain ranges','Stone arches','Caves and cliffs','Coasts and dunes','Ocean beds','Rocks'];
-    places.sort((a,b) => sections.indexOf(a[2])-sections.indexOf(b[2]));
+    const places = OUTLOOKS.map(({ key, name, group }) => [key, name, group] as const);
     const relocate = (where?: number | string, view?: 'air' | 'ridge' | 'foot') => {
         const menu = stops.map((name,i) => (i+1) + '. ' + name);
         if (where === undefined) return menu;
         const key = String(where).trim().toLowerCase();
+        if (OUTLOOKS.some(o => o.key === key)) {
+            go(key);
+            return key;
+        }
         const name = /^\d+$/.test(key) ? stops[Number(key)-1] : stops.find(x => x === key);
         if (!name) return menu;
         place = VISITS[name];
@@ -168,121 +188,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
     let lastMade = 0;
     let lastAt = performance.now();
     let worst = 0;
-    interface SavedStage {
-        place: Place; eye: Vec3; ahead: Vec3; up: Vec3; flight: 'free' | 'level'; walking: boolean;
-        speeds: Camera['speeds']; glide: number;
-        landing: boolean; stood: number; still: number; height: number;
-        hours: number; dayRunning: boolean; date: { year: number; pace: number };
-        weatherName: string; weatherNow: typeof weather.now; snow: SnowFigures;
-        governed: boolean;
-    }
     return {
-        bench: {
-            roomShare: share,
-            snapshot: (): SavedStage => {
-                const v = camera.view();
-                return {
-                    place, eye: [...camera.eye], ahead: [...v.ahead], up: [...v.up],
-                    flight: camera.flight, walking: camera.walking,
-                    speeds: camera.speeds, glide: camera.glide,
-                    landing, stood, still, height,
-                    hours: day.hours, dayRunning: day.running, date: { ...season() },
-                    weatherName: weather.name, weatherNow: { ...weather.now }, snow: { ...renderer.snow },
-                    governed,
-                };
-            },
-            configureStage: async (spec) => {
-                landing = false;
-                day.running = false;
-                const next = PLACES[spec.place as keyof typeof PLACES] ?? PLACES.valley;
-                place = next;
-                day.move(place.at);
-                at_(spec.hours);
-                season(spec.year, 0);
-                Object.assign(renderer.snow, { falls: 0.5, winter: 0.72, seasons: 1, more: 0, fallen: 0, glints: 1, swept: 1, year: spec.year });
-                governed = spec.govern;
-                renderer.share = 1;
-                walk(false);
-                camera.flight = 'level';
-                camera.glide = 0;
-                const len = Math.hypot(...place.at);
-                const dir: Vec3 = [place.at[0] / len, place.at[1] / len, place.at[2] / len];
-                const atR = (r: number): Vec3 => [dir[0] * r, dir[1] * r, dir[2] * r];
-                const ahead = gaze(place);
-                let high = RADIUS + HIGHEST_LAND;
-                for (const stepH of [2000, 200, 15]) {
-                    const pos = atR(high);
-                    camera.look(pos, [pos[0] + ahead[0], pos[1] + ahead[1], pos[2] + ahead[2]]);
-                    groundDepth = NaN;
-                    renderer.feet = { at: pos, down: [-dir[0], -dir[1], -dir[2]] };
-                    for (let i = 0; i < 64; i++) {
-                        renderer.buildStep(camera.view());
-                        if (i % 4 === 3) await gpu.device.queue.onSubmittedWorkDone();
-                        if (Number.isFinite(groundDepth) && Math.abs(groundDepth) < HIGHEST_LAND + 10000 && scene.stats.waiting === 0) break;
-                    }
-                    await gpu.device.queue.onSubmittedWorkDone();
-                    if (Number.isFinite(groundDepth) && Math.abs(groundDepth) < HIGHEST_LAND + 10000) high += groundDepth + stepH;
-                }
-                renderer.feet = null;
-                const eye = atR(high - 15 + spec.above);
-                camera.look(eye, [eye[0] + ahead[0], eye[1] + ahead[1], eye[2] + ahead[2]]);
-                camera.pitch = spec.pitch;
-                renderer.deep = spec.above;
-                walker.forget();
-            },
-            stepStage: (seconds, gap, flySpeed) => {
-                if (flySpeed > 0) {
-                    const v = gaze(place), r = Math.hypot(...camera.eye);
-                    const nx = camera.eye[0] + v[0] * flySpeed * seconds;
-                    const ny = camera.eye[1] + v[1] * flySpeed * seconds;
-                    const nz = camera.eye[2] + v[2] * flySpeed * seconds;
-                    const nr = Math.hypot(nx, ny, nz);
-                    camera.eye = [nx * r / nr, ny * r / nr, nz * r / nr];
-                    renderer.speed = [v[0] * flySpeed, v[1] * flySpeed, v[2] * flySpeed];
-                    renderer.moving = true;
-                } else {
-                    renderer.speed = [0, 0, 0];
-                    renderer.moving = false;
-                }
-                governor.tick(gap * 1000);
-                weather.at(performance.now() / 1000, camera.eye, date.year);
-                renderer.snow.fallen = weather.fallen;
-                renderer.rained = weather.wet;
-            },
-            ready: () => settled() >= 1,
-            restore: async (raw) => {
-                const s = raw as SavedStage;
-                place = s.place;
-                day.move(place.at);
-                at_(s.hours);
-                day.running = s.dayRunning;
-                season(s.date.year, s.date.pace);
-                Object.assign(renderer.snow, s.snow);
-                if (s.weatherName === 'own') weather.set('own');
-                else weather.set(s.weatherNow);
-                governed = s.governed;
-                renderer.share = 1;
-                renderer.speed = [0, 0, 0];
-                camera.walking = false;
-                camera.flight = s.flight;
-                camera.look(s.eye, [s.eye[0] + s.ahead[0] * 100, s.eye[1] + s.ahead[1] * 100, s.eye[2] + s.ahead[2] * 100]);
-                if (s.flight === 'free') {
-                    const cur = camera.view().up;
-                    const cx = cur[1] * s.up[2] - cur[2] * s.up[1];
-                    const cy = cur[2] * s.up[0] - cur[0] * s.up[2];
-                    const cz = cur[0] * s.up[1] - cur[1] * s.up[0];
-                    camera.roll(Math.atan2(cx * s.ahead[0] + cy * s.ahead[1] + cz * s.ahead[2], cur[0] * s.up[0] + cur[1] * s.up[1] + cur[2] * s.up[2]));
-                }
-                camera.walking = s.walking;
-                camera.speeds = s.speeds;
-                camera.glide = s.glide;
-                landing = s.landing;
-                stood = s.stood;
-                still = s.still;
-                height = s.height;
-                walker.forget();
-            },
-        },
         sections: [
             flightSection(camera, {
                 home, list, orbit, unstick, walk, clearance: () => walker.clearance, movingAt: () => walker.movingAt(camera), keep: () => keepFlight(camera),
@@ -296,7 +202,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
                 },
             }),
             timeSection(camera, day, {
-                places, place: () => Object.entries(VISITS).find(([, p]) => p === place)?.[0] ?? '', go, at: at_,
+                places, place: () => isOutlook(place) ? place.key : Object.entries(VISITS).find(([, p]) => p === place)?.[0] ?? '', go, at: at_,
                 season, yearRuns: (on) => { season(undefined, on ? YEAR_PACE : 0); },
                 reset: () => {
                     day.running = false;
@@ -306,7 +212,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
             }),
             weatherSection(weather, renderer.snow),
         ],
-        room: { now: share, most: largest, begin: (times) => again(times, true) },
+        room: { bytes: scene.bytes, now: share, most: largest, begin: (times) => again(times, true) },
         load: () => (governed ? governor.rest : last),
         learning: () => governed && !governor.learned && scene.stats.waiting > 0,
         levers: {
@@ -333,9 +239,17 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
             },
         },
         settled,
+        arriving: () => {
+            if (!jump) return false;
+            jump++;
+            if (jump <= 12 || (jump < 105 && (settled() < 1 || renderer.drawn.worst > 2.2 || renderer.drawn.wide))) return true;
+            jump = 0;
+            renderer.upscaler.forget();
+            return false;
+        },
         buildOnly: true,
         rest,
-        // Whoever goes to orbit or takes off behind the start-up screen is not waited for: that eye never comes down.
+        // A jump to orbit or a manual takeoff cancels the initial landing.
         landed: () => !landing || walker.clearance < 5,
         step: (seconds, gap) => {
             governor.tick(gap * 1000);
@@ -348,6 +262,16 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
             weather.at(performance.now() / 1000, camera.eye, date.year);
             renderer.snow.fallen = weather.fallen;
             renderer.rained = weather.wet;
+            // Streaming after a long jump can put the coarse parent on the
+            // wrong side of a roof. Wait for the new surface before collision.
+            if (jump && isOutlook(place) && Math.hypot(...camera.motion) < 0.01) {
+                renderer.feet = { at: [...camera.eye], down: place.at.map(x => -x) as Vec3 };
+                renderer.deep = 1.7;
+                renderer.soon = null;
+                renderer.speed = [0, 0, 0];
+                renderer.moving = false;
+                return;
+            }
             walker.step(camera, renderer, seconds, landing);
             if (landing && walker.clearance < 3) {
                 const r = Math.hypot(...camera.eye);

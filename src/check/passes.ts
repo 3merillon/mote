@@ -8,17 +8,22 @@ import { Governor } from '../gpu/governor.ts';
 import { Records, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { times, unit } from '../vectors.ts';
-import { FIELD_BYTES, MADE_BYTES, RADIUS } from '../world/ground.ts';
+import { FIELD_BYTES, MADE_BYTES, plant, RADIUS } from '../world/ground.ts';
 import { ROCKS, ROCK_RULE, rockFigures } from '../world/rocks.ts';
+import { worldTree } from '../world/tree-site.ts';
 import { refineElsewhere } from './again.ts';
 import { LIST_BYTES, NUMBER } from './figures.ts';
 import { dice, must, read } from './tools.ts';
 
-/** The figures of the rocks as they are, for a pass that is run without a world. */
-function usualRocks(gpu: Gpu): GPUBuffer {
+/** These two fixtures use the real refinement layout, without allocating the planet store. */
+async function materials(gpu: Gpu) {
+    const wood = worldTree ? await plant(gpu, ROCKS) : null;
     const bytes = rockFigures(ROCK_RULE, ROCKS), buffer = gpu.device.createBuffer({ size: bytes.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     gpu.device.queue.writeBuffer(buffer, 0, bytes);
-    return buffer;
+    return {
+        bindings: [buffer, wood?.tree ?? null, null, null, null, null, ...(wood?.bindings ?? [])],
+        destroy() { buffer.destroy(); wood?.destroy(); },
+    };
 }
 
 /** Every field of a struct, written by the host, must reach the shader in its own place. */
@@ -140,16 +145,17 @@ export async function worldIsRound(gpu: Gpu): Promise<string> {
         job.set('at', place(k));
         device.queue.writeBuffer(lists, k * LIST_BYTES, job.bytes);
     }
-    const program = await refineElsewhere(gpu), rocks = usualRocks(gpu);
+    const program = await refineElsewhere(gpu), surface = await materials(gpu);
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginComputePass();
     pass.setPipeline(program);
-    pass.setBindGroup(0, bind(gpu, program, lists, field, null, made, fresh, null, rocks));
+    pass.setBindGroup(0, bind(gpu, program, lists, field, null, made, fresh, null, ...surface.bindings));
     pass.dispatchWorkgroups(roots);
     pass.end();
     device.queue.submit([encoder.finish()]);
     const got = new Float16Array(await read(gpu, fresh));
-    for (const buffer of [field, fresh, lists, made, rocks]) buffer.destroy();
+    for (const buffer of [field, fresh, lists, made]) buffer.destroy();
+    surface.destroy();
     let asked = 0, wrong = 0, worst = 0;
     for (let k = 0; k < roots; k++) {
         for (let i = 0; i < side ** 3; i++) {
@@ -209,15 +215,16 @@ export async function refinesExactly(gpu: Gpu): Promise<string> {
     }
     const queue = own(jobs.byteLength);
     device.queue.writeBuffer(queue, 0, jobs);
-    const program = await refineElsewhere(gpu, { MOST_KIDS: kids }, 'main_queued'), rocks = usualRocks(gpu);
+    const program = await refineElsewhere(gpu, { MOST_KIDS: kids }, 'main_queued'), surface = await materials(gpu);
     const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
     pass.setPipeline(program);
-    pass.setBindGroup(0, bind(gpu, program, lists, field, null, made, fresh, queue, rocks));
+    pass.setBindGroup(0, bind(gpu, program, lists, field, null, made, fresh, queue, ...surface.bindings));
     pass.dispatchWorkgroups(3 * kids);
     pass.end();
     device.queue.submit([encoder.finish()]);
     const got = new Uint16Array(await read(gpu, fresh));
-    for (const buffer of [field, fresh, lists, made, queue, rocks]) buffer.destroy();
+    for (const buffer of [field, fresh, lists, made, queue]) buffer.destroy();
+    surface.destroy();
     // Of each weight along an axis: the first of the parent's it is made from, and their shares.
     const from = Array.from({ length: side }, (_, u) => (u - 1 >> 1) + (u - 1 & 1)), shares = [[1 / 8, 6 / 8, 1 / 8], [1 / 2, 1 / 2]];
     let wrong = 0, first = '';

@@ -77,6 +77,8 @@ export class PassTimer {
         const slot = this.slot;
         this.slot = null;
         if (!slot || slot.names.length === 0) return;
+        // Keep late results with the frame that requested them, even across a scene cut.
+        const { onWhole, onFrame } = this;
         slot.busy = true;
         slot.buffer.mapAsync(GPUMapMode.READ, 0, slot.names.length * 16).then(() => {
             const t = new BigUint64Array(slot.buffer.getMappedRange(0, slot.names.length * 16));
@@ -89,11 +91,11 @@ export class PassTimer {
             const whole = Number(t[slot.names.length * 2 - 1]! - t[0]!) / 1e6;
             slot.buffer.unmap();
             slot.busy = false;
-            if (whole > 0 && whole < 1000) this.onWhole?.(whole);
+            if (whole > 0 && whole < 1000) onWhole?.(whole);
             if (slot.names[0] === 'whole') return;
             for (const [name, ms] of frame) if (!this.mean.has(name)) this.mean.set(name, ms);
             for (const [name, old] of this.mean) this.mean.set(name, old + ((frame.get(name) ?? 0) - old) * BLEND);
-            this.onFrame?.(frame);
+            onFrame?.(frame);
         }, () => { slot.busy = false; });
     }
 
@@ -102,12 +104,13 @@ export class PassTimer {
      * next would not do: at sixty pictures a second that is a sixtieth of a second on any card, however fast, and "automatic" would halve the lines everywhere. It reads a little high, for the news takes its time.
      */
     private reckon(): void {
-        if (!this.onWhole) return;
+        const { onWhole } = this;
+        if (!onWhole) return;
         const given = performance.now();
         this.gpu.device.queue.onSubmittedWorkDone().then(() => {
             const now = performance.now(), ms = now - Math.max(given, this.doneAt);
             this.doneAt = now;
-            if (ms > 0 && ms < 1000) this.onWhole?.(ms);
+            if (ms > 0 && ms < 1000) onWhole(ms);
         }, () => undefined);
     }
 }

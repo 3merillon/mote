@@ -9,7 +9,7 @@ import { must } from './tools.ts';
 import { Wgsl } from './wgsl.ts';
 
 const FILES = import.meta.glob<string>('../shaders/*.wgsl', { query: '?raw', import: 'default', eager: true });
-/** `nearest` and `top-hit` are two files each, of which a card can run one (programs.ts). */
+/** `nearest` has two variants, of which a card can run one (programs.ts). */
 const text = (name: string): string => FILES[`../shaders/${name}.wgsl`] ?? FILES[`../shaders/${name}64.wgsl`]!;
 /** Bytes that the threads of each program in a file share. */
 export function shared(file: string, read = text): { program: string; bytes: number }[] {

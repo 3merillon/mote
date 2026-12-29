@@ -1,7 +1,7 @@
 /**
- * WHY: "it keeps moving me around all over the place", and "we should be in control". Of all that rock may do to a flight one thing is never right: that a held key leads back. In clefts and between
- * blocks it did, in one picture of ten and at up to 160 m/s, for several walls one after the other bend a way until it points anywhere. So here is one rule, for level flight, free flight and feet: rock
- * may slow somebody, stop him or lead him along it, but what he goes the way of his keys is never less than nothing. Only out of rock that he is in already he is pushed, and slowly.
+ * Several wall contacts can reverse the requested motion in a narrow cleft.
+ * For walking and both flight modes, the velocity along the input direction
+ * must stay non-negative. Recovery from inside a solid is a separate step.
  */
 import type { Camera, Vec3 } from '../camera.ts';
 import { dot, unit } from '../vectors.ts';

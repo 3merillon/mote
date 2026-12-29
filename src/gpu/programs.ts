@@ -4,11 +4,27 @@
  */
 import type { Gpu } from './device.ts';
 
+import { site, worldTree } from '../world/tree-site.ts';
+
 const FILES = import.meta.glob<string>('../shaders/*.wgsl', { query: '?raw', import: 'default', eager: true });
 
 export function shaderText(file: string): string {
-    const text = FILES[`../shaders/${file}.wgsl`];
+    let text = FILES[`../shaders/${file}.wgsl`];
     if (text === undefined) throw new Error(`no shader file ${file}.wgsl`);
+    // Static shader usage determines the WebGPU bind layout. Remove
+    // complete tree blocks before compiling so a bare planet needs none
+    // of their resources. Preserve line numbers for shader diagnostics.
+    if (!worldTree) {
+        if (file==='fossil') return '';
+        text = text.replace(/\/\/! tree-begin[^]*?\/\/! tree-end/g, block=>block.replace(/[^\n]/g,''));
+        if (file==='common') text=text.replace('const WORLD_TREE = true;', 'const WORLD_TREE = false;');
+    }
+    if (file === 'common') {
+        return text.replace(/const TREE_UP = .*;/, 'const TREE_UP = vec3f('+site.up.join(',')+');')
+            .replace(/const TREE_NORTH = .*;/, 'const TREE_NORTH = vec3f('+site.north.join(',')+');')
+            .replace(/const TREE_EAST = .*;/, 'const TREE_EAST = vec3f('+site.east.join(',')+');')
+            .replace(/const TREE_ORIGIN = .*;/, 'const TREE_ORIGIN = vec3i('+site.anchor.join(',')+');');
+    }
     return text;
 }
 
@@ -22,7 +38,7 @@ export const compiling = { start: { asked: 0, made: 0 } };
  * asked for at once took every one of them: the start-up screen stood still for five seconds of a first visit, and what mote gave the card meanwhile waited behind
  * it. So two are left alone, and no more: each program keeps its thread for a second, however small it is.
  *
- * Waiting jobs run by tier (0: ground-making passes needed for `buildStep`, 1: world frame and chart passes, 2: forest passes) and within each tier by expanded
+ * Waiting jobs run by tier (0: ground-making passes needed for `buildStep`, 1: world frame and chart passes) and within each tier by expanded
  * WGSL size, longest first, so no giant shader sits idle at the end of a queue behind tiny ones.
  */
 const AT_ONCE = Math.max(2, (navigator.hardwareConcurrency || 4) - 3);
@@ -59,21 +75,21 @@ async function inTurn<T>(gpu: Gpu, weight: number, make: () => Promise<T>): Prom
 
 const moduleCache = new WeakMap<GPUDevice, Map<string, Read>>();
 
-/**
- * A file may start with `//! uses a b`: those files go in front of it, after common.wgsl.
- * `nearest` is the one of nearest64.wgsl and nearest32.wgsl that the card can run, and `top-hit` likewise. `read` fails with its mistakes.
- * Asked for the same text again, it gives the module there is: many programs are made of one file, each from an entry or figures of its own.
- */
-
+/** How much text there is to compile, so the longest can go first. */
 export function shaderWeight(file: string): number {
     const own = shaderText(file);
     const uses = (/^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? [])
-        .map((name) => (name === 'nearest' || name === 'top-hit' ? `${name}64` : name));
+        .map((name) => (name === 'nearest' ? `${name}64` : name));
     let bytes = COMMON.length + own.length;
     for (const u of uses) bytes += shaderText(u).length;
     return bytes;
 }
 interface Read { module: GPUShaderModule; read: Promise<void> }
+/**
+ * A file may start with `//! uses a b`: those files go in front of it, after common.wgsl.
+ * `nearest` is the one of nearest64.wgsl and nearest32.wgsl that the card can run, `read` fails with its mistakes.
+ * Asked for the same text again, it gives the module there is: many programs are made of one file, each from an entry or figures of its own.
+ */
 function shaderModule(gpu: Gpu, file: string, enable: readonly string[] = [], change?: (text: string) => string): Read {
     let byKey: Map<string, Read> | undefined;
     let key = '';
@@ -86,8 +102,8 @@ function shaderModule(gpu: Gpu, file: string, enable: readonly string[] = [], ch
     }
     const own = change ? change(shaderText(file)) : shaderText(file);
     const bits = gpu.atomics64 ? 64 : 32;
-    const uses = (/^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? []).map((name) => (name === 'nearest' || name === 'top-hit' ? `${name}${bits}` : name));
-    const needs = uses.includes('nearest64') || uses.includes('top-hit64') ? [...enable, 'atomic_vec2u_min_max'] : enable;
+    const uses = (/^\/\/! uses (.+)$/m.exec(own)?.[1]?.trim().split(/\s+/) ?? []).map((name) => (name === 'nearest' ? `${name}${bits}` : name));
+    const needs = uses.includes('nearest64') ? [...enable, 'atomic_vec2u_min_max'] : enable;
     const parts = [
         { name: 'enable', text: needs.map((name) => `enable ${name};\n`).join('') },
         ...['common', ...uses, file].map((name) => ({ name: `${name}.wgsl`, text: name === file ? own : shaderText(name) })),

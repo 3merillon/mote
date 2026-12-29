@@ -1,4 +1,4 @@
-//! uses field forest stones blocks bands pans sand gravel refine-core
+//! uses field fossil forest stones blocks bands pans sand gravel refine-core
 // WHY: makes a brick's field from its parent's. Cubic B-spline refinement is exact: without the detail
 // the child holds the very same surface, which is why no seam or step can open between two levels.
 //
@@ -297,6 +297,9 @@ fn refine_brick(list: u32, part: u32, l: u32, halves: bool, kept: bool) {
     if (busy && job.level >= 10u && job.level <= 14u && l == 0u) {
         coast = seek_headland(job);
     }
+//! tree-begin
+    if (busy && job.level>=2u && job.level<=13u) { find_limbs(middle_of(job),job.level,l); }
+//! tree-end
     let asks = busy || job.level < LAND_SMOOTH || job.source == NONE || (kept && lists[list].near > 0u);
     if (kept && !asks && l == 0u) { made[list].rock = 0u; }
     // The wide waves at the corners of the brick, a thread for each. With one thread a corner the other 184 waited until these eight
@@ -555,7 +558,14 @@ fn ground_row(list: u32, job: Job, origin: vec3i, first: u32, yz: vec2u, of_loos
                 steep.x *= 1.0 - 0.85 * on_top.x - 0.5 * on_top.y;
                 strewn = apart.y > 0.0 && lies_loose(job.level, on_top);
             }
-            value += octave(own_at(own, x), steep);
+            var detail = octave(own_at(own, x), steep);
+//! tree-begin
+            let wood = fine_bark(origin,x,yz,job.level);
+            detail = detail*wood.y + wood.x;
+            broken *= wood.y;
+            strewn = strewn && wood.y>0.0;
+//! tree-end
+            value += detail;
             strewn = strewn && abs(value) < 3.0;
         }
         if (early) {
@@ -810,7 +820,6 @@ fn rough_row(list: u32, job: Job, origin: vec3i, first: u32, yz: vec2u, turn: u3
             if (job.level >= 10u && job.level <= 14u && coast.scale > 0.0) {
                 value = weather_bridge(at, value, job.level);
             }
-            if (broken * max(apart.x, apart.y) > least_broken(job.level) && abs(value) < goes_by(job.level)) { bits |= 1u << x; line[first + x] = put_aside(value, broken * apart / RULE.rule.breaks, false); continue; }
             if (job.level == LIFTED) {
                 // Anchor the uplift to a direction. Sampling local relief at every
                 // altitude exaggerated cliffs and exposed broad horizontal bands.
@@ -818,6 +827,15 @@ fn rough_row(list: u32, job: Job, origin: vec3i, first: u32, yz: vec2u, turn: u3
                 let moved_ = high - cell_size(LIFTED)*detail + range_lift(region, regional);
                 value = (altitude(Spot(at, vec3f(0.0))) - deep_floor(moved_)) / cell_size(LIFTED);
             }     // no rock is broken yet at that level
+//! tree-begin
+            if (job.level >= 2u && job.level <= 13u) { value = fallen_limb(at, job.level, old_tree(at, job.level, value)); }
+            if (job.level>=14u) {
+                let wood = bark_relief(Spot(at,vec3f(0.0)),job.level);
+                value += wood.x-detail*(1.0-wood.y);
+                broken *= wood.y;
+            }
+//! tree-end
+            if (broken * max(apart.x, apart.y) > least_broken(job.level) && abs(value) < goes_by(job.level)) { bits |= 1u << x; line[first + x] = put_aside(value, broken * apart / RULE.rule.breaks, false); continue; }
         }
         line[first + x] = bitcast<u32>(value);
     }

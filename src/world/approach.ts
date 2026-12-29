@@ -1,10 +1,9 @@
 /**
- * WHY: how a flight comes near the ground. The keys ask for a motion, and here it is bent so that it never goes into rock, and never does anything else to the eye either:
- * nothing pushes it up or aside that nobody asked for. The three ways to be wrong were all felt. A push out along the slope moved an eye sideways that was only to go down;
- * a height kept from the ground because the wheel was set fast threw it up as soon as a key was touched; and braking the whole motion, not its way down, left one hanging over the ground.
- *
- * So ground and ceilings change only how fast the eye rises or sinks, and walls only how fast it goes along the ground. What is known of the ground is a line of points along the way
- * (walker.ts): from each the height of the eye over the ground there. All of it is plain numbers, without a card: src/check/dives.ts flies with it.
+ * Guide free flight using the terrain probes in walker.ts. Limit the
+ * vertical component near a floor or roof and the horizontal component
+ * near a wall. This keeps a vertical descent from sliding sideways and
+ * allows forward motion to continue as a dive flattens out.
+ * The movement checks in src/check/dives.ts exercise this without a GPU.
  */
 import type { Vec3 } from '../camera.ts';
 import { nearest, SLACK, type Side } from './slide.ts';
@@ -68,7 +67,6 @@ const REST = 0.4;
 const HARD = [0.14, 0.2] as const;      // with C held it brakes later: these seconds in place of BRAKE, and so large a part of `gentle`
 const BRAKE = 0.3;      // seconds: a slow approach is never faster than would reach the rock in this time
 const FAST = 400;
-const SOON = 0.3;       // seconds ahead from which on a fast flight keeps all of its height over the ground ("kept"). Later, and it brushes the crest it has just come up to
 /** A face that leans more than this is a wall, and in level flight or a last-moment halt up to `OVERHANG` before it counts as a ceiling. */
 export const WALL = 0.35, OVERHANG_WALL = 0.9;
 const ASKED = 0.3;      // seconds for which a wall is kept in mind
@@ -257,7 +255,13 @@ export function wary(round: Round, motion: Vec3, stride = STRIDE): Vec3 {
 
 /** What the points ahead say for a flight along `course`, `level` metres a second: it has to rise at least so fast, and may rise no faster. */
 function between(round: Round, course: Vec3, level: number, older: ReturnType<typeof known>): { least: number; most: number; falling: number } {
-    const { eye, up, probes, near, gentle } = round, soft = round.down ? smooth(700, 1100, round.level) : 1, keep = kept(round.level) - LEAST + (round.down ? 8 * soft : 0), slope = near ? dot(near.out, up) : 0;
+    const { eye, up, probes, near, gentle } = round, slope = near ? dot(near.out, up) : 0;
+    const soft = round.down ? smooth(700, 1100, round.level) : 1;
+    // During a powered descent over boulders, leave another 50 ms of travel
+    // above the surface, capped at 2 m. Fade this out as the high-speed
+    // clearance takes over. A vertical landing keeps its normal height.
+    const spare = round.down ? Math.min(2, round.level * 0.05) * (1 - smooth(200, FAST, round.level)) : 0;
+    const keep = kept(round.level) - LEAST + (round.down ? 8 * soft + spare : 0);
     // Late towards the ground below, and softly over what stands ahead. At the highest speeds that is known too late, and the eye stays some metres higher.
     const brake = HARD[0] + (BRAKE - HARD[0]) * soft, more = gentle * (HARD[1] + (1 - HARD[1]) * soft);
     const down = (left: number): number => sinking(left, more, brake);
@@ -269,8 +273,8 @@ function between(round: Round, course: Vec3, level: number, older: ReturnType<ty
     const over = (s: number, ground: number): void => {
         const t = s / Math.max(level, 1e-3);
         if (!(s > 0 && t > 0.02 && t < 1.2)) return;
-        // The higher it must be the later: so a flight that begins on the ground is not lifted off it with a jerk.
-        const left = -ground - LEAST - keep * Math.min(1, t / SOON);
+        // Reach full clearance at the braking horizon, including the shorter one with C held.
+        const left = -ground - LEAST - keep * Math.min(1, t / brake);
         points.push({ left, t });
         if (left <= Math.max(0, clear) || !Number.isFinite(clear)) least = Math.max(least, left > 0 ? -sinking(left, gentle) : -left / Math.max(t, 0.08));
     };
@@ -488,8 +492,8 @@ export function back({ wish, climbs, up }: Round, motion: Vec3, before?: Vec3): 
 export function halt(round: Round, motion: Vec3): void {
     const { eye, up, probes, clearance } = round, soon = 0.2;
     let rise = dot(motion, up);
-    // Who flew along a cliff and turns into it has met no wall on his way yet: until an answer came he went 126 m into it. On a way that has been looked along a flight goes over what stands
-    // beside it, a boulder too.
+    // After a sudden turn, the previous probes can all lie parallel to a cliff.
+    // Treat the nearest steep face as a wall until the new path has been sampled.
     let flat = along(motion, 1, up, -rise);
     // `off`: metres that it would be beside the way that was looked along when it met the rock that is nearest. Of a face beside that way it tells nothing: 14 degrees are 170 m/s towards it.
     const whole = size(flat), { near } = round, meets = near ? Math.max(0, near.far) / Math.max(1e-3, -dot(near.out, flat)) : 0;

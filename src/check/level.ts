@@ -1,7 +1,7 @@
 /**
- * WHY: level flight has to do what the keys say. Twice it did not, and each time it was a pilot who found out: "mushy", "the key for down does not respond", "behind a mountain it is terribly
- * unresponsive". So here is measured how long a key takes to be felt, at every speed, high up, over the ground and on a mountainside, and that nothing but the ground itself changes the way. The
- * ground is that of pretend.ts, so what should come out is worked out from its shape and from the keys, and not from what the walker or the camera believes. approach.ts asks the same over real ground.
+ * Measure the delay between key input and movement at different heights,
+ * speeds and slopes. The expected path comes from the known geometry in
+ * pretend.ts. The tests in approach.ts cover the equivalent real terrain.
  */
 import type { Camera, Vec3 } from '../camera.ts';
 import { along, cross, dot, unit } from '../vectors.ts';

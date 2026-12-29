@@ -1,6 +1,7 @@
 /**
- * WHY: getting to the ground, and being left alone there. Three things went wrong at once: the key for down moved along the camera's own axis and slid down slopes, a high speed of the wheel
- * kept the eye twelve metres up however hard one flew at the ground, and stones and cliffs threw it up. Here is ground of that kind (pretend.ts), and heights are worked out from its shape.
+ * Exercise approach, landing and release of the movement keys. The terrain
+ * in pretend.ts supplies independent reference heights for each frame.
+ * Check that vertical input stays vertical regardless of roll or wheel speed.
  */
 import { Camera, type Vec3 } from '../camera.ts';
 import { HIGHEST_LAND, RADIUS } from '../world/ground.ts';

@@ -32,9 +32,20 @@ fn walls_seen(walls: f32, n: vec3f, up: vec3f, to_eye: vec3f) -> f32 {
 }
 
 // How much of the ground is white and how fresh it is for the glints. No glints are visible where less than half
-// a pixel is white. The charts from above only need the first number.
+// a pixel is white.
 struct Stretch { white : f32, fresh : f32 }
 fn snow_over(s: Spot, up: vec3f, n: vec3f, relief: f32, high: f32, cells: f32, pixel: f32, to_eye: vec3f) -> Stretch {
+    // Above the snow belt the petrified wood sheds its cover. The dry basin
+    // at the foot keeps its normal weather. Both shade and bounce ask here.
+    var sheds = 0.0;
+//! tree-begin
+    if (dot(up,TREE_UP)>0.9997) {
+        let p = tree_local(vec3f(s.at-TREE_ORIGIN)*STEP+s.rest);
+        sheds = smoothstep(1200.0,5500.0,p.x)*(1.0-smoothstep(39000.0,49000.0,length(p.yz)));
+        sheds = max(sheds,smoothstep(12000.0,18000.0,p.x));
+        if (sheds>=1.0) { return Stretch(0.0,0.0); }
+    }
+//! tree-end
     let level = dot(n, up);
     // For cells up to a metre wide the unseen slope is zero. A steep face holds no snow even in midwinter.
     if (cells <= 1.0 && level <= HOLDS.x) { return Stretch(0.0, 0.0); }
@@ -65,7 +76,7 @@ fn snow_over(s: Spot, up: vec3f, n: vec3f, relief: f32, high: f32, cells: f32, p
         let sparkle = smoothstep(-0.02, 0.20, max(w.full, 0.0) + extra) * (1.0 - w.thaws);
         fresh = white_on(w, 0.0, length(hidden.yzw)) * sparkle;
     }
-    return Stretch(white, fresh);
+    return Stretch(white*(1.0-sheds), fresh*(1.0-sheds));
 }
 // The share of the ground at `rel` that is white, over a width of `wide` metres, where that ground faces `n` on the whole.
 fn white_over(rel: vec3f, n: vec3f, wide: f32) -> f32 {

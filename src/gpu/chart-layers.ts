@@ -1,5 +1,5 @@
 /**
- * WHY: land shadows and sky lighting share the same layer lifetime. A new drawing has its own layer until the previous one has faded away.
+ * WHY: track the lifetime of the layers used for sunlight. A new drawing has its own layer until the previous one has faded away.
  */
 import type { Vec3 } from '../camera.ts';
 import { along, dot, further } from '../vectors.ts';

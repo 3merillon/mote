@@ -125,6 +125,22 @@ export async function flightChecks({ gpu, renderer, ground, camera, check, must,
         must(said.every((t) => Number(/swings by (\d+)/.exec(t)![1]) <= 25 && Number(/most (\d+)/.exec(t)![1]) <= 12 && Number(/apart by ([\d.]+)/.exec(t)![1]) <= 3), said.join('; '));
         return said.join('; ');
     });
+    // The span has rock above as well as below a starting point. Check the last
+    // lift too, before sending any input to the pilot.
+    const inAir = async (walker: Behind, up: Vec3): Promise<void> => {
+        for (let tries = 0; tries < 32; tries++) {
+            for (let i = 0; i < 12; i++) { walker.step(camera, renderer, 1 / 60); renderer.frame(camera.view(), null); await idle(); }
+            if (Number.isFinite(walker.nearest) && walker.nearest > 4) {
+                await settle();
+                const [start] = await truthAt(gpu, renderer, ground, [[0, 0, 0]]);
+                if (start?.known && start.metres > 4) return;
+            }
+            camera.eye = camera.eye.map((v, k) => v + up[k]! * 12) as Vec3;
+            walker.forget();
+        }
+        throw new Error('No clear starting point above the span at ' + camera.eye.join(', '));
+    };
+
     // Under the rock that leans out, from all sides and at three speeds. An eye that takes the ground to be always
     // below is thrown on top of it: that is a jump, further in one frame than its speed allows.
     await check('Fast flight, under an overhang from all sides', async () => {
@@ -143,14 +159,7 @@ export async function flightChecks({ gpu, renderer, ground, camera, check, must,
                 camera.look(under(side * Math.PI / 4, Math.min(190, 30 + speed * 2.5), 50), aim);
                 renderer.deep = 20;
                 await settle();
-                // Some of the sides are hillside. Start where there is air: higher, as often as it takes.
-                for (let tries = 0; tries < 9; tries++) {
-                    for (let i = 0; i < 12; i++) { walker.step(camera, renderer, 1 / 60); renderer.frame(camera.view(), null); await idle(); }
-                    if (walker.nearest > 4) break;
-                    camera.eye = camera.eye.map((v, k) => v + up[k]! * 12) as Vec3;
-                    walker.forget();
-                }
-                await settle();
+                await inAir(walker, up);
                 camera.look(camera.eye, aim);
                 camera.guide = (_, wish, seconds) => walker.guide(camera, wish, seconds);
                 camera.halt = () => walker.halt(camera);
@@ -213,13 +222,7 @@ export async function flightChecks({ gpu, renderer, ground, camera, check, must,
                 camera.look(under(turn, away, -high), target);
                 renderer.deep = 20;
                 await settle();
-                for (let tries = 0; tries < 9; tries++) {
-                    for (let i = 0; i < 12; i++) { walker.step(camera, renderer, 1 / 60); renderer.frame(camera.view(), null); await idle(); }
-                    if (walker.nearest > 4) break;
-                    camera.eye = camera.eye.map((v, k) => v + up[k]! * 12) as Vec3;
-                    walker.forget();
-                }
-                await settle();
+                await inAir(walker, up);
                 camera.look(camera.eye, target);
                 camera.guide = (_, wish, seconds) => walker.guide(camera, wish, seconds);
                 camera.halt = () => walker.halt(camera);
@@ -262,7 +265,7 @@ export async function flightChecks({ gpu, renderer, ground, camera, check, must,
                     asked++;
                     if (!t!.known) { unknown++; continue; }
                     if (t!.metres < least) { least = t!.metres; leastAt = `flight ${n} (${speed} m/s), frame ${i}`; }
-                    if (t!.metres < 0.03) { inside++; deep.set(n, Math.min(t!.metres, deep.get(n) ?? 0)); }
+                    if (t!.metres < 0.03) { inside++; deep.set(n, Math.min(t!.metres, deep.get(n) ?? Infinity)); }
                 }
                 camera.held.clear();
                 camera.guide = camera.halt = null;
@@ -278,7 +281,7 @@ export async function flightChecks({ gpu, renderer, ground, camera, check, must,
             renderer.speed = [0, 0, 0];
         }
         said.push(`${flights_} flights, ${frames} frames, ${asked} of them near rock asked against the ground as drawn (${unknown} where its brick was not made again)`,
-            `the eye went in or within 3 cm of it in ${inside}${inside ? ` (${[...deep].map(([n, m]) => `flight ${n}: ${m.toFixed(2)} m`).join(', ')})` : ''}`, `the nearest it came: ${least.toFixed(3)} m (${leastAt})`, `stuck ${stuck} times${stuck ? ` (${stuckAt})` : ''}`);
+            `the eye went in or within 3 cm of it in ${inside}${inside ? ` (${[...deep].map(([n, m]) => `flight ${n}: ${m.toFixed(3)} m`).join(', ')})` : ''}`, `the nearest it came: ${least.toFixed(3)} m (${leastAt})`, `stuck ${stuck} times${stuck ? ` (${stuckAt})` : ''}`);
         must(asked > 300 && inside === 0 && stuck === 0 && unknown < asked * 0.05, said.join('; '));
         return said.join('; ');
     });
@@ -302,13 +305,7 @@ export async function flightChecks({ gpu, renderer, ground, camera, check, must,
                 camera.look(under(side * Math.PI / 4, 45, 50), aim);
                 renderer.deep = 20;
                 await settle();
-                // Some of the sides are hillside. Start where there is air, then come down onto the ground.
-                for (let tries = 0; tries < 9; tries++) {
-                    for (let i = 0; i < 12; i++) { walker.step(camera, renderer, 1 / 60); renderer.frame(camera.view(), null); await idle(); }
-                    if (walker.nearest > 4) break;
-                    camera.eye = camera.eye.map((v, k) => v + up[k]! * 12) as Vec3;
-                    walker.forget();
-                }
+                await inAir(walker, up);
                 camera.walking = true;
                 camera.speed = 4;
                 camera.guide = (_, wish, seconds) => walker.guide(camera, wish, seconds);

@@ -174,11 +174,12 @@ export const SECOND: Palette = ['syenite', 'serpentinite', 'shale', 'dolomite', 
 /** Some of the figures of a kind, and of how it breaks. */
 export type RockChange = Partial<Omit<Rock, 'breaks' | 'id'>> & { readonly breaks?: Partial<Shape> };
 
-/** What holds for all rocks. */
 export const SUMMITS: Palette = ['ironstone','gneiss','slate','travertine','marl','organpipe'];
 const classic = new URLSearchParams(globalThis.location?.search).has('classic');
+
+/** What holds for all rocks. */
 export interface RockRule {
-    /** Scratch comparison switch. Fold it into each strength before upload. */
+    /** Disable mineral relief by zeroing the erosion strengths before upload. */
     readonly mineralRelief: boolean;
     readonly plains: Palette;
     readonly summits: Palette;

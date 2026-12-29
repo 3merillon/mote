@@ -1,18 +1,15 @@
-//! uses field curve forest march chart sun open-sky sky-chart dome
+//! uses field curve forest march chart sun open-sky sky-grid sky-access
 // WHY: for `npm run check` only. Shadows come from charts of the land. Here the same
 // question is asked of the ground itself, by marching a ray to the sun. And points on the ground are remembered, so
 // that the light on them can be followed while the eye or the sun moves.
 
-@group(0) @binding(3) var<uniform> charts : array<Chart, ON_HAND>;
 @group(0) @binding(4) var shades : texture_2d_array<f32>;
 @group(0) @binding(5) var lands : texture_2d_array<f32>;
-@group(0) @binding(6) var tops : texture_2d_array<f32>;
-@group(0) @binding(7) var skylines : texture_2d_array<f32>;
 @group(0) @binding(8) var level_ : sampler;
 @group(0) @binding(10) var picture : texture_2d<f32>;                   // nearness in the fourth channel
 @group(0) @binding(11) var offsets : texture_2d<u32>;                   // and which way the ground faces
 @group(0) @binding(12) var<storage, read_write> points : array<Point>;
-@group(0) @binding(13) var<storage, read_write> answers : array<vec4f>;  // sun by chart, sun by ray, sky by chart, sky by rays
+@group(0) @binding(13) var<storage, read_write> answers : array<vec4f>;  // sun by chart, sun by ray, sky by probes, sky by rays
 @group(0) @binding(15) var sun_rows : texture_2d<u32>;                  // SunRow of each chart of the land, then of those before them
 struct Point { at : vec3i, there : u32, rest : vec3f, cell : f32, n : vec3f, px : u32 }
 
@@ -62,54 +59,6 @@ fn ask(@builtin(global_invocation_id) id: vec3u) {
     let sky = sky_on(rel, p.n, vec3f(1.0, 0.0, 0.0), OpenSky(vec3f(1.0), vec3f(0.0), vec3f(0.0), vec3f(0.0)));
     answers[id.x] = vec4f(free, answers[id.x].y, sky.share, answers[id.x].w);
 }
-
-// How buried the sky light took each place to be, how far the highest top of the four texels round it stands over
-// it (in texels of the smallest chart from above that holds it), how far the surface faces up, and its share of sky.
-// Buried with nothing standing over it, or on a vertical wall, the roof was a larger chart's top come down or dilated.
-@compute @workgroup_size(64)
-fn buried(@builtin(global_invocation_id) id: vec3u) {
-    if (id.x >= arrayLength(&points)) { return; }
-    let p = points[id.x];
-    if (p.there == 0u) { answers[id.x] = vec4f(-1.0); return; }
-    let rel = from_eye(F, p.at) + p.rest;
-    let sky = sky_on(rel, p.n, vec3f(1.0, 0.0, 0.0), OpenSky(vec3f(1.0), vec3f(0.0), vec3f(0.0), vec3f(0.0)));
-    let at = from_above(rel);
-    let size = log2(max(max(length(rel) * 1.3, F.deep * 1.5) / FIRST_HALF, 1.0));
-    var l = max(u32(floor(size)) + 1u, F.charts_from);
-    let end = min(F.charts_from + TOP_CHARTS, 27u);
-    while (l < end && out_of_top(l, at)) { l++; }
-    var over = -99.0;
-    if (l < end) {
-        let row = top_row(top_of(l));
-        let q = on_top(row, at);
-        let base = vec2i(floor(q.xy * f32(TOP_SIZE) - 0.5));
-        for (var i = 0; i < 4; i++) {
-            let t = textureLoad(tops, clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(i32(TOP_SIZE) - 1)), layer_in(row) * 2u, 0);
-            if (t.y > 0.5) { over = max(over, (t.x / t.y + 0.5 - q.z) * f32(TOP_SIZE)); }
-        }
-    }
-    answers[id.x] = vec4f(sky.buried, over, dot(p.n, normalize(rel - F.middle)), sky.share);
-}
-
-// How much ground the chart that knows least of it has round each place, of all the charts from above that hold it well: 1 when none has a hole; and that chart's level.
-@compute @workgroup_size(64)
-fn known(@builtin(global_invocation_id) id: vec3u) {
-    if (id.x >= arrayLength(&points)) { return; }
-    let p = points[id.x];
-    if (p.there == 0u) { answers[id.x] = vec4f(-1.0); return; }
-    let at = from_above(from_eye(F, p.at) + p.rest);
-    var least = vec2f(1.0, -1.0);
-    for (var l = F.charts_from; l < above_all(); l++) {
-        if (out_of_top(l, at)) { continue; }
-        let row = top_row(top_of(l));
-        let q = on_top(row, at).xy;
-        if (length(q - 0.5) > 0.3) { continue; }
-        let there = textureSampleLevel(tops, level_, q, layer_in(row) * 2u, 0.0).y;
-        if (there < least.x) { least = vec2f(there, f32(l)); }
-    }
-    answers[id.x] = vec4f(least, 0.0, 0.0);
-}
-
 // Light on each remembered point in the picture (`r + g + b`, `r`, `b`), and how much of the sun is free, so a check can
 // compare shaded snow close to a boulder with shaded snow further out.
 @compute @workgroup_size(64)
@@ -125,7 +74,7 @@ fn lit_at(@builtin(global_invocation_id) id: vec3u) {
     answers[id.x] = vec4f(free, c.r + c.g + c.b, c.r, c.b);
 }
 
-// Secondary sun bounce factor (`glow_around`), `dot(n, up)`, and roof occlusion (`h.under`) for each remembered point.
+// Ambient, normal elevation, visible sky and sun bounce at each remembered point.
 @compute @workgroup_size(64)
 fn bounce_at(@builtin(global_invocation_id) id: vec3u) {
     if (id.x >= arrayLength(&points)) { return; }
@@ -133,12 +82,9 @@ fn bounce_at(@builtin(global_invocation_id) id: vec3u) {
     if (p.there == 0u) { answers[id.x] = vec4f(-1.0); return; }
     let rel = from_eye(F, p.at) + p.rest;
     let up = normalize(rel - F.middle);
-    let h = horizon_of(rel, p.n);
-    var g = 0.0;
-    if (h.close >= 0.0) { g = glow_around(h.wide, h.close, rel, p.n); }
     let sunward = normalize(F.sun - up * dot(up, F.sun) + up * 1e-5);
-    let sky = sky_light(h, rel, p.n, sunward, OpenSky(vec3f(1.0), vec3f(0.0), vec3f(0.0), vec3f(0.0)));
-    answers[id.x] = vec4f(g, dot(p.n, up), h.under, g * sky.lit);
+    let sky = sky_on(rel, p.n, sunward, OpenSky(vec3f(1.0), vec3f(0.0), vec3f(0.0), vec3f(0.0)));
+    answers[id.x] = vec4f(sky.ambient, dot(p.n, up), sky.share, sky.bounce);
 }
 
 fn sun_at(p: vec2i) -> f32 {

@@ -2,15 +2,20 @@
  * WHY: the ground as a scene. It owns the stores on the card and the order in which the card chooses,
  * makes and lets go of bricks. The processor takes no part in the choice: it only starts the passes.
  */
+import { veins } from './veins.ts';
+import { worldTree } from './tree-site.ts';
+import { stump, cutAxis, soundings, restLimb, withFall } from './tree-fall.ts';
+import { positionFall } from './places.ts';
+import { fossil } from './fossil.ts';
 import { NoGpu, type Gpu } from '../gpu/device.ts';
 import { structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import type { Scene } from '../scene/scene.ts';
 import { ROCKS, ROCK_RULE, rockFigures, type RockChange, type Rock, type RockName, type RockRule } from './rocks.ts';
 
-/** Of the world, metres. The shaders say it once. */
-// Metres above datum reserved for relief in the walker, shadow charts and survey flights.
+/** Metres above datum reserved for relief in the walker, shadow charts and survey flights. */
 export const HIGHEST_LAND = 22000;
+/** Of the world, metres. The shaders say it once. */
 export const RADIUS = Number(/const RADIUS\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
 const STEP = Number(/const STEP\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
 /** A brick's weights: 16-bit floats, two to a word, on every card (field.wgsl). */
@@ -78,9 +83,50 @@ export interface Ground extends Scene {
     readonly spare: { from: number; places: number };
     /** The figures of the rocks on the card: `Rocks`, rocks.wgsl. */
     readonly rockFigures: GPUBuffer;
+    readonly fossil: GPUBuffer | null;
+    readonly wood: readonly (GPUTextureView|GPUSampler|GPUBuffer|null)[];
     /** Those of one rock, or what holds for all of them. Whatever is given is changed, and then the ground is made anew. */
     rock(name: RockName, figures?: RockChange): Rock;
     rocks(rule?: Partial<RockRule>): RockRule;
+}
+
+// Read back one small height survey before building the immutable skeleton.
+// Keep the terrain compiler and the survey in flight together.
+export async function plant(gpu: Gpu, rocks: Record<RockName,Rock>) {
+    const program=await computeProgram(gpu,'tree-floor');
+    const {device}=gpu, samples=soundings();
+    const size=samples.byteLength;
+    const data=device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});
+    const read=device.createBuffer({size,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+    try {
+        device.queue.writeBuffer(data,0,samples);
+        const encoder=device.createCommandEncoder();
+        const pass=encoder.beginComputePass();
+        pass.setPipeline(program);
+        pass.setBindGroup(0,bind(gpu,program,data));
+        pass.dispatchWorkgroups(Math.ceil(samples.length/256));
+        pass.end();
+        encoder.copyBufferToBuffer(data,0,read,0,size);
+        device.queue.submit([encoder.finish()]);
+        await read.mapAsync(GPUMapMode.READ);
+        samples.set(new Float32Array(read.getMappedRange()));
+    } finally {
+        read.destroy();
+        data.destroy();
+    }
+    const fall=restLimb(samples);
+    positionFall(fall);
+    const {skeleton,growth}=fossil(rocks);
+    const atlas=veins(device,withFall(skeleton,fall),rocks,growth);
+    const uniform=(label:string, bytes:Float32Array<ArrayBuffer>)=>{
+        const b=device.createBuffer({label,size:bytes.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+        device.queue.writeBuffer(b,0,bytes);
+        return b;
+    };
+    const tree=uniform('Stone crown',skeleton);
+    const cuts=uniform('Cross sections',new Float32Array([...stump,0,...cutAxis,0,...fall.base,0,...fall.axis,0,...fall.branches]));
+    return {tree, atlas, bindings:[...atlas.bindings,null,null,cuts],
+        destroy(){atlas.texture.destroy();tree.destroy();cuts.destroy();}};
 }
 
 export async function buildGround(card: Gpu, room: Room = roomOf(Math.min(ROOM_SHARE, largestRoom(card.device.limits))), whole = false): Promise<Ground> {
@@ -145,6 +191,9 @@ export async function buildGround(card: Gpu, room: Room = roomOf(Math.min(ROOM_S
     const refiningPlain = (how: Record<string, number>): Promise<GPUComputePipeline> => computeProgram(gpu, 'refine-plain', { constants: { ...constants, ...how } });
     // Asked for before the card has said whether the store fits, and those that take longest to compile first: a first visit waits for its ground as long as for the longest.
     const gathering = computeProgram(gpu, 'gather', { constants }), splatting = computeProgram(gpu, 'emit', { entry: 'splats' });
+    const kinds: Record<RockName, Rock> = { ...ROCKS };
+    const planting = worldTree ? plant(gpu,kinds) : null;
+    planting?.catch(()=>undefined);
     const making = Promise.all([
         computeProgram(gpu, 'refine', { entry: 'main_queued', constants }),
         refiningPlain({ KEEP_LAND: 1 }), refiningPlain({ HALVES: 1 }),
@@ -157,6 +206,7 @@ export async function buildGround(card: Gpu, room: Room = roomOf(Math.min(ROOM_S
     ]);
     making.catch(() => undefined);      // heard below, unless the store does not fit
     if (await lacking) {
+        planting?.then(w=>w.destroy(),()=>undefined);
         for (const buffer of Object.values(b)) buffer.destroy();
         throw new NoGpu(`The graphics card has no room for the ground store (${(bytes / 2 ** 30).toFixed(1)} GB). A smaller store holds less ground at full detail.`, true);
     }
@@ -183,7 +233,9 @@ export async function buildGround(card: Gpu, room: Room = roomOf(Math.min(ROOM_S
         refine: GPUBindGroup; cells: GPUBindGroup; splatter: GPUBindGroup; page: GPUBindGroup } | null = null;
     let started = false;
     let rule: RockRule = ROCK_RULE;
-    const kinds: Record<RockName, Rock> = { ...ROCKS };
+    const wood = await planting;
+    const tree = wood?.tree ?? null;
+    const bindings = wood?.bindings ?? [];
     const initial = rockFigures(rule, kinds);
     const figures = device.createBuffer({ label: 'rocks', size: initial.byteLength, usage: GPUBufferUsage.UNIFORM | COPY_DST });
     device.queue.writeBuffer(figures, 0, initial);
@@ -196,13 +248,14 @@ export async function buildGround(card: Gpu, room: Room = roomOf(Math.min(ROOM_S
     const wide = Math.ceil(nodeCount / 64);
 
     const ground: Ground = {
-        rockFigures: figures,
+        rockFigures: figures, fossil: tree, wood: bindings,
         rock(name, change) {
             if (change) {
                 const updated = { ...kinds[name], ...change, id: kinds[name].id, breaks: { ...kinds[name].breaks, ...change.breaks } };
                 const next = { ...kinds, [name]: updated };
-                if ([rule.plains,rule.palette,rule.summits].some(p => p.includes(name))) tell(rule, next);
-                else rockFigures(rule, next); // validate only. Switching palettes uploads the entire table.
+                // A limb can expose any stone, including one not in this ground palette.
+                tell(rule,next);
+                wood?.atlas.refresh(next);
                 kinds[name] = updated;
             }
             return kinds[name];
@@ -222,18 +275,18 @@ export async function buildGround(card: Gpu, room: Room = roomOf(Math.min(ROOM_S
                     entries: [desk.uniform, b.nodes, b.plans, b.control, b.pages, b.table, b.lists, b.skyline, desk.sight]
                         .map((buffer, binding) => ({ binding, resource: { buffer } })),
                 }),
-                gather: bind(gpu, gather, b.lists, b.nodes, b.field, desk.uniform, b.stock, figures, whose[0]),
-                gatherSplits: bind(gpu, gather, b.lists, b.nodes, b.field, desk.uniform, b.stock, figures, whose[1]),
-                keep: bind(gpu, gather, b.lists, b.nodes, b.field, desk.uniform, b.stock, figures, whose[2]),
+                gather: bind(gpu, gather, b.lists, b.nodes, b.field, desk.uniform, b.stock, figures, whose[0], null, null, null, null, null, ...bindings),
+                gatherSplits: bind(gpu, gather, b.lists, b.nodes, b.field, desk.uniform, b.stock, figures, whose[1], null, null, null, null, null, ...bindings),
+                keep: bind(gpu, gather, b.lists, b.nodes, b.field, desk.uniform, b.stock, figures, whose[2], null, null, null, null, null, ...bindings),
                 recall: bind(gpu, recall, b.lists, b.nodes, null, null, b.stock),
                 routeKids: bind(gpu, routeKids, b.lists, null, b.plans, null, plainQ, fullQ, null, null, figures),
                 routeSplits: bind(gpu, routeSplits, b.lists, null, b.plans, null, plainQ, fullQ, null, null, figures),
                 routeAgain: bind(gpu, routeAgain, b.lists, null, b.plans, null, plainQ, fullQ, null, null, figures),
-                plainKids: bind(gpu, refinePlainKids, b.lists, b.field, null, b.made, null, fullQ, plainQ, null, figures),
-                plainHalves: bind(gpu, refinePlainHalves, b.lists, b.field, null, b.made, null, fullQ, plainQ, null, figures),
-                refine: bind(gpu, refine, b.lists, b.field, null, b.made, null, fullQ, figures),
+                plainKids: bind(gpu, refinePlainKids, b.lists, b.field, null, b.made, null, fullQ, plainQ, null, figures, null, null, null, ...bindings),
+                plainHalves: bind(gpu, refinePlainHalves, b.lists, b.field, null, b.made, null, fullQ, plainQ, null, figures, null, null, null, ...bindings),
+                refine: bind(gpu, refine, b.lists, b.field, null, b.made, null, fullQ, figures, tree, null, null, null, null, ...bindings),
                 cells: bind(gpu, cells, b.lists, b.field, null, b.place, null, b.table, b.nodes, b.control, desk.uniform, b.made, queue, figures),
-                splatter: bind(gpu, splatter, b.lists, b.field, null, b.place, b.look, null, b.nodes, null, desk.uniform, b.made, queue, figures),
+                splatter: bind(gpu, splatter, b.lists, b.field, null, b.place, b.look, null, b.nodes, null, desk.uniform, b.made, queue, figures, ...bindings),
                 page: bind(gpu, page, b.lists, null, b.pages, null, b.look, null, b.nodes, null, null, b.made, null, figures),
             };
             return {
@@ -338,7 +391,7 @@ export async function buildGround(card: Gpu, room: Room = roomOf(Math.min(ROOM_S
                 full: 1 - Math.min(i[0]! / families, i[1]! / fields, i[2]! / chunks),
             };
         },
-        destroy() { for (const buffer of [...Object.values(b), lowest, queue, plainQ, fullQ, figures, ...whose]) buffer.destroy(); },
+        destroy() { wood?.destroy(); for (const buffer of [...Object.values(b), lowest, queue, plainQ, fullQ, figures, ...whose]) buffer.destroy(); },
     };
     return ground;
 }

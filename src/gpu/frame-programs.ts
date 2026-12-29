@@ -19,6 +19,8 @@ export interface Programs {
     readonly wide: GPURenderPipeline;
     readonly ties: GPUComputePipeline | null;
     readonly shade: GPUComputePipeline;
+    readonly density: GPUComputePipeline;
+    readonly cones: GPUComputePipeline;
     readonly snow: GPUComputePipeline;
     readonly filter: GPUComputePipeline;
     readonly feet: GPUComputePipeline;
@@ -27,7 +29,7 @@ export interface Programs {
 
 export async function loadPrograms(gpu: Gpu, format: GPUTextureFormat, first: Promise<BuildPrograms>): Promise<Programs> {
     if (structLayout(COMMON, 'Work').size !== WORK_BYTES) throw new Error('the Work record changed size');
-    const [{ finish, feet }, shade, empty, hull, shrink, pick, picked, splat, wide, ties, filter, present, snow] = await Promise.all([
+    const [{ finish, feet }, shade, empty, hull, shrink, pick, picked, splat, wide, ties, filter, present, snow, density, cones] = await Promise.all([
         first,
         computeProgram(gpu, 'shade'),
         computeProgram(gpu, 'empty'),
@@ -45,6 +47,7 @@ export async function loadPrograms(gpu: Gpu, format: GPUTextureFormat, first: Pr
         computeProgram(gpu, 'filter'),
         drawProgram(gpu, 'present', [], (module) => ({ fragment: { module, entryPoint: 'show', targets: [{ format }] } })),
         computeProgram(gpu, 'snow-find'),
+        computeProgram(gpu, 'sky-density'), computeProgram(gpu, 'sky-cones'),
     ]);
-    return { empty, finish, hull, shrink, pick, picked, splat, wide, ties, shade, snow, filter, feet, present };
+    return { empty, finish, hull, shrink, pick, picked, splat, wide, ties, shade, snow, filter, feet, present, density, cones };
 }

@@ -10,13 +10,18 @@ import type { Gpu } from './device.ts';
 import { AT_COUNTS, AT_HEIGHTS, AT_METER, AT_STEPS, AT_WIDE, BACK_BYTES, COUNT_BYTES, HEIGHTS, METER_BYTES, STEPS_BYTES, WIDE_BYTES, WORK_BYTES, asksAnew, drawnIn, feltIn, meterIn, popsIn, type Asked } from './frame-answers.ts';
 import { MOST_TIES, compute, drawPicture, type Groups } from './frame-passes.ts';
 import { loadPrograms, type BuildPrograms, type Programs } from './frame-programs.ts';
-import { Records, structLayout } from './layout.ts';
+import { Records, constant, structLayout } from './layout.ts';
 import { DEFAULT_LOOK, type Drawn, type Feet, type Look, type Meter, type Pops } from './look.ts';
-import { COMMON, bind, computeProgram } from './programs.ts';
+import { COMMON, bind, computeProgram, shaderText } from './programs.ts';
 import { PassTimer } from './timing.ts';
 import { Upscaler } from './upscaler.ts';
 import { MOST_FAMILIES, RADIUS } from '../world/ground.ts';
 import { SNOW, snowNow, type SnowFigures } from '../world/snow.ts';
+
+const skyGrid = shaderText('sky-grid');
+const DENSITY = constant(skyGrid, 'SKY_DENSITY');
+const PROBES = constant(skyGrid, 'SKY_PROBES');
+const SCALES = constant(skyGrid, 'SKY_SCALES');
 
 const READBACKS = 6;
 const MOST_BLOCKS = 1 << 20;
@@ -62,9 +67,7 @@ export class Renderer {
     /** About how far the nearest thing is, metres. Depth in the finished picture is kept relative to it. */
     deep = 1;
     readonly snow: SnowFigures = { ...SNOW };
-    private snowed?: ReturnType<typeof snowNow>;
     private hasPaint = false;
-    private changes = 0; // changes to the colour reflected in the sky charts
     /** Of the eye, metres a second. Ground that streams past is made less fine. */
     speed: Vec3 = [0, 0, 0];
 
@@ -126,6 +129,9 @@ export class Renderer {
     private frameReady: Promise<void> | null = null;
     private chartsReady: Promise<ChartPrograms> | null = null;
     private charted = false;
+    private readonly density: GPUTexture;
+    readonly openings: GPUTexture;
+    private probes?: [GPUBindGroup, GPUBindGroup];
     private building: BuildPrograms | null = null;
     private spareReady: Promise<void> | null = null;
     private spares: Readonly<Record<'cut' | 'pops', GPUComputePipeline>> | null = null;
@@ -137,6 +143,11 @@ export class Renderer {
         this.gpu = gpu;
         this.format = format;
         this.timer = new PassTimer(gpu);
+        const grid = (label:string, size:[number,number,number]) => device.createTexture({
+            label, size, dimension:'3d', format:'rgba8unorm', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+        });
+        this.density = grid('sky density',[DENSITY, DENSITY, DENSITY * SCALES]);
+        this.openings = grid('sky access',[3 * PROBES, PROBES, PROBES * SCALES]);
         const own = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
         const { STORAGE, COPY_DST, COPY_SRC, INDIRECT, UNIFORM, MAP_READ } = GPUBufferUsage;
         this.uniform = own('frame', this.record.layout.size, UNIFORM | COPY_DST);
@@ -268,6 +279,10 @@ export class Renderer {
     private bindScene(p: Programs, scene: Scene): Groups {
         const { gpu, uniform, drawing, inPicture, sight, blocks, wide, seen, picture, smoothed, offsets, snowed_: snowed, hullView: solid, hullLeast: least, meterBuffer: meter } = this;
         if (!drawing || !inPicture || !least || !sight || !seen || !picture || !smoothed || !offsets || !snowed || !solid) throw new Error('set a size before drawing');
+        if (scene.ground) this.probes = [
+            bind(gpu,p.density,uniform,scene.ground.nodes,scene.ground.field,this.density.createView()),
+            bind(gpu,p.cones,uniform,this.density.createView(),this.sampler,this.openings.createView()),
+        ];
         const shaded = [uniform, seen, scene.look, picture.createView(), offsets.createView(), scene.pages, scene.place, solid, meter,
             drawing, scene.table, sight, ...this.charts.looks, ...this.air.looks, this.charts.rows, this.air.sky];
         const groups: Groups = {
@@ -282,7 +297,7 @@ export class Renderer {
             splat: bind(gpu, p.splat, uniform, scene.pages, drawing, scene.place, scene.look, seen, solid, wide, null, this.ties),
             wide: bind(gpu, p.wide, uniform, scene.pages, drawing, scene.table, scene.place, scene.look, wide, seen, solid, this.ties),
             ties: p.ties && bind(gpu, p.ties, seen, this.ties),
-            shade: bind(gpu, p.shade, ...shaded, snowed.createView(), this.charts.tintsView),
+            shade: bind(gpu, p.shade, ...shaded, snowed.createView(), null, this.openings.createView()),
             snow: bind(gpu, p.snow, uniform, seen, scene.look, scene.pages, scene.place, scene.table, drawing, snowed.createView()),
             filter: bind(gpu, p.filter, uniform, picture.createView(), offsets.createView(), smoothed.createView()),
         };
@@ -336,19 +351,13 @@ export class Renderer {
         const away = Math.hypot(...view.eye);
         const high = Math.max(0.001, (away - RADIUS) / 1000);
         const [hazeNear, hazeFar] = hazeRange(high);
-    if (!buildOnly) {
-        // Only reflected colour goes into a chart. Sparkles change at the pixel and the chart follows snow by centimetres.
-        const snow = snowNow(this.snow, real);
-        const was = this.snowed;
-        if (!was || was.snow_deep !== snow.snow_deep || was.snow_swing !== snow.snow_swing ||
-            was.snow_swept !== snow.snow_swept || was.snow_date !== snow.snow_date ||
-            Math.round(100 * was.snow_more) !== Math.round(100 * snow.snow_more)) this.changes++;
-        this.snowed = snow;
-        for (const name in snow) r.set(name, snow[name as keyof typeof snow]);
-        r.set('rock_breaks', scene.ground?.rule().breaks ?? 1);
-    }
+        if (!buildOnly) {
+            const snow = snowNow(this.snow, real);
+            for (const name in snow) r.set(name, snow[name as keyof typeof snow]);
+            r.set('rock_breaks', scene.ground?.rule().breaks ?? 1);
+        }
         this.charts.wide = SUN_WIDTH * LAND_SOFT * look.softness;
-        if (real && !buildOnly) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0, view.leaps, this.changes);
+        if (real && !buildOnly) this.charts.plan(view.eye, sun, this.deep, scene.stats?.made ?? 0, view.leaps);
         r.set('high', high);
         r.set('haze', look.haze);
         r.set('haze_near', hazeNear);
@@ -362,7 +371,6 @@ export class Renderer {
         r.set('punch', look.punch);
         r.set('open_', look.open);
         r.set('charts_from', this.charts.from);
-        r.set('sky_charts', this.charts.sky && look.skyline ? 1 : 0);
         const { known } = this.charts;
         for (const name in known) r.set(name, known[name as keyof typeof known]);
         r.set('radius', look.radius);
@@ -373,7 +381,7 @@ export class Renderer {
         r.set('chunks', scene.chunkCount);
         r.set('flags', (look.everything ? 3 : 0) | (look.showPages ? 4 : 0) | (look.magenta ? 8 : 0)
             | (look.closing ? 0 : 16) | (look.filter ? 0 : 32) | (look.slide ? 0 : 64)
-            | (real ? 0 : 256) | (look.shadows ? 0 : 512) | (look.colouredBounce ? 2048 : 0) | (look.bands ? 0 : 4096));
+            | (real ? 0 : 256) | (look.shadows ? 0 : 512) | (look.colouredBounce ? 2048 : 0) | (look.bands ? 0 : 4096) | (look.skyline ? 16384 : 0));
         r.set('feet', seen(this.feet?.at));
         r.set('down', this.feet?.down ?? [0, -1, 0]);
         r.set('course', this.feet?.course ?? [0, 0, 0]);
@@ -468,6 +476,16 @@ export class Renderer {
         // Light samples the ground as it was drawn last frame.
         if (scene.ground && !this.look.plain) {
             this.charts.draw(encoder, scene.pageCount, named);
+            if(this.probes && this.look.skyline) {
+                const pass=encoder.beginComputePass(named('shelter'));
+                pass.setPipeline(p.density);
+                pass.setBindGroup(0,this.probes[0]);
+                pass.dispatchWorkgroups(DENSITY / 4, DENSITY / 4, DENSITY * SCALES / 4);
+                pass.setPipeline(p.cones);
+                pass.setBindGroup(0,this.probes[1]);
+                pass.dispatchWorkgroups(3 * PROBES / 4, PROBES / 4, PROBES * SCALES / 4);
+                pass.end();
+            }
             this.air.draw(encoder, `${this.look.haze} ${this.look.bands}`, view.eye, this.look.sun, this.round, named);
         }
         // For the pop meter: the same camera, but still with the bricks and slides of the last frame.

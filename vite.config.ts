@@ -5,15 +5,16 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
     server: { port: 5200, strictPort: true },
-    // One file on purpose: nearly all of it is needed for the first picture, so pieces would only be asked for one after another. Vite warns above 500 KB; this is
-    // 1.3 MB, 0.4 of it over the wire. The limit stands a little above that, so a file that has really grown is still told.
+    // The first frame needs nearly every shader. Keep the bundle together to avoid serial requests.
     build: { target: 'esnext', chunkSizeWarningLimit: 1500 },
     plugins: [{
         name: 'shaders without notes', apply: 'build', enforce: 'pre',
         async load(id) {
             if (!id.endsWith('.wgsl?raw')) return null;
             const text = await readFile(id.slice(0, -4), 'utf8');
-            return `export default ${JSON.stringify(text.replace(/[ \t]*\/\/(?!! uses).*$/gm, ''))}`;
+            // //! directives drive module assembly and tree-free shader selection.
+            // Keep all of them while stripping ordinary comments.
+            return `export default ${JSON.stringify(text.replace(/[ \t]*\/\/(?!!).*$/gm, ''))}`;
         },
     }],
 });

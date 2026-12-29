@@ -138,8 +138,8 @@ export async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Prom
     const hanging = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     for (let part = 0; part * PART * LIST_BYTES < r.lists.size; part++) {
         const lists = { buffer: r.lists, offset: part * PART * LIST_BYTES };
-        run(r.gather, bind(gpu, r.gather, lists, nodes, field, renderer.uniform, stock, ground.rockFigures, r.whose), null, part * 24);
-        run(r.refine, bind(gpu, r.refine, lists, field, null, r.made, r.fresh, null, ground.rockFigures), null, part * 24 + 12);
+        run(r.gather, bind(gpu, r.gather, lists, nodes, field, renderer.uniform, stock, ground.rockFigures, r.whose, null,null,null,null,null, ...ground.wood), null, part * 24);
+        run(r.refine, bind(gpu, r.refine, lists, field, null, r.made, r.fresh, null, ground.rockFigures, ground.fossil, null,null,null,null, ...ground.wood), null, part * 24 + 12);
         run(r.missed, bind(gpu, r.missed, lists, ground.pages, r.fresh, null, tally), null, part * 24);
         const count_ = lifted ? r.lifted : r.hanging;
         run(count_, bind(gpu, count_, lists, null, r.fresh, null, null, null, hanging), null, part * 24);
@@ -189,7 +189,7 @@ async function byRays(gpu: Gpu, renderer: Renderer, ground: Ground): Promise<See
     const target = device.createTexture({ size: [width, height], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC });
     // In strips: one long pass would hold up the whole computer.
     const top = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const group = bind(gpu, r.rays, renderer.uniform, nodes, field, target.createView(), slots, r.fresh, r.lists, top, null, ground.rockFigures);
+    const group = bind(gpu, r.rays, renderer.uniform, nodes, field, target.createView(), slots, r.fresh, r.lists, top, null, ground.rockFigures, null,null, ...ground.wood);
     const rows = Math.ceil(height / 8), strip = Math.max(1, Math.floor(100_000 / (width * 8)));
     for (let y = 0; y < rows; y += strip) {
         device.queue.writeBuffer(top, 0, new Uint32Array([y * 8, 0, 0, 0]));

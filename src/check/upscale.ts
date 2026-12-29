@@ -262,7 +262,7 @@ export async function upscaleChecks(t: Tools): Promise<void> {
     }
 
     // Each frame is drawn shifted, so a frame on its own crawls; only the history makes it still. Where the history is
-    // let go too readily, flight shimmers worse than plain frames would (an earlier upscaler of the author's did, in a sprint). So the
+    // let go too readily, flight shimmers worse than plain frames would during a sprint. So the
     // same flight is flown twice, and the picture may change from frame to frame no more with smoothing than without.
     await check('Smoothing over time does not shimmer in flight', async () => {
         const { prepare } = t.ground;

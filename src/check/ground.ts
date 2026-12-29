@@ -133,12 +133,12 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
         }
         return `${said.join('; ')}; none missing`;
     });
-    // Where the owner saw the sky through a cliff, in streaks along its beds, and its edge against the sky ragged.
+    // Regression view for sky leaks along cliff beds and a jagged silhouette.
     await check('Ground against the exact picture, where beds cut holes', async () => {
         const said: string[] = [];
         let good = true;
         try {
-            // Small, where bricks with no splats are searched too; and as large as the owner's screen.
+            // The smaller reference also searches bricks without splats. Repeat at 1440p to catch narrow gaps.
             for (const [width, height, lift] of [[800, 450, false], [2560, 1440, false], [800, 450, true]] as const) {
                 liftStones(lift);
                 renderer.resize(width, height);
@@ -338,7 +338,7 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
         return said.join('; ');
     });
     /** Of the ground on screen: how much was taken for hidden, and how much is too coarse because of it. */
-    const takenForHidden = async (): Promise<{ hidden: number; coarse: number }> => {
+    const takenForHidden = async (): Promise<{ hidden: number; coarse: number; behind: number }> => {
         const program = await computeProgram(gpu, 'check-hidden');
         const tally = gpu.device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
         const encoder = gpu.device.createCommandEncoder();
@@ -348,10 +348,36 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
         pass.dispatchWorkgroups(Math.ceil(renderer.width / 8), Math.ceil(renderer.height / 8));
         pass.end();
         gpu.device.queue.submit([encoder.finish()]);
-        const [all, hidden, coarse] = new Uint32Array(await read(gpu, tally));
+        const [all, hidden, coarse, behind] = new Uint32Array(await read(gpu, tally));
         tally.destroy();
-        return { hidden: hidden! / all!, coarse: coarse! / all! };
+        return { hidden: hidden! / all!, coarse: coarse! / all!, behind: behind! / all! };
     };
+    await check('A sudden zoom sharpens the ground on screen first', async () => {
+        const { fov } = camera;
+        const { moving } = renderer;
+        renderer.resize(1920, 1080);
+        try {
+            await stand([0.2, 0.6, -0.8], 60, 0, -0.5);
+            await settle(gpu, renderer, ground, camera);
+            camera.pitch = -0.85;
+            camera.fov = 2 * Math.atan(Math.tan(fov / 2) / 8);
+            renderer.moving = false;
+            // Look at the splats that actually won pixels, including ground the skyline thought was hidden.
+            // Waiting for the whole queue to clear would miss the transition.
+            for (let i = 0; i < 20; i++) {
+                renderer.frame(camera.view(), null);
+                await idle(gpu);
+            }
+            const { behind } = await takenForHidden();
+            const report = `after 20 frames at 8×, ${(100 * behind).toFixed(2)} % of ground pixels over 1.25 times target cell size`;
+            must(behind < 0.05, report);
+            return report;
+        } finally {
+            camera.fov = fov;
+            renderer.moving = moving;
+            renderer.resize(800, 450);
+        }
+    });
     await check('The skyline hides nothing that can be seen', async () => {
         renderer.resize(2560, 1440);
         const said: string[] = [];
@@ -545,10 +571,10 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
         // and exercise the omission control on the surveyed moraine as well.
         await stand(MARL, 1.7, 0.7, -0.4);
         await settle(gpu, renderer, ground, camera);
-        const old = await makeAgain(gpu, ground), oldBare = await makeAgain(gpu, ground, true);
+        const old = await makeAgain(gpu, ground), oldBare = await makeAgain(gpu, ground, 'no stones');
         await stand(VISITS.pasture.at, 1.7, 0.7, -0.4);
         await settle(gpu, renderer, ground, camera);
-        const a = await makeAgain(gpu, ground), bare = await makeAgain(gpu, ground, true);
+        const a = await makeAgain(gpu, ground), bare = await makeAgain(gpu, ground, 'no stones');
         // As a fast flight sets out, much is dropped and much asked for again in the same frames. Two fields were made into one place then,
         // and slabs of other ground stood in a meadow.
         const flown = { bricks: 0, wrong: 0 };
@@ -589,6 +615,19 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
             + `${a.most} stones on one brick, ${a.lost} lost for want of room; as a fast flight sets out ${count(flown.wrong)} of ${count(flown.bricks)} different, `
             + `and of ${count(sent.fields)} made on the way ${count(sent.twins)} went into the place of another`;
         must(old.bricks > 1000 && old.words === 0 && old.lost === 0 && a.bricks > 1000 && a.words === 0 && bare.wrong > 20 && a.lost === 0 && flown.wrong === 0 && sent.fields > 1000 && sent.twins === 0, report);
+        return report;
+    });
+    if (ground.fossil) await check('World tree branch filtering preserves the whole field', async () => {
+        const { at, look, survey } = VISITS.canopy;
+        const eye = times(at, RADIUS + survey.above);
+        const ahead = gaze({ at, look });
+        camera.look(eye, eye.map((v, i) => v + ahead[i]!) as Vec3);
+        camera.pitch = survey.pitch;
+        renderer.deep = survey.above;
+        await settle(gpu, renderer, ground, camera);
+        const all = await makeAgain(gpu, ground, 'all limbs');
+        const report = `${count(all.bricks)} fields, ${all.words} different words, ${all.lost} stones lost`;
+        must(all.bricks > 1000 && all.words === 0 && all.lost === 0, report);
         return report;
     });
     // Broken rock is worked out weight by weight, and two bricks that share a weight must come to the same: a step between them is a hole for good.
@@ -684,8 +723,15 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
     await lumpChecks({ ...tools, truthAt: (places) => truthAt(gpu, renderer, ground, places) });
     await snowChecks(tools);
     await screeChecks(tools);
-    await lightChecks(tools);
-    await chartChecks(tools);
+    // Exercise sky access alongside the direct sun cascades.
+    const skyline = renderer.look.skyline;
+    renderer.look.skyline = true;
+    try {
+        await lightChecks(tools);
+        await chartChecks(tools);
+    } finally {
+        renderer.look.skyline = skyline;
+    }
     await upscaleChecks(tools);
 
     // Walks and turns with room for far too little, so that bricks are let go and made again all the time.

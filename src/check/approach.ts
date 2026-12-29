@@ -1,7 +1,7 @@
 /**
- * WHY: coming near the real ground, with cliffs, boulders and bricks that load finer under the eye. "The flight model pops me up as I approach, with a high speed set I cannot
- * reach the ground, and C moves me all over the place": so this flies down with the page's own camera, walker and keys, at 60 and at 30 pictures a second with the answers as late
- * as they are there, and writes down frame by frame what the eye does. dives.ts has the same over a ground of known shape, without a card.
+ * Check descents over real cliffs, boulders and changing terrain detail.
+ * Replay the camera and controls at 30 and 60 frames per second, including
+ * the delay in receiving GPU results. dives.ts covers known shapes on the CPU.
  */
 import type { Vec3 } from '../camera.ts';
 import { dot, minus, unit } from '../vectors.ts';
@@ -116,8 +116,8 @@ export async function approachChecks(t: Tools & { truthAt(places: Vec3[]): Promi
             // Whether the eye is where the walker takes it to be, only the ground as drawn can say, for all the rest are the walker's own answers. At rest it was 0.25 to 0.44 m from it wherever this ran, and 0.40 m
             // above it: on a slope the ground beside is nearer than the ground below. NaN is a brick that nobody knows, which where the eye is never happens.
             const there = r.truth > 0 && (!still || (r.truth > 0.1 && Math.abs(r.truth - r.end) < 0.25));
-            // Off from the ground at 680 m/s and straight up a mountainside, it brushes the slope before it has risen: by less than a metre. And whoever comes over the crest at that
-            // speed, rising by 200 m/s, needs three pictures to stop rising: two metres.
+            // At 680 m/s a launch from ground level can brush the slope by less than a metre.
+            // Cresting at 200 m/s vertically needs three frames to arrest the climb.
             if (!(there && r.least > (f.from < 2 && f.wheel > 100 ? -1 : 0) && r.thrown < (!still && f.wheel > 100 ? 3 : 1) && (!still || (r.step < 0.05 && r.aside < 0.05 && r.end < 1 && r.speed < 0.05 && r.down < 14)))) wrong.push(report);
         }
         must(wrong.length === 0, `${wrong.length} of ${flights.length}: ${(talks ? said : wrong).join('; ')}`);

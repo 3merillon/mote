@@ -24,11 +24,13 @@ export interface Stage {
     /** What a whole frame needs besides, and goes on being made while the first ground already is. */
     readonly rest?: Promise<unknown>;
     landed?(): boolean;
+    /** Hold the last view during a deliberate jump while the new ground catches up. */
+    arriving?(): boolean;
     /** Before each frame. */
     step(seconds: number, gap: number): void;
     rows(panel: Panel): void;
     /** Room for the ground: what it has, and how to begin with another. */
-    readonly room?: { readonly now: number; readonly most: number; begin(times: number): void };
+    readonly room?: { readonly bytes: number; readonly now: number; readonly most: number; begin(times: number): void };
     /** Ms the card had to do in the last frame, without what can wait. */
     load?(): number;
     /** The passes have to be timed for a while, though nobody reads the numbers. */

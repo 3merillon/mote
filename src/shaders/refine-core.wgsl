@@ -13,6 +13,13 @@ fn on_side(yz: vec2u) -> vec2f { return clamp((vec2f(yz) - 2.0) / 14.0, vec2f(0.
 const NEAR  = 4.0;              // cells of the parent: further from the surface no detail will ever matter
 
 const SMOOTH = 18u;
+//! tree-begin
+fn fine_bark(origin: vec3i, x: u32, yz: vec2u, level: u32) -> vec2f {
+    if (level>25u || !near_tree_grid(origin)) { return vec2f(0.0,1.0); }
+    let offset = (vec3i(vec3u(x,yz))-1)*(1 << (ROOT_BITS-4u-level));
+    return bark_relief(Spot(origin+offset,vec3f(0.0)),level);
+}
+//! tree-end
 const RUNS = array<vec2u, 7>(vec2u(0u), vec2u(12u, 91u), vec2u(11u, 92u), vec2u(17u, 61u), vec2u(14u, 62u), vec2u(12u, 63u), vec2u(10u, 33u));
 const FOLD_BITS = ROOT_BITS + 6u;       // less the level: folds at least so long, in bits, are taken from a brick's corners where its beds are cut. What emit.wgsl is given of them for the colours goes by `folds_from`, which is not so strict
 const ROCK_SMOOTH = 22u;        // a brick is a metre wide, the shortest wave 8

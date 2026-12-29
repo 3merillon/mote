@@ -1,7 +1,7 @@
 /**
- * WHY: two programs refine the ground. refine.wgsl does every brick there is; refine-plain.wgsl does the plain ones, most of those that are made in flight, with a sixth of the memory of a workgroup, and gives
- * back what turns out to need more. Whoever changes a formula in one and not in the other makes seams where the two meet. Fields that were kept are compared elsewhere (again.ts), but not those of the bricks that
- * get splats, nor what is kept of the land for these. So here both do the same bricks, the real ones of the store with the stones they were made with, and check-plain.wgsl counts what differs.
+ * Compare the full and low-memory refinement paths on identical terrain bricks.
+ * Both paths must agree at the boundary, including splats and stored heights.
+ * check-plain.wgsl compares the outputs using the original stone lists.
  */
 import type { Gpu } from '../gpu/device.ts';
 import { bind, computeProgram } from '../gpu/programs.ts';
@@ -55,9 +55,9 @@ export async function plainAsFull(gpu: Gpu, ground: Ground): Promise<Plainly> {
         encoder.copyBufferToBuffer(tally, 0, order, 0, 12);
         run('made by both', [
             [recall, bind(gpu, recall, lists, nodes, null, null, stock), order],
-            [full, bind(gpu, full, lists, field, null, madeFull, fieldFull, null, ground.rockFigures), order],
+            [full, bind(gpu, full, lists, field, null, madeFull, fieldFull, null, ground.rockFigures, ground.fossil, null,null,null,null, ...ground.wood), order],
             [route, bind(gpu, route, lists, null, order, null, plainQ, fullQ, null, null, ground.rockFigures), PART / 64],
-            [plain, bind(gpu, plain, lists, field, null, madePlain, null, fullQ, plainQ, null, ground.rockFigures, fieldPlain), plainQ],
+            [plain, bind(gpu, plain, lists, field, null, madePlain, null, fullQ, plainQ, null, ground.rockFigures, fieldPlain, null,null, ...ground.wood), plainQ],
         ]);
         run('compared', [[compare, bind(gpu, compare, plainQ, fullQ, fieldPlain, fieldFull, madePlain, madeFull, told, lists), plainQ]]);
         device.queue.submit([encoder.finish()]);

@@ -271,7 +271,7 @@ fn along_light(k: u32, c: Chart, id: vec2u) -> vec4f {
     let dmax = max(heights[below + id.x], max(heights[below + x0], heights[below + x2]));
     let high = 2.0 * f32(height_in(max(a, max(b, dmax)), c.room)) / FULL_HEIGHT - 1.0;
     var far = vec2f(0.0);
-    if (g.half_ > 0.0 && level_of(g) == level_of(c) + 1u && level_of(g) <= BEAM_LAST) {
+    if (g.half_ > 0.0 && level_of(g) == level_of(c) + 1u && (!WORLD_TREE || level_of(g)!=CROWN_LAST) && has_beam(g)) {
         let size = f32(LAND_HALF);
         let uv = (vec2f(id) + 0.5 - vec2f(f32(c.top) / 256.0, 0.0)) / size - 0.5;
         let d = normalize(vec2f(1.0, c.eye_on.z));

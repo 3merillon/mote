@@ -261,7 +261,16 @@ fn ground_at(b: Below, c: vec3i, size: u32, q: vec3f, relief: f32, rock: f32, wh
             let holds = soil_holds(footing.soil, own);
             broken = R.rule.breaks * breaks_there(relief, rock, footing.kind.x, max(own, footing.leans), level, holds);
         }
-        r.w += h * octave(0.9 * noise((c >> vec3u(finer)) + vec3i(f), g - f, 200u + level), on_faces(steepness(level, relief, rock, 0.0), broken, level));
+        var detail = octave(0.9 * noise((c >> vec3u(finer)) + vec3i(f), g - f, 200u + level), on_faces(steepness(level, relief, rock, 0.0), broken, level));
+//! tree-begin
+        if (level>=14u) {
+            let s = Spot(c << vec3u(ROOT_BITS - 1u - size), q * cell_size(size));
+            let wood = bark_relief(s,level);
+            detail = detail*wood.y + wood.x;
+            broken *= wood.y;
+        }
+//! tree-end
+        r.w += h*detail;
         let near = abs(r.w) < 4.0 * h;
         if (broken > 0.0 && abs(r.w) < goes_by(level) * h) {
             let spot = Spot(c << vec3u(ROOT_BITS - 1u - size), q * cell_size(size));
@@ -372,7 +381,11 @@ fn first_look(s: Start, c: vec3i, size: u32) -> vec4f {
     let askew = abs(s.up.x) + abs(s.up.y) + abs(s.up.z);
     // Most places stay empty, and it is cheapest to know that first: the kind of ground costs seven waves of noise, a
     // patch one, and this nothing. No ground takes more than `most_share`, and no patch more than twice that.
-    let at_most = most_share(size) * askew;
+    // The old wood sheds the pale scree carried by the basin floor.
+    var at_most = most_share(size) * askew;
+//! tree-begin
+    at_most *= 1.0-timber_at(spot).w;
+//! tree-end
     if (chance > 2.0 * at_most) { return none; }
     let in_patch = stone_patch(spot, size);
     if (chance > in_patch * at_most) { return none; }

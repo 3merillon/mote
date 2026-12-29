@@ -1,37 +1,17 @@
-// WHY: which places the sun and the sky reach. The world is drawn a second time as it looks from straight above and very far away. Such
-// a picture keeps only how high the ground stands, and is called a chart. Charts are nested around the eye, each twice as wide as the
-// one before.
-//
-// There are two kinds. The charts of the land have one axis pointing the level way to the sun, and say for each place how high the
-// shade reaches over it (chart-land.wgsl, sun.wgsl). The others say what stands around a place, and so how much of the sky it sees
-// (chart-top.wgsl, dome.wgsl). Of those a brick goes into one only, the smallest that holds it: its splats are then about as large as the texels, and the
-// next larger chart takes the middle it left out from the smaller one. On the land's every chart holds all in its reach, so that it can answer alone.
-//
+// Sun shadow charts. Each level covers twice as much ground and
+// records both terrain height and depth toward the sun.
 // A chart stays where it was drawn until it is drawn anew, some frames later, and its texels lie on a grid fixed
 // to the world. So no shadow moves because the eye does. The host decides when: src/gpu/charts.ts. A chart drawn
 // anew comes in over a few frames from the one before it: it is drawn into another layer, and the one before keeps its own.
 
 const SUN_CHARTS = 20u;
-const TOP_CHARTS = 18u;
-const ALL_CHARTS = 38u;             // the land's, whose shade the sun throws, then the sky's
-const ON_HAND    = 76u;             // and after them all again, as they were before they were last drawn: a new one
-                                    // comes in over a few frames, or every shadow and every sky it changes jumps
+const ALL_CHARTS = 20u;
+const ON_HAND = 40u; // current and fading sun rows
 const SUN_KEPT   = 8u;              // more layers than charts, for the ones going out, of the land's
-const TOP_KEPT   = 14u;             // and of the sky's: no flight, fall or walk replayed used more. When none is
-                                    // free a new one shows at once
 const SUN_SIZE   = 2048u;           // texels along an edge
-const TOP_SIZE   = 1024u;
 const CHART_SUN_ROOMS = 6u;         // charts drawn in one frame, at most: `ROOMS`, charts.ts
-const CHART_TOP_ROOMS = 4u;
 const LAND_HALF  = SUN_SIZE / 2u;   // texels along an edge of `lands`, and of the view along the light
 const BEAM_FROM = CHART_SUN_ROOMS * SUN_SIZE * SUN_SIZE;
-// At this scale one chart can see a whole cliff and still separate ledges a few metres apart.
-const CAVE_LEVEL = 11u;
-const CAVE_ONLY = ALL_CHARTS;     // batch number outside the charts, still fits in six bits
-const CAVE_FROM = BEAM_FROM + CHART_SUN_ROOMS * LAND_HALF * LAND_HALF;
-const CAVE_SIDE = TOP_SIZE / 2u;
-const CAVE_LAYERS = 2u * (TOP_CHARTS + TOP_KEPT);
-const TOP_PLANE  = CHART_TOP_ROOMS * TOP_SIZE * TOP_SIZE;
 const BATCH_PAGE = 0x3ffffffu;
 const CHART_LANES = 256u;
 const SHORT_BATCH = 8u;             // splats or fewer: draw several batches in one group
@@ -76,17 +56,11 @@ struct Chart {
     lies   : u32,                   // its level in the lowest 8 bits, and above them the layer its pictures lie in. Beside
                                     // `offset`, which all who look anything up read anyway
     shown  : f32,                   // how far this one has come in, 0 to 1. The rest is the one before, at ALL_CHARTS + its index
-    hole   : f32,                   // sky: bit 0 for a middle left to a smaller chart, bit 1 for the ceiling mask slot at CAVE_LEVEL
-                                    // land: bit n if the chart n levels coarser is present when this one is drawn
-    // A chart of the sky is looked up with these alone (dome.wgsl): where the eye is on it, metres from its middle along its own
-    // axes, and in one word its level (NO_TOP: there is none), its layer, and how it leans against the axes all of them share.
+    hole   : f32,                   // bit n if the chart n levels coarser is present
     eye_on : vec3f,                 // of the land's, the tangents of the sun's upper edge, lower edge and centre over its plane
-    top    : u32,                   // sky: 5 bits, 5 bits and twice 11 bits with a sign. Land: shift along beam x in 256ths of a texel
+    top    : u32,                   // shift along beam x in 256ths of a texel
 }
 const NOT_DUE = 0xffffffffu;
-const NO_TOP = 31u;
-const MOST_LEAN = 0.25;             // radians, the most those 11 bits say: 1600 km of flight. Only the two widest charts serve for
-                                    // longer, and on them all that is ever looked up lies within three texels of the eye
 fn level_of(c: Chart) -> u32 { return c.lies & 0xffu; }
 
 // What the charts of the land are looked up with (sun.wgsl): each level axis over the chart's edge, and beside it what to add, so a place
@@ -99,31 +73,25 @@ struct SunRow {
     steep  : f32,                   // the tangent of how high the sun stands over its plane
     shown  : f32,                   // how far it has come in, 0 to 1
     high   : f32,                   // what to add to the height
-    layer  : u32,                   // in the lowest 8 bits, a sub-texel shift in the next 8, and in the highest 16 with a sign how much higher the sun stands now
+    layer  : u32,                   // in the lowest 7 bits, bit 7 for the crown, a sub-texel shift in the next 8, and in the highest 16 with a sign how much higher the sun stands now
                                     // than when it was drawn, in 8192nds of the sun's own width
 }
-fn layer_of(r: SunRow) -> u32 { return r.layer & 0xffu; }
+fn layer_of(r: SunRow) -> u32 { return r.layer & 0x7fu; }
 fn climbed(r: SunRow) -> f32 { return f32(bitcast<i32>(r.layer) >> 16u) / 8192.0; }
 fn half_of(level: u32) -> f32 { return bitcast<f32>((level + 126u) << 23u); }       // half a chart's edge: FIRST_HALF times 2 to the level
-const NO_ROOF = -0.5;       // on a chart from above, a height below all others
 
 // On a chart: to the right and up, 0 to 1 over its edge, and height, 0 to 1 over the same length.
 fn on_chart(c: Chart, rel: vec3f) -> vec3f {
     let p = rel + c.offset;
     return vec3f(dot(p, c.right), dot(p, c.up), dot(p, c.towards)) / (2.0 * c.half_) + 0.5;
 }
-// While it is drawn, a chart's heights lie in a store of 32-bit words, the highest wins. The store is not wiped before each
-// drawing: that took 0.07 ms a frame in flight, and twice that in the slowest. Above the 24 bits of a height stands the number
-// of the drawing. All that is left from earlier drawings in the same place has a lower one: it loses to anything new, and
-// whoever reads tells it by that.
+// Each word holds an 8-bit generation and a 24-bit height. Atomic max favours
+// the current drawing, then the highest surface. Reject stale generations on
+// read and clear on wrap. Clearing every frame cost 0.07 ms in flight.
 const FULL_HEIGHT = 16777215.0;
 fn pack_height(z: f32, room: u32) -> u32 { return (room << 24u) | u32(clamp(z, 0.0001, 0.99999) * FULL_HEIGHT); }
 // 0: nothing was drawn there.
 fn height_in(word: u32, room: u32) -> u32 { return select(0u, word & 0xffffffu, (word >> 24u) == (room & 0xffu)); }
-// For a cave floor the lowest height must win atomicMax. Only the height bits were inverted.
-fn low_height_in(word: u32, room: u32) -> u32 {
-    return select(0u, 0xffffffu - (word & 0xffffffu), (word >> 24u) == (room & 0xffu) && (word & 0xffffffu) != 0u);
-}
 fn first_of(room: u32) -> u32 { return room & 0xffffff00u; }
 // The upright plane across the sunlight. In the land chart x points along the level way to
 // the sun. In this plane x is height across the ray, z is distance along it, y is unchanged.
@@ -132,5 +100,16 @@ fn beam_of(p: vec3f, slope: f32) -> vec3f {
     return vec3f(dot(p.xz, vec2f(-d.y, d.x)), p.y, dot(p.xz, d));
 }
 fn beam_start(room: u32) -> u32 { return BEAM_FROM + first_of(room) / 4u; }
-// Beyond this the land has no overhangs large enough to show. Keep the curved limb and low sun on the row sweep.
+// Over the tree, the view along the light needs to include even a far branch.
 const BEAM_LAST = 16u;
+const CROWN_LAST = 23u;
+// The otherwise unused beam layer of this one planetary chart is centred
+// on the tree, never on the viewer. 256 m per texel at every altitude.
+const CROWN_ONLY = SUN_CHARTS;
+const CROWN_EDGE = 262144.0;
+const HEART = 6439000.0*TREE_UP;
+fn has_beam(c: Chart) -> bool {
+    if (!WORLD_TREE) { return level_of(c)<=BEAM_LAST; }
+    if (level_of(c)==CROWN_LAST) { return dot(c.towards,TREE_UP) > -0.30; }
+    return level_of(c) <= select(BEAM_LAST, CROWN_LAST, dot(c.towards,TREE_UP) > 0.92);
+}

@@ -39,7 +39,20 @@ fn sun_free(rel: vec3f, n: vec3f, taps: u32) -> f32 {
         }
         part = 1.0;
     }
-    return select(free / (1.0 - left), 1.0, left > 0.996);
+    let surface = select(free / max(1.0 - left,0.001), 1.0, left > 0.996);
+    if (!WORLD_TREE) { return surface; }
+    let k = CROWN_LAST % SUN_CHARTS;
+    if (distance<100000.0 || F.charts_from> CROWN_LAST || last<=CROWN_LAST || ((F.suns_held>>k)&1u)==0u) { return surface; }
+    let delta = rel-F.middle-HEART;
+    let along = dot(delta,F.sun);
+    if (along>124000.0 || length(delta-along*F.sun)>124000.0) { return surface; }
+    // Preserve the moving sun's normal cross-fade between chart generations.
+    let row = sun_row(k);
+    var tree = crown_light(row,delta,n,taps);
+    if (row.shown<1.0 && ((F.suns_two>>k)&1u)!=0u) {
+        tree = mix(crown_light(sun_row(k+SUN_CHARTS),delta,n,taps),tree,row.shown);
+    }
+    return mix(surface,min(surface,tree),smoothstep(100000.0,215000.0,distance));
 }
 
 // For who wants to know how sunny it is around a place, and not whether the place itself is: over so many metres up and down a shadow ends.
@@ -50,6 +63,24 @@ fn sun_row(k: u32) -> SunRow {
     let last = textureLoad(sun_rows, vec2u(2u, k), 0);
     return SunRow(bitcast<vec4f>(textureLoad(sun_rows, vec2u(0u, k), 0)), bitcast<vec4f>(textureLoad(sun_rows, vec2u(1u, k), 0)),
         bitcast<f32>(last.x), bitcast<f32>(last.y), bitcast<f32>(last.z), last.w);
+}
+
+fn crown_light(r: SunRow, delta: vec3f, n: vec3f, taps: u32) -> f32 {
+    if ((r.layer & 128u)==0u) { return 1.0; }
+    let right = r.right.xyz*(2.0*half_of(CROWN_LAST));
+    let above = r.up.xyz*(2.0*half_of(CROWN_LAST));
+    let normal = cross(right,above);
+    let frame = vec3f(dot(delta,right),dot(delta,above),dot(delta,normal));
+    let face = vec3f(dot(n,right),dot(n,above),dot(n,normal));
+    // Only the texture coordinates start at the corner. The beam stores
+    // signed depth about HEART, just like the ordinary charts about their centre.
+    let p = beam_of(frame/CROWN_EDGE,r.steep)+vec3f(0.5,0.5,0.0);
+    if (any(abs(p.xy-0.5)>vec2f(0.48)) || p.z>=1.0) { return 1.0; }
+    let layer = layer_of(r)*2u+1u;
+    let high = textureSampleLevel(lands,level_,p.xy,layer,0.0).w;
+    var row = r;
+    row.up = vec4f(above/CROWN_EDGE,0.0);
+    return through_gap(row,p.xy,max(-0.85,p.z),layer,face,taps,CROWN_EDGE,0.0,high);
 }
 
 // What one chart says, and how much it may say: less and less towards its rim, and while it comes in with none before it. The chart and the one before it are asked in a loop, for the
@@ -116,7 +147,8 @@ fn lit_by_row(row: SunRow, level: u32, rel: vec3f, n: vec3f, taps: u32) -> vec2f
     var light = 0.0;
     var guard = 1.0;
     var clear_beam = 0.0;
-    if (level < BEAM_LAST) {
+    let crown = WORLD_TREE && (row.layer & 128u) != 0u;
+    if (level < select(BEAM_LAST, CROWN_LAST, crown)) {
         through = smoothstep(2.0, 6.0, excess / texel) * smoothstep(0.18, 0.65, excess);
         through *= 1.0 - smoothstep(14.0, 16.0, f32(level));
         let to_sun = beam_of(p - 0.5, row.steep);
@@ -153,6 +185,15 @@ fn lit_by_row(row: SunRow, level: u32, rel: vec3f, n: vec3f, taps: u32) -> vec2f
         let contact = smoothstep(0.08, 0.21, row.steep);
         clear_beam = steep_sun * rim_weight * (1.0 - smoothstep(0.0, 0.12, far));
         let cover = contact * relief * smoothstep(1.0, 2.5, (beam.x - to_sun.z) * f32(LAND_HALF)) * weight;
+        // A row treats the entire space under a limb as solid. Within the
+        // possible shadow use the view along the light for open air too.
+        if (crown) {
+            let delta_ = rel - F.middle - HEART;
+            let ray_gap = length(delta_ + F.sun * max(0.0,-dot(delta_,F.sun)));
+            let here = 1.0 - smoothstep(110000.0,150000.0,ray_gap);
+            let usable = 1.0 - smoothstep(19.0,21.0,f32(level));
+            through = max(through, here * usable * rim_weight);
+        }
         if (through + cover > 0.0) {
             light = through_gap(row, uv, to_sun.z, top_layer + 1u, faces, taps, edge, far, beam.w);
             if (through > 0.999) { return vec2f(light, sure); }
@@ -248,7 +289,8 @@ fn through_gap(row: SunRow, uv: vec2f, z: f32, layer: u32, faces: vec3f, taps: u
     // Follow the receiver plane for the comparison. A bias of several texels in the
     // light's direction steps right through a whole ceiling seen from the next valley.
     let bias = clamp(0.46 * size / edge, 0.45, 2.0) / max(n.z, 0.55);
-    let blur = sqrt(radius * radius + 1.6 / (size * size)) * smoothstep(1.0, 28.0, distance * size);
+    let tap_width = mix(1.6,0.24,smoothstep(260000.0,1000000.0,edge));
+    let blur = sqrt(radius * radius + tap_width / (size * size)) * smoothstep(1.0, 28.0, distance * size);
     let count = select(1u, 12u, taps >= 4u && blur > 0.0);
     var sum = 0.0;
     // Give the compiler a fixed limit on indexing DISC. A sharp contact still takes just the centre.

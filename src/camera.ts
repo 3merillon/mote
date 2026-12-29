@@ -43,6 +43,24 @@ const DIRECT = 36, SOFT = [4.4, 6.6] as const;
 const BRAKE = 12;               // and whatever is too fast for where it is now, which must never glide into the ground
 const BUFFER = 0.12;           // seconds a fresh press of Up can wait for a landing
 
+// The unspent part of a mouse turn, in radians. Integrate two equal
+// exponential stages exactly over a frame. Small reversals cancel and
+// the entire requested turn comes through, even at uneven frame rates.
+class Pan {
+    pending = 0;
+    private following = 0;
+
+    clear(): void { this.pending = this.following = 0; }
+
+    take(t: number, decay: number): number {
+        const before = this.pending + this.following;
+        this.following = (this.following + this.pending * t) * decay;
+        this.pending *= decay;
+        if (Math.abs(this.pending) + Math.abs(this.following) < 1e-9) this.clear();
+        return before - this.pending - this.following;
+    }
+}
+
 export class Camera {
     eye: Vec3 = [0, 0, 0];
     /** Away from the ground. On a round world it follows the eye. */
@@ -68,6 +86,8 @@ export class Camera {
     suits: [up: number, down: number] = [0, 0];
     /** How far out in space the eye is, 0 near the ground to 1: a scene says so. Out there a free flight glides and nothing follows the ground. */
     out = 0;
+    /** Local precision flight around tall obstacles. Walking keeps its own response. */
+    closeFlight = 0;
     /** The world is round and its middle is the origin. */
     round = false;
     /** How far the gaze turns for the same way of the mouse, times what is usual. */
@@ -76,6 +96,24 @@ export class Camera {
     inverted = false;
     /** How softly a level flight sets off and stops: 0 at once, 1 as softly as it ever did. */
     glide = 0;
+    private readonly pan = new Pan();
+    private readonly tilt = new Pan();
+    private lag = 0;
+
+    /** Session-only. Mean delay in seconds for a steady pan. Zero restores direct mouse input. */
+    cinematic(value?: boolean | number): number {
+        if (typeof value === 'boolean') value = value ? 0.16 : 0;
+        if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+            this.lag = value === 0 ? 0 : Math.max(0.02, Math.min(0.5, value));
+            if (!this.lag) this.clearPan();
+        }
+        return this.lag;
+    }
+
+    private clearPan(): void {
+        this.pan.clear();
+        this.tilt.clear();
+    }
 
     /** May bend the wanted motion before each step: keeps the eye out of the ground. It has to put `lift` to it. */
     guide: ((camera: Camera, wish: Vec3, seconds: number) => Vec3) | null = null;
@@ -171,15 +209,16 @@ export class Camera {
     }
 
     releaseKeys(): void {
+        this.clearPan();
         this.held.clear();
         this.jump = 0;
         this.upHeld = false;
     }
 
-    /** Level direction of the gaze, always square to `up`. Whoever sets it gets a level horizon. */
+    /** Horizontal heading perpendicular to `up`. Setting it levels the horizon. */
     get heading(): Vec3 { return this.free ? this.levelled(this.axes()).way : this.way; }
     set heading(way: Vec3) { this.levelTo(way, this.pitch); }
-    /** How far the gaze looks up, radians. Whoever sets it gets a level horizon. */
+    /** Pitch above the horizon in radians. Setting it clears roll. */
     get pitch(): number { return this.free ? this.levelled(this.axes()).rise : this.rise; }
     set pitch(rise: number) { this.levelTo(this.heading, rise); }
 
@@ -191,6 +230,7 @@ export class Camera {
 
     /** Placement and Unstick discard the old motion, including the part still easing out. */
     stop(): void {
+        this.clearPan();
         this.motion.fill(0);
         this.drive.fill(0);
         this.wants.fill(0);
@@ -282,7 +322,7 @@ export class Camera {
     /** Rolls to the right, radians. */
     roll(angle: number): void {
         if (!this.free) return;
-        // Whoever rolls has the last word on the horizon.
+        // Manual roll overrides automatic levelling.
         if (this.lean) { this.turned = this.now(); this.lean = null; }
         this.turned = after(this.turned, about([0, 0, -1], angle));
     }
@@ -323,7 +363,7 @@ export class Camera {
             want = along(want, 1, right, m[0]);
             want = along(want, 1, forward, m[2]);
         }
-        // The height has no easing of its own: whoever goes straight up is faster with every metre, and an eased speed stayed a seventh behind it.
+        // Apply altitude scaling immediately. Easing it delayed vertical acceleration by about one seventh.
         // Altitude only accelerates flight. Bound the request before either
         // easing stage, or a blocked runner keeps storing up flight speed.
         const top = (by: { wheel: number; fast: number }): number => walking ?
@@ -333,7 +373,8 @@ export class Camera {
         this.gear.top = top(this.gear);
         const length = Math.hypot(...along(want, 1, this.up, rise)), pace = length > 0 ? this.gear.top / length : 0;
         this.wants = along(want, pace, want, 0);
-        const soft = SOFT[length > 0 ? 0 : 1], ease = 1 - Math.exp(-seconds * (walking ? 12 : 1 / (1 / DIRECT + (1 / soft - 1 / DIRECT) * this.glide)));
+        const glide = this.lag ? 1 : this.glide;
+        const soft = SOFT[length > 0 ? 0 : 1], ease = 1 - Math.exp(-seconds * (walking ? 12 : 1 / ((1-glide)/(DIRECT + 66*this.closeFlight) + glide/soft)));
         if (!this.coasting) for (let k = 0; k < 3; k++) this.drive[k]! += (want[k]! * pace - this.drive[k]! * grown) * ease + this.drive[k]! * (grown - 1);
         this.lift = walking ? 0 : this.lift * grown + (rise * pace - this.lift * grown) * ease;
         const bent = this.guide?.(this, [...this.drive], seconds) ?? along(this.drive, 1, this.up, this.lift);
@@ -372,6 +413,11 @@ export class Camera {
 
     /** Moves by the held keys: here the free way, whose speed eases in over a fifth of a second, and out a little quicker. */
     step(seconds: number): void {
+        if (this.lag && seconds > 0) {
+            const t = 2 * seconds / this.lag, decay = Math.exp(-t);
+            const right = this.pan.take(t, decay), up = this.tilt.take(t, decay);
+            if (right || up) this.turn(right, up);
+        }
         if (this.walking) {
             const up = this.does('up');
             if (up && !this.upHeld) this.jump = BUFFER;
@@ -399,6 +445,12 @@ export class Camera {
         const by = (pair: readonly number[]): number => pair[0]! + (pair[1]! - pair[0]!) * this.out;
         let rate = by(length > 0 ? START : STOP);
         if (Math.hypot(...this.drive) > most) rate = Math.max(rate, BRAKE);
+        // The normal free-flight drive and the follow stage used to add
+        // their lag together even a metre off a limb. Keep inertia in space.
+        const direct = this.closeFlight * (1-this.glide);
+        // Ease the operator's input only. Keep braking, contact and the
+        // final clearance check at their normal response.
+        if (!this.lag) rate += direct * ((length>0 ? 48 : 78) - rate);
         const ease = 1 - Math.exp(-seconds * rate);
         this.rate = rate;
         this.wants = along(want, pace, want, 0);
@@ -407,14 +459,15 @@ export class Camera {
         // falls to 1/64 so a slow flight can position the eye just as finely up and down as forwards.
         const assist = Math.min(1, this.speed / FLIGHT_SPEED) ** 3;
         const lifts = Math.max(-1, Math.min(1, rise)) * Math.max(most, assist * this.suits[rise < 0 ? 1 : 0] * Math.min(2, fast));
-        this.lift += (lifts - this.lift) * (1 - Math.exp(-seconds * Math.max(by(lifts ? LIFTS : DROPS), Math.abs(this.lift) > Math.abs(lifts) ? BRAKE * (1 - this.out) : 0)));
+        const liftRate = this.lag ? by(lifts ? START : STOP) : Math.max(by(lifts ? LIFTS : DROPS), 70*direct);
+        this.lift += (lifts - this.lift) * (1 - Math.exp(-seconds * Math.max(liftRate, Math.abs(this.lift) > Math.abs(lifts) ? BRAKE * (1 - this.out) : 0)));
         // What bends the motion follows from measurements, and they tremble. So the motion goes after it softly.
         const bent = this.guide?.(this, [...this.drive], seconds) ?? along(this.drive, 1, this.up, this.lift);
-        const follow = this.guide ? 1 - Math.exp(-seconds * 16) : 1;
+        const follow = this.guide ? 1 - Math.exp(-seconds * (16+83*direct)) : 1;
         const off: Vec3 = [bent[0] - this.motion[0], bent[1] - this.motion[1], bent[2] - this.motion[2]];
         // Up and down at once while those keys are held, and for the moment after.
         const prompt = PROMPT[1] + (PROMPT[0] - PROMPT[1]) / (1 + (Math.hypot(...this.motion) / 400) ** 2);
-        const more = dot(off, this.up) * (Math.abs(this.lift) > 0.05 && follow < 1 ? 1 - Math.exp(-seconds * prompt) - follow : 0);
+        const more = dot(off, this.up) * (1-direct) * (Math.abs(this.lift) > 0.05 && follow < 1 ? 1 - Math.exp(-seconds * prompt) - follow : 0);
         for (let k = 0; k < 3; k++) this.motion[k]! += off[k]! * follow + this.up[k]! * more;
         this.halt?.(this);
         const before: Vec3 = [this.eye[0], this.eye[1], this.eye[2]];
@@ -467,7 +520,10 @@ export class Camera {
         const turnBy = (dx: number, dy: number): void => {
             if (dx === 0 && dy === 0) return;
             const by = MOUSE * this.mouse;
-            this.turn(dx * by, dy * (this.inverted ? by : -by));
+            const right = dx * by, up = dy * (this.inverted ? by : -by);
+            if (!this.lag) { this.turn(right, up); return; }
+            this.pan.pending += right;
+            this.tilt.pending += up;
         };
         // Exiting pointer lock on Escape unwarps the OS cursor from window centre back to where it clicked, often emitting
         // a synthetic pointermove right before pointerlockchange clears pointerLockElement.
@@ -480,7 +536,8 @@ export class Camera {
         document.addEventListener?.('pointerlockchange', () => {
             const now = performance.now();
             const nowLocked = document.pointerLockElement === canvas;
-            if (wasLocked && !nowLocked && recentLocked.length > 0) {
+            if (wasLocked && !nowLocked) this.clearPan();
+            if (!this.lag && wasLocked && !nowLocked && recentLocked.length > 0) {
                 const cutoff = now - 65;
                 const clean = recentLocked.find((s) => s.t >= cutoff);
                 if (clean) restore(clean);
@@ -526,7 +583,7 @@ export class Camera {
                 lastLockedStep = step;
                 if (this.grab?.(dx, dy)) return;
                 while (recentLocked.length > 0 && now - recentLocked[0]!.t > 90) recentLocked.shift();
-                recentLocked.push(snapshot(now));
+                if (!this.lag) recentLocked.push(snapshot(now));
                 turnBy(dx, dy);
                 return;
             }

@@ -1,6 +1,18 @@
 // WHY: the records and packings every pass shares. The host reads the layout of Frame and Page
 // from this text (src/gpu/layout.ts), so no offset is ever counted by hand.
 
+// The site is constant for the lifetime of a world. programs.ts substitutes
+// the planet's basis once at compile time, including in both atomic paths.
+const WORLD_TREE = true;
+const TREE_UP = vec3f(1,0,0);
+const TREE_NORTH = vec3f(0,1,0);
+const TREE_EAST = vec3f(0,0,1);
+const TREE_ORIGIN = vec3i(1630976000,0,0);
+fn tree_local(v: vec3f) -> vec3f { return vec3f(dot(v,TREE_UP),dot(v,TREE_NORTH),dot(v,TREE_EAST)); }
+fn near_tree_grid(at: vec3i) -> bool {
+    return all(abs(vec3f(at)-vec3f(TREE_ORIGIN))<vec3f(54000000.0));
+}
+
 struct Frame {
     eye_at  : vec3i,    // where the eye is: whole steps of `unit` metres from the world's middle
     focal   : f32,      // pixels per unit of tangent
@@ -40,20 +52,13 @@ struct Frame {
     haze_near : f32,    // the stretch the haze is worked out for, kilometres from the eye
     haze_far : f32,
     exposure : f32,     // the eye gets used to the dark
-    sky_charts : u32,   // 0: so far away that the skyline does not matter
     bounce  : f32,      // light thrown back by the ground, times what is true
     shift   : vec2f,    // the picture is moved by under a pixel each frame, for the upscaler: pixels
     chunks  : u32,      // the scene's chunks of 64 splats: where the second part of a shared store begins
     // Of the charts, a bit for each: reading a record by its index costs as much as a sample of a picture.
-    tops_sure : u32,    // from above: it is there, and the eye within a fifth of its half from its middle
-    tops_new  : u32,    // from above: still coming in
     suns_held : u32,    // of the land: there is one
     suns_two  : u32,    // the one before is still there, going out
     suns_due  : u32,    // drawn anew in this frame
-    tops_due  : u32,
-    tops_right : vec3f, // the axes the charts from above are drawn along: the same for all of them until the eye has flown
-    tops_up   : vec3f,  // five kilometres. One drawn before that leans a little against them (`on_top`, dome.wgsl)
-    tops_towards : vec3f,
     // The snow (snow.wgsl, src/world/snow.ts). Of two numbers the first is for the northern half of the world, the second for the southern.
     snow_deep : f32,    // metres that fall in the sixth part of a year. 0: there is no snow anywhere
     snow_date : vec2f,  // the time of year as an angle: 0 is the middle of winter
@@ -86,6 +91,7 @@ const NO_FILTER        = 32u;   // each pixel takes its own splat's colour, unbl
 const NO_SLIDING       = 64u;   // detail switches at once, as before step 3
 const PLAIN_LIGHT      = 256u;  // a sun that nothing hides, and no air: light.wgsl
 const NO_SHADOWS       = 512u;
+const VOLUME_SKY       = 16384u;
 const THREE_COLOURS    = 4096u; // air worked out for red, green and blue alone, as before it had twelve bands: air.wgsl
 const COLOURED_BOUNCE  = 2048u; // what the ground throws back has the colour of the ground around, and is thrown back and forth in the shade
 

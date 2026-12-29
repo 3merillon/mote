@@ -1,4 +1,4 @@
-//! uses light chart sun open-sky sky-chart dome air sky snow-look wet
+//! uses light chart sun open-sky sky-grid sky-access air sky snow-look wet
 // WHY: closes gaps, then turns the winning splat of each pixel into light. One look-up a pixel: the
 // material was worked out when the splat was made, so this costs the same whatever the world is made of.
 
@@ -16,11 +16,8 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 @group(0) @binding(9) var<storage, read> drawing : DrawingRead;
 @group(0) @binding(10) var<storage, read> owners : array<u32>;        // the page of each chunk, from 0
 @group(0) @binding(11) var<storage, read_write> sight : array<atomic<u32>>;     // for choose.wgsl
-@group(0) @binding(12) var<uniform> charts : array<Chart, ON_HAND>;          // from here on: what sun.wgsl, dome.wgsl and sky.wgsl read
 @group(0) @binding(13) var shades : texture_2d_array<f32>;
 @group(0) @binding(14) var lands : texture_2d_array<f32>;
-@group(0) @binding(15) var tops : texture_2d_array<f32>;
-@group(0) @binding(16) var skylines : texture_2d_array<f32>;
 @group(0) @binding(17) var level_ : sampler;
 @group(0) @binding(19) var through : texture_2d<f32>;
 @group(0) @binding(20) var many : texture_2d<f32>;
@@ -30,7 +27,6 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 @group(0) @binding(24) var sun_rows : texture_2d<u32>;          // SunRow of each chart of the land, then of those before them
 @group(0) @binding(25) var skies : texture_2d_array<f32>;       // the open sky from here: haze.wgsl
 @group(0) @binding(26) var snowed : texture_2d<u32>;            // cover and freshness from snow-find.wgsl
-@group(0) @binding(27) var tints : texture_2d_array<f32>;       // the colour of the ground around, sqrt of its albedo: chart-top.wgsl
 
 // A gap shows the furthest of the nearby splats in front of it. Take the snow colour from that pixel too.
 var<private> hit_at : vec2i;
@@ -118,73 +114,10 @@ fn sun_is_up(rel: vec3f) -> bool {
     return risen(max(0.0, length(away) * 0.001 - SEA), dot(F.sun, normalize(away))) > 0.0;
 }
 
-// The colour of the ground on one chart from above, linear, times how much of it is known; and that. Under a roof or on a
-// downward-facing ceiling (`under_share > 0`), layer `2 * layer + 1` gives the floor's colour instead of the sunlit top's.
-fn tint_sample(k: u32, at: vec3f, under_share: f32) -> vec4f {
-    let row = top_row(k);
-    if (level_in(row) == NO_TOP) { return vec4f(0.0); }
-    let p = on_top(row, at);
-    let ball = 1.0 - smoothstep(0.76, 0.88, 2.0 * length(p - 0.5));
-    if (ball <= 0.0 || any(p.xy < vec2f(0.02)) || any(p.xy > vec2f(0.98))) { return vec4f(0.0); }
-    let base_l = layer_in(row) * 2u;
-    var s = textureSampleLevel(tints, level_, p.xy, base_l, 0.0);
-    if (under_share > 0.0) {
-        // At an opening the top can be the exposed floor itself. But a
-        // single deep gap can pull the interpolated height below the lip
-        // while almost all of the colour tile still shows the snowy roof.
-        let top = textureSampleLevel(tops, level_, p.xy, base_l, 0.0);
-        let rise = (top.x / max(top.y, 0.01) + 0.5 - p.z) * f32(TOP_SIZE);
-        let sf = textureSampleLevel(tints, level_, p.xy, base_l + 1u, 0.0);
-        let above = mix(1.0, smoothstep(0.0, 1.0, rise), top.y);
-        let covered = smoothstep(0.35, 0.85, sf.a);
-        s = mix(s, sf, under_share * max(above, covered));
-    }
-    let c = s.rgb / max(s.a, 1e-5);
-    let w = s.a * ball;
-    return vec4f(c * c * w, w);
-}
-
-fn tint_up(level: u32, rel: vec3f, n: vec3f, under_share: f32) -> vec4f {
-    let end = above_all();
-    var lv = level;
-    let at_base = from_above(rel);
-    let facing = from_above(n);
-    while (lv < end && out_of_top(lv, at_base)) { lv++; }
-    if (lv >= end) { return vec4f(0.0); }
-    let step_dir = vec3f(facing.xy, max(facing.z, 0.0));
-    let at = at_base + step_dir * (2.0 * floor_texel(lv, facing.z));
-    var sum = vec4f(0.0);
-    for (var turn = 0u; turn < 2u; turn++) {
-        let it = one_look(turn, lv, 1.0, at, true);
-        if (it.weight <= 0.0 || it.k == UNSEEN) { continue; }
-        sum += it.weight * tint_sample(it.k, at, under_share);
-    }
-    return sum;
-}
-
-// Blend colour and its coverage with the same level weights. Filling every
-// gap from the wider chart gave it a share even as its weight went to zero.
-fn tint_between(want: f32, rel: vec3f, n: vec3f, under_share: f32, fallback: vec3f) -> vec3f {
-    if (F.sky_charts == 0u || want >= 26.5) { return fallback; }
-    let a = tint_up(u32(want), rel, n, under_share);
-    let t = fract(want);
-    var res = a;
-    if (t > 0.0) {
-        let b = tint_up(u32(want) + 1u, rel, n, under_share);
-        res = mix(a, b, t);
-    }
-    if (res.a <= 0.01) { return fallback; }
-    return mix(fallback, res.rgb / res.a, smoothstep(0.05, 0.35, res.a));
-}
-
-// Light on a place in the open air. `rel` is seen from the eye, metres. In this order: what the charts hold of the sun and of
-// what stands around; then the colour and the light of the sky; then the sunlit ground around, on which the rest waits as two
-// colours; then the air between. The card gives every thread room for the most that any of them holds at once, whichever way
-// it goes, and the less that is the more threads run side by side while others wait for the charts.
+// Shade the visible surface, then integrate the air between it and the eye.
 fn in_the_open(rel: vec3f, n: vec3f, splat: u32, slide: f32, snow: f32, fresh: f32, at: vec2f) -> vec3f {
     var free = 1.0;
     if (dot(n, F.sun) > 0.0 && sun_is_up(rel) && (F.flags & NO_SHADOWS) == 0u) { free = sun_free(rel, n, 4u); }
-    let h = horizon_of(rel, n);
 
     let from_middle = rel - F.middle;
     let up = normalize(from_middle);
@@ -198,32 +131,20 @@ fn in_the_open(rel: vec3f, n: vec3f, splat: u32, slide: f32, snow: f32, fresh: f
     var open_sky = told_sky(textureSampleLevel(whole, level_, from_, 0, 0.0), textureSampleLevel(whole, level_, from_, 1, 0.0), textureSampleLevel(whole, level_, from_, 2, 0.0));
     open_sky.top += NIGHT;
     let sunward = normalize(F.sun - up * sun_mu + up * 1e-5);
-    let sky = sky_light(h, rel, n, sunward, open_sky);
+    let sky = sky_on(rel, n, sunward, open_sky);
     let wet = rained_on(n, up, sky.share) * (1.0 - snow);
     let colour = wet_colour(dry, wet);
     it.a = wet_rough(mix(it.a, 0.93, snow), wet);
-    // What the ground around throws back, from where the sun falls on it and from under the sky. Its colour is that of the charts from
-    // above (`tint_between`), or, with that switched off, half as this place and half as ground is on the whole. Obstacles whose shaded backs face this place
-    // have already been left out of `sky.bounce`, and shaded obstacles reflect the local sky dome rather than the
-    // sunset horizon hidden behind the hill, so they never glow warmer than the sky they block. Of that light little comes
-    // back (0.45 of it, and from ground no paler than 0.45), so that shade deepens towards the rock that casts it.
+    // Use the receiver colour to approximate light scattered by nearby ground.
     let local_sky = mix(max(sky_about(open_sky, 0.67), NIGHT), sky.light / max(sky.share * PI, 1e-3), smoothstep(0.02, 0.18, sky.share));
     let m = reflect(view, n);
     var mirrored = sky_that_way(open_sky, dot(m, up), dot(m, sunward)) * sky.share;
     var tint = mix(colour, GROUND_AROUND, 0.5) * F.bounce;
-    var again = vec3f(1.0);
-    let known = (F.flags & COLOURED_BOUNCE) != 0u && (sky.bounce + sky.ambient + sky.lit) > 1e-5;
-    let far_blend = far_away(rel);
-    if (known) {
-        let under_tint = clamp(max(max(max(sky.buried, h.under), h.shelter), 1.0 - smoothstep(0.0, 0.35, dot(n, up))), 0.0, 1.0);
-        let env = wet_colour(mix(tint_between(sky.tint_level, rel, n, under_tint, GROUND_AROUND), dry, far_blend), F.wet);
-        tint = mix(colour, env, 0.75) * F.bounce;
-        // In the shade light goes back and forth between this place and what stands around it: snow beside snow is softer for it, and rock beside
-        // snow stays dark. The light straight from the sky is not counted again.
-        again = 1.0 / max(1.0 - colour * env * (sky.ambient * 0.45), vec3f(0.35));
-    }
+    let known = (F.flags & COLOURED_BOUNCE) != 0u && (sky.bounce + sky.ambient) > 1e-5;
+    let far_blend = smoothstep(30000.0, 75000.0, max(length(rel), F.deep));
+    if (known) { tint = mix(colour, GROUND_AROUND, 0.25) * F.bounce; }
     let far_lit = mix(1.0, clamp(free + 0.35 * smoothstep(0.0, 0.35, sun_mu), 0.0, 1.0), far_blend);
-    let ground = tint * open * (sky.bounce * far_lit) + min(tint, vec3f(0.45)) * local_sky * (PI * 0.45 * sky.ambient) * again;
+    let ground = tint * open * (sky.bounce * far_lit) + min(tint, vec3f(0.45)) * local_sky * (PI * 0.45 * sky.ambient);
     if (known) { mirrored += ground * ((1.0 - sky.share) / PI); }
     var around = (sky.light + ground) / PI;
     if (snow > 0.0) {
@@ -231,7 +152,6 @@ fn in_the_open(rel: vec3f, n: vec3f, splat: u32, slide: f32, snow: f32, fresh: f
     }
     var light = lit_by(colour, n, it.a, view, open * free, around, mirrored);
     if (snow > 0.5 && fresh * free > 0.0 && F.snow_glints > 0.0) { light += open * free * (SNOW / PI) * max(dot(n, F.sun), 0.0) * smoothstep(0.5, 0.9, snow) * fresh * glints(splat, n, normalize(rel), 1.4 * length(rel) / F.focal); }
-    if (sky.lit > 0.0) { light += colour * tint * open * (sky.lit / PI) * glow_around(h.wide, h.close, rel, n); }
 
     // The air between. It is kept as a solid picture (haze.wgsl) and read along a straight line from one step to the next. But
     // high over the land nearly all of it lies in a thin layer just before the ground, inside a single step: from orbit the steps

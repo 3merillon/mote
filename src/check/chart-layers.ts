@@ -14,7 +14,6 @@ import { dot, gap, unit } from '../vectors.ts';
 import type { Check } from './hands.ts';
 import { must } from './tools.ts';
 
-
 const text = shaderText('chart'), AT = wordsOf(structLayout(text, 'Chart')) as Record<string, number>, WORDS = structLayout(text, 'Chart').size / 4;
 const SUN = constant(text, 'SUN_CHARTS'), ALL = constant(text, 'ALL_CHARTS');
 const NOT_DUE = 0xffffffff;
@@ -22,7 +21,7 @@ const NOT_DUE = 0xffffffff;
 /**
  * Where the eye and the sun are in each frame, and how high over the ground; `hurry` as in charts.ts. `leaps`: the eye has been put there, and `sudden`: the sun has.
  */
-export interface Step { readonly eye: Vec3; readonly sun: Vec3; readonly deep: number; readonly forecast?: Vec3 | null; readonly hurry?: number; readonly leaps?: boolean; readonly sudden?: boolean; readonly still?: boolean; readonly dark?: boolean; readonly snow?: number }
+export interface Step { readonly eye: Vec3; readonly sun: Vec3; readonly deep: number; readonly forecast?: Vec3 | null; readonly hurry?: number; readonly leaps?: boolean; readonly sudden?: boolean; readonly still?: boolean; readonly dark?: boolean }
 type Way = readonly [name: string, frames: number, at: (i: number) => Step];
 
 const PLACE = unit([0.3, 0.7, -0.6]), AHEAD = unit([-0.7, 0.3, 0]);
@@ -136,7 +135,7 @@ function holdsLeast(told: ArrayBuffer, deep: number): [number, number] {
     return least;
 }
 
-/** Charts that have the eye on them: half the edge of the smallest of the land, metres, how many there are of the land and the sky, and how many of the land were drawn before a larger one was there to say what shades it
+/** Charts that have the eye on them: half the edge of the smallest of the land, metres, how many there are of the land, and how many of the land were drawn before a larger one was there to say what shades it
  * from far off. `drawn` and `came`: for each place the frame in which the one there was drawn and that in which it first had the eye on it, or -1. `knows`: the frame whose ground it shows, its own or
  * that of the larger ones as they lay when it asked them, and `oldest` the oldest of those. */
 interface OnHand { readonly least: number; readonly many: number; readonly deaf: number; readonly oldest: number }
@@ -163,12 +162,13 @@ function onHand(told: ArrayBuffer, i: number, drawn: Int32Array, came: Int32Arra
 interface View { readonly of: string; readonly from: number; readonly to: number }
 /** Which pictures a program writes: the numbers of their bindings, from its own text. */
 function written(program: string): ReadonlySet<number> {
-    const text = ['chart-top', 'chart-land'].map((file) => shaderText(file)).find((one) => new RegExp(`fn ${program}\\(`).test(one)) ?? '';
+    const text = shaderText('chart-land');
+    if (!text.includes('fn ' + program + '(')) return new Set();
     return new Set([...text.matchAll(/@binding\((\d+)\) var \w+ : texture_storage/g)].map((found) => Number(found[1])));
 }
 
 /**
- * Plans the charts of the land and sky along each way, and calls `each` with what the shaders are told in each frame. The first two are drawn as well, and where a program would read a
+ * Plans the charts of the land along each way, and calls `each` with what the shaders are told in each frame. The first two are drawn as well, and where a program would read a
  * layer that it writes, `clash` hears of it: a card drops the whole frame for that.
  */
 export function followCharts(ways: readonly Way[], each: (way: string, i: number, step: Step, told: ReadonlyMap<string, ArrayBuffer>) => void, clash: (what: string) => void = () => { /* nobody asks */ }): void {
@@ -205,7 +205,7 @@ export function followCharts(ways: readonly Way[], each: (way: string, i: number
                 land.forecast = s.forecast ?? null;
                 land.hurry = s.hurry ?? 0;
                 told.clear();
-                land.plan(s.eye, s.sun, s.deep, made, leaps, s.snow ?? 0);
+                land.plan(s.eye, s.sun, s.deep, made, leaps);
                 now = `${name}, frame ${i}`;
                 land.draw(encoder, 1, () => ({}));
                 each(name, i, s, told);
@@ -219,7 +219,7 @@ export function followAll(clashes: string[] = []): Map<string, Followed[]> {
     let since = 0;
     followCharts(WAYS, (way, i, s, told) => {
         let of = kinds.get(way);
-        if (!of) kinds.set(way, of = [new Followed('land', 0, SUN, ALL), new Followed('sky', SUN, ALL - SUN, ALL)]);
+        if (!of) kinds.set(way, of = [new Followed('land', 0, SUN, ALL)]);
         since = s.leaps || s.sudden ? 0 : i === 0 ? ANOTHER : since + 1;
         const sudden = (s.hurry ?? 0) > 0 || since < ANOTHER;
         const lands = told.get('charts')!;
@@ -244,17 +244,16 @@ export async function chartLayerChecks(check: Check): Promise<void> {
         return `${drawn} drawings along ${WAYS.length} ways`;
     });
     await check('No program reads a layer of a chart that it writes', async () => {
-        const drawn = [...all().values()].reduce((sum, of) => sum + of[0]!.drawn + of[1]!.drawn, 0);
+        const drawn = [...all().values()].reduce((sum, of) => sum + of[0]!.drawn, 0);
         must(clashes.length === 0, `${clashes.length} times: ${clashes.slice(0, 3).join('; ')}`);
-        return `${drawn} drawings of the land and the sky`;
+        return `${drawn} drawings of the land`;
     });
     // Drawn over what still shows, a chart changes at once all that has changed since: the sun has gone on, or finer ground has come. On the way out to orbit shadows of whole mountains went on so.
     await check('No chart takes the place of one that shows while an eye goes its way', async () => {
         const said: string[] = [];
         for (const [way, of] of all()) {
             const report = `${way}: ${of.map((f) => `${f.name} ${f.steps} of ${f.drawn}`).join(', ')}`;
-            // While the sun is dragged the sky's are drawn faster than any can come in: the light of the sky goes on evenly with it.
-            const most = way.includes('dragged') || way.includes('a little later') ? [0, Infinity, 4] : [0, 3, 4];
+            const most = [0];
             must(of.every((f, k) => f.steps <= most[k]!), `${report}. ${of.flatMap((f) => f.first3).join('; ')}`);
             said.push(report);
         }
@@ -283,7 +282,7 @@ export async function chartLayerChecks(check: Check): Promise<void> {
             const ground = seen[HERE + BY_THEN]!.oldest - HERE, line = `${name} ${right}, ${all} and ${told_}`;
             said.push(line);
             if (name !== 'at rest') { oldest = Math.min(oldest, ground); if (ground < COARSE) wrong.push(`${name} the ground as it was ${ground} frames after`); }
-            if (right > most || all > most + 5 || told_ > most + 5 || !(least < 8 && many > 30)) wrong.push(`${line}, ${many} charts, the smallest ${2 * least} m wide`);
+            if (right > most || all > most + 5 || told_ > most + 5 || !(least < 8 && many === SUN)) wrong.push(`${line}, ${many} charts, the smallest ${2 * least} m wide`);
         }
         const what = 'frames until the smallest is right, until all are there, and until each of the land has heard of all larger ones';
         must(wrong.length === 0, `${what}: ${wrong.join('; ')}`);
@@ -369,20 +368,8 @@ export async function chartLayerChecks(check: Check): Promise<void> {
         return drawn + ' land charts, variable frame times, midnight, quick restart and manual override';
     });
 
-    // Seasonal colour must refresh across the sky charts while the direct shadow follows the sun.
-    await check('Charts keep up across every ring when the season or the sun is dragged and turned back', async () => {
-        const lastSky = new Int32Array(ALL - SUN);
-        let worstSky = 0;
-        const seasonWay: Way = ['season dragged', 160, (i) => step(1.7, 0, 0, { still: true, snow: i >= 60 && i < 150 ? i - 59 : i >= 150 ? 91 : 0 })];
+    await check('Sun charts keep up when the clock is dragged and turned back', async () => {
         const clashes: string[] = [];
-        followCharts([seasonWay], (_, i, __, told) => {
-            const lands = new Uint32Array(told.get('charts')!);
-            for (let k = SUN; k < ALL; k++) if (lands[k * WORDS + AT['room']!] !== NOT_DUE) lastSky[lands[k * WORDS + AT['lies']!]! & 0xff] = i;
-            if (i >= 75 && i < 150) {
-                for (let lv = 5; lv <= 11; lv++) worstSky = Math.max(worstSky, i - lastSky[lv]!);
-            }
-        }, (what) => clashes.push(what));
-
         let afterReverse = -1;
         const reverseWay: Way = ['sun dragged and turned back', 150, (i) => {
             const t = i < 60 ? 0 : i < 105 ? 0.0045 * (i - 60) : 0.0045 * (45 - (i - 105));
@@ -394,8 +381,8 @@ export async function chartLayerChecks(check: Check): Promise<void> {
             for (let k = 0; k < SUN; k++) if (lands[k * WORDS + AT['room']!] !== NOT_DUE) afterReverse = i - 105;
         }, (what) => clashes.push(what));
 
-        const report = 'Sky charts 5..11 waited ' + worstSky + ' frames, sunlight reversed after ' + afterReverse;
-        must(clashes.length === 0 && worstSky <= 18 && afterReverse >= 0 && afterReverse <= 2, `${report}${clashes.length ? `; ${clashes[0]}` : ''}`);
+        const report = 'Sunlight reversed after ' + afterReverse;
+        must(clashes.length === 0 && afterReverse >= 0 && afterReverse <= 2, `${report}${clashes.length ? `; ${clashes[0]}` : ''}`);
         return report;
     });
 }

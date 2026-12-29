@@ -97,8 +97,8 @@ export async function afarChecks({ gpu, renderer, camera, check, must, stand, se
     // Cells n times larger are what an eye n times further away gets. So one view, made with ever larger cells,
     // shows what a place looks like on the way to orbit, and its pixels can be compared one to one.
     await check('Rocks on rocks come early and keep their colour', async () => {
-        // On top of a boulder with rocks on it, where both faults the owner found would show. They begin when a rock is
-        // about twenty cells in radius, so the eye must be close and the picture large.
+        // The regression starts when a stone on top of a boulder reaches a radius
+        // of about twenty cells. Keep the camera close and the resolution high.
         await stand([0.1961130632, 0.5883476772, -0.7844658547], 0.8, 0, -1);
         renderer.resize(2560, 1440);
         let finer: Seen | null = null;

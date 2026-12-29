@@ -13,7 +13,7 @@ import type { Tools } from './light.ts';
 
 const SPOTS = constant(shaderText('check-rocks'), 'SPOTS');
 const NAMES = [...new Set([...ROCK_RULE.palette,...ROCK_RULE.plains,...ROCK_RULE.summits])].sort((a,b) => ROCKS[a].id-ROCKS[b].id);
-/** Each stop in the live picker, followed by the seven historical control regions. */
+/** One survey per active material, followed by the seven historical control regions. */
 const PLACES: readonly (readonly [number, number, number, number])[] = [
     ...NAMES.map(name => {
         const p = VISITS[name];
@@ -40,7 +40,8 @@ export async function rockChecks(t: Tools & { picture(): Promise<Vec3> }): Promi
         device.queue.writeBuffer(places, 0, new Float32Array(PLACES.flat()));
         const program = await computeProgram(gpu, 'check-rocks', { entry }), encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
         pass.setPipeline(program);
-        pass.setBindGroup(0, bind(gpu, program, entry === 'clay' ? null : ground.rockFigures, answers, entry === 'kinds' || entry === 'clay' ? null : places));
+        pass.setBindGroup(0, bind(gpu, program, entry === 'clay' ? null : ground.rockFigures, answers, entry === 'kinds' || entry === 'clay' ? null : places,
+            null,null,null,null,null,null,null,null,null,...(entry==='colours'||entry==='edges' ? ground.wood : [])));
         pass.dispatchWorkgroups(SPOTS / 64, cases);
         pass.end();
         device.queue.submit([encoder.finish()]);

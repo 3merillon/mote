@@ -41,6 +41,74 @@ async function onPage<T>(run: () => Promise<T>): Promise<T> {
 }
 
 export async function cockpitChecks(check: Check): Promise<void> {
+    await check('Cinematic pans filter jitter and keep their framing at different frame rates', () => onPage(async () => {
+        const cam = new Camera(), canvas = new EventTarget() as HTMLCanvasElement;
+        cam.attach(canvas);
+        const drag = (dx: number): void => {
+            canvas.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0, clientX: 0, clientY: 0 }));
+            canvas.dispatchEvent(Object.assign(new Event('pointermove'), { buttons: 1, clientX: dx, clientY: 0 }));
+        };
+        const angle = (): number => Math.atan2(-cam.view().ahead[0], cam.view().ahead[2]);
+        const home = (): void => cam.look([0, 0, 0], [0, 0, 1]);
+        const habits = cam.habits;
+        home();
+        drag(100);
+        const target = angle();
+        must(Math.abs(target) > 0.1, 'the drag missed the camera');
+        cam.cinematic(true);
+        let peak = 0;
+        for (const flight of ['level', 'free'] as const) {
+            cam.flight = flight;
+            for (const hz of [30, 60, 144]) {
+                home();
+                drag(100);
+                must(Math.abs(angle()) < 1e-8, 'mouse input jumped ahead of the frame');
+                for (let i = 0; i < 2 * hz; i++) {
+                    cam.step(1 / hz);
+                    if (i === hz / 2 - 1) {
+                        const t = 1 / cam.cinematic();
+                        must(Math.abs(angle() - target * (1 - (1 + t) * Math.exp(-t))) < 1e-6, 'pan depends on frame rate');
+                    }
+                }
+                must(Math.abs(angle() - target) < 1e-6, 'pan lost part of the drag');
+                home();
+                for (let i = 0; i < hz; i++) {
+                    drag(i % 2 ? -2 : 2);
+                    const before = angle();
+                    cam.step(1 / hz);
+                    peak = Math.max(peak, Math.abs(angle() - before) / Math.abs(target / 50));
+                }
+                drag(90);
+                home();
+                cam.step(0.1);
+                must(Math.abs(angle()) < 1e-8, 'a pending pan followed a teleport');
+            }
+        }
+        cam.flight = 'level';
+        home();
+        const lock = document as unknown as { pointerLockElement: unknown };
+        lock.pointerLockElement = canvas;
+        document.dispatchEvent(new Event('pointerlockchange'));
+        for (let i = 0; i < 6; i++) canvas.dispatchEvent(Object.assign(new Event('pointermove'),
+            { movementX: 12, movementY: -8, clientX: 32, clientY: 16 }));
+        must(Math.abs(angle()) < 1e-8, 'locked motion bypassed smoothing');
+        cam.step(1 / 60);
+        const aimed = cam.view().ahead;
+        must(Math.abs(angle()) > 1e-5, 'locked mouse did not move');
+        lock.pointerLockElement = null;
+        document.dispatchEvent(new Event('pointerlockchange'));
+        cam.step(0.1);
+        must(Math.hypot(...cam.view().ahead.map((x, i) => x - aimed[i]!)) < 1e-8, 'unlock left a pending pan');
+        await new Promise((done) => setTimeout(done, 100));
+        home();
+        drag(90);
+        cam.cinematic(false);
+        cam.step(0.1);
+        must(Math.abs(angle()) < 1e-8 && peak < 0.18, 'stale pan or unsmoothed jitter');
+        drag(100);
+        must(Math.abs(angle() - target) < 1e-6 && same(cam.habits, habits), 'normal controls changed');
+        return `30, 60 and 144 Hz in both flight modes, peak jitter step ${(100 * peak).toFixed(1)} % of direct input`;
+    }));
     // Checks that put keys into the camera's own set said that up and down work, while the page let neither of them through. So here the keys are pressed.
     await check('A key pressed on the page moves the eye the way the list says, up and down too, and the camera takes no other', () => onPage(async () => {
         const camera = new Camera(), STEERING = NAMES.filter((name) => ACTIONS[name].kind === 'hold' && name !== 'sun'), said: string[] = [];
@@ -147,7 +215,7 @@ export async function cockpitChecks(check: Check): Promise<void> {
         must(same(table(again), table(keys)), 'after a reload the keys are others');
         again.reset();
         must(same(table(again), table(new Keys())) && !again.changed, 'the usual keys did not come back');
-        // One action alone takes its usual key back, and whoever had it is not left without.
+        // Restoring one binding must leave the displaced action usable.
         const one = new Keys();
         one.give('forward', 0, 'KeyH');
         const { from, swapped } = one.give('home', 0, 'KeyW');
@@ -157,7 +225,7 @@ export async function cockpitChecks(check: Check): Promise<void> {
     });
 
     await check('What is shown on a key is what is printed there, and Y and Z do the same on every keyboard', async () => {
-        // Keyboards as they are printed, for a browser that does not say. Whatever is pressed first, what is shown must become that, and whoever is told to press Y presses the key with a Y on it.
+        // Without a layout map, learn printed letters from key presses. Check both orders of Y and Z.
         const plain = Object.fromEntries('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((l) => [`Key${l}`, l.toLowerCase()]));
         const boards: Record<string, Record<string, string>> = {
             American: plain, German: { ...plain, KeyY: 'z', KeyZ: 'y', Semicolon: '\u00f6' },
@@ -227,8 +295,9 @@ export async function cockpitChecks(check: Check): Promise<void> {
         const shelf = new Memory(), settings = new Settings(new Kept(shelf));
         for (const name of Object.keys(PRESETS) as Preset[]) { settings.set(name); must(settings.preset === name && new Settings(new Kept(shelf)).preset === name, `${name} did not come back`); }
         const look: Look = { ...DEFAULT_LOOK }, light = new Lighting(look, new Kept(shelf));
-        light.set({ bands: !look.bands, tone: 0.25, softness: 2 });
-        must(same(readLight(new Kept(shelf).get('light')), light.now) && look.tone === 0.25 && look.softness === 2 && light.now.bands !== DEFAULT_LOOK.bands && light.now.colouredBounce === DEFAULT_LOOK.colouredBounce, `the light came back as ${JSON.stringify(readLight(new Kept(shelf).get('light')))}`);
+        must(look.skyline && readLight({ bands: true }).skyline && !readLight({ skyline: false }).skyline, 'sky occlusion defaults on and respects explicit opt-out');
+        light.set({ bands: !look.bands, skyline: false, tone: 0.25, softness: 2 });
+        must(same(readLight(new Kept(shelf).get('light')), light.now) && !light.now.skyline && look.tone === 0.25 && look.softness === 2 && light.now.bands !== DEFAULT_LOOK.bands && light.now.colouredBounce === DEFAULT_LOOK.colouredBounce, `the light came back as ${JSON.stringify(readLight(new Kept(shelf).get('light')))}`);
         must(same(readLight({ bands: 'yes', tone: 7, colouredBounce: null, softness: 'very' }), { ...readLight(null), tone: 1 }), 'nonsense about the light was believed');
         settings.set({ inside: INSIDE[2], shadows: 'none' });
         must(settings.preset === undefined && same(new Settings(new Kept(shelf)).now, settings.now), 'a set of one\'s own did not come back');

@@ -113,7 +113,12 @@ fn emit_plain_row(job: Job, origin: vec3i, row: u32, busy: bool, rocky: bool, tu
                     land.y = rockiness_of(vec2f(between(rock_a, t.x), between(rock_b, t.y)), land.x);
                     more = more || more_here(job.level, land);
                 }
-                value += octave(own_at(own, x), steepness(job.level, land.x, land.y, 0.0));
+                var detail = octave(own_at(own, x), steepness(job.level, land.x, land.y, 0.0));
+//! tree-begin
+                let wood = fine_bark(origin,x,yz,job.level);
+                detail = detail*wood.y + wood.x;
+//! tree-end
+                value += detail;
             }
         }
         let v = nearest_half(clamp(value, -60.0, 60.0));

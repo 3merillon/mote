@@ -350,6 +350,365 @@ fn high_country(level: u32, relief: f32, height: f32) -> f32 {
     return smoothstep(0.38, 0.76, relief) * smoothstep(175.0, 1320.0, height);
 }
 
+//! tree-begin
+// Two halves of one cut. The fallen half turns over on impact. Express
+// both faces in metres in the same fibre coordinates, with opposite normals.
+struct Snag { a: vec4f, b: vec4f }
+struct Crosscuts { stump: vec4f, axis: vec4f, log: vec4f, slope: vec4f, fork: array<Snag,36> }
+@group(0) @binding(16) var<uniform> cuts: Crosscuts;
+fn crosscut(p: vec3f) -> vec3f {
+    let down = p.y<25000.0;
+    let delta = p-1000.0*select(cuts.stump.xyz,cuts.log.xyz,down);
+    if (any(abs(delta)>vec3f(8500.0))) { return vec3f(0.0,0.0,-20000.0); }
+    return section_axes(delta,down);
+}
+fn section_axes(delta: vec3f,down: bool) -> vec3f {
+    let axis = normalize(select(cuts.axis.xyz,cuts.slope.xyz,down));
+    let across = normalize(vec3f(axis.z,0.0,-axis.x));
+    let u = dot(delta,across);
+    let v = dot(delta,cross(axis,across));
+    let uv = select(vec2f(u,v),vec2f(-0.8*u+0.6*v,0.6*u+0.8*v),down);
+    return vec3f(uv,dot(delta,axis));
+}
+fn cambium(uv: vec2f) -> f32 {
+    let a = atan2(uv.y,select(1.0,uv.x,dot(uv,uv)>1.0));
+    let fold = 4.0*a+0.42*sin(3.0*a);
+    return 3150.0+136.0*cos(2.0*a)+112.0*sin(fold)+63.0*cos(7.0*a+0.8*sin(fold))+28.0*sin(17.0*a);
+}
+// An eccentric pith gives way to lobes which approach the bark. Vary
+// the radial growth rate in long wet and dry spells, never reversing it.
+fn growth_radius(uv: vec2f) -> f32 {
+    let w = smoothstep(0.0,3200.0,length(uv));
+    let p = uv - (1.0-w)*vec2f(315.0,-235.0);
+    let r = length(p)*(1.0-w*(cambium(uv)-3150.0)/3250.0);
+    let knots = 18.0*sin(0.005*p.x+sin(0.006*p.y))+11.0*sin(0.009*p.y-0.003*p.x);
+    return r+54.0*sin(0.006*r)+12.0*sin(0.017*r)+knots*smoothstep(0.0,360.0,r);
+}
+
+// Remove the kilometre-scale translation before adding sub-step detail.
+// Subtracting the face from the finished 53 km position loses entire years.
+fn section_at(s: Spot, down: bool) -> vec3f {
+    let centre = 1000.0*select(cuts.stump.xyz,cuts.log.xyz,down);
+    let base = vec3i(round((centre.y*TREE_UP+centre.x*TREE_NORTH+centre.z*TREE_EAST)/STEP));
+    let zero = tree_local(vec3f(base)*STEP).yxz-centre;
+    let d = tree_local(vec3f(s.at-TREE_ORIGIN-base)*STEP+s.rest).yxz+zero;
+    return section_axes(d,down);
+}
+
+// Local x measures distance from the cut, y height above its pitch,
+// z across the fall. No angle or branch searches outside its footprint.
+fn on_fall(p: vec3f) -> vec3f {
+    let d = p-cuts.log.xyz;
+    let t = -dot(d.xz,cuts.slope.xz);
+    return vec3f(t,d.y+t*cuts.slope.y,dot(d.xz,vec2f(cuts.slope.z,-cuts.slope.x)));
+}
+fn by_fall(q: vec3f) -> bool {
+    return all(abs(q-vec3f(12.0,2.0,0.0))<vec3f(20.0,10.0,13.5));
+}
+// Smooth unions between tapering runs give the broken fork its crotches.
+fn snag_at(q: vec3f, cell: f32) -> f32 {
+    let p = q + 0.12*sin(q.zxy*1.03+q*0.69)+0.043*cos(2.68*q+q.yzx);
+    var best = 50.0;
+    for (var i=0u;i<36u;i++) {
+        let part = cuts.fork[i];
+        let a = part.a;
+        let b = vec4f(part.b.xyz,abs(part.b.w));
+        let outside = max(min(a.xyz,b.xyz)-p,p-max(a.xyz,b.xyz));
+        if (any(outside>vec3f(max(a.w,b.w)+max(0.0,best)+0.85))) { continue; }
+        let delta = b.xyz-a.xyz;
+        let aa = dot(delta,delta);
+        let dr = b.w-a.w;
+        let near = dot(p-a.xyz,delta)/aa;
+        let t = clamp(near+dr*length(p-a.xyz-near*delta)*inverseSqrt(max(0.0001,aa*(aa-dr*dr))),0.0,1.0);
+        let x = mix(a,b,t);
+        let r = p-x.xyz;
+        var d = length(r)-x.w;
+        let k = 0.38*min(1.7,x.w);
+        if (d>best+0.85) { continue; }
+        let tangent = delta*inverseSqrt(aa);
+        let v = r-tangent*dot(r,tangent)+0.14*cross(tangent,r)*sin(0.8*q.x);
+        let f = dot(v,vec3f(2.7,4.1,-3.6))+0.52*sin(1.83*q.x);
+        let ridge = 0.54*sin(f)+0.46*cos(dot(v,vec3f(-4.6,1.8,3.7)));
+        let phi = dot(v,vec3f(5.4,9.3,12.1))+1.85*ridge+0.33*sin(5.1*f);
+        let seam = 1.0-smoothstep(0.02,0.55,abs(sin(phi)));
+        if (part.b.w<0.0) {
+            let splinter = 0.42*ridge+0.27*sin(phi)+0.22*sin(1.81*phi);
+            d=max(d,dot(p-b.xyz,tangent)-b.w*splinter);
+        }
+        // Blend already grooved surfaces. Interpolating their axes instead
+        // pinches the fibres at the fork, and fading them leaves bald spots.
+        let scale = min(1.0,x.w);
+        let lifted = 0.21*ridge*(1.0-smoothstep(0.09,0.44,cell));
+        let groove = (0.098*seam-0.06*sin(phi))*(1.0-smoothstep(0.032,0.14,cell));
+        d += scale*(groove-lifted);
+        let blend = max(0.0,1.0-abs(d-best)/k);
+        best = min(best,d)-0.25*k*blend*blend;
+    }
+    return best;
+}
+
+// Iron-rich sap escapes from the bark at the braces and lower fork.
+// All distances are horizontal, so each run drapes over the terrain.
+fn sap_fan(p: vec2f, span: f32, phase: f32) -> vec3f {
+    if (dot(p,p)>span*span) { return vec3f(0.0); }
+    let u = p*(14.0/span);
+    let w = 0.65*sin(0.97*u.yx+0.36*u+phase)+0.26*sin(2.4*u+1.72*u.yx);
+    let q = u + smoothstep(0.0,2.6,length(u))*(w+0.087*sin(6.45*u.yx+3.4*w)+0.037*sin(15.1*u));
+    let r = max(0.01,length(q));
+    let a = atan2(q.y,select(0.01,q.x,r>0.011))+phase;
+    let theta = 7.0*a+0.65*sin(3.0*a+phase)+0.72*sin(2.0*a-0.16*r);
+    let sector = floor(theta/6.283185+0.5);
+    let id = sector*0.897598+phase;
+    let turn = sin(2.0*id+3.6*sin(id));
+    let length_ = 9.55+3.1*turn+0.75*sin(5.0*id);
+    let tip = 1.0-smoothstep(0.62*length_,length_,r);
+    let taper = 0.58+0.13*sin(3.0*id+0.8*r)-0.028*r;
+    let arms = smoothstep(1.6+turn,6.1+turn,r);
+    let twig = smoothstep(5.0+turn,9.0+turn,r);
+    let v = (theta-6.283185*sector)*r/7.0;
+    let child = abs(v)-r*arms*(0.14+0.064*cos(3.0*id+1.1*r));
+    let d = abs(abs(child)-(0.083+0.028*sin(2.8*r+id))*r*twig);
+    let radius = max(0.046,taper*(1.0-0.34*arms-0.32*twig))*(0.91+0.21*sin(3.1*r+id)+0.084*cos(10.0*r));
+    let across = d/radius;
+    let crust = 1.0-smoothstep(0.66,1.55,across);
+    let centre = 1.0-smoothstep(0.11,0.65,across);
+    let lip = 1.0-smoothstep(0.03,0.36,abs(across-0.69));
+    return vec3f(crust,centre,lip)*tip*(1.0-smoothstep(0.87*span,span,length(p)));
+}
+fn seepage(p: vec3f) -> vec3f {
+    if (abs(p.y)>15000.0) { return vec3f(0.0); }
+    let q = on_fall(p*0.001);
+    let h = q.y+3.12-0.051*clamp(q.x,0.0,24.0);
+    if (h>1.38 || h< -6.0 || abs(q.x-12.0)>22.0 || abs(q.z)>19.0) { return vec3f(0.0); }
+    // Keep the entire end grain and its foreground clear, even when the
+    // local ground climbs back up across the butt of the branch.
+    let clearance = smoothstep(2.1,4.4,length(vec2f(max(abs(q.z)-0.3,0.0),max(q.x,0.0))));
+    let brace = sap_fan(q.xz-vec2f(6.6,-3.41),13.3,0.63);
+    let flank = sap_fan(q.xz-vec2f(3.4,1.5),15.0,1.87);
+    let fork = max(sap_fan(q.xz-vec2f(20.0,-5.1),8.7,2.8),sap_fan(q.xz-vec2f(24.0,5.9),10.3,4.6));
+    let contact = max(max(brace,flank),fork*0.88);
+    let side = smoothstep(1.05,2.9,abs(q.z)+0.36*max(q.x-1.0,0.0));
+    return contact*clearance*side*(1.0-smoothstep(0.44,1.38,h))*smoothstep(-6.0,-4.0,h);
+}
+
+// The crown rises out of a dry basin. Subtract the integer origin first,
+// so the last few centimetres of wood stay fixed even on the highest twig.
+fn timber_at(s: Spot) -> vec4f {
+    if (!near_tree_grid(s.at)) { return vec4f(0.0); }
+    let p = tree_local(vec3f(s.at-TREE_ORIGIN)*STEP+s.rest);
+    let edge = min(121000.0-abs(p.y),77000.0-abs(p.z));
+    var amount = smoothstep(30.0,2200.0,p.x)*smoothstep(0.0,5500.0,edge);
+    // Let sediment reclaim the underside of the grounded arm.
+    if (abs(p.x)<15500.0) {
+        let q = on_fall(p.yxz*0.001);
+        if (by_fall(q)) {
+            let t = clamp(q.x,0.0,24.0);
+            let edge_ = max(abs(q.x-12.0)-15.0,abs(q.z)-11.0);
+            let foot = 1.0-smoothstep(0.0,1.9,edge_);
+            amount = max(amount,foot*smoothstep(-3.18+0.051*t,-2.88+0.051*t,q.y));
+        }
+    }
+    return vec4f(p,amount);
+}
+
+// Radial and vertical distances change slowly in fibre space, so flutes
+// sweep out along the arms and up the stem without an azimuth seam.
+fn bark_space(p: vec3f) -> vec3f {
+    let span = sqrt(dot(p.yz,p.yz)+24000000.0);
+    let twist = 0.008*sin(0.00053*p.x+0.00024*span)+0.0024*sin(0.0021*p.x-0.0013*span);
+    let fan = (p.yz+twist*vec2f(-p.z,p.y))*(0.071+19200.0/span);
+    return vec3f(p.x*0.081,fan) + 4.4*sin(0.008*p.zxy+0.005*p.yzx);
+}
+
+// Four slabs share a transform for mechanics, pigment, fibre coordinates
+// and growth weights. Clamp within each slab to avoid filtering across them.
+@group(0) @binding(12) var vein_atlas : texture_3d<f32>;
+@group(0) @binding(13) var vein_sample : sampler;
+fn branch_uv(p: vec3f) -> vec3f {
+    let q = p.yxz*0.001;
+    let bent = q+0.24*sin(q.yzx*1.32+0.43*q.zxy);
+    let uv = (bent+vec3f(128.0,12.0,72.0))/vec3f(224.0,160.0,576.0);
+    return vec3f(uv.xy,clamp(uv.z,0.003,0.25-0.003));
+}
+// The spring deposits a limestone rind along the walls of the low halls.
+// Use this same boundary for the geometry, mineral colour and fine joints.
+fn spring_deposit(q: vec3f) -> f32 {
+    if (q.y>17.0 || q.y<4.0 || q.z<0.0 || q.z>19.0 || abs(q.x)>10.0) { return 0.0; }
+    let fold = 0.36*sin(2.3*q.x+1.6*q.z)+0.19*sin(3.9*q.y-0.64*q.z);
+    let wall = abs(q.x+0.23*q.y-2.4);
+    let first = max(max(wall-6.0,abs(q.y-10.3)-4.2),abs(q.z-10.5)-4.8);
+    return 1.0-smoothstep(-0.58,1.35,first+fold);
+}
+fn branch_fabric(p: vec3f) -> vec4f {
+    let base = textureSampleLevel(vein_atlas,vein_sample,branch_uv(p),0.0);
+    return mix(base,vec4f(0.45,0.68,0.30,0.11),spring_deposit(p.yxz*0.001));
+}
+
+// The mineral follows the skeleton through each change of host rock.
+// Coarse filtering is sufficient for the ridge. In the last few metres
+// hardware subtexel precision on a 2 km grid would step the grooves.
+fn vein_map(uv: vec3f, fine: bool) -> vec4f {
+    if (!fine) { return textureSampleLevel(vein_atlas,vein_sample,uv,0.0); }
+    let pos = uv*vec3f(textureDimensions(vein_atlas))-0.5;
+    let i = vec3i(floor(pos));
+    let t = fract(pos);
+    let x = vec3i(1,0,0);
+    let y = vec3i(0,1,0);
+    let j = i+vec3i(0,0,1);
+    let a = mix(textureLoad(vein_atlas,i,0),textureLoad(vein_atlas,i+x,0),t.x);
+    let b = mix(textureLoad(vein_atlas,i+y,0),textureLoad(vein_atlas,i+y+x,0),t.x);
+    let c = mix(textureLoad(vein_atlas,j,0),textureLoad(vein_atlas,j+x,0),t.x);
+    let d = mix(textureLoad(vein_atlas,j+y,0),textureLoad(vein_atlas,j+y+x,0),t.x);
+    return mix(mix(a,b,t.y),mix(c,d,t.y),t.z);
+}
+
+// X is the mineral fraction. YZW are transverse distances in metres
+// for fluting the main strand, its split and the looping runner.
+struct Growth {
+    strand: vec4f, // amount and three transverse distances
+    mineral: vec3f, // iron, gneiss, serpentinite
+}
+fn lode(q: vec3f, fabric: vec4f, fine: bool) -> Growth {
+    if (q.y<12.0) { return Growth(); }
+    // Register the diagram to the same bends as old_tree. Do not use
+    // the closest segment's tangent, which jumps at a fork.
+    let bend = q + vec3f(0.86,0.39,0.85)*sin(0.24*q.yzx+0.17*q.zxy);
+    let uv = branch_uv(bend.yxz*1000.0);
+    let path = textureSampleLevel(vein_atlas,vein_sample,uv+vec3f(0,0,0.75),0.0);
+    let total = dot(path.xyz,vec3f(1.0));
+    let share = smoothstep(0.45,0.98,total)*(1.0-smoothstep(0.0,0.22,path.w));
+    if (share<=0.0) { return Growth(); }
+    let mineral = path.xyz/total;
+    let map = vein_map(uv+vec3f(0,0,0.5),fine);
+    let radius = map.w*16.0;
+    let offset = (map.xyz*2.0-1.0)*(radius+2.0);
+    let tide = sin(dot(q,vec3f(0.13,0.085,0.091)));
+    let turn = 0.83+0.71*tide+0.12*sin(dot(q,vec3f(0.41,-0.32,0.28)));
+    let axis = vec2f(cos(turn),sin(turn));
+    let across = dot(axis,offset.xz)+0.38*offset.y;
+    let side = dot(vec2f(-axis.y,axis.x),offset.xz)-0.39*offset.y;
+    let fork = side+0.35*radius*tide;
+    let split = abs(fork)+0.10*radius;
+    // A slimmer runner loops away from the main ribbon, then rejoins
+    // it. It uses the same cross section through every host mineral.
+    let coil = 0.36*q.y+0.29*q.x-0.19*q.z+1.26*tide;
+    let runner = across+0.54*radius*sin(coil)+0.32*side;
+    let width = min(min(abs(across),split),2.3*abs(runner)+0.07*radius);
+    let ribbon = 1.0-smoothstep(0.14+0.04*radius,0.57+0.20*radius,width);
+    let tips = 1.0-smoothstep(0.69,1.55,radius);
+    // The vein broadens to fill the tips and the organ pipe limbs.
+    let basalt = smoothstep(0.60,0.78,fabric.z)*smoothstep(0.64,0.88,fabric.x);
+    let pipes = smoothstep(0.87,0.985,fabric.z);
+    let seam = max(max(tips,ribbon),max(pipes,0.72*basalt));
+    let amount = share*smoothstep(12.0,25.0,q.y)*seam;
+    return Growth(vec4f(amount,1000.0*vec3f(across,fork,runner)),mineral);
+}
+
+// Gneiss breaks into folded sheets. Smooth serpentinite cords curl
+// around the same longitudinal strand. Share their crests with pigment.
+fn vein_crests(v: vec4f) -> vec2f {
+    let p = v.yzw*0.001;
+    let fold = 8.3*p.x+1.2*sin(2.4*p.y+1.8*p.z)+0.6*p.z;
+    let rope = 4.4*p.x+1.7*sin(1.6*p.z-0.7*p.y)+0.57*p.y;
+    return vec2f(smoothstep(-0.46,0.33,sin(fold)),0.5+0.5*cos(rope));
+}
+
+// Centred hexagon in a staggered lattice. X measures distance inside the
+// face in cell widths. Y is constant within each column, including its cap.
+fn pipe_face(q: vec3f, strand: vec4f) -> vec2f {
+    let grid = vec2f(1.0,1.7320508);
+    // Bend the whole lattice, so adjacent columns share their walls.
+    // Broad sweeps turn across the bough. Smaller bends follow the grain.
+    let turn = 0.165*q.y+dot(q.xz,vec2f(0.024,-0.021));
+    let sweep = vec2f(3.56*cos(turn),2.52*sin(turn));
+    let curl = 0.20*sin(0.00058*strand.yz + vec2f(0.69,-0.76)*q.y);
+    let uv = (q.xz+sweep+curl+0.057*sin(q.zx*1.47+q.y*0.4))/0.83;
+    let a = uv-grid*round(uv/grid);
+    let b = uv-grid*(round(uv/grid-0.5)+0.5);
+    let pos = select(a,b,dot(b,b)<dot(a,a));
+    let id = vec2i(round(2.0*(uv-pos)/grid));
+    let edge = 0.5-max(abs(pos.x),dot(abs(pos),vec2f(0.5,0.8660254)));
+    return vec2f(edge,f32(hash2(u32(id.x),u32(id.y)) & 1023u)/1023.0);
+}
+
+fn stone_lens(s: Spot, arm: f32) -> f32 {
+    let broad = noise_in(s,17u,8842u);
+    let pods = noise_in(s,14u,8843u);
+    return max(arm,smoothstep(0.155,0.45,broad + 0.62*pods));
+}
+// Tilted banks break along two steep sets of joints and a softer bed.
+// Their joints get narrower in the next exposure, down to hand scale.
+fn flagstone(p: vec3f, wave: f32) -> f32 {
+    let q = p/wave;
+    let warped = q.x+0.24*q.y-0.37*q.z+0.49*sin(1.31*q.z+0.72*q.y)+0.19*sin(1.54*q.x-q.z);
+    return smoothstep(-0.38,0.32,sin(warped*4.0+0.71*cos(q.y+2.1*q.z)))-0.5;
+}
+fn stone_joint(p: vec3f, level: u32) -> f32 {
+    let u = p/(9.0*cell_size(level));
+    let v = vec3f(dot(u,vec3f(1.21,0.23,0.14)),dot(u,vec3f(0.21,0.81,-0.45)),dot(u,vec3f(-0.17,0.47,0.86)));
+    let bent = v+0.32*sin(1.37*v.yzx+0.74*v.zxy)+0.11*cos(2.6*v.xyz);
+    let f = abs(fract(bent+0.11*cos(4.1*bent.yzx+1.6*bent.xyz))-0.5);
+    let d = min(min(f.x,f.y),f.z);
+    return 1.0 - smoothstep(0.008,0.108,d);
+}
+
+// One fibre scale per octave. The same split seen in the surface colour
+// cuts into the field, with a broader pale shoulder on the raised plate.
+fn bark_split(q: vec3f, level: u32) -> vec2f {
+    let cell = q / (16.0*cell_size(level)) + 0.31*vec3f(5.1,3.8,7.7)*f32(level);
+    let t = cell + 0.13*sin(1.71*cell.zxy+0.69*cell.yzx);
+    let g = noise(vec3i(floor(t)),fract(t),8710u+level);
+    let furrow = 1.0-smoothstep(0.01,0.174,abs(g+0.055));
+    return vec2f(furrow-0.23, g);
+}
+
+// A bundle of longitudinal ribs. Within a strand the transverse
+// coordinate changes rapidly across the grain and slowly along it.
+fn vein_bark(vein: vec4f, level: u32) -> vec2f {
+    let v = vein.yzw;
+    let across = min(abs(v.x),min(abs(v.y)+160.0,2.3*abs(v.z)+90.0));
+    return bark_split(vec3f(across,0.19*v.y,0.11*v.x),level);
+}
+
+// Add x cells of wood detail and retain y of the ordinary terrain.
+fn bark_relief(s: Spot, level: u32) -> vec2f {
+    if (level<14u || level>25u || !near_tree_grid(s.at)) { return vec2f(0.0,1.0); }
+    let tree = timber_at(s);
+    if (tree.w<=0.0) { return vec2f(0.0,1.0); }
+    let face = crosscut(tree.yxz);
+    if (abs(face.z)<72.0 && length(face.xy)<3600.0) {
+        // Shallow beds of harder silica stand proud of the flat face.
+        let wave = 16.0*cell_size(level);
+        let flat = (1.0-smoothstep(32.0,72.0,abs(face.z)))*smoothstep(0.0,64.0,cambium(face.xy)-length(face.xy));
+        let relief = 0.027*cos(6.283185*growth_radius(section_at(s,tree.x<25000.0).xy)/wave);
+        return vec2f(relief*flat,1.0-flat);
+    }
+    let fabric = branch_fabric(tree.xyz);
+    let growth = lode(tree.yxz*0.001,fabric,true);
+    let vein = growth.strand;
+    let amount = select(0.42,0.84,(level & 1u)==0u);
+    let plates = stone_joint(tree.xyz,level);
+    var surface = 0.0;
+    // A replaced tip has no underlying wood exposed. Evaluate both
+    // types of grain only where the mineral is growing into the host.
+    if (vein.x<1.0) {
+        let split = bark_split(bark_space(tree.xyz),level);
+        let shelf = flagstone(tree.xyz,12.0*cell_size(level));
+        let tough = max(0.79*stone_lens(s,0.0),fabric.x);
+        let wood = (0.16+0.72*fabric.w+0.44*fabric.z)*(split.x-0.45*split.y);
+        surface = wood+tough*(1.05*plates-0.68)+0.82*fabric.y*shelf;
+    }
+    if (vein.x>0.0) {
+        let bark = vein_bark(vein,level);
+        let flutes = 1.51*bark.x-0.83*bark.y+0.29*plates-0.19;
+        let sheets = 0.73*bark.x-0.45*bark.y+0.77*plates-0.24+0.86*flagstone(tree.xyz,13.0*cell_size(level));
+        let cords = 1.03*bark.x-1.21*bark.y-0.16;
+        surface = mix(surface,dot(growth.mineral,vec3f(flutes,sheets,cords)),vein.x);
+    }
+    return vec2f(tree.w*amount*clamp(surface,-0.95,0.94),1.0);
+}
+
+//! tree-end
 fn octave(n: f32, steep: vec2f) -> f32 {
     let ridge = 0.34 - abs(n) * 1.5;
     return 8.0 * steep.x * mix(n, ridge, steep.y);

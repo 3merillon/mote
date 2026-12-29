@@ -1,10 +1,8 @@
 /**
- * WHY: level flight is under the pilot's own hand. Two rules came before this one and both were felt. The first turned the way aside from whatever lay up to 0.8 s ahead, kept up to 12 m of height
- * for speed, and threw the eye up before every slope; the second braked early and softly, and a flight past the back of a mountain no longer did what the keys said: "mushy, we should be
- * in control". So here the motion is what the keys say, and one thing only may change it: rock that would be hit in the next moment. It takes away the part of the motion that goes into it.
- *
- * Down onto the ground that is a stop. Along it the eye glides on, and ground that rises lifts it as steeply as it is. A wall leaves the part along it. Further off nothing brakes, nothing
- * turns, and nothing keeps a height, but for the little that late answers need. What is known of the ground is the same as in approach.ts, whose rules free flight goes by.
+ * Resolve level flight against nearby terrain. Project motion along a wall,
+ * stop a descent at the floor and climb only as much as the slope requires.
+ * Steering towards distant obstacles caused unwanted lateral motion and
+ * delayed descents behind ridges. Free flight uses approach.ts.
  */
 import type { Vec3 } from '../camera.ts';
 import { along, dot } from '../vectors.ts';

@@ -494,6 +494,7 @@ fn split(at: u32, wide: f32, seed: u32, come: f32, broken: f32) -> vec2f {
     let h = hash2(at / w, seed);
     return vec2f(abs(f32(at % w) / f32(w) - mix(0.22, 0.78, unit(h))) * wide, smoothstep(0.35, 1.0, unit(hash(h)) + 0.9 * come + 0.9 * broken));
 }
+// Of the two upright families the one whose planes run down the slope.
 fn down_way(ways: Ways, n: vec3f) -> vec3i { return select(ways.b, ways.a, abs(dot(vec3f(ways.a), n)) < abs(dot(vec3f(ways.b), n))); }
 
 // One set of coordinates for the exposed minerals in both the distance field
