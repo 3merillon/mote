@@ -1,7 +1,8 @@
 /**
  * Exercise approach, landing and release of the movement keys. The terrain
  * in pretend.ts supplies independent reference heights for each frame.
- * Check that vertical input stays vertical regardless of roll or wheel speed.
+ * Check that Up and Down keep to the vertical in level flight, and to the
+ * camera's own up in free flight, whatever the roll or the wheel speed.
  */
 import { Camera, type Vec3 } from '../camera.ts';
 import { HIGHEST_LAND, RADIUS } from '../world/ground.ts';
@@ -9,6 +10,7 @@ import { gaze, PLACES } from '../world/places.ts';
 import type { Check } from './hands.ts';
 import { pilot, type Pretend } from './pretend.ts';
 import { dice, must } from './tools.ts';
+import { along, dot, minus, unit } from '../vectors.ts';
 
 
 /** Metres from the line through the middle of the world and the place it began, along the ground. */
@@ -39,7 +41,7 @@ export async function landingChecks(check: Check): Promise<void> {
                 camera.pitch = -0.6;
                 camera.roll(1.4);
                 for (let i = 0; i < 60; i++) world.frame();
-                const start = [...camera.eye] as Vec3;
+                const start = [...camera.eye] as Vec3, own = flight === 'free' ? camera.view().up : unit(start);
                 camera.held.add(key);
                 forward.held.add('KeyW');
                 if (fast) { camera.held.add('ShiftLeft'); forward.held.add('ShiftLeft'); }
@@ -50,10 +52,10 @@ export async function landingChecks(check: Check): Promise<void> {
                     world.frame();
                 }
                 const pace = Math.hypot(...forward.wants);
-                const rise = (Math.hypot(...camera.eye) - Math.hypot(...start)) * (key === 'Space' ? 1 : -1);
+                const went = minus(camera.eye, start), rise = dot(went, own) * (key === 'Space' ? 1 : -1), aside = Math.hypot(...along(went, 1, own, -dot(went, own)));
                 const speed = Math.hypot(...camera.motion), off = Math.abs(speed / pace - 1);
-                must(rise > 0 && off < 0.04 && asideOf(camera.eye, start) < 0.001,
-                    `${flight}, ${high} m up, wheel ${wheel}, ${key}${fast ? ' + Shift' : ''} gave ${speed.toFixed(2)} m/s for a pace of ${pace.toFixed(2)}`);
+                must(rise > 0 && off < 0.04 && aside < 0.001 + 0.002 * rise,
+                    `${flight}, ${high} m up, wheel ${wheel}, ${key}${fast ? ' + Shift' : ''} gave ${speed.toFixed(2)} m/s for a pace of ${pace.toFixed(2)}, ${rise.toFixed(3)} m its way and ${aside.toFixed(4)} m aside`);
                 worst = Math.max(worst, off);
                 fastest = Math.max(fastest, speed);
             }
@@ -67,9 +69,8 @@ export async function landingChecks(check: Check): Promise<void> {
         for (const [ground, hills, make] of ROUGH) for (const [wheel, shift] of WHEELS) {
             const beat = flights % 3 === 0 ? 30 : 60;
             const { camera, world } = pilot(1000, hills, 7 + flights * 3.7, make);
-            // Whatever way the camera looks, and however it is rolled.
-            camera.pitch = Math.sin(flights) * 1.3;
-            camera.roll(flights * 0.7);
+            // Looking level, in a free flight too: there these keys go the camera's own way.
+            camera.turn(flights * 0.7);
             for (let i = 0; i < 12; i++) world.frame(1 / beat);
             camera.speed = wheel;
             camera.held.add('KeyC');
@@ -100,7 +101,7 @@ export async function landingChecks(check: Check): Promise<void> {
             all.rest = [Math.min(all.rest[0]!, rest), Math.max(all.rest[1]!, rest)];
             flights++;
         }
-        return `${flights} times from 1 km over boulders, mountains, and the brink and the foot of a cliff, at 40 m/s to 2000 with Shift, 60 and 30 pictures a second, with any roll: at most ${all.aside.toFixed(5)} m aside, `
+        return `${flights} times from 1 km over boulders, mountains, and the brink and the foot of a cliff, at 40 m/s to 2000 with Shift, 60 and 30 pictures a second, looking level: at most ${all.aside.toFixed(5)} m aside, `
             + `never up by more than ${all.up.toFixed(5)} m, down in ${all.quickest.toFixed(1)} to ${all.slowest.toFixed(1)} s, then at rest ${all.rest[0]!.toFixed(2)} to ${all.rest[1]!.toFixed(2)} m up`;
     });
 

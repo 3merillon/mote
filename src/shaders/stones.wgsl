@@ -39,9 +39,18 @@ struct List {                   // of one brick being made: the job that makes i
     lost  : u32,
     kids  : u32,                // of a brick that is split: the first list of its children, and how many, from bit 16
     stones : array<Stone, ROOM_>,
+    shape_count : u32,          // what was dug out or put in there: edit-find.wgsl. In the order in which it came. NONE, until edit-crowd.wgsl was here: more than there is room for
+    worked : u32,               // is any of them worked into its field? `CROWDED`: many of them, edit-crowd.wgsl
+    eighths : u32,              // where a shape further down asks for finer bricks, though the ground does not come near. From bit 8, and from bit 16: `moves_of`. Bit 24: `BEGINS`
+    role : u32,                 // of a piece that has come loose: `NOTHING`, edits.wgsl
+    shapes : array<Edit, ROOM_SHAPES>,
 }
+const ROOM_SHAPES = 48u;
+// How far the faces of what was dug or put there can still go in finer levels, cells: into the ground, and out of it. edit-find.wgsl.
+const MOVES_IN = 32.0;
+fn moves_of(eighths: u32) -> vec2f { return vec2f(vec2u(eighths >> 8u, eighths >> 16u) & vec2u(255u)) / MOVES_IN; }
 
-struct Part { lean : array<i32, 3>, low : array<i32, 3>, high : array<i32, 3> }     // of a chunk: its normals summed up, and how far its splats reach
+struct Part { lean : array<i32, 3>, low : array<i32, 3>, high : array<i32, 3>, shows : i32 }        // of a chunk: its normals summed up, how far its splats reach, and `shows_in` summed up
 const BEDS_KEPT = 16u;          // of each kind, round the one that the ground cuts in the brick's middle
 struct Made {                   // what refine.wgsl and the steps of emit.wgsl leave for each other, of each brick being made
     // The waves of the land that are long beside the brick, at its corners. See `Land`, field.wgsl: relief, dryness, tone, folds; the
@@ -56,12 +65,12 @@ struct Made {                   // what refine.wgsl and the steps of emit.wgsl l
     // may be pulled and slide: of those with a shape of their own, then of the larger ones. Two threads write the two halves, and
     // one part of a vector cannot be written alone on every card.
     touching : array<array<u32, 2>, 64>,
-    chunks : array<u32, 8>,
-    parts : array<Part, 8>,
+    chunks : array<u32, PER_PAGE>,
+    parts : array<Part, PER_PAGE>,
     count : u32,                // of its splats
     rock  : u32,                // 1: has beds. 2: with a fault in them
     deep  : f32,                // how deep the ground in its middle lies in the beds, metres
-    spare : u32,
+    apart : f32,                // how many times further apart its splats lie than its cells, for want of room
     hollows : array<vec4f, 8>,  // `hollow_in`, scree.wgsl
 }
 // What a brick keeps of its stones once it is split, so that nobody needs its field for them (field.wgsl).

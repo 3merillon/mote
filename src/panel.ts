@@ -114,6 +114,7 @@ export class Panel {
                     'Lighting preferences (sky colour bands, sky occlusion, tone curve, ground bounce, shadow softness and shade lift)',
                     'All remapped keys, learned keyboard letters, mouse speed, mouse inversion and saved flight mode',
                     'Panel state and URL overrides (?room, ?height, ?at)',
+                    'Everything that was dug and built',
                     'The opening view at its own time of day, midyear, automatic weather and default snow settings',
                 ],
                 action: 'Reset all and reload',
@@ -360,7 +361,8 @@ export function askConfirm(spec: ConfirmSpec, onConfirm: () => void): void {
             dialog.close();
             run?.();
         });
-        dialog.addEventListener('close', () => { pendingConfirm = null; });
+        // It is told of a little later, and by then something else may be asked already.
+        dialog.addEventListener('close', () => { if (!dialog.open) pendingConfirm = null; });
     }
     byId('confirm-title').textContent = spec.title;
     byId('confirm-lead').textContent = spec.lead;

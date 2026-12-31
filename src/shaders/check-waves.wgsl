@@ -1,4 +1,4 @@
-//! uses field forest stones
+//! uses field edits forest stones
 // WHY: for `npm run check` only. The waves of the ground's colour come to a splat in two ways: those that are long beside its brick
 // from sums made at the brick's corners (`FINE`, emit.wgsl), the others worked out at the splat (`grain_at`, field.wgsl). Which go where
 // changes with the level, and once at the two finest levels one or two went nowhere: part of the rock's pattern went out as you
@@ -28,7 +28,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
     let turn = atomicAdd(&counts[n.level - FIRST], 1u);
     if (turn >= MOST_OF_EACH) { return; }
     let k = i * (pages[e].count / 4u);
-    let splat = table[chunks_from(F) + e * 8u + k / CHUNK] * CHUNK + k % CHUNK;
+    let splat = table[chunks_from(F) + e * PER_PAGE + k / CHUNK] * CHUNK + k % CHUNK;
     let h = cell_size(n.level);
     let spot = Spot(corner_of(n.at, n.level), unpack_place(place[splat]) * 16.0 * h);
     var s : Sample;

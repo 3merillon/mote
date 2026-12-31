@@ -10,7 +10,7 @@ export const plus = (a: Vec3, s: number, b: Vec3): Vec3 => [a[0] + s * b[0], a[1
 /** `a` so many times and `b` so many times. */
 export const along = (a: Vec3, s: number, b: Vec3, t: number): Vec3 => [a[0] * s + b[0] * t, a[1] * s + b[1] * t, a[2] * s + b[2] * t];
 export const unit = (a: Vec3): Vec3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-/** How far apart two places are. This and the next run for dozens of charts in every frame: no small arrays in them. */
+/** How far apart two places are. This and the next run for dozens of things in every frame: no small arrays in them. */
 export const gap = (a: Vec3, b: Vec3): number => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
 /** How far `a` lies from `b` along `c`. */
 export const further = (a: Vec3, b: Vec3, c: Vec3): number => (a[0] - b[0]) * c[0] + (a[1] - b[1]) * c[1] + (a[2] - b[2]) * c[2];

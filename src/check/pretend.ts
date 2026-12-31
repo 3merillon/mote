@@ -43,6 +43,8 @@ export class Pretend {
      * and holes that an eye fits into and holes that it does not.
      */
     crag: { ahead: number; high: number } | null = null;
+    /** What somebody has dug: from one place to another, metres ahead of where a pilot begins, to the right and over the level ground, so wide on every side, and its walls go in and out by such a share of that. */
+    dug: { from: Vec3; to: Vec3; radius: number; rough: number }[] = [];
     /** Pictures until an answer is there; 0 as on a busy card, about a twelfth of a second. */
     lag = 0;
     /** Metres, the radius of the largest of the boulders that lie everywhere; 0 for none. */
@@ -105,6 +107,12 @@ export class Pretend {
     private before(p: Vec3): { x: number; y: number } { return { x: dot(unit(p), AHEAD) * RADIUS - this.shelf!.ahead, y: Math.hypot(...p) - this.land(p) }; }
     /** Metres straight down to the ground or a boulder, as they are drawn for an eye that is so far away. */
     private below(p: Vec3): number {
+        if (this.dug.length > 0 && this.inside(p) > 0) {
+            const up = unit(p);
+            let t = 0;
+            for (let i = 0; i < 400 && t < 100; i++) { const open = this.over(along(p, 1, up, -t)); if (open < 1e-3) break; t += Math.max(1e-3, 0.8 * open); }
+            return t;
+        }
         if (this.crag) return this.steps(p);
         if (this.shelf) { const { x, y } = this.before(p), { out, low, top } = this.shelf; return x > 0 || (x > -out && y > low) ? y - top : y; }
         let top = this.land(p);
@@ -150,8 +158,20 @@ export class Pretend {
         for (let j = Math.floor(Math.min(z, high) / 0.6) - 1; j >= 0; j--) if ((!cleft && x > -Pretend.small(i, j)) || x > -Pretend.large(wide, Math.floor(j / 4))) return z - Math.min(high, (j + 1) * 0.6);
         return z;
     }
+    /** Metres to the nearest wall of what is dug, below zero outside of it; -Infinity where nothing is. */
+    private inside(p: Vec3): number {
+        const u = unit(p), at: Vec3 = [dot(u, AHEAD) * RADIUS, dot(u, ASIDE) * RADIUS, Math.hypot(...p) - RADIUS];
+        let far = -Infinity;
+        for (const { from, to, radius, rough } of this.dug) {
+            const way = minus(to, from), off = minus(at, from), t = Math.min(1, Math.max(0, dot(off, way) / (dot(way, way) || 1))), wave = 2.2 / radius;
+            const lumps = Math.sin(at[0] * wave + 1) * Math.sin(at[1] * wave + 2) * Math.sin(at[2] * wave + 3) + 0.4 * Math.sin(at[0] * 2.7 * wave) * Math.sin(at[1] * 2.7 * wave + 1) * Math.sin(at[2] * 2.7 * wave + 2);
+            far = Math.max(far, radius * (1 + rough * lumps) - Math.hypot(...along(off, 1, way, -t)));
+        }
+        return far;
+    }
     /** Metres to the nearest of all that: exact for a cliff and for boulders, near enough for hills. */
-    over(p: Vec3): number {
+    over(p: Vec3): number { return this.dug.length > 0 ? Math.max(this.inside(p), this.grown(p)) : this.grown(p); }
+    private grown(p: Vec3): number {
         if (this.crag) return this.blocks(p);
         if (this.shelf) {
             const { x, y } = this.before(p), { out, low, top } = this.shelf;
@@ -178,7 +198,7 @@ export class Pretend {
     }
     /** Metres straight up to rock, by steps as long as is open on all sides; 1e9 for the sky. */
     private roof(from: Vec3, off: number): number {
-        if (!this.crag && !this.shelf && !this.cliff && this.boulders === 0) return 1e9;
+        if (!this.crag && !this.shelf && !this.cliff && this.boulders === 0 && this.dug.length === 0) return 1e9;
         const up = unit(from);
         for (let t = 0, i = 0; t < ROOF && i < 2000; i++) {
             const open = this.over(from.map((v, k) => v + up[k]! * t) as Vec3) - off;

@@ -157,7 +157,7 @@ export function standIn(narrow = false): StandIn {
                 else if (indirect) for (const what of clashes([...bound.uses.filter((u) => u.of === indirect), ...order])) faults.add(`${running.name}: ${what}`);
             };
             return {
-                setPipeline: (p: Program) => { running = p; }, setBindGroup: (_: number, g: Group) => { bound = g; },
+                setPipeline: (p: Program) => { running = p; }, setScissorRect: () => undefined, setBindGroup: (_: number, g: Group) => { bound = g; },
                 dispatchWorkgroups: () => run(), dispatchWorkgroupsIndirect: (b: Store, from: number) => run(b, from), draw: () => run(), drawIndirect: (b: Store, from: number) => run(b, from, 16),
                 end: () => { if (attached) for (const what of clashes(whole, false)) faults.add(`${label}: ${what}`); },
             };
@@ -173,6 +173,10 @@ export function standIn(narrow = false): StandIn {
                 ...(p.depthStencilAttachment ? [onto(p.depthStencilAttachment.view as unknown as Part, !p.depthStencilAttachment.depthReadOnly)] : [])]),
             clearBuffer: (b: Store, from = 0, bytes = b.size - from) => made(b, 'COPY_DST', from, bytes),
             copyBufferToBuffer: (a: Store, from: number, b: Store, to: number, bytes: number) => { made(a, 'COPY_SRC', from, bytes); made(b, 'COPY_DST', to, bytes); if (a === b) faults.add(`${here}: '${a.label}' is copied into itself`); },
+            copyBufferToTexture: (a: { buffer: Store; offset?: number; bytesPerRow: number }, b: { texture: Picture; origin?: number[] }, size: number[]) => {
+                made(a.buffer, 'COPY_SRC', a.offset ?? 0, a.bytesPerRow * size[1]!);
+                if (!(b.texture.usage & TEXTURE.COPY_DST) || a.bytesPerRow % 256 !== 0 || (b.origin?.[2] ?? 0) >= b.texture.layers) faults.add(`${here}: '${a.buffer.label}' cannot be copied into '${b.texture.label}'`);
+            },
             copyTextureToTexture: (a: { texture: Picture }, b: { texture: Picture }) => {
                 touched.add(a.texture).add(b.texture);
                 if (!(a.texture.usage & TEXTURE.COPY_SRC) || !(b.texture.usage & TEXTURE.COPY_DST) || a.texture.format !== b.texture.format) faults.add(`${here}: '${a.texture.label}' cannot be copied into '${b.texture.label}'`);

@@ -10,6 +10,7 @@ import { KNEELING, STEP_UP, type Support } from './foot.ts';
 import { LEAST, type Probe } from './approach.ts';
 
 export const BLOCKED = 2e9; // feet.wgsl, distinct from a missing floor (1e9)
+export const THROUGH = 3e9; // there is no floor: a hole goes right through the world
 const SIDE = 5, SPACING = 0.25, CENTRE = 2;
 // A larger rise needs a second interval confirming the same grade.
 const GRADE = SPACING;

@@ -5,7 +5,8 @@
  *
  * Address options: ?scene=marbles (step 1), ?splats=20 (millions, marbles only), ?height=1440 (lines drawn
  * inside; the upscaler makes up the window's own, or with smoothing off a stretch; without it every pixel of the window is
- * drawn), ?room=2 (terrain memory in units of 1.5 GB), ?at=granite (a name from world/places.ts or three numbers).
+ * drawn), ?room=2 (terrain memory in units of 1.5 GB), ?at=granite (a name from world/places.ts or three numbers), ?whole (without
+ * what was dug), ?world=bits&from=1 and ?wreck=bits (stage-ground.ts).
  */
 import { BenchDialog } from './bench/profile.ts';
 import { Camera } from './camera.ts';
@@ -29,16 +30,14 @@ import { failed, keepFlight, kept, number, options, settings } from './visit.ts'
 document.documentElement.dataset.running = 'true';
 
 /** The passes of a frame in the order in which their times are shown. What is not among them comes last: the rows have to add up to the frame. */
-const PASSES: readonly string[] = ['choose', 'build', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'ties', 'snow', 'shade', 'filter', 'upscale', 'feet', 'pop meter', 'present'];
+const PASSES: readonly string[] = ['choose', 'build', 'air', 'cut', 'hull', 'splat', 'wide', 'ties', 'sun tiles', 'sun view', 'snow', 'shade', 'filter', 'upscale', 'feet', 'pop meter', 'present'];
 /** The card gave up while the page started. */
 let gaveUp = false;
 
 /** Longest the start-up screen waits for the first ground once their programs are made, ms. A slow card gets the world as it comes. */
 const LONGEST_START = 30000;
-/** Frames drawn behind the start-up screen once the ground is there, with every chart drawn over and over. A chart from above
- * takes what lies far off from the next larger one, so what is known of the far skyline comes down one chart at a time: after 4
- * frames the charts round the eye knew of hills no further than 0.2 m off, and shade there grew darker for many seconds. */
-const WARM = 24;
+/** Frames drawn behind the start-up screen once the ground is there. Shadows are drawn in the frame that shows them; the readouts of what is late come some frames after. */
+const WARM = 8;
 /** From one look at the first ground to the next while all of it is there and programs are still being compiled, ms. */
 const IDLE = 40;
 
@@ -123,8 +122,8 @@ async function start(loading: Loading): Promise<void> {
         try { return context.getCurrentTexture().createView(); }
         catch { reconfigure(); return context.getCurrentTexture().createView(); }
     };
-    const benchDialog = stage.room ? new BenchDialog(keys, {
-        gpu, renderer, canvas, terrainBytes: stage.room.bytes, currentView, fit,
+    const benchDialog = stage.room && stage.untouched ? new BenchDialog(keys, {
+        untouched: stage.untouched, gpu, renderer, canvas, terrainBytes: stage.room.bytes, currentView, fit,
         setPaused: (on) => {
             benching = on;
             camera.releaseKeys();
@@ -136,8 +135,9 @@ async function start(loading: Loading): Promise<void> {
             }
         },
     }) : null;
-    const resetDefaults = (): void => {
+    const resetDefaults = async (): Promise<void> => {
         kept.clear();
+        await stage.clear?.();
         const address = new URL(location.href);
         for (const param of ['room', 'height', 'at']) address.searchParams.delete(param);
         if (address.href === location.href) location.reload();
@@ -154,14 +154,19 @@ async function start(loading: Loading): Promise<void> {
             ...(benchDialog ? { bench: () => { camera.releaseKeys(); void benchDialog.openAndRun(); } } : {}),
         }),
         handsSection(camera, { list: listed, keep: () => keepFlight(camera) }),
-    ], resetDefaults);
+    ], () => { void resetDefaults(); });
     named = () => { keys.follow(); loading.name(keys); panel.name(); list.name(); };
     named();
     window.removeEventListener('keydown', keep);
     for (const code of early) panel.press(code);
     keys.onChange = () => { kept.set('keys', keys.kept()); named(); };
-    const note = failed ? 'The last start did not come to its end, so this one began with the usual settings.' : gpu.hint;
-    panel.note(note, failed);
+    let noted: string | null = null;
+    const tell = (): void => {
+        const note = [failed ? 'The last start did not come to its end, so this one began with the usual settings.' : gpu.hint, stage.hint?.() ?? ''].filter(Boolean).join(' ');
+        if (note !== noted) panel.note(note, noted === null && (failed || !!stage.hint?.()));
+        noted = note;
+    };
+    tell();
 
     let before = settings.now;
     settings.onChange = () => {
@@ -265,7 +270,6 @@ async function start(loading: Loading): Promise<void> {
             if (building && readyToWarm && (laid || late)) {
                 building = false;
                 renderer.fastForward(1.6);
-                renderer.charts.hurry = 99;
             }
             if (drew) {
                 warm++;
@@ -273,7 +277,6 @@ async function start(loading: Loading): Promise<void> {
                     loading.share(0.75 + 0.25 * Math.min(1, warm / WARM));
                 }
                 if (stage.buildOnly ? warm >= WARM || now - began > LONGEST_START + 5000 : settled >= 1 || late) {
-                    renderer.charts.hurry = 0;
                     started = true;
                     void loading.finish().then(() => {
                         panel.show();
@@ -285,7 +288,7 @@ async function start(loading: Loading): Promise<void> {
         if (now - counted >= 250) {
             const rate = (frames * 1000 / (now - counted)).toFixed(0);
             panel.rate(`${rate} fps`);
-            if (panel.visible) panel.refresh();
+            if (panel.visible) { panel.refresh(); tell(); }
             if (panel.measuring) {
                 panel.row('Drawn inside', `${renderer.width} x ${renderer.height}`);
                 panel.row('Shown at', `${canvas.width} x ${canvas.height}`);

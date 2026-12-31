@@ -7,7 +7,7 @@ import type { Gpu } from '../gpu/device.ts';
 import type { Renderer } from '../gpu/frame.ts';
 import { DEFAULT_LOOK } from '../gpu/look.ts';
 import { minus, times } from '../vectors.ts';
-import { RADIUS } from '../world/ground.ts';
+import { RADIUS, type Ground } from '../world/ground.ts';
 import { SNOW } from '../world/snow.ts';
 import { ESCAPE, HOLD, ROUTE, type Shot } from './route.ts';
 import type { BenchResult } from './report.ts';
@@ -17,6 +17,8 @@ export interface RunContext {
     renderer: Renderer;
     canvas: HTMLCanvasElement;
     terrainBytes: number;
+    /** The ground as nobody ever dug in it, and how the visitor's own comes back. */
+    untouched(): Promise<{ readonly ground: Ground; back(): void }>;
     currentView(): GPUTextureView | null;
     fit(): void;
     setPaused(on: boolean): void;
@@ -40,7 +42,7 @@ function stats(values: number[]) {
 }
 
 // Hold the last presented image across a cut. Build terrain first, then let
-// the shadow charts and temporal history converge on a private target.
+// the shadows and temporal history converge on a private target.
 async function settle(ctx: RunContext, shot: Shot, target: GPUTextureView, quick: boolean, cancelled: () => boolean) {
     const { renderer: r, gpu } = ctx;
     const start = shot.view(0), began = performance.now();
@@ -63,7 +65,6 @@ async function settle(ctx: RunContext, shot: Shot, target: GPUTextureView, quick
     let stable = 0, previous = 0;
     for (let n = 0; n < (quick ? 6 : 180); n++) {
         if (cancelled()) return;
-        r.charts.hurry = n < 16 ? 99 : 0;
         r.frame(start, target);
         if (n % 3 !== 2) continue;
         await gpu.device.queue.onSubmittedWorkDone();
@@ -73,7 +74,6 @@ async function settle(ctx: RunContext, shot: Shot, target: GPUTextureView, quick
         previous = splats;
         if (!waiting() || (n >= 60 && stable >= 24)) break;
     }
-    r.charts.hurry = 0;
 }
 
 // Keep shadow scale and the depth history in range as the planet recedes.
@@ -87,10 +87,11 @@ export type Metrics = Omit<BenchResult, 'tweet' | 'browser' | 'gpu'>;
 export async function measure(ctx: RunContext, quick: boolean, cancelled: () => boolean,
     show: (shot: number, t: number, speed: number) => void): Promise<Metrics | null> {
     const { gpu, renderer: r, canvas, currentView, fit, setPaused } = ctx;
-    const { timer, charts } = r, { queue } = gpu.device;
-    const { watch, feet, soon, moving, deep, speed, rained, share } = r;
+    const { timer } = r, { queue } = gpu.device;
+    const { ground, back } = await ctx.untouched(), { edits } = ground;
+    const { watch, feet, soon, moving, deep, speed, rained, share, aiming } = r;
     const oldLook = { ...r.look }, oldSnow = { ...r.snow };
-    const { forecast, hurry } = charts, { onFrame, onWhole } = timer;
+    const { onFrame, onWhole } = timer;
     const warm = gpu.device.createTexture({
         label: 'Flight preparation', size: [WIDTH, HEIGHT], format: navigator.gpu.getPreferredCanvasFormat(),
         usage: GPUTextureUsage.RENDER_ATTACHMENT,
@@ -98,7 +99,8 @@ export async function measure(ctx: RunContext, quick: boolean, cancelled: () => 
     const target = warm.createView();
     const escape: Pick<Samples, 'gpu' | 'wall'> = { gpu: [], wall: [] };
     const runs: Samples[] = [];
-    let ground = 0, light = 0, draw = 0, count = 0;
+    const waits: number[] = [];
+    let making = 0, lighting = 0, draw = 0, count = 0;
     setPaused(true);
     try {
         timer.onFrame = timer.onWhole = null;
@@ -108,11 +110,16 @@ export async function measure(ctx: RunContext, quick: boolean, cancelled: () => 
         r.resize(WIDTH, HEIGHT);
         Object.assign(r.look, DEFAULT_LOOK);
         Object.assign(r.snow, SNOW);
-        Object.assign(r, { watch: true, feet: null, share: 1, rained: 0 });
-        charts.forecast = null;
+        Object.assign(r, { watch: true, feet: null, share: 1, rained: 0, aiming: null });
+        r.bite.mark = null;
+        r.lines.all = [];
+        edits.atOnce = 1;
         for (const [i, shot] of ROUTE.entries()) {
             if (cancelled()) return null;
-            const duration = quick ? 0.45 : shot.seconds;
+            const duration = quick ? 0.45 : shot.seconds, cuts = [...shot.cuts ?? []];
+            // What the last flight dug is not there in this one.
+            ground.shaped(new ArrayBuffer(0));
+            r.glow.works = [];
             await settle(ctx, shot, target, quick, cancelled);
             if (cancelled()) return null;
             const samples: Samples = { gpu: [], wall: [], frames: 0, seconds: 0 };
@@ -123,14 +130,15 @@ export async function measure(ctx: RunContext, quick: boolean, cancelled: () => 
             timer.onFrame = passes => {
                 count++;
                 for (const [name, ms] of passes) {
-                    if (name === 'choose' || name === 'build' || name === 'feet') ground += ms;
-                    else if (name === 'charts' || name === 'air' || name === 'shelter' || name === 'snow') light += ms;
+                    if (name === 'choose' || name === 'build' || name === 'feet' || name === 'edits') making += ms;
+                    else if (name === 'sun tiles' || name === 'sun view' || name === 'air' || name === 'shelter' || name === 'snow') lighting += ms;
                     else draw += ms;
                 }
             };
             // At most two frames outstanding. Queue completion excludes waiting
             // for the next refresh, even without timestamp queries.
             let previous = Promise.resolve(), finished = performance.now();
+            const seen = new Set<object>();
             r.moving = true;
             while (samples.seconds < duration) {
                 const now = await next();
@@ -144,6 +152,12 @@ export async function measure(ctx: RunContext, quick: boolean, cancelled: () => 
                 const speed = Math.hypot(...r.speed), escaping = speed >= ESCAPE;
                 if (gpu.timed) timer.onWhole = escaping ? fast : normal;
                 show(i, time, speed);
+                if (shot.cuts) {
+                    while (cuts.length > 0 && cuts[0]!.at <= time) edits.add(cuts.shift()!.shapes.map(shape => ({ ...shape, asked: now })), cuts.length < shot.cuts.length - 1);
+                    const { now: works } = edits.works;
+                    for (const work of works) if (work.done > 0 && !seen.has(work)) { seen.add(work); waits.push(work.done - work.since); }
+                    r.glow.works = works;
+                }
                 const submitted = performance.now();
                 r.frame(v, currentView());
                 samples.frames++;
@@ -178,20 +192,22 @@ export async function measure(ctx: RunContext, quick: boolean, cancelled: () => 
             name: ROUTE[i]!.name, drawn: HEIGHT, shown: Math.round(s.frames / s.seconds), ...stats(s[source]),
         }));
         return {
-            version: 'v4', quick, timed, meanMs, p99Ms, stages,
+            version: 'v5', quick, timed, meanMs, p99Ms, stages,
             escapeFps: !quick && escape[source].length ? stats(escape[source]).fps : null,
             atomicsBits: gpu.atomics64 ? 64 : 32, roomGb: Number((ctx.terrainBytes / 1e9).toFixed(1)),
             shown: Math.round(runs.reduce((n, s) => n + s.frames, 0) / runs.reduce((n, s) => n + s.seconds, 0)),
-            passes: timed && count ? { ground: ground / count, light: light / count, draw: draw / count } : null,
+            cutMs: waits.length ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) : null,
+            passes: timed && count ? { ground: making / count, light: lighting / count, draw: draw / count } : null,
         };
     } finally {
         warm.destroy();
         Object.assign(timer, { onFrame, onWhole });
-        Object.assign(charts, { forecast, hurry });
-        Object.assign(r, { watch, feet, soon, moving, deep, speed, rained, share });
+        Object.assign(r, { watch, feet, soon, moving, deep, speed, rained, share, aiming });
+        r.glow.works = [];
         Object.assign(r.look, oldLook);
         Object.assign(r.snow, oldSnow);
         r.upscaler.forget();
+        back();
         try { fit(); } finally { setPaused(false); }
     }
 }

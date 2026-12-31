@@ -5,6 +5,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { openPage, ready } from './chrome.ts';
+import { checkKept, checkSafe, KEPT, SAFE } from './kept.ts';
 import { serve } from './serve.ts';
 
 interface Outcome { name: string; pass: boolean; detail: string }
@@ -15,7 +16,7 @@ const named = (name: string): boolean => !only || only.split('|').some((w) => na
 
 /** The page a visitor opens (index.html): behind its start-up screen until the ground is in, then the world and the panel,
  * which links to the source and the author and shuts to a circle by its title bar (a click or H) with the mark never
- * moving; its sections open and shut and that is kept; the eye flies with a level horizon, near the ground; the frame rate in its corner has a
+ * moving; its sections open and shut and that is kept; the eye flies freely, near the ground; the frame rate in its corner has a
  * switch; a key can be changed on the list of keys; not a word in the console. */
 const PAGE = 'The page starts flying, behind its loading screen; its title bar shuts and opens the panel; its keys can be changed; the console stays silent';
 async function checkPage(url: string): Promise<Outcome> {
@@ -80,18 +81,18 @@ async function checkPage(url: string): Promise<Outcome> {
             let above = NaN;
             for (let i = 0; i < 60; i++) {
                 above = Number(at('flight').textContent.match(/Above the ground([0-9.]+) m/)?.[1]);
-                if (!window.mote.camera.walking && above > 0 && level?.checked) break;
+                if (!window.mote.camera.walking && above > 0 && free?.checked) break;
                 await new Promise((done) => setTimeout(done, 50));
             }
-            expect(!window.mote.camera.walking && level?.checked, 'the eye does not fly at the start, with a level horizon');
+            expect(!window.mote.camera.walking && free?.checked, 'the eye does not fly freely at the start');
             expect(Math.abs(above - 1.7) < 0.3, 'the eye did not start near the ground: ' + above + ' m above it');
-            // B: free flight, and back; whichever is chosen is kept for the next visit.
-            const flies = () => window.mote.camera.flight + ' ' + JSON.parse(localStorage.getItem('mote')).flight.flies;
+            // B: a level horizon, and back; whichever is chosen is kept for the next visit.
+            const flies = () => window.mote.camera.flight + ' ' + (JSON.parse(localStorage.getItem('mote')).flight.level ? 'level' : 'free');
             key('KeyB');
             await new Promise((done) => setTimeout(done, 400));
-            expect(free?.checked && flies() === 'free free', 'B did not bring free flight, or it was not kept: ' + flies());
+            expect(level?.checked && flies() === 'level level', 'B did not bring a level horizon, or it was not kept: ' + flies());
             key('KeyB');
-            expect(flies() === 'level level', 'B did not bring level flight back: ' + flies());
+            expect(flies() === 'free free', 'B did not bring free flight back: ' + flies());
             // The year shortcut and its panel switch must agree immediately.
             const time = at('time'), yearRuns = [...time.querySelectorAll('button')].find((b) => b.textContent.startsWith('Let the year run'));
             for (const on of [true, false]) {
@@ -180,7 +181,7 @@ async function checkPage(url: string): Promise<Outcome> {
                 expect(window.mote.renderer.time > timeBefore && window.mote.renderer.time - timeBefore < 3,
                     'the shader clock jumped or stalled on wake: ' + timeBefore + ' to ' + window.mote.renderer.time);
             }
-            // Run the three short shots, check the exact copy preview and return to the same view.
+            // Run the four short shots, check the exact copy preview and return to the same view.
             {
                 const quality = at('quality');
                 if (!quality.open) quality.querySelector('summary').click();
@@ -193,7 +194,7 @@ async function checkPage(url: string): Promise<Outcome> {
                 expect(at('bench').classList.contains('clean'), 'clean flight did not hide its titles');
                 const result = await flight;
                 expect(at('bench').open, 'benchmark dialog did not open');
-                expect(Boolean(result) && result.stages?.length === 3 && result.stages.every(s => s.drawn === 1080)
+                expect(Boolean(result) && result.stages?.length === 4 && result.stages.every(s => s.drawn === 1080)
                     && result.tweet?.length > 40 && result.quick && result.tweet?.length <= 256
                     && at('bench-tweet').value === result.tweet && !at('bench-copy').disabled,
                     'benchmark result invalid: ' + JSON.stringify(result?.tweet));
@@ -273,7 +274,7 @@ async function checkBehind(url: string): Promise<Outcome> {
             const list = document.getElementById('keys'), shut = document.getElementById('panel').classList.contains('shut');
             if (list.open) list.close();
             for (let i = 0; i < 80 && camera.walking; i++) await new Promise((done) => setTimeout(done, 50));
-            if (camera.walking || camera.flight !== 'level' || !(Math.abs(walker.clearance - 1.7) < 0.3)) wrong.push('the eye does not fly level near the ground: ' + camera.flight + ', on foot ' + camera.walking + ', ' + walker.clearance + ' m up');
+            if (camera.walking || camera.flight !== 'free' || !(Math.abs(walker.clearance - 1.7) < 0.3)) wrong.push('the eye does not fly freely near the ground: ' + camera.flight + ', on foot ' + camera.walking + ', ' + walker.clearance + ' m up');
             if (shut || !look.shadows || time() !== hours || camera.held.size) wrong.push('panel shut ' + shut + ', shadows ' + look.shadows + ', the day runs ' + (time() !== hours) + ', keys held ' + [...camera.held]);
             localStorage.removeItem('mote');
             return wrong;
@@ -304,12 +305,12 @@ try {
             writeFileSync(file, Buffer.from(url.split(',')[1]!, 'base64'));
             console.log(`      ${file}: the splats, the exact picture, and where they differ`);
         }
-        if (outcomes.length === 0 && ![PAGE, BEHIND].some(named)) { console.log('FAIL  no check ran'); failed++; }
+        if (outcomes.length === 0 && ![PAGE, BEHIND, KEPT, SAFE].some(named)) { console.log('FAIL  no check ran'); failed++; }
         for (const text of page.trouble) { console.log(`FAIL  the browser said: ${text}`); failed++; }
     } finally {
         await page.close();
     }
-    for (const [name, run] of [[PAGE, checkPage], [BEHIND, checkBehind]] as const) {
+    for (const [name, run] of [[PAGE, checkPage], [BEHIND, checkBehind], [KEPT, checkKept], [SAFE, checkSafe]] as const) {
         if (!named(name)) continue;
         const o = await run(server.url);
         console.log(`${o.pass ? 'pass' : 'FAIL'}  ${o.name}: ${o.detail}`);

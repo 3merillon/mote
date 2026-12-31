@@ -62,14 +62,14 @@ export async function hostChecks(check: Check): Promise<void> {
             timer.onWhole = null;
             await pending;
             must(fast === 3, 'Missing time for the last fast frame');
-            const ground = ['shade', 3] as const, build = ['build', 2] as const, seldom = ['charts', 6] as const;
+            const ground = ['shade', 3] as const, build = ['build', 2] as const, seldom = ['air', 6] as const;
             await frames(300, (i) => (i % 3 === 0 ? [ground, build, seldom] : [ground, build]));
             const on = new Map(timer.mean);
             await frames(300, () => [ground]);
             const said = `with build ${[...on].map(([name, ms]) => `${name} ${ms.toFixed(2)}`).join(', ')}; without ${[...timer.mean].map(([name, ms]) => `${name} ${ms.toFixed(2)}`).join(', ')}`;
             // One in three frames of 6 ms are 2 ms a frame, give or take how fast the mean follows.
-            must(Math.abs(on.get('build')! - 2) < 0.01 && Math.abs(on.get('charts')! - 2) < 0.4, said);
-            must(Math.abs(timer.mean.get('shade')! - 3) < 0.01 && timer.mean.get('build')! < 0.005 && timer.mean.get('charts')! < 0.005, said);
+            must(Math.abs(on.get('build')! - 2) < 0.01 && Math.abs(on.get('air')! - 2) < 0.4, said);
+            must(Math.abs(timer.mean.get('shade')! - 3) < 0.01 && timer.mean.get('build')! < 0.005 && timer.mean.get('air')! < 0.005, said);
             return said;
         } finally { [all['GPUBufferUsage'], all['GPUMapMode']] = had; }
     });
@@ -78,20 +78,21 @@ export async function hostChecks(check: Check): Promise<void> {
         const info = { vendor: 'nvidia', architecture: 'ampere', description: 'NVIDIA GeForce RTX 3080 (TM) | private-name #01234', maxBufferGb: 2 };
         const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/159.0.0.0 private-name';
         const sample: Omit<BenchResult, 'tweet'> = {
-            version: 'v4', escapeFps: 138, gpu: gpuTag(info), browser: browserTag(ua), quick: false,
+            version: 'v5', escapeFps: 138, cutMs: 84, gpu: gpuTag(info), browser: browserTag(ua), quick: false,
             atomicsBits: 64, roomGb: 3.1, timed: true, meanMs: 10.64, p99Ms: 13.82, shown: 60,
-            stages: [94, 142, 88].map(fps => ({ fps, name: 'Test', drawn: 1080, meanMs: 10, p99Ms: 12, shown: 60 })),
+            stages: [94, 142, 77, 88].map(fps => ({ fps, name: 'Test', drawn: 1080, meanMs: 10, p99Ms: 12, shown: 60 })),
             passes: { ground: 1.42, light: 2.18, draw: 2.93 },
         };
         const line = formatBenchTweet(sample);
         const parsed = parseBenchTweet(line);
+        must(!/\.[a-z]/i.test(line), `a post would make a link of it: ${line}`);
         must(line.length <= 256 && !/private|3080|159|Win/.test(line) && parsed?.gpu === 'NVIDIA Ampere' &&
-            parsed.browser === 'Chrome' && parsed.fps.join() === '94,142,88' && parsed.escapeFps === 138 && parsed.passes?.ground === 1.4, line);
+            parsed.browser === 'Chrome' && parsed.fps.join() === '94,142,77,88' && parsed.escapeFps === 138 && parsed.cutMs === 84 && parsed.passes?.ground === 1.4, line);
         const detailed = formatBenchTweet({ ...sample, gpu: gpuTag(info, true), browser: browserTag(ua, true),
-            quick: true, escapeFps: null, timed: false, atomicsBits: 32, passes: null });
+            quick: true, escapeFps: null, cutMs: null, timed: false, atomicsBits: 32, passes: null });
         const other = parseBenchTweet(detailed);
         must(detailed.length <= 256 && !/private|01234/.test(detailed) && other?.quick === true && other.gpu === 'NVIDIA RTX 3080' &&
-            other.browser === 'Chrome 159 Win' && other.atomicsBits === 32 && !other.timed && !other.passes, detailed);
+            other.browser === 'Chrome 159 Win' && other.atomicsBits === 32 && other.cutMs === null && !other.timed && !other.passes, detailed);
         must(gpuTag({ ...info, vendor: 'private' }, true) === 'WebGPU' &&
             gpuTag({ ...info, description: 'unknown-private', architecture: 'test-private' }, true) === 'NVIDIA' &&
             !parseBenchTweet(line + ' | extra'), 'unrecognised fields');

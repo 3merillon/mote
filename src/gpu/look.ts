@@ -1,7 +1,7 @@
 /**
  * WHY: what may be turned while looking, what is asked of a frame and what it tells of itself: the words the renderer (frame.ts) and the page have in common. Who only names a setting reads this and none of the passes.
  */
-import type { Vec3 } from '../camera.ts';
+import type { Vec3, View } from '../camera.ts';
 
 /** What may be turned while looking. Every one has a console lever or a key (src/levers.ts), but for `plain`, which the marbles and the checks turn. */
 export interface Look {
@@ -30,6 +30,8 @@ export interface Look {
     softness: number;
     /** How wet the open ground is, 0 to 1. Of itself, from the rain, where it is null. */
     wet: number | null;
+    /** A lamp beside the eye, for hollows no sky shines into: 1 is as bright as usual. Out unless somebody switches it on, for nothing about the light may hang on where the eye is. */
+    lantern: number;
     /** The air for twelve bands of light. Off: for red, green and blue alone, as it was before: src/lighting.ts. */
     bands: boolean;
     /** How light becomes a picture: 1 along AgX, 0 along the curve before it, and what lies between. */
@@ -67,7 +69,7 @@ export const DEFAULT_LOOK: Readonly<Look> = {
     radius: 1.1, spacing: 1, widest: 96, blend: 0.35, sun: [-0.52, 0.66, -0.54],
     everything: false, showPages: false, magenta: false, closing: true, filter: true,
     slide: true, detail: 1.5, build: 384, pops: false, upscale: true, shownDetail: 1,
-    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, softness: 1, wet: null, bands: true, tone: 0, punch: 0.6, open: 0, exposure: 1,
+    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, softness: 1, wet: null, lantern: 0, bands: true, tone: 0, punch: 0.6, open: 0, exposure: 1,
 };
 
 /** Where rays look for the ground: down from `at`, and down along the way. */
@@ -75,9 +77,36 @@ export interface Feet {
     at: Vec3; down: Vec3;
     /** Level direction of travel, and how fast that goes round the world, radians a second. */
     course?: Vec3; arc?: number;
+    /** Or straight on, metres a second, with no `arc`: deep inside the world. */
+    straight?: number;
     /** How fast the eye climbs, by how much of the way to the next one the points along the way are moved, and whatever the one who asks wants back with the answer. */
-    rise?: number; phase?: number; way?: { r: number; up: Vec3; rise: number; level: number; course: Vec3 };
+    rise?: number; phase?: number; way?: { r: number; up: Vec3; rise: number; level: number; course: Vec3; straight: boolean };
 }
+
+/** A place in the picture, 0 to 1 from its left and from its top. */
+export type Spot = readonly [number, number];
+export const MIDDLE: Spot = [0.5, 0.5];
+/** The way from the eye through a place in the picture. It is as long as takes it one metre away from the plane of the eye. */
+export function wayThrough({ right, up, ahead, fov }: View, [x, y]: Spot, wide: number): Vec3 {
+    const high = Math.tan(0.5 * fov), a = (2 * x - 1) * high * wide, b = (1 - 2 * y) * high;
+    return ahead.map((v, k) => v + a * right[k]! + b * up[k]!) as Vec3;
+}
+
+/** What a place in the picture shows, as somebody who points there wants it. */
+export interface Aim {
+    /** The place on the ground, metres from the middle of the world, and how the ground faces there. */
+    readonly at: Vec3; readonly normal: Vec3;
+    /** Which place in the picture that was. */
+    readonly on: Spot;
+    /** From where one looked, which way, and how far it was. */
+    readonly eye: Vec3; readonly ahead: Vec3; readonly away: number;
+    /** The number of the piece it lies on, or 0: on the ground (loose.ts). */
+    readonly piece: number;
+    /** What `Aiming.version` said of the picture it was found in. */
+    readonly version: number;
+}
+/** Who asks for that in every frame. `on`: where in the picture. */
+export interface Aiming { on(): Spot; version(): number; hear(aim: Aim | null): void }
 
 export interface Drawn {
     splats: number; pages: number; blocks: number;

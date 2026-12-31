@@ -1,9 +1,9 @@
 // WHY: what the air is made of: gas that scatters blue light most, dust close to the ground that scatters all
 // colours forward, and ozone that swallows some. Everything the sky, the haze and a red evening sun look like
 // follows from these few numbers. Lengths are kilometres here, heights are above the sea.
+// The air is round, whatever there is of the land: docs/air-plan.md.
 
 const SEA = 6371.0;             // from the middle of the world to the sea
-const AIR = 100.0;              // above it there is none
 const SUN_POWER = vec3f(3.75, 3.55, 3.25);
 const PI = 3.14159265;
 
@@ -13,14 +13,47 @@ fn high_dust() -> f32 { return select(0.025, 0.0, three_colours()); }      // a 
 fn dust_profile(h: f32) -> f32 { return (exp(-h / 1.2) + high_dust() * exp(-h / 14.0)) * F.haze; }
 
 struct Medium { gas : vec3f, dust : vec3f, lost : vec3f }   // scattered by each, and lost altogether, for each kilometre
+// No land that was always there lies deeper than this. A look or a place further down is in a hole that somebody dug, and from HOLLOWER on nothing of it is as on open land.
+const HOLLOW = 14.0;
+const HOLLOWER = 30.0;
+
+// What there is of gas, dust, ozone and ember at a height, each in parts of what the lines under `medium` say. Two things make it up. One is the layer that weight presses together over the sea: with
+// less land it is taller and thinner, and through holes it goes on down a little way. The other is the thin gas that fills a world that is hollow, in levels: blue further out, then one of
+// ozone, then pale, and round the middle ember, the vapour of rock and iron.
+// Of the layer over the sea so much runs down great holes, and is gone after some hundred kilometres. Without it whoever went down a shaft came out below a blue ceiling within 30 km, and there was no air.
+const RUNS_DOWN = 0.03;
+fn drained() -> f32 { return (14.0 - F.air_sag) / 13.0; }     // how far it has: src/world/gas.ts
+fn gas_level(r: f32, middle: f32, wide: f32) -> f32 { let x = (r - middle) / wide; return exp(-x * x); }
+fn stuff(high: f32) -> vec4f {
+    let h = high / F.air_tall;
+    let up = max(h, 0.0);
+    var press = F.air_much;
+    let under = -h - F.air_sag;
+    if (under > 0.0) {
+        let thick = exp(-under * under / (6.0 * (6.0 + under)));
+        press *= thick + (1.0 - thick) * RUNS_DOWN * drained() * exp(-under / 140.0);
+    }
+    var it = vec4f(exp(-up / 8.0), dust_profile(up), max(0.0, 1.0 - abs(h - 25.0) / 15.0), 0.0) * press;
+    let r = SEA + high;
+    let inside = 1.0 - (r / F.air_out) * (r / F.air_out);
+    if (inside > 0.0) {
+        let thin = F.air_ball * inside;
+        let gas = 0.0038 * thin * (1.7 * gas_level(r, 5700.0, 1500.0) + 0.9 * gas_level(r, 3000.0, 1000.0) + 0.3);
+        it += vec4f(gas, 0.2 * F.haze * gas, 0.055 * thin * gas_level(r, 4600.0, 900.0), 0.055 * thin * gas_level(r, 300.0, 1700.0));
+    }
+    return it;
+}
+const EMBER_GAS = vec3f(0.004870, 0.003310, 0.001900);         // what a kilometre of it takes out of the light,
+const EMBER_KEEPS = 0.93;                                       // and the part it throws on: three quarters of that all round, the rest forward as dust does
 fn medium(high: f32) -> Medium {
-    let h = max(high, 0.0);
+    let it = stuff(high);
     // CIE 1931 flux-weighted RGB centroids matching the 12-band spectral tables (Bodhaine Rayleigh, Angstrom alpha=0.85 Mie, Chappuis Ozone).
     let three = three_colours();
-    let gas = select(vec3f(0.006116, 0.011853, 0.028292), THREE_GAS, three) * exp(-h / 8.0);
-    let dust = select(vec3f(0.003524, 0.004025, 0.004825), vec3f(THREE_DUST), three) * dust_profile(h);
-    let ozone = select(vec3f(0.001597, 0.000707, 0.000040), THREE_OZONE, three) * max(0.0, 1.0 - abs(h - 25.0) / 15.0);
-    return Medium(gas, dust, gas + dust * 1.11 + ozone);
+    let gas = select(vec3f(0.006116, 0.011853, 0.028292), THREE_GAS, three) * it.x;
+    let dust = select(vec3f(0.003524, 0.004025, 0.004825), vec3f(THREE_DUST), three) * it.y;
+    let ozone = select(vec3f(0.001597, 0.000707, 0.000040), THREE_OZONE, three) * it.z;
+    let ember = EMBER_GAS * it.w;
+    return Medium(gas + 0.75 * EMBER_KEEPS * ember, dust + 0.25 * EMBER_KEEPS * ember, gas + dust * 1.11 + ozone + ember);
 }
 fn gas_phase(nu: f32) -> f32 { return 3.0 / (16.0 * PI) * (1.0 + nu * nu); }
 fn hg_phase(nu: f32, g: f32) -> f32 {
@@ -40,71 +73,10 @@ fn dust_phase(nu: f32) -> f32 {
     return 0.65 * hg_phase(nu, 0.82) + 0.35 * draine_phase(nu, 0.55, 1.0);
 }
 
-// 12 bin-integrated spectral bands across [380, 740] nm (30 nm bins, 3 x vec4f SIMD) with 2nd-order Rayleigh cumulant
-// variance (<= 0.32 % max RGB error vs 1 nm continuous reference across airmass 1..38).
+// What the air is made of for three colours, and not twelve bands (air-bands.wgsl).
 const THREE_GAS = vec3f(0.005802, 0.013558, 0.0331);
 const THREE_DUST = 0.003996;
 const THREE_OZONE = vec3f(0.00065, 0.001881, 0.000085);
-const SIG_R = array<vec4f, 3>(
-    vec4f(0.041804, 0.032081, 0.025507, 0.020002),
-    vec4f(0.015108, 0.012052, 0.009735, 0.007971),
-    vec4f(0.006615, 0.005533, 0.004653, 0.003931),
-);
-const VAR_R = array<vec4f, 3>(
-    vec4f(0.000009, 0.000005, 0.000004, 0.000002),
-    vec4f(0.000001, 0.000001, 0.000000, 0.000000),
-    vec4f(0.000000, 0.000000, 0.000000, 0.000000),
-);
-const SIG_O = array<vec4f, 3>(
-    vec4f(0.000000, 0.000000, 0.000000, 0.000018),
-    vec4f(0.000196, 0.000547, 0.001520, 0.001578),
-    vec4f(0.000767, 0.000131, 0.000006, 0.000000),
-);
-const SIG_M = array<vec4f, 3>(
-    vec4f(0.005215, 0.004935, 0.004705, 0.004473),
-    vec4f(0.004219, 0.004025, 0.003850, 0.003693),
-    vec4f(0.003553, 0.003423, 0.003302, 0.003188),
-);
-const W_R = array<vec4f, 3>(
-    vec4f(0.001356, 0.037214, 0.021088, -0.097683),
-    vec4f(-0.214583, -0.086107, 0.326493, 0.579428),
-    vec4f(0.348024, 0.078167, 0.006466, 0.000138),
-);
-const W_G = array<vec4f, 3>(
-    vec4f(-0.001558, -0.038949, -0.040666, 0.087028),
-    vec4f(0.318816, 0.428226, 0.256499, 0.028269),
-    vec4f(-0.031757, -0.006598, 0.000519, 0.000170),
-);
-const W_B = array<vec4f, 3>(
-    vec4f(0.015630, 0.314802, 0.555150, 0.222592),
-    vec4f(0.007239, -0.049626, -0.042109, -0.018067),
-    vec4f(-0.004316, -0.001041, -0.000229, -0.000026),
-);
-
-// What each band has, `k` of 0 to 2 for four of them. With three colours the first four all are blue, the next green, the last red.
-fn gas_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_GAS[2u - k]); } return SIG_R[k]; }
-fn spread_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(0.0); } return VAR_R[k]; }
-fn dust_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_DUST); } return SIG_M[k]; }
-fn ozone_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_OZONE[2u - k]); } return SIG_O[k]; }
-
-// Luminance-preserving sRGB gamut projection for out-of-gamut deep-red twilight spectra (delta Y = 0).
-fn gamut_fix(rgb: vec3f) -> vec3f {
-    let mn = min(rgb.r, min(rgb.g, rgb.b));
-    if (mn >= 0.0) { return rgb; }
-    let y = max(dot(rgb, vec3f(0.2126, 0.7152, 0.0722)), 0.0);
-    if (y <= 1e-7) { return vec3f(0.0); }
-    let t = y / (y - mn);
-    return vec3f(y) + t * (rgb - vec3f(y));
-}
-
-fn spectral_to_rgb(s0: vec4f, s1: vec4f, s2: vec4f) -> vec3f {
-    if (three_colours()) { return vec3f(s2.x, s1.x, s0.x); }
-    return gamut_fix(vec3f(
-        dot(s0, W_R[0]) + dot(s1, W_R[1]) + dot(s2, W_R[2]),
-        dot(s0, W_G[0]) + dot(s1, W_G[1]) + dot(s2, W_G[2]),
-        dot(s0, W_B[0]) + dot(s1, W_B[1]) + dot(s2, W_B[2]),
-    ));
-}
 
 // Along a ray from height `high` whose direction has the cosine `mu` with straight up. Differences of squares of
 // 6371 km are written out, or 32 bits would lose the metres.
@@ -123,18 +95,38 @@ fn to_sea(high: f32, mu: f32) -> f32 {         // -1: never
 // Where the ray is inside the air. x > y: nowhere.
 fn in_air(high: f32, mu: f32) -> vec2f {
     let b = (SEA + high) * mu;
-    let d = b * b + (AIR - high) * (2.0 * SEA + AIR + high);
+    let d = b * b + (F.air_top - high) * (2.0 * SEA + F.air_top + high);
     if (d < 0.0) { return vec2f(1.0, 0.0); }
     let root = sqrt(d);
     return vec2f(max(0.0, -b - root), -b + root);
 }
+// How deep a ray comes under the sea on its first `t` kilometres.
+fn deepest(high: f32, mu: f32, t: f32) -> f32 {
+    let r = SEA + high;
+    let turn = -r * mu;             // where it is closest to the middle
+    if (turn > 0.0 && turn < t) { return SEA - r * sqrt(max(1.0 - mu * mu, 0.0)); }
+    return -min(high, height_after(high, mu, t));
+}
 
-const AIR_HORIZON = 1133.225485;        // sqrt(AIR * (2 * SEA + AIR))
+// A look, from where it comes near the air: `ahead` kilometres from the eye, which is none unless that is out in space. All of the above squares how far away the eye is, and in 32 bits that put the ground
+// 100 m too high or too low from 60,000 km away, and 3 km from as far as a moon: grain in the air over the whole disc. From here it is a few metres.
+struct Look { high : f32, mu : f32, sun_mu : f32, ahead : f32 }
+fn come_near(eye: vec3f, high: f32, view: vec3f, sun: vec3f) -> Look {
+    let ahead = max(-dot(eye, view) - (SEA + F.air_top), 0.0);
+    let at = eye + view * ahead;
+    let r = length(at);
+    return Look(select(r - SEA, high, ahead == 0.0), dot(view, at) / r, dot(sun, at) / r, ahead);
+}
+fn look_along(view: vec3f) -> Look { return come_near(-0.001 * F.middle, F.high, view, F.sun); }
+
+// From the sea to where the air ends, level: sqrt(100 * (2 * 6371 + 100)) over a whole world.
+fn air_horizon() -> f32 { return sqrt(F.air_top * (2.0 * SEA + F.air_top)); }
 // The table of what is left of a ray that comes in from space: by height, and by the cosine with straight up.
 fn through_place(high: f32, mu: f32) -> vec2f {
-    let h = clamp(high, 0.0, AIR);
+    let h = clamp(high, 0.0, F.air_top);
     let rho = sqrt(h * (2.0 * SEA + h));
     let d = in_air(h, mu).y;
-    let least = AIR - h;
-    return vec2f((d - least) / (rho + AIR_HORIZON - least), rho / AIR_HORIZON);
+    let least = F.air_top - h;
+    let all_ = air_horizon();
+    return vec2f((d - least) / (rho + all_ - least), rho / all_);
 }

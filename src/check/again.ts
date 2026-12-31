@@ -5,7 +5,7 @@
  */
 import type { Gpu } from '../gpu/device.ts';
 import { bind, computeProgram } from '../gpu/programs.ts';
-import { FIELD_BYTES, MADE_BYTES, MOST_FAMILIES, type Ground } from '../world/ground.ts';
+import { FIELD_BYTES, MADE_BYTES, type Ground } from '../world/ground.ts';
 import { LIST_BYTES } from './figures.ts';
 
 const PART = 2048;      // nodes at a time
@@ -62,7 +62,7 @@ export async function makeAgain(gpu: Gpu, ground: Ground, control?: 'no stones' 
         encoder.copyBufferToBuffer(tally, 0, order, 0, 12);
         const make = encoder.beginComputePass();
         if (control !== 'no stones') run(make, recall, bind(gpu, recall, lists, nodes, null, null, stock), null);
-        run(make, refine, bind(gpu, refine, lists, field, null, made, again, null, ground.rockFigures, ground.fossil, null,null,null,null, ...ground.wood), null);
+        run(make, refine, bind(gpu, refine, lists, field, null, made, again, null, ground.rockFigures, null, null,null,null,null, ...ground.wood, ...ground.timber.slice(1, 2)), null);
         run(make, compare, bind(gpu, compare, null, nodes, lists, tally, field, again), null);
         make.end();
         device.queue.submit([encoder.finish()]);
@@ -84,7 +84,7 @@ export async function openTwins(gpu: Gpu, ground: Ground): Promise<{ look(): voi
     const { lists, plans } = ground.ground!;
     const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
     const tally = device.createBuffer({ size: 192, usage: STORAGE | COPY_SRC }), back = device.createBuffer({ size: 192, usage: MAP_READ | COPY_DST });
-    const constants = { FIELDS: ground.room.fields, MOST_KIDS: MOST_FAMILIES * 8, MOST_SPLITS: MOST_FAMILIES };
+    const constants = { FIELDS: ground.room.fields };
     const program = await computeProgram(gpu, 'check-again', { entry: 'twins', constants });
     const group = bind(gpu, program, null, null, lists, tally, null, null, null, null, null, null, plans);
     return {
@@ -136,7 +136,7 @@ export async function wholeNodes(gpu: Gpu, ground: Ground): Promise<GPUBuffer> {
         if (size === null) pass.dispatchWorkgroupsIndirect(tally, 0); else pass.dispatchWorkgroups(size);
     };
     const counted = bind(gpu, count, null, null, null, tally, null, null, found);
-    const recalled = bind(gpu, recall, lists, nodes, null, null, stock), made = bind(gpu, refine, lists, field, null, unused, null, null, ground.rockFigures, ground.fossil, null,null,null,null, ...ground.wood);
+    const recalled = bind(gpu, recall, lists, nodes, null, null, stock), made = bind(gpu, refine, lists, field, null, unused, null, null, ground.rockFigures, null, null,null,null,null, ...ground.wood, ...ground.timber.slice(1, 2));
     for (let k = 0; k < parts; k++) {
         run(main, bind(gpu, main, { buffer: which, offset: k * 256, size: 16 }, nodes, lists, tally, null, null, found, stock, null, whole), AT_ONCE / 64);
         run(count, counted, 1);

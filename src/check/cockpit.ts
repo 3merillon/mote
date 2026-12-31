@@ -50,6 +50,7 @@ export async function cockpitChecks(check: Check): Promise<void> {
         };
         const angle = (): number => Math.atan2(-cam.view().ahead[0], cam.view().ahead[2]);
         const home = (): void => cam.look([0, 0, 0], [0, 0, 1]);
+        cam.flight = 'level';
         const habits = cam.habits;
         home();
         drag(100);
@@ -111,7 +112,7 @@ export async function cockpitChecks(check: Check): Promise<void> {
     }));
     // Checks that put keys into the camera's own set said that up and down work, while the page let neither of them through. So here the keys are pressed.
     await check('A key pressed on the page moves the eye the way the list says, up and down too, and the camera takes no other', () => onPage(async () => {
-        const camera = new Camera(), STEERING = NAMES.filter((name) => ACTIONS[name].kind === 'hold' && name !== 'sun'), said: string[] = [];
+        const camera = new Camera(), STEERING = NAMES.filter((name) => ACTIONS[name].kind === 'hold' && name !== 'sun' && ACTIONS[name].group !== 'Digging'), said: string[] = [];
         camera.attach(new EventTarget() as HTMLCanvasElement);
         const press = (type: 'keydown' | 'keyup', code: string, more: object = {}): boolean => !window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code, ...more }));
         /** How far the eye goes in a second, along the picture's right, straight up, and along the level way ahead; and how far the picture's own up leans to its right. */
@@ -133,8 +134,12 @@ export async function cockpitChecks(check: Check): Promise<void> {
             for (const [name, at, sign] of [['forward', 2, 1], ['back', 2, -1], ['left', 0, -1], ['right', 0, 1], ['up', 1, 1], ['down', 1, -1]] as const) for (const went of way(name)) {
                 const most = went.slice(0, 3).reduce((best, v, k) => (Math.abs(v) > Math.abs(went[best]!) ? k : best), 0);
                 must(most === at && went[at]! * sign > 5, `${flight} flight, ${ACTIONS[name].label}: ${went.map((v) => v.toFixed(2)).join(', ')} m to the right, up and ahead`);
-                // Up and down are that and nothing else, although the camera looks down at an angle.
-                if (at === 1) { must(Math.hypot(went[0]!, went[2]!) < 1e-9, `${flight} flight, ${ACTIONS[name].label}: ${Math.hypot(went[0]!, went[2]!)} m aside`); said.push(`${went[1]!.toFixed(1)} m`); }
+                // In level flight up and down are that and nothing else, although the camera looks down at an angle. Freely they go along the camera's own up, which leans ahead by that angle.
+                if (at === 1) {
+                    const aside = Math.hypot(went[0]!, went[2]! - (flight === 'free' ? went[1]! * Math.tan(0.6) : 0));
+                    must(aside < 1e-9, `${flight} flight, ${ACTIONS[name].label}: ${aside} m aside`);
+                    said.push(`${went[1]!.toFixed(1)} m`);
+                }
             }
             for (const shift of ACTIONS.fast.keys) must(second(shift, 'Space')[1]! > 2 * second('Space')[1]!, `${flight} flight: ${shift} makes nothing faster`);
             for (const [name, sign] of [['rollLeft', -1], ['rollRight', 1]] as const) for (const went of way(name)) must(flight === 'free' ? went[3]! * sign > 0.2 : Math.abs(went[3]!) < 1e-9, `${flight} flight, ${ACTIONS[name].label}: the picture leans by ${went[3]}`);
@@ -238,7 +243,7 @@ export async function cockpitChecks(check: Check): Promise<void> {
                 recall(null);
                 // Somebody has given the sun another key before anything is known.
                 const own = new Keys(), shelf = new Memory(), codes = Object.keys(board).map((code, i) => ({ code, by: Math.sin(i * 12.9 + round * 78.2) })).sort((a, b) => a.by - b.by).map(({ code }) => code);
-                own.give('sun', 0, 'KeyP');
+                own.give('sun', 0, 'Semicolon');
                 const keys = new Keys(JSON.parse(JSON.stringify(own.kept())));
                 for (const code of codes) {
                     const key = board[code]!;
@@ -252,7 +257,7 @@ export async function cockpitChecks(check: Check): Promise<void> {
                 const names = codes.filter((code) => /^\p{L}$/u.test(board[code]!)).map((code) => [code, called(code), board[code]!.toUpperCase()] as const), wrong = names.find(([, says, is]) => says !== is);
                 must(!wrong, `${country}: in the end ${wrong?.[0]} is called ${wrong?.[1]}, and it is ${wrong?.[2]}`);
                 must(new Set(names.map(([, says]) => says)).size === names.length, `${country}: two keys are called the same`);
-                must(keys.of('KeyP') === 'sun' && !keys.of('KeyL') && first(keys, 'forward') === board['KeyW']!.toUpperCase(), `${country}: what was chosen did not stay, or forwards is called ${first(keys, 'forward')}`);
+                must(keys.of('Semicolon') === 'sun' && !keys.of('KeyL') && first(keys, 'forward') === board['KeyW']!.toUpperCase(), `${country}: what was chosen did not stay, or forwards is called ${first(keys, 'forward')}`);
                 if (country === 'German') must(first(keys, 'year') === 'Y' && keys.isUsual('year') && same(Object.keys(keys.kept()), ['sun']), `German: the year is on ${first(keys, 'year')}, and ${Object.keys(keys.kept())} count as chosen`);
                 // The next visit knows it before the first key.
                 const were = codes.map(called);
@@ -311,15 +316,15 @@ export async function cockpitChecks(check: Check): Promise<void> {
         return `${junk.length} broken stores, one that throws among them: every action has its key, the settings are the usual ones, and both can be changed; ${Object.keys(PRESETS).length} sets and one's own come back`;
     });
 
-    await check('The page opens in level flight, and in the other one only for who chose it', async () => {
+    await check('The page opens in free flight, and in level flight only for who chose it', async () => {
         const opened = (shelf: Shelf): Camera => { const camera = new Camera(); camera.habits = new Kept(shelf).get('flight'); return camera; };
         const old = (flight: unknown): Shelf => new Memory(JSON.stringify({ version: 1, flight }));
-        for (const [name, shelf] of [['a first visit', new Memory()], ['the mouse set in days of free flight', old({ way: 'free', mouse: 2, inverted: true })], ['a list', old(['free'])], ['a word', old('free')], ['a way there is not', old({ flies: 'sideways', mouse: 'fast' })]] as const) {
+        for (const [name, shelf] of [['a first visit', new Memory()], ['the mouse set in days of level flight', old({ flies: 'level', mouse: 2, inverted: true })], ['a list', old(['free'])], ['a word', old('free')], ['a way there is not', old({ level: 'sideways', mouse: 'fast' })]] as const) {
             const camera = opened(shelf);
-            must(camera.flight === 'level' && !camera.free && camera.mouse >= 0.25 && camera.mouse <= 3 && camera.glide === 0, `${name}: it opens in ${camera.flight} flight, the mouse at ${camera.mouse}, the glide at ${camera.glide}`);
+            must(camera.flight === 'free' && camera.free && camera.mouse >= 0.25 && camera.mouse <= 3 && camera.glide === 0, `${name}: it opens in ${camera.flight} flight, the mouse at ${camera.mouse}, the glide at ${camera.glide}`);
         }
         const shelf = new Memory();
-        for (const chosen of ['free', 'level', 'free'] as const) {
+        for (const chosen of ['level', 'free', 'level'] as const) {
             const before = opened(shelf);
             before.flight = chosen;
             before.mouse = 1.5;
@@ -328,7 +333,7 @@ export async function cockpitChecks(check: Check): Promise<void> {
             const after = opened(shelf);
             must(after.flight === chosen && after.mouse === 1.5 && after.glide === 0.4 && !after.inverted, `${chosen} was chosen, and after a reload it is ${after.flight}, the mouse at ${after.mouse}, the glide at ${after.glide}`);
         }
-        return 'level on a first visit, with whatever may lie in the store, and with what was kept while the page still opened in free flight; free or level after a reload as it was chosen';
+        return 'free on a first visit, with whatever may lie in the store, and with what was kept while the page still opened in level flight; free or level after a reload as it was chosen';
     });
 
     await check('Automatic lines come to rest, on slow cards and fast ones, and come back when the load goes', async () => {

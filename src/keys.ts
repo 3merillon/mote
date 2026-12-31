@@ -8,7 +8,7 @@ import { group } from './store.ts';
 
 /** `hold`: does something for as long as it is down. `press`: once. */
 interface Action { readonly label: string; readonly kind: 'hold' | 'press'; readonly group: Group; readonly keys: readonly [string?, string?] }
-export const GROUPS = ['Moving', 'Flying', 'World', 'Picture', 'Page'] as const;
+export const GROUPS = ['Moving', 'Flying', 'Digging', 'World', 'Picture', 'Page'] as const;
 type Group = typeof GROUPS[number];
 
 export const ACTIONS = {
@@ -18,15 +18,26 @@ export const ACTIONS = {
     right: { label: 'To the right', kind: 'hold', group: 'Moving', keys: ['KeyD', 'ArrowRight'] },
     fast: { label: 'Faster', kind: 'hold', group: 'Moving', keys: ['ShiftLeft', 'ShiftRight'] },
     walk: { label: 'Walk or fly', kind: 'press', group: 'Moving', keys: ['KeyF'] },
-    up: { label: 'Rise in flight, jump on foot', kind: 'hold', group: 'Flying', keys: ['Space'] },
-    down: { label: 'Descend in flight, kneel on foot', kind: 'hold', group: 'Flying', keys: ['KeyC'] },
+    up: { label: 'Up in flight, jump on foot', kind: 'hold', group: 'Flying', keys: ['Space'] },
+    down: { label: 'Down in flight, kneel on foot', kind: 'hold', group: 'Flying', keys: ['KeyC'] },
     rollLeft: { label: 'Roll to the left', kind: 'hold', group: 'Flying', keys: ['KeyQ'] },
     rollRight: { label: 'Roll to the right', kind: 'hold', group: 'Flying', keys: ['KeyE'] },
     horizon: { label: 'Level the horizon', kind: 'press', group: 'Flying', keys: ['KeyG'] },
-    flight: { label: 'Fly with a level horizon, or freely', kind: 'press', group: 'Flying', keys: ['KeyB'] },
+    flight: { label: 'Fly freely, or with a level horizon', kind: 'press', group: 'Flying', keys: ['KeyB'] },
     orbit: { label: 'Go to orbit', kind: 'press', group: 'Flying', keys: ['KeyO'] },
     home: { label: 'Back to the start', kind: 'press', group: 'Flying', keys: ['KeyR'] },
     unstick: { label: 'Free a stuck eye', kind: 'press', group: 'Flying', keys: ['KeyJ'] },
+    spade: { label: 'Take the spade in hand, or put it away', kind: 'press', group: 'Digging', keys: ['KeyN'] },
+    look: { label: 'Hold and move the mouse: looks round with the spade in hand, as the middle button does', kind: 'hold', group: 'Digging', keys: ['Backquote'] },
+    dig: { label: 'Dig where the cursor is, as the left mouse button does', kind: 'hold', group: 'Digging', keys: ['Comma'] },
+    build: { label: 'Heap up where the cursor is, as the right one does', kind: 'hold', group: 'Digging', keys: ['Period'] },
+    takes: { label: 'Dig as hard as the ground is, soft ground alone, or everything', kind: 'press', group: 'Digging', keys: ['Slash'] },
+    takeGround: { label: 'Dig what gives way', kind: 'press', group: 'Digging', keys: ['Digit1'] },
+    takeSoft: { label: 'Dig soft ground only', kind: 'press', group: 'Digging', keys: ['Digit2'] },
+    takeAll: { label: 'Dig everything', kind: 'press', group: 'Digging', keys: ['Digit3'] },
+    loosen: { label: 'Break out a piece there, as a click with the middle one does', kind: 'press', group: 'Digging', keys: ['KeyM'] },
+    undo: { label: 'Take the last of it back', kind: 'press', group: 'Digging', keys: ['KeyZ'] },
+    redo: { label: 'And do it again', kind: 'press', group: 'Digging', keys: ['KeyP'] },
     sun: { label: 'Hold and move the mouse: drags the sun', kind: 'hold', group: 'World', keys: ['KeyL'] },
     day: { label: 'Let the day run', kind: 'press', group: 'World', keys: ['KeyT'] },
     year: { label: 'Let the year run', kind: 'press', group: 'World', keys: ['KeyY'] },

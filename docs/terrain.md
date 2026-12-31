@@ -88,7 +88,8 @@ names its dependencies. [gpu/programs.ts](../src/gpu/programs.ts) combines those
 | Stones and rubble | `gather.wgsl`, `stones.wgsl`, `stone-form.wgsl`, `scree.wgsl`, `gravel.wgsl` | Gather reads supporting ground once per distinct support. Check both sides of a brick boundary, including where an older stone has joined the field. |
 | Surface colour and roughness | `emit.wgsl`, `skin.wgsl`, `rocks.wgsl`, `lichen.wgsl`, `cover.wgsl` | Splats inherit a parent appearance during refinement. Compare close and distant views at the same time of day. |
 | Seasonal snow, wetness and glints | `world/snow.ts`, `world/weather.ts`, `snow-find.wgsl`, `snow-waves.wgsl`, `snow-far.wgsl`, `snow-look.wgsl`, `wet.wgsl` | Cover and freshness share a 32-bit texel. A filled gap borrows the winning neighbour's paint. Weather leaves geometry and footing unchanged. |
-| Direct sun | `gpu/charts.ts`, `chart-cut.wgsl`, `chart-splat.wgsl`, `chart-land.wgsl`, `sun.wgsl` | Check an overhang on arrival and after settling, including at low sun. |
+| Holes, heaps and loose pieces | `world/edits.ts`, `edits.wgsl`, `world/pieces.ts` | Nothing may show before all of it is there, its shadow too. See [Changing ground](changing-ground.md). |
+| Direct sun | `gpu/sun-map.ts`, `sun-map*.wgsl`, `sun.wgsl` | Check an overhang on arrival and after settling, including at low sun. |
 | Sky visibility | `sky-grid.wgsl`, `sky-density.wgsl`, `sky-cones.wgsl`, `sky-access.wgsl` | Track the same surface points through motion under the canopy and on the snow ledges. |
 | Mineral ivy | `world/fossil.ts`, `world/veins.ts`, `field.wgsl`, `fossil.wgsl`, `cover.wgsl` | The third atlas slab follows the skeleton. The fourth controls where iron, gneiss and serpentinite grow. Geometry and colour share the same weights and grain. Inspect the spine edge-on at `?at=airway`, then walk on `?at=bloodline`. |
 | Walking and flight | `camera.ts`, `world/walker.ts`, `world/foot.ts`, `world/footing.ts`, `feet.wgsl`, `march.wgsl` | Support under the foot, clearance around the eye and the smoothed view are separate. Check crouching under a ledge, jumping, falling and switching mode near a wall. |
@@ -164,4 +165,4 @@ on both atomic paths. `node scripts/check.ts "Fields made again"` checks field r
 
 For timings, close other GPU workloads and run `npm run bench`. Compare the same browser, atomic mode,
 resolution, ground budget and viewpoint. Report how much geometry was drawn alongside the time.
-The [in-app flight](../README.md#run-the-flight-benchmark) measures three moving views. Its GPU estimates and the offline replay use different routes.
+The [in-app flight](../README.md#run-the-flight-benchmark) measures four moving views, one of which digs. Its GPU estimates and the offline replay use different routes.

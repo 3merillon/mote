@@ -1,4 +1,4 @@
-//! uses field curve forest stones blocks bands rocks scree stone-form
+//! uses field edits curve forest stones blocks bands rocks scree stone-form
 // WHY: lists the stones that touch a brick, before its field and splats are made. Looking them up for every
 // point would cost a hundred times more: a brick has thousands of points and meets a handful of stones.
 //
@@ -11,7 +11,8 @@
 // fine, takes long to look up: one child after another, that was done three times over.
 // `one`: a brick by itself, not a family: one that is split, or one of a check. `keeps`: what a split brick keeps is looked up, and no lists are made (`keep`). Told, and not three programs: a
 // first visit waits for each, this is among the longest, and how a stone comes to stand on its ground is nearly all of them.
-struct Asks { one : u32, for_splits : u32, keeps : u32 }          // `gatherAsks`, ground.ts
+// `round`: of the frame, for the bricks that are split.
+struct Asks { one : u32, for_splits : u32, keeps : u32, round : u32 }          // `gatherAsks`, ground.ts
 override THREADS : u32 = 256u;
 
 @group(0) @binding(0) var<storage, read_write> lists : array<List>;    // each with its job
@@ -39,12 +40,17 @@ var<workgroup> stood : array<Stand, 64>;        // for `keep`: the stones of the
 var<workgroup> there_ : array<atomic<u32>, 2>;  // and in which there is one
 
 // The bricks whose stones are looked up together, and the first of their lists, which lie side by side.
+override SPLIT : u32 = SPLITS_PART;      // which part of the lists tells of them: `lists_from`, forest.wgsl. The checks have lists of their own
 struct Bricks { first : u32, count : u32, level : u32, at : vec3i, wide : i32 }
+var<private> of_next : bool;     // are they of the version that is not in the picture yet?
+fn family_of(job: Job) -> u32 { return select(nodes[job.node].kids, nodes[job.node].spare & INDEX, (job.octant & JOB_NEXT) != 0u); }
 fn bricks_of(turn: u32) -> Bricks {
-    let job = lists[MOST_KIDS + turn].job;
-    if (A.keeps != 0u) { return Bricks(MOST_KIDS + turn, 1u, job.level + 1u, job.at * 2, 2); }          // as its children, whose class of stones this is
-    if (A.one != 0u) { return Bricks(MOST_KIDS + turn, 1u, job.level, job.at, 1); }
-    let kids = lists[MOST_KIDS + turn].kids;
+    let first = lists_from(SPLIT, arrayLength(&lists));
+    let job = lists[first + turn].job;
+    of_next = (job.octant & select(JOB_FRESH, JOB_FRESH | JOB_NEXT, A.one == 0u)) != 0u;
+    if (A.keeps != 0u) { return Bricks(first + turn, 1u, job.level + 1u, job.at * 2, 2); }          // as its children, whose class of stones this is
+    if (A.one != 0u) { return Bricks(first + turn, 1u, job.level, job.at, 1); }
+    let kids = lists[first + turn].kids;
     return Bricks(kids & 0xffffu, kids >> 16u, job.level + 1u, job.at * 2, 2);
 }
 
@@ -108,7 +114,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     if (A.keeps != 0u) {
         if (l < 64u && b.level >= BIGGEST && b.level <= SMALLEST) {
             let job = lists[b.first].job;
-            asked[l] = array(b.level | (((l & 3u) + 2u) << 5u) | ((((l >> 2u) & 3u) + 2u) << 9u) | (((l >> 4u) + 2u) << 13u), job.target_ | (job.level << 27u), nodes[job.node].kids);
+            asked[l] = array(b.level | (((l & 3u) + 2u) << 5u) | ((((l >> 2u) & 3u) + 2u) << 9u) | (((l >> 4u) + 2u) << 13u), job.target_ | (job.level << 27u), family_of(job));
             atomicStore(&asks, 64u);
         }
     } else {
@@ -218,10 +224,19 @@ fn below(c: vec3i, size: u32) -> Support {
     if (any(r < vec3i(0)) || any(r >= ROOTS)) { return found; }
     var node = u32(r.x + ROOTS.x * (r.y + ROOTS.y * r.z));
     for (var level = 0u; level < size; level++) {
-        let n = nodes[node];
+        var n = nodes[node];
+        if (of_next) {
+            if ((n.spare & SHARED) != 0u) { n = nodes[n.spare & INDEX]; }
+            else if ((n.spare & HAS_NEXT) != 0u) { n.kids = n.spare & INDEX; }
+        }
+        // What stands below it is what the change takes away: a stone found its ground there, and stood cut in half beside its neighbour.
+        if (of_next && (n.spare & AWAITS) != 0u) {
+            if (n.field != NONE) { found.field = n.field | (level << 27u); }
+            break;
+        }
         if (n.kids == NONE) { break; }
-        // Split in this very frame: its field is not made yet when the splits look for their stones.
-        if (A.for_splits != 0u && nodes[n.kids * 8u].born >= F.time) { break; }
+        // Split in this very round: its field is not made yet when the splits look for their stones.
+        if (A.for_splits != 0u && nodes[n.kids * 8u].born >= now_in(A.round)) { break; }
         if (n.field != NONE) { found.field = n.field | (level << 27u); }
         found.family = n.kids;
         found.last = level;
@@ -414,7 +429,7 @@ fn first_look(s: Start, c: vec3i, size: u32) -> vec4f {
     }
     // Glacial erratics collect in long moraine trains. Leave wide expanses
     // between them open, especially for the smallest classes of gravel.
-    let valley = R.rule.meadows*upland_soil(relief,dry,vec2f(high)).x;
+    let valley = R.rule.meadows*upland_soil(relief,dry,vec2f(high),vec2f(0.0)).x;
     var moraine = 0.0;
     if (valley>0.0) {
         let ridge = noise_in(spot,17u,8582u) + 0.21*land.rocky.x;
@@ -502,10 +517,10 @@ fn stand_at(ground: Below, c: vec3i, size: u32, first: bool, look_: ptr<function
 
 // The stones a field was made with, laid out as they were, so that it can be made again: the same to the bit, whatever the
 // ground around has become since. Looked up again they would stand on today's ground, and some would come or go.
-override RECALLED : u32 = 0u;       // the first of these lists
+override AGAIN : u32 = 0u;          // which part of the lists: `lists_from`, forest.wgsl
 @compute @workgroup_size(1)
 fn recall(@builtin(workgroup_id) group: vec3u) {
-    let slot = RECALLED + group.x;
+    let slot = lists_from(AGAIN, arrayLength(&lists)) + group.x;
     let job = lists[slot].job;
     lists[slot].near = 0u;
     lists[slot].far = 0u;
@@ -534,11 +549,13 @@ fn recall(@builtin(workgroup_id) group: vec3u) {
 // the bricks around, and those its field was made with. One thread for each of its 64 grid cells.
 fn keep(slot: u32, l: u32) {
     let job = lists[slot].job;
-    let family = nodes[job.node].kids;
+    let family = family_of(job);
     let there = vec2u(atomicLoad(&there_[0]), atomicLoad(&there_[1]));
     if (l < 64u && (there[l >> 5u] & (1u << (l & 31u))) != 0u) {
         let k = before_in(there, l);
-        if (k < ON_IT) { stock[family].stands[k] = stood[l]; }
+        if (k < ON_IT) {
+            stock[family].stands[k] = stood[l];
+        }
     }
     if (l != 0u) { return; }
     // Of the list, those that refine.wgsl made part of the ground, and at a level where rock is broken or cut along its beds those it kept that off.

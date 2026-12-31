@@ -1,4 +1,7 @@
 struct Sky { light : vec3f, share : f32, bounce : f32, ambient : f32 }
+// How far the place that is asked about lies in a great hole, 0 to 1, and how much of the sky it sees where no probe reaches it: whoever asks says so before (shade.wgsl).
+var<private> in_hollow : f32 = 0.0;
+var<private> open_beyond : f32 = 1.0;
 
 // Store the three rings next to one another in one 3D texture.
 @group(0) @binding(28) var openings : texture_3d<f32>;
@@ -20,7 +23,7 @@ fn open_band(rel:vec3f,k:u32,f:f32,ring:f32)->vec4f {
 }
 fn terrain_sky(rel:vec3f, n:vec3f, sunward:vec3f, open:OpenSky, full:vec3f, share:f32)->Sky {
     let distance=length(rel);
-    let level=clamp(log2(max(distance,0.25)*2.75),0.0,f32(SKY_SCALES-2u));
+    let level=clamp(log2(max(distance,0.25)*2.75),0.0,f32(sky_scales()-2u));
     let k=u32(level);
     let f=fract(level);
     let low=open_band(rel,k,f,0.0);
@@ -41,10 +44,12 @@ fn terrain_sky(rel:vec3f, n:vec3f, sunward:vec3f, open:OpenSky, full:vec3f, shar
         lit+=rgb*access_;
         sum+=w*vec2f(1.0,access_);
     }
-    let away=smoothstep(54000.0,145000.0,distance);
-    let seen=mix(sum.y/max(0.001,sum.x),1.0,away);
-    let tint=mix(lit/max(sky,vec3f(1e-7)),vec3f(1.0),away);
-    let exposure=mix(dot(low+top+high,vec4f(1.0/12.0)),1.0,away);
+    // From so far on land lies open. In a great hole it does not, and there the probes are asked as far as they reach.
+    let away=mix(smoothstep(54000.0,145000.0,distance),smoothstep(2200000.0,3400000.0,distance),in_hollow);
+    let beyond=mix(1.0,open_beyond,in_hollow);
+    let seen=mix(sum.y/max(0.001,sum.x),beyond,away);
+    let tint=mix(lit/max(sky,vec3f(1e-7)),vec3f(beyond),away);
+    let exposure=mix(dot(low+top+high,vec4f(1.0/12.0)),beyond,away);
     // Indirect light comes from illuminated open sides. A sealed roof
     // cannot borrow the brightness of the sunlit ground above it.
     let bounce=(1.0-share)*exposure;
@@ -55,7 +60,7 @@ fn terrain_sky(rel:vec3f, n:vec3f, sunward:vec3f, open:OpenSky, full:vec3f, shar
 fn sky_on(rel: vec3f, n: vec3f, sunward: vec3f, open: OpenSky) -> Sky {
     let high = dot(n, normalize(rel - F.middle));
     let share_open = high * 0.5 + 0.5;
-    let light_open = sky_on_open(open, high, dot(n, sunward)) * share_open * 0.5 * TAU;
+    let light_open = sky_on_open(open, high, dot(n, sunward)) * share_open * 0.5 * 6.2831853;
     if ((F.flags & VOLUME_SKY) != 0u) {
         return terrain_sky(rel,n,sunward,open,light_open,share_open);
     }

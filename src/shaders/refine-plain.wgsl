@@ -1,10 +1,10 @@
-//! uses field forest stones blocks pans sand gravel refine-core refine-more
+//! uses field edits forest stones blocks pans sand gravel refine-queue refine-core refine-more
 // WHY: ultra-light specialization of `refine.wgsl` for plain fine bricks (level >= SMOOTH, no rock ledges, no stones that join it or break),
 // which on moist low land are most of them; where rock breaks or sand and gravel lie it gives them back (refine-more.wgsl). Eliminating `line[3648]` (14.6 KB), `aside[960]` (3.8 KB), `beds`, `kinds`,
 // `rough_row`, and `stone_at` cuts workgroup shared memory by 6.2x (24.6 KiB -> 3.9 KiB) and streams directly to `field`
 // with a single f16 quantization (bit-for-bit identical to `refine.wgsl`).
 
-override LIST_BASE   : u32  = 0u;
+override LIST_PART   : u32  = 0u;       // `lists_from`, forest.wgsl
 override ORDER_INDEX : u32  = 3u;       // in plans.orders: 3 kids, 9 splits, 12 again
 override HALVES      : bool = false;
 override KEEP_LAND   : bool = false;
@@ -14,7 +14,7 @@ override KEEP_LAND   : bool = false;
 @group(0) @binding(2) var<storage, read> plans : array<u32>;
 @group(0) @binding(3) var<storage, read_write> made : array<Made>;
 @group(0) @binding(4) var<storage, read_write> plain_q : RefineQueue;
-@group(0) @binding(5) var<storage, read_write> full_q : RefineQueue;
+@group(0) @binding(5) var<storage, read_write> full_q : array<atomic<u32>>;     // one for each program of refine.wgsl: `queue_from`
 @group(0) @binding(6) var<storage, read> queue_in : RefineQueueRead;
 @group(0) @binding(7) var<uniform> F : Frame;
 @group(0) @binding(8) var<uniform> RULE : RockRule;
@@ -24,9 +24,9 @@ override KEEP_LAND   : bool = false;
 fn route(@builtin(global_invocation_id) id: vec3u) {
     let total = plans[ORDER_INDEX];
     if (id.x >= total) { return; }
-    let list = LIST_BASE + id.x;
+    let list = lists_from(LIST_PART, arrayLength(&lists)) + id.x;
     let job = lists[list].job;
-    var plain = job.source != NONE && job.level >= SMOOTH && ledge_level(job.level) < 0;
+    var plain = job.source != NONE && job.level >= SMOOTH && ledge_level(job.level) < 0 && lists[list].role == 0u;
     if (plain) {
         let near = lists[list].near;
         for (var i = 0u; i < near; i++) {
@@ -40,15 +40,19 @@ fn route(@builtin(global_invocation_id) id: vec3u) {
         if (plain) { plain = !more_around(job); }
     }
     let groups = select(1u, 2u, HALVES);
+    let entry = list | select(0u, TWO_GROUPS, HALVES);
     if (plain) {
         let slot = atomicAdd(&plain_q.x, groups);
-        plain_q.list[slot] = list;
-        if (HALVES) { plain_q.list[slot + 1u] = list | OTHER_HALF; }
+        plain_q.list[slot] = entry;
+        if (HALVES) { plain_q.list[slot + 1u] = entry | OTHER_HALF; }
     } else {
-        let slot = atomicAdd(&full_q.x, groups);
-        full_q.list[slot] = list;
-        if (HALVES) { full_q.list[slot + 1u] = list | OTHER_HALF; }
+        hand_on(job.level, entry);
+        if (HALVES) { hand_on(job.level, entry | OTHER_HALF); }
     }
+}
+fn hand_on(level: u32, entry: u32) {
+    let part = part_of(level);
+    atomicStore(&full_q[queue_from(part, arrayLength(&full_q)) + atomicAdd(&full_q[4u * part], 1u)], entry);
 }
 var<workgroup> gives_back : atomic<u32>;        // the brick, or this half of it, needs more than is done here: refine-more.wgsl. `ASKS`: at a corner or a weight it does, if soil lies nowhere deep over it; `EXPOSED`: so at one corner at least
 const ASKS = 1u;
@@ -143,11 +147,11 @@ fn emit_plain_row(job: Job, origin: vec3i, row: u32, busy: bool, rocky: bool, tu
 @compute @workgroup_size(GROUP)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
     let entry = queue_in.list[group.x];
-    let list = entry & ~OTHER_HALF;
+    let list = entry & WHICH_LIST;
     let job = lists[list].job;
     let origin = corner_of(job.at, job.level);
     // Load parent weights and test `meets` FIRST so `!busy` bricks skip all wide/waves/corner noise.
-    let half_ = vec3u(job.octant & 1u, (job.octant >> 1u) & 1u, job.octant >> 2u) * 8u;
+    let half_ = vec3u(job.octant & 1u, (job.octant >> 1u) & 1u, (job.octant >> 2u) & 1u) * 8u;
     let base = job.source * STRIDE;
     var sides_ = 0u;
     for (var p = l; p < 726u; p += GROUP) {
@@ -248,5 +252,5 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         workgroupBarrier();
     }
     // What was written of it lies where refine.wgsl writes all of it again before anybody reads it.
-    if (l == 0u && atomicLoad(&gives_back) == (ASKS | EXPOSED)) { full_q.list[atomicAdd(&full_q.x, 1u)] = entry; }
+    if (l == 0u && atomicLoad(&gives_back) == (ASKS | EXPOSED)) { hand_on(job.level, entry); }
 }

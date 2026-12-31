@@ -12,7 +12,8 @@
    `behind.wgsl` rejects pages hidden by the hull. Large splats have a separate wide pass.
 3. The snow mask, shading, gap closing and filtering resolve surface colour. The
    [lighting passes](#light-and-shadow) combine direct sunlight, sky visibility and reflected light.
-   The atmosphere in `air.wgsl`, `sky.wgsl` and `src/gpu/air.ts` supplies the sky, sun and haze.
+   The atmosphere in `air.wgsl`, `sky.wgsl` and `src/gpu/air.ts` supplies the sky, sun and haze
+   ([air for a planet in any state](air-plan.md)).
    The marble scene and shape checks use `Look.plain` to isolate geometry from terrain lighting.
 4. `src/gpu/upscaler.ts`, `upscale.wgsl` and `sharpen.wgsl` accumulate and present the image.
    Foot probes run before presentation. Each displayed frame uses a subpixel shift (`F.shift`).
@@ -21,7 +22,8 @@
 
 At full resolution, accumulating samples reduces aliasing. At lower resolution the same history
 reconstructs the display size. Depth and camera movement locate a sample in the previous frame.
-Independently moving objects would need their own motion data. Only frames with a target update
+A piece of ground that has broken loose has its own motion, found by two bits of the splat's
+number (`bodies.wgsl`). Only frames with a target update
 the history. Keep `shownDetail` consistent between displayed and diagnostic frames.
 
 ## Scheduling and memory
@@ -63,7 +65,8 @@ the history. Keep `shownDetail` consistent between displayed and diagnostic fram
   lists the other systems that need to agree on the surface.
 - In free flight, `src/world/approach.ts` limits vertical movement against ground and ceilings,
   and horizontal movement against walls. A contact normal can otherwise slide a stationary
-  player downhill. Space and C control `camera.lift` along the local vertical at any roll angle.
+  player downhill. Space and C move the eye along the camera's own up (`camera.heave`). The part of that which leads away
+  from the ground or towards it is `camera.lift`, and only that part meets the brakes.
   `LIFTS` and `PROMPT` give 90% response within 0.07 seconds.
 - `freePace` responds to altitude. On approach, `sinking` limits the downward component of a dive
   so a shallow approach can glide. Use the ground directly below to set the braking distance.
@@ -92,6 +95,42 @@ span has more than one vertical crossing, so a fixed upward offset can place the
 - Keep `check-exact.wgsl` on the test path. It traces rays through the field independently
   so the renderer can be checked against a second solution.
 
+## Coarse and fine ground
+
+- A coarse splat stands for what the finer ones under it show together. What a cell is too large to show goes in as a
+  spread and is never left out: beds, bands of lime, the slopes in it, peaks over the snow line, blocks and benches.
+  `hides` in `field.wgsl` says how much that is, `eased` takes a step over it, and `light_lost` in `skin.wgsl` pays for
+  the light that unseen tilt costs.
+- Ask how far a cell cuts through a thing and not only how wide the cell is. On a level sea floor one bed reaches for
+  kilometres, so by the width of a cell alone it was gone long before a pixel could no longer show it.
+- The height of a place is that of its own brick's ground, and what comes in with waves that its cells are too wide for is
+  added (`high_in` in `field.wgsl`). `land_height`, which knows the waves alone, is 50 to 400 m off, and on flat land that
+  moves a coast by kilometres. Use it only where no brick's own ground can be asked.
+- A place belongs to the land it lies in, however far off one is. Whether somebody has dug there is a matter of its own
+  brick (`remade_of`), never of the whole world.
+- `worth_of` in `forest.wgsl` lets a brick be finer or coarser than others at the same distance: by how much another
+  picture it gave than its parent. `crest_off` in `choose.wgsl` judges hidden ground by how near the crest is that
+  hides it.
+- `check-collapse.wgsl` compares every brick with its parent and draws nothing for it. Run
+  `npm run check -- "coarse splat|white from beyond|snowy range|Coasts and forests|wide as a country|no day lies"`
+  after a change to anything that colours ground.
+
+## Ground that changes
+
+- [Changing ground](changing-ground.md) covers digging, building, craters and falling pieces. A change
+  is a list of round shapes. The host keeps the list, the card finds what touches a brick in a hash table.
+- New ground is made as a second family of children beside the one in the picture. `take` in
+  `choose.wgsl` switches links, and the sun's view of the world is drawn from what is shown, in the same frame.
+- Whoever walks the tree for ground that is to come goes by the marks in `Node.spare`, as `below` in
+  `gather.wgsl` does. Below a brick marked `AWAITS` stands what the change takes away.
+- Work a shape into a field with `worked_from` only. A brick with few shapes goes through `refine.wgsl`,
+  one with many through `edit-crowd.wgsl`, and both must give the same numbers at a shared border.
+- Take one whole-number place from another before you turn it into metres. From the middle of the world a float is
+  half a metre off, and a brick that was counted that way was never told that it had been dug.
+- Never let one group of threads do all the work of a brick whose cost has no limit. The card
+  waits for the slowest group of each step. Sharing such a brick out took an eighth of the time.
+- An atomic load of workgroup memory is a locked exchange. Copy what many threads read into plain memory.
+
 ## Application and controls
 
 - `src/main.ts` waits for the adapter, shaders and starting terrain. Shader progress comes
@@ -114,14 +153,17 @@ span has more than one vertical crossing, so a fixed upward offset can place the
 
 ## Flight benchmark
 
-- `src/bench/route.ts` follows two surveyed views, then backs out along the World Tree's local
-  east axis. The last shot interpolates height and eastward distance on a logarithmic scale.
+- `src/bench/route.ts` follows two surveyed views, digs its way through a third, then backs out along
+  the World Tree's local east axis. A shot that digs lists its `cuts`: when, and which shapes. The last shot interpolates height and eastward distance on a logarithmic scale.
   Check the doorways, the lip of the trunk and the crown after changes to the field. With
   `?worldTree=0` the same pullback looks down over Trench bend.
 - `src/bench/measure.ts` builds each view offscreen and waits for terrain detail, shadows and
   temporal history to settle. It holds the previous picture across a cut. The preparation budget
   is 3.5 seconds per scene. Only the moving shots count towards the report.
-- All three shots use native 1920 × 1080 with temporal smoothing. Keep the draw and output sizes
+- The terrain is whole for all shots (`untouched`, `src/stage-ground.ts`): what the visitor has dug is
+  put aside and comes back afterwards with its undo steps, and nothing is written to the browser's
+  store meanwhile.
+- All shots use native 1920 × 1080 with temporal smoothing. Keep the draw and output sizes
   equal, including during preparation. All shots use one timing source. The timer keeps each
   readback with the submitted frame so the figure above 1,000 km/s measures just that part of
   the pullback. Each display samples the route at its own refresh rate. Use `npm run bench`
@@ -146,6 +188,8 @@ span has more than one vertical crossing, so a fixed upward offset can place the
 - Build and switch all eight children together. Open a family after the parent has finished sliding.
   Close it before the parent begins to close. Blend position, normal, bend, colour and roughness.
   Every prefix of a page must cover its surface so thinning preserves coverage.
+- A brick has room for 1,024 splats, one for each cell that the surface crosses. Past 512 it leaves out the
+  cells that show next to nothing. [Splats in a brick](splats-in-a-brick.md) covers the limit, what is still open and how to count.
 - Rank refinement by projected cell size in the current and predicted views. Incorporate speed
   into that rank. After a fast arrival, refinement should converge without oscillation.
 - Compute bed colour and ledge shape from matching layers. Keep loose stones independent of the
@@ -163,8 +207,7 @@ span has more than one vertical crossing, so a fixed upward offset can place the
 - Keep the independent reference sensitive to failure. Inspect both images and compare at native
   resolution before gap closing. Split oversized dispatches to respect the device limit. The exact
   renderer uses `PART` because the view can contain over 65,535 bricks.
-- Set `camera.heading` before `stand()` in checks that share a camera. Light checks sensitive to
-  chart orientation should establish their own orientations.
+- Set `camera.heading` before `stand()` in checks that share a camera.
 - With readouts hidden, time the whole frame for the governor. Keep foot probes and terrain counts
   together in the readback buffer. New terrain needs those counts for shadow updates.
   Use `mote.watch(true)` or `timer.onFrame` to measure individual passes.
@@ -173,17 +216,14 @@ span has more than one vertical crossing, so a fixed upward offset can place the
 
 ## Light and shadow
 
-- Keep sun chart texels aligned to the world. Snap to an origin near the camera before converting positions to
-  floating point. Size each chart from its own centre. Camera-relative snapping makes shadows swim.
-- `chart-cut.wgsl` selects pages and `chart-splat.wgsl` draws the height and beam projections.
-  `chart-land.wgsl` fills gaps from finer charts, takes the sunward boundary from coarser ones and sweeps two
-  rows per workgroup. Keep the last neighbour read separate from the next row’s first write.
-- `src/gpu/charts.ts` schedules refreshes for movement, newly arrived ground and changes to the sun.
-  `src/gpu/chart-layers.ts` keeps the previous layer available during a fade. Both generations must be
-  filtered identically in `sun.wgsl`. Verify low sun, fast turns, reversing the sun drag and stopping the clock.
-  The beam view provides a second test under overhangs. Tall branches need their own bounds.
-- Keep room for every terrain chunk in the batch list. A lost batch produces a different shadow on each
-  rebuild, even with a stationary camera. The repeatability check compares two independent redraws.
+- All of the sun's shadows come from one virtual shadow map, `sun-map.wgsl` ([why and how](shadow-plan.md)). `src/gpu/sun-map.ts` binds and orders its passes. Each frame, once the splats have won their pixels:
+  `ask` marks the tiles that pixels need, `stale` those whose bricks have changed, `sort` and `give` make the list and find places in the store, `cut` and `splat` draw, `lay` stores. Then `under` keeps the tiles over which something hangs high, `splat_under` draws what that hides, `lay` stores it in a second slot, and `seal` writes the table.
+- What a tile shows must hang on its level and on nothing else, or it would be right only from where it was drawn: `own_level` in `sun-map-bricks.wgsl` picks the bricks by their size alone.
+- Texels stay where they are over the ground. `sun-stand.ts` carries the grid along when the sun moves. Each level has two sides (`levels[27 + level]`), and `sun-pace.ts` draws one while the other is looked up and
+  goes over from one to the other: a level drawn anew at a stroke jumps at the edges of small shadows. Whoever reads `levels` must ask for `used`, or take what `share` says.
+- `sun_free` in `sun.wgsl` follows the cone from a place to the sun through the levels. The weights of all levels add up to one at every distance; whoever changes one hat must change its neighbour. The highest and the lowest of each 8 x 8 texels (`sun_roofs`, laid by `sun-map-lay.wgsl`) spare most places the cone; both must hold for the 16 x 16 round the block, for the cone reaches three texels.
+- Do not hide a fault there with noise or with a history. The same place gets the same answer in every frame, and that is why shadows neither flicker nor crawl.
+- Keep room for every chunk in the batch list. A lost batch is a hole in a shadow that comes and goes. `mote.world('bits')` and the others in `src/world/broken.ts` are worlds to try shadows on.
 - `sky-grid.wgsl` defines 21 scales of planet-aligned samples. `sky-density.wgsl` reads the stored terrain,
   falling back to available ancestors. `sky-cones.wgsl` projects openings into three groups of four channels.
   `sky-access.wgsl` blends levels and estimates the visible sky for the surface normal. Check ledges from

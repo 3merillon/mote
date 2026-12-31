@@ -14,7 +14,7 @@ export interface StageResult {
 }
 
 export interface BenchResult {
-    version: 'v4';
+    version: 'v5';
     quick: boolean;
     gpu: string;
     browser: string;
@@ -23,6 +23,8 @@ export interface BenchResult {
     timed: boolean;
     stages: StageResult[];
     escapeFps: number | null;
+    /** Ms from when a cut was asked for until it was in the picture, on average. */
+    cutMs: number | null;
     meanMs: number;
     p99Ms: number;
     shown: number;
@@ -63,41 +65,44 @@ export function browserTag(ua: string, details = false): string {
 }
 
 export function formatBenchTweet(run: Omit<BenchResult, 'tweet'>): string {
-    const [dunes, ice, final] = run.stages;
+    const [dunes, ice, dig, final] = run.stages;
     const last = final!.name === 'Trench bend' ? 'Trench' : 'Tree';
     const p = run.passes;
     const parts = [
-        'mote.gs flight v4' + (run.quick ? ' quick' : ''),
+        'mote flight v5' + (run.quick ? ' quick' : ''),
         run.gpu + ' / ' + run.browser,
         run.atomicsBits + 'b, ' + run.roomGb + 'GB terrain',
         (run.timed ? 'GPU' : 'Wall') + ' fps 1080p',
-        'Dunes ' + dunes!.fps + ', Ice ' + ice!.fps + ', ' + last + ' ' + final!.fps
+        'Dunes ' + dunes!.fps + ', Ice ' + ice!.fps + ', Dig ' + dig!.fps + ', ' + last + ' ' + final!.fps
             + (run.escapeFps === null ? '' : ', >1000km/s ' + run.escapeFps),
         'mean/p99 ' + run.meanMs.toFixed(1) + '/' + run.p99Ms.toFixed(1) + 'ms',
+        ...(run.cutMs === null ? [] : ['cuts ' + run.cutMs + 'ms']),
         'shown ' + run.shown + 'fps',
     ];
     const split = p ? ' | ground/light/draw ' + [p.ground, p.light, p.draw].map(ms => ms.toFixed(1)).join('/') + 'ms' : '';
     const line = parts.join(' | ');
-    // Leave room for a link shortener to count mote.gs as a longer URL.
+    // Leave some room for whoever wants to add a word. No address in it: a post would turn that into a link.
     return line.length + split.length <= 256 ? line + split : line;
 }
 
 /** Read the compact results without trusting hardware text as markup. */
 export function parseBenchTweet(text: string) {
-    const [title, device, mode, source, flights, times, shown, split, extra] = text.trim().split(' | ');
+    const parts = text.trim().split(' | '), cuts = /^cuts (\d+)ms$/.exec(parts[6] ?? '');
+    if (cuts) parts.splice(6, 1);
+    const [title, device, mode, source, flights, times, shown, split, extra] = parts;
     const hardware = /^([a-zA-Z0-9 ]+) \/ ([a-zA-Z0-9 ]+)$/.exec(device ?? '');
     const setup = /^(32|64)b, (\d+(?:\.\d+)?)GB terrain$/.exec(mode ?? '');
-    const stages = /^Dunes (\d+), Ice (\d+), (Tree|Trench) (\d+)(?:, >1000km\/s (\d+))?$/.exec(flights ?? '');
+    const stages = /^Dunes (\d+), Ice (\d+), Dig (\d+), (Tree|Trench) (\d+)(?:, >1000km\/s (\d+))?$/.exec(flights ?? '');
     const cost = /^mean\/p99 (\d+\.\d)\/(\d+\.\d)ms$/.exec(times ?? '');
     const rate = /^shown (\d+)fps$/.exec(shown ?? '');
     const pass = /^ground\/light\/draw (\d+\.\d)\/(\d+\.\d)\/(\d+\.\d)ms$/.exec(split ?? '');
-    if (!/^mote\.gs flight v4( quick)?$/.test(title ?? '') || !hardware || !setup || !stages || !cost || !rate ||
+    if (!/^mote flight v5( quick)?$/.test(title ?? '') || !hardware || !setup || !stages || !cost || !rate ||
         !/^(GPU|Wall) fps 1080p$/.test(source ?? '') || (split !== undefined && !pass) || extra !== undefined) return null;
     return {
-        version: 'v4', quick: title!.endsWith(' quick'), gpu: hardware[1], browser: hardware[2],
+        version: 'v5', quick: title!.endsWith(' quick'), gpu: hardware[1], browser: hardware[2],
         atomicsBits: Number(setup[1]), roomGb: Number(setup[2]), timed: source!.startsWith('GPU'),
-        fps: [stages[1], stages[2], stages[4]].map(Number), finale: stages[3],
-        escapeFps: stages[5] ? Number(stages[5]) : null,
+        fps: [stages[1], stages[2], stages[3], stages[5]].map(Number), finale: stages[4],
+        escapeFps: stages[6] ? Number(stages[6]) : null, cutMs: cuts ? Number(cuts[1]) : null,
         meanMs: Number(cost[1]), p99Ms: Number(cost[2]), shown: Number(rate[1]),
         passes: pass && { ground: Number(pass[1]), light: Number(pass[2]), draw: Number(pass[3]) },
     };

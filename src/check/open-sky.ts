@@ -11,12 +11,12 @@ const PLACES = constant(shaderText('check-sky'), 'PLACES'), SUNS = 8;           
 
 export async function skyIsWhole(gpu: Gpu, renderer: Renderer): Promise<string> {
     const program = await computeProgram(gpu, 'check-sky');
-    const [through, many, whole] = renderer.air.looks as [GPUTextureView, GPUTextureView, GPUTextureView];
+    const [airs, , whole] = renderer.air.looks as [GPUTextureView, GPUTextureView, GPUTextureView];
     const told = gpu.device.createBuffer({ size: 32 * PLACES * SUNS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const encoder = gpu.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
     pass.setPipeline(program);
-    pass.setBindGroup(0, bind(gpu, program, renderer.uniform, told, through, many, whole, gpu.device.createSampler({ magFilter: 'linear', minFilter: 'linear' })));
+    pass.setBindGroup(0, bind(gpu, program, renderer.uniform, told, airs, null, whole, gpu.device.createSampler({ magFilter: 'linear', minFilter: 'linear' })));
     pass.dispatchWorkgroups(PLACES, SUNS);
     pass.end();
     gpu.device.queue.submit([encoder.finish()]);

@@ -16,7 +16,7 @@
 <meta property="og:url" content="https://mote.gs/">
 <meta property="og:title" content="mote.gs: whole worlds drawn as splats">
 <meta property="og:description" content="Walk on a petrified branch 138 km above a planet made of Gaussian splats. Explore the World Tree and sixteen rock materials in this open-source WebGPU engine.">
-<meta property="og:image" content="https://mote.gs/og.jpg?v=first-light">
+<meta property="og:image" content="https://mote.gs/og.jpg?v=2027">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="The petrified World Tree rises through the dawn haze between two snow-dusted ridges in mote.gs.">
@@ -32,8 +32,8 @@
     "applicationCategory": "MultimediaApplication",
     "operatingSystem": "Windows, macOS, Linux, ChromeOS",
     "browserRequirements": "Desktop Chrome or Edge 157 or newer with WebGPU (subgroups, texture-formats-tier1, float32-filterable and 25 KiB of workgroup storage)",
-    "image": "https://mote.gs/og.jpg?v=first-light",
-    "screenshot": "https://mote.gs/og.jpg?v=first-light",
+    "image": "https://mote.gs/og.jpg?v=2027",
+    "screenshot": "https://mote.gs/og.jpg?v=2027",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
     "license": "https://opensource.org/license/mit",
@@ -84,6 +84,18 @@ a { color: var(--sky); }
 .mark { display: block; inline-size: 56px; block-size: 56px; overflow: visible; }
 
 #view { position: fixed; inset: 0; inline-size: 100%; block-size: 100%; display: block; touch-action: none; cursor: grab; }
+#view.digs { cursor: crosshair; }
+
+/* Where the spade points: the middle of the picture, or the cursor (src/spade-ring.ts). */
+#ring {
+    position: fixed; left: var(--x, 50%); top: var(--y, 50%); inline-size: var(--wide, 40px); block-size: var(--wide, 40px); translate: -50% -50%;
+    border-radius: 50%; border: 1.5px solid transparent; pointer-events: none;
+}
+#ring::after {
+    content: ''; position: absolute; inset: 0; margin: auto; inline-size: 4px; block-size: 4px; border-radius: 50%; background: rgb(255 255 255 / 0.85); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3);
+}
+#ring.free::after { display: none; }
+#ring[data-state="sky"] { border-style: dashed; border-color: rgb(255 255 255 / 0.3); }
 
 /* Start-up: what is happening and how far it has come. */
 #loading {
@@ -112,6 +124,8 @@ a { color: var(--sky); }
 #steps li[data-state="done"] { color: var(--quiet); }
 #steps li[data-state="done"]::before { background: var(--quiet); }
 #steps output { font: 12px var(--mono); color: var(--quiet); font-variant-numeric: tabular-nums; }
+/* What the browser is compiling, by name: it stands still for seconds at the long ones, and then one sees at which. */
+#compiling { margin: 0; block-size: 1.5em; inline-size: min(340px, 80vw); overflow: clip; text-overflow: ellipsis; white-space: nowrap; text-align: center; color: var(--faint); font: 11px/1.5 var(--mono); }
 #bar {
     appearance: none; border: 0 solid; overflow: clip; inline-size: min(340px, 80vw); block-size: 3px;
     border-radius: 2px; background: rgb(255 255 255 / 0.1);
@@ -393,9 +407,13 @@ html:not(.js) #loading, html:not(.js) #panel, html:not(.js) #keys, html:not(.js)
         <progress id="bar" max="1" value="0" aria-label="Starting"></progress>
         <ol id="steps">
             <li data-step="card" data-state="now">Checking the graphics card<output aria-live="off"></output></li>
-            <li data-step="shaders">Compiling world shaders<output aria-live="off"></output></li>
+            <li data-purpose="ground">Shaders that make the ground<output aria-live="off"></output></li>
+            <li data-purpose="picture">Light, sky and picture<output aria-live="off"></output></li>
+            <li data-purpose="shadows">Shadows<output aria-live="off"></output></li>
+            <li data-purpose="digging">Digging tools<output aria-live="off"></output></li>
             <li data-step="ground">Building the first ground<output aria-live="off"></output></li>
         </ol>
+        <p id="compiling" aria-hidden="true"></p>
         <p class="hints" aria-hidden="true"><span><kbd data-keys="forward left back right">WASD</kbd> move</span><span><kbd data-keys="walk">F</kbd> walk or fly</span><span><kbd data-keys="sun">L</kbd> + drag sun</span><span><kbd data-keys="orbit">O</kbd> orbit</span><span><kbd data-keys="keys">K</kbd> all keys</span></p>
         <p id="said" class="visually-hidden" role="status">Checking the graphics card</p>
         <p class="note">Needs Chrome or Edge 157 or newer on a desktop computer with a compatible WebGPU graphics card. Firefox, Safari and phones cannot run it yet.</p>

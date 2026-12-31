@@ -97,7 +97,7 @@ async function openRays(gpu: Gpu): Promise<Rays> {
     const capacity = Math.min(MOST_ON_SCREEN, Math.floor(Math.min(maxBufferSize, maxStorageBufferBindingSize) / bytes));
     const [collect, order, gather, refine, rays, missed, points, hanging, lifted] = await Promise.all([
         computeProgram(gpu, 'check-collect'), computeProgram(gpu, 'check-collect', { entry: 'order' }),
-        computeProgram(gpu, 'gather', { constants: { MOST_KIDS: 0 } }), refineElsewhere(gpu), computeProgram(gpu, 'check-exact'),
+        computeProgram(gpu, 'gather', { constants: { SPLIT: 0 } }), refineElsewhere(gpu), computeProgram(gpu, 'check-exact'),
         computeProgram(gpu, 'check-missed'), computeProgram(gpu, 'check-exact', { entry: 'points' }),
         computeProgram(gpu, 'check-missed', { entry: 'hanging' }),
         computeProgram(gpu, 'check-missed', { entry: 'hanging', constants: { LIFT: 1 } }),
@@ -139,7 +139,7 @@ export async function remake(gpu: Gpu, renderer: Renderer, ground: Ground): Prom
     for (let part = 0; part * PART * LIST_BYTES < r.lists.size; part++) {
         const lists = { buffer: r.lists, offset: part * PART * LIST_BYTES };
         run(r.gather, bind(gpu, r.gather, lists, nodes, field, renderer.uniform, stock, ground.rockFigures, r.whose, null,null,null,null,null, ...ground.wood), null, part * 24);
-        run(r.refine, bind(gpu, r.refine, lists, field, null, r.made, r.fresh, null, ground.rockFigures, ground.fossil, null,null,null,null, ...ground.wood), null, part * 24 + 12);
+        run(r.refine, bind(gpu, r.refine, lists, field, null, r.made, r.fresh, null, ground.rockFigures, null, null,null,null,null, ...ground.wood, ...ground.timber.slice(1, 2)), null, part * 24 + 12);
         run(r.missed, bind(gpu, r.missed, lists, ground.pages, r.fresh, null, tally), null, part * 24);
         const count_ = lifted ? r.lifted : r.hanging;
         run(count_, bind(gpu, count_, lists, null, r.fresh, null, null, null, hanging), null, part * 24);

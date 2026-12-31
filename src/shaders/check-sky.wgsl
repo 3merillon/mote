@@ -1,11 +1,10 @@
-//! uses light chart open-sky air sky
+//! uses light open-sky air sky air-inside deep
 // WHY: for `npm run check` only. Shade gets its light from the sky, and that is kept in four colours for each height of the sun (open-sky.wgsl). Here open slopes of every
 // kind get it once that way and once from the sky itself, summed over a thousand ways. With the sky as a straight line from the horizon to straight up they got a quarter of their red.
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read_write> told : array<vec4f>;         // for each place the open sky approximation, then what the sky does
-@group(0) @binding(2) var through : texture_2d<f32>;
-@group(0) @binding(3) var many : texture_2d<f32>;
+@group(0) @binding(2) var airs : texture_2d<f32>;
 @group(0) @binding(4) var whole : texture_2d_array<f32>;
 @group(0) @binding(5) var level_ : sampler;
 
@@ -22,7 +21,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let z = select(unit(seed), 1.0, level);
     let turn = 6.2831853 * unit(hash(seed + 1u));
     let n = vec3f(sqrt(1.0 - z * z) * vec2f(cos(turn), sin(turn)), z);
-    let from_ = inset(vec2f((mu + 0.3) / 1.3, sqrt(HIGH / AIR)), vec2f(128.0, 16.0));
+    let from_ = inset(vec2f((mu + 0.3) / 1.3, sqrt(HIGH / F.air_top)), vec2f(128.0, 16.0));
     let open = told_sky(textureSampleLevel(whole, level_, from_, 0, 0.0), textureSampleLevel(whole, level_, from_, 1, 0.0), textureSampleLevel(whole, level_, from_, 2, 0.0));
     let sunward = vec3f(sqrt(1.0 - mu * mu), 0.0, 0.0);
     let got = sky_on_open(open, n.z, dot(n, sunward)) * (0.5 + 0.5 * n.z) * 0.5 * 6.2831853;

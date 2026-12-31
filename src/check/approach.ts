@@ -102,7 +102,7 @@ export async function approachChecks(t: Tools & { truthAt(places: Vec3[]): Promi
         await at(place);
         const flights: Flight[] = [
             ...([[40, false, 60], [200, true, 60], [680, false, 30], [2000, true, 60]] as const).map(([wheel, shift, beat], i): Flight => ({
-                name: 'C from 1 km', from: 1000, keys: ['KeyC', ...(shift ? ['ShiftLeft'] : [])], wheel, pitch: [-0.4, 0.3, -1.2, 0][i]!, roll: [0.7, 0, -1.5, 3][i]!, way: i === 1 ? 'level' : 'free', beat, seconds: wheel === 40 ? 14 : 8,
+                name: 'C from 1 km', from: 1000, keys: ['KeyC', ...(shift ? ['ShiftLeft'] : [])], wheel, pitch: i === 1 ? 0.3 : 0, roll: 0, way: i === 1 ? 'level' : 'free', beat, seconds: wheel === 40 ? 14 : 8,
             })),
             { name: 'flying at it', from: 400, keys: ['KeyW', 'ShiftLeft'], wheel: 680, pitch: -1.2, beat: 60, seconds: 6 },
             { name: 'flying at it', from: 400, keys: ['KeyW'], wheel: 680, pitch: -0.45, beat: 30, seconds: 5 },

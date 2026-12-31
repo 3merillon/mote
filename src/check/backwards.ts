@@ -46,7 +46,11 @@ export class Backwards {
         if (this.since <= EASES[this.way] || asks.length === 0) return;
         const up = unit(camera.eye), wish = meant(camera, asks), rise = dot(wish, up), flat = wish.map((v, k) => v - up[k]! * rise) as Vec3, long = Math.hypot(...flat);
         // Along the ground; and with a key for up or down alone, that way. Who asks for a rise as well may give way to rock that leans out over him: there the whole wish counts.
-        const course = long < 0.1 || (rise > 0 && this.way !== 'on foot') ? wish : unit(flat), own = dot(camera.motion, course), moved = camera.eye.reduce((sum, v, k) => sum + (v - before[k]!) * course[k]!, 0) / seconds;
+        // In free flight the camera's own down leads aside as well: over ground that rises that way it goes on and up, and down where a wall is that way.
+        const courses = long < 0.1 || (rise > 0 && this.way !== 'on foot') ? [wish] : [unit(flat)];
+        if (this.way === 'free' && rise < 0 && long < 0.5) courses.splice(0, 1, wish, unit(flat));
+        const went = camera.eye.map((v, k) => (v - before[k]!) / seconds) as Vec3, on = (v: Vec3): number => Math.max(...courses.map((course) => dot(v, course)));
+        const own = on(camera.motion), moved = on(went);
         this.pictures++;
         if (own < -TREMBLES) this.against++;
         if (own < this.worst) { this.worst = own; this.what = `${this.name}: ${keys.map((k) => k.replace('Key', '')).join('+')} at ${own.toFixed(1)} m/s`; }

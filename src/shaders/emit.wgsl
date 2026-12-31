@@ -1,4 +1,4 @@
-//! uses field curve forest stones blocks bands rocks scree lichen pans gravel cover skin
+//! uses field edits curve forest stones blocks bands rocks scree lichen pans gravel cover turf skin layers ruins wood firm strata rings cuts spares
 // WHY: turns a brick's field into splats. Every cell the surface passes through gives one splat, pulled
 // onto the surface. Normal and colour are worked out here, once, and so is the look of the parent at the same
 // spot: a new splat starts out as a piece of its parent and slides from there to itself.
@@ -9,8 +9,12 @@
 // they looked for cells.
 
 // The chunks to fill: which job, which of its chunks (from bit 12), how many splats (from bit 16); and where it lies.
-struct Queue { x : atomic<u32>, y : u32, z : u32, count : atomic<u32>, list : array<vec2u> }
-struct QueueRead { x : u32, y : u32, z : u32, count : u32, list : array<vec2u> }
+// Those of bricks that somebody has dug in lie there from the end on, for a program of their own: what the ground is like inside is a third of `splats`, and every first visit waited for it.
+struct Waiting { x : atomic<u32>, y : u32, z : u32, count : atomic<u32> }
+struct Queue { turns : array<Waiting, 2>, list : array<vec2u> }
+struct WaitingRead { x : u32, y : u32, z : u32, count : u32 }
+struct QueueRead { turns : array<WaitingRead, 2>, list : array<vec2u> }
+override DUG : bool = false;
 const AT_ONCE = 4u;             // chunks a group of `splats` fills
 
 @group(0) @binding(0) var<storage, read> lists : array<List>;          // each brick's job, and the stones that touch it
@@ -28,7 +32,10 @@ const AT_ONCE = 4u;             // chunks a group of `splats` fills
 @group(0) @binding(10) var<storage, read> turns : QueueRead;           // the same, for `splats`, which is dispatched from it
 
 const POINTS = 17u;
-const MOST   = 512u;
+const ONE_MISSING = 1.46;       // so many times as wide a splat has to be to cover the cell next to its own
+const MOST   = PER_PAGE * CHUNK;
+const FULL   = 512u;            // cells: a brick with more of them does without those that show next to nothing
+const SLIVER = 0.15;            // of a cell's face: what those hold of the surface at most
 const BAND   = 1.35;            // cells: all finer octaves together move the surface at most 0.75 in
 const STANDS = 1.75;            // and out, with the stones still to come, which are half as large there
 const STANDS_BROKEN = 2.8;      // and where rock is broken: each level may set a block that far forward (`in_all`, blocks.wgsl), and beds and loose stones go on top of it. With 1.75 a flight at 60 m/s saw through a thousand
@@ -49,8 +56,9 @@ fn weight(base: u32, c: vec3u) -> f32 { let o = base + c.x + SIDE * (c.y + SIDE 
 // are seldom any. The others would be passed over here.
 struct Surface { field : vec4f, on : i32 }
 const STONE_REACH = 3.0;
-fn with_stones(list: u32, some: u32, near: u32, ground: vec4f, p: vec3f, level: u32) -> Surface {
-    var r = Surface(ground, -1);
+fn with_stones(list: u32, some: u32, near: u32, land: vec4f, p: vec3f, level: u32) -> Surface {
+    var r = Surface(land, -1);
+    let cut = lists[list].worked != 0u;
     var bits = some;
     var next = 32u;
     while (bits != 0u || next < near) {
@@ -63,7 +71,29 @@ fn with_stones(list: u32, some: u32, near: u32, ground: vec4f, p: vec3f, level: 
         let most = min(bound + STONE_REACH, stone_within(bound, r.field.w));
         if (most <= 0.0 || dot(off, off) > most * most) { continue; }
         let d = stone_at(lists[list].stones[k], p);
-        if (d.w < r.field.w) { r = Surface(d, i32(k)); }
+        if (d.w >= r.field.w) { continue; }
+        var there = Surface(d, i32(k));
+        if (DUG) { if (cut) { there = trimmed(list, size, there, p, level); } }
+        if (there.field.w < r.field.w) { r = there; }
+    }
+    return r;
+}
+// What is left of a stone of that size where somebody has dug: spares.wgsl, and here with the way out as well. The ground has it all already.
+fn trimmed(list: u32, size: u32, whole: Surface, p: vec3f, level: u32) -> Surface {
+    var r = whole;
+    let own = lists[list].job.level;
+    let h = cell_size(own);
+    let corner = corner_of(lists[list].job.at, own);
+    for (var k = 0u; k < lists[list].shape_count; k++) {
+        let s = lists[list].shapes[k];
+        if (first_of(s) > level || !stone_heeds(s, size, whole.field.w, r.field.w)) { continue; }
+        let off = from_end(s, corner) + p * h;
+        let d = worked_from(s, off, level) / h;
+        let now = stone_after(s, size, whole.field.w, r.field.w, d);
+        if (now == r.field.w) { continue; }
+        if (now == whole.field.w) { r = whole; continue; }
+        let axis = axis_from(s, off);
+        r = Surface(vec4f(axis.xyz * (select(-1.0, 1.0, now == d) * turned(s) / max(length(axis.xyz), 1e-6)), now), -1);
     }
     return r;
 }
@@ -83,11 +113,48 @@ fn stones_near(list: u32, far: bool, block: vec3u, margin: f32) -> u32 {
     }
     return bits;
 }
+// Two levels side by side seldom agree to the point about where the ground ends. Where the finer one has it beyond their border and the coarser one on its own side, neither of them has any of it, and there one looked
+// into the ground: a slit on a slope, and all of a wall that runs along the border. So where levels can differ by more than splats overlap a brick closes its own rim: the rock in its border faces, down to `RIM_DEEP` cells,
+// gives splats as well. Beside a brick of its own level they lie in the ground, and nobody sees them. Only where the ground runs along the border more than across it: a step across is no higher than a splat is wide, and
+// the hull says that it is there. `rims`: does this brick need them?
+const RIM_DEEP = 2.0;
+const RIM_FROM = 0.08;          // cells: what lies less deep the surface's own splats cover
+const RIM_ALONG = 0.15;         // the least square of the cosine between the way out of the ground and that out of the brick
+const DISC = 1.3;               // cells, a little more than a splat is wide: so far from the surface one may face any way, and nearer to it it has to lie as the ground does, or its edge looks out
+fn rims(job: Job, moves: f32) -> bool { return moves > 0.0 || (WORLD_TREE && job.level >= 6u && job.level <= WOOD_TO && near_tree_grid(corner_of(job.at, job.level))); }
+fn is_rim(corners: vec4f) -> bool { let most = max(max(corners.x, corners.y), max(corners.z, corners.w)); return most < -RIM_FROM && most > -RIM_DEEP; }
+// Which way a splat of the rim faces: out of the brick, as far as the ground over it allows. `n`: the way out of the ground, `deep`: cells under it.
+fn rim_faces(n: vec3f, out: vec3f, deep: f32) -> vec3f {
+    let up = select(n, -n, dot(n, out) < 0.0);
+    let c = min(dot(up, out), 1.0);
+    let most = clamp(deep / DISC, 0.0, 1.0);
+    if (1.0 - c * c <= most * most) { return out; }
+    return normalize(up * sqrt(1.0 - most * most) + most * normalize(out - c * up));
+}
+// How far a place lies within the reach of a great hole or heap (`Frame.sinks`), 0 to 1: so far the ground round it sinks.
+const SINKS_TO = vec2f(1.8, 2.4);      // of its radius
+fn by_great(way: vec3f) -> f32 {
+    var most = 0.0;
+    for (var k = 0u; k < min(F.sink_count, MOST_SINKS); k++) {
+        let ball = F.sinks[k];
+        most = max(most, 1.0 - smoothstep(SINKS_TO.x, SINKS_TO.y, distance(ball.xyz, way * RADIUS * 0.001) / ball.w));
+    }
+    return most;
+}
+// For `Page.owner`. `p`: kilometres from the middle of the world. The first cells of a great shape carry the ground with them for a good way beyond its edge, into bricks that it does not touch. Those
+// must go by the same rule: in the gap between two heaps the ground was white but for some squares, which took it for the land it had been.
+fn remade_in(list: u32, p: vec3f) -> u32 {
+    var most = 0.0;
+    for (var k = 0u; k < min(F.sink_count, MOST_SINKS); k++) { if (distance(F.sinks[k].xyz, p) < SINKS_TO.x * F.sinks[k].w) { most = max(most, 1000.0 * F.sinks[k].w); } }
+    if (lists[list].shape_count == 0u && most == 0.0) { return 0u; }
+    for (var k = 0u; k < lists[list].shape_count; k++) { most = max(most, max(lists[list].shapes[k].radius, lists[list].shapes[k].end)); }
+    return remade_word(SAGS * most / REMADE_FROM.x);
+}
 fn block_of(c: vec3u) -> u32 { let b = min(c >> vec3u(2u), vec3u(3u)); return b.x + 4u * (b.y + 4u * b.z); }
 
 // The parent's surface, in cells of the child. Beyond the parent's edge it goes straight on.
 fn elder_at(list: u32, some: u32, near: u32, job: Job, p: vec3f) -> Surface {
-    let q = vec3f(vec3u(job.octant & 1u, (job.octant >> 1u) & 1u, job.octant >> 2u)) * 16.0 + p;
+    let q = vec3f(vec3u(job.octant & 1u, (job.octant >> 1u) & 1u, (job.octant >> 2u) & 1u)) * 16.0 + p;
     let c = clamp(q, vec3f(0.0), vec3f(31.998));
     let v = curve_at(job.source * STRIDE, c * 0.5);
     return with_stones(list, some, near, vec4f(v.xyz, 2.0 * v.w + dot(v.xyz, q - c)), p, job.level - 1u);
@@ -101,17 +168,19 @@ fn share_of(p: vec3f, c: u32) -> f32 {
 // All waves a splat asks for go through a few loops, with `noise_in` once in each. Written out at the thirty places that want one, waves and what they were
 // asked for twice over were half of this program, and a first visit waits for it to be compiled.
 //
-// Those of the land that are not long beside a large brick: of `WIDE` the first five and the last two, or the four of the kind of rock.
-struct Far { a : vec4f, b : vec3f }
+// Those of the land that are not long beside a large brick: of `WIDE` the first five and the last two, or the four of the kind of rock. `kind`: the longest of
+// those alone, for cells that show no other (`kind_seen`).
+struct Far { a : vec4f, b : vec3f, kind : f32 }
 fn far_waves(spot: Spot, level: u32) -> Far {
-    var r = Far(vec4f(0.0), vec3f(0.0));
+    var r = Far(vec4f(0.0), vec3f(0.0), 0.0);
     if (level >= KINDS_SMOOTH) { return r; }
     let kinds = level >= LAND_SMOOTH;
-    for (var k = 0u; k < select(7u, 4u, kinds); k++) {
-        let wave = WIDE[select(select(k, k + 16u, k > 4u), k + 5u, kinds)];
+    for (var k = 0u; k < select(select(7u, 8u, level >= KIND_SHOWS), 4u, kinds); k++) {
+        let wave = WIDE[select(select(select(k, k + 16u, k > 4u), 5u, k == 7u), k + 5u, kinds)];
         let n = noise_in(spot, wave.x, wave.y);
         r.a = select(r.a, vec4f(n), vec4u(0u, 1u, 2u, 3u) == vec4u(k));
         r.b = select(r.b, vec3f(n), vec3u(4u, 5u, 6u) == vec3u(k));
+        r.kind = n;
     }
     return r;
 }
@@ -226,13 +295,12 @@ fn bed_in(list: u32, slot: u32, d: f32, deep: f32, soft: f32) -> f32 {
     return mix(f32((word >> 12u) & 1023u), f32(word >> 22u), smoothstep(end - soft, end + soft, t - i)) / 1023.0;
 }
 // `beds_at` (field.wgsl), read from there.
-fn beds_in(list: u32, high: f32, land: Land, h: f32, own: Own) -> Beds {
+fn beds_in(list: u32, high: f32, land: Land, h: f32, own: Own, hidden: Hides) -> Beds {
     let blotch = own.sums.x;
     let depth = high + land.fold + own.sums.z + own.sums.y;
-    if (h > 16.0) { return Beds(vec2f(0.0), vec2f(unstained(land.kind.x)), select(0.0, depth, h < BANDS_TO), 0.0, 0.0); }
     let rock = made[list].rock;
-    if ((rock & 2u) != 0u) { return beds_of(blotch, own.sums.y, depth, land, h); }
-    var r = blotched(blotch, land.kind.x, h);
+    if (h > 16.0 || (rock & 2u) != 0u) { return beds_of(blotch, own.sums.y, depth, land, h, hidden); }
+    var r = blotched(blotch, land.kind.x, h, hidden);
     r.ripple = own.sums.y;
     r.deep = depth;
     if (land.kind.x <= 0.0) { return r; }
@@ -240,7 +308,7 @@ fn beds_in(list: u32, high: f32, land: Land, h: f32, own: Own) -> Beds {
     let d = r.deep + 0.5 * f32(rock >> 8u);
     var weight = 0.50 * laid_bare(blotch, land.kind.x);
     for (var k = 0u; k < BEDS; k++) {
-        let keep = beds_kept(k, h);
+        let keep = beds_left(thickness(k), hidden.through);
         if (keep.x <= 0.0) { break; }
         r.tone += keep * weight * (2.0 * bed_in(list, k, d, deep, 0.03) - 1.0);
         if (k < 2u) {
@@ -266,6 +334,25 @@ fn rank_of(c: vec3u, seed: u32) -> u32 {
     return rank;
 }
 
+// Where the surface only cuts a corner off a cell, the splats of the cells around lie over that corner already. On ground that slants
+// to all three axes that is every fourth cell. The surface is taken for a plane, and its piece in the cell measured: a cube cut by a plane is a
+// triangle, less what of it lies past each face, and what lies past two was taken off twice. `false` where no plane tells which corners are in the ground.
+fn is_sliver(c: vec3u) -> bool {
+    let o = c.x + POINTS * (c.y + POINTS * c.z);
+    let a = vec4f(point[o], point[o + POINTS], point[o + POINTS * POINTS], point[o + POINTS * POINTS + POINTS]);
+    let b = vec4f(point[o + 1u], point[o + POINTS + 1u], point[o + POINTS * POINTS + 1u], point[o + POINTS * POINTS + POINTS + 1u]);
+    let both = a + b;
+    let mid = 0.125 * (both.x + both.y + both.z + both.w);
+    let rise = 0.25 * vec3f(dot(b - a, vec4f(1.0)), both.y + both.w - both.x - both.z, both.z + both.w - both.x - both.y);
+    let plane = mid + 0.5 * vec4f(-rise.y - rise.z, rise.y - rise.z, rise.z - rise.y, rise.y + rise.z);
+    if (any((plane - 0.5 * rise.x < vec4f(0.0)) != (a < vec4f(0.0))) || any((plane + 0.5 * rise.x < vec4f(0.0)) != (b < vec4f(0.0)))) { return false; }
+    let n = max(abs(rise), vec3f(0.05 * dot(abs(rise), vec3f(1.0))));
+    let into = 0.5 * (n.x + n.y + n.z) - abs(mid);
+    let past = max(vec3f(into) - n, vec3f(0.0));
+    let twice = max(vec3f(into) - n.xxy - n.yzz, vec3f(0.0));
+    return (into * into - dot(past, past) + dot(twice, twice)) * length(n) < SLIVER * 2.0 * n.x * n.y * n.z;
+}
+
 // The three rows of weights round a corner in one layer, each summed along x.
 fn rows_at(base: u32, foot: vec2u, z: u32) -> vec3f {
     var r : vec3f;
@@ -288,6 +375,7 @@ fn level_at(foot: vec2u, z: u32) -> vec2f {
 // ground are passed over: nothing below asks how deep they lie.
 fn stones_over(list: u32, level: u32, near: u32, i: u32, from_: u32, to: u32) {
     let foot = vec2f(vec2u(i % POINTS, i / POINTS));
+    let cut = lists[list].worked != 0u;
     var close = 0u;
     for (var k = 0u; k < near; k++) {
         let size = lists[list].stones[k].size;
@@ -309,7 +397,8 @@ fn stones_over(list: u32, level: u32, near: u32, i: u32, from_: u32, to: u32) {
             let within = stone_within(bound, value);
             let off = vec3f(aside, f32(z) - at.z);
             if (value <= -BAND || within <= 0.0 || dot(off, off) > within * within) { continue; }
-            let d = stone_at(s, vec3f(foot, f32(z))).w;
+            var d = stone_at(s, vec3f(foot, f32(z))).w;
+            if (cut && d < value) { d = trimmed(list, size, Surface(vec4f(0.0, 0.0, 0.0, d), 0), vec3f(foot, f32(z)), level).field.w; }
             if (abs(d) < STANDS) { close |= 1u << z; }
             point[o] = min(value, d);
         }
@@ -323,7 +412,8 @@ var<workgroup> mask : array<atomic<u32>, 128>;      // the cells that give a spl
 var<workgroup> eights : array<u32, 16>;             // how many of them in each eight words of it, and before those
 var<workgroup> before : array<u32, 16>;
 var<workgroup> total : u32;
-var<workgroup> chunks : array<u32, 8>;
+var<workgroup> chunks : array<u32, PER_PAGE>;
+var<workgroup> many : atomic<u32>;                 // cells that the surface crosses
 var<workgroup> octants : atomic<u32>;
 var<workgroup> fine : array<f32, 88>;               // the waves of `FINE` at the brick's corners
 var<workgroup> hollow : array<atomic<u32>, 2>;      // a bit for each block of 4 x 4 x 4 cells that is not solid
@@ -375,6 +465,7 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
             b = d;
         }
         stones_over(list, job.level, near, i, from_, to);
+        if ((lists[list].role & NOTHING) != 0u) { for (var z = from_; z < to; z++) { point[i + POINTS * POINTS * z] = 60.0; } }
     }
     workgroupBarrier();
 
@@ -388,9 +479,12 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
     let broken = open_ && R.rule.breaks > 0.0 && block_level(next) >= 0;
     let sunk = open_ && (R.rule.breaks > 0.0 || R.rule.bands > 0.0 || R.rule.gullies > 0.0);
     let banded = next == BANDS_AT || next == LOW_AT;
-    let stands = select(STANDS, STANDS_BROKEN, broken);
-    let band = select(BAND, CUTS_IN, broken && banded);
-    let sink = select(SINK, select(SINK_BROKEN, SINK_BANDED, banded), sunk);
+    // Where somebody has dug, the face of the hole still moves further in than all waves of the land do, and that of a heap further out (`still_moves`, edits.wgsl). Finer bricks have to be there before it comes,
+    // and the hull must not stand in front of it.
+    let moves = moves_of(lists[list].eighths);
+    let stands = select(STANDS, STANDS_BROKEN, broken) + moves.y;
+    let band = select(BAND, CUTS_IN, broken && banded) + moves.x;
+    let sink = select(SINK, select(SINK_BROKEN, SINK_BANDED, banded), sunk) + moves.x;
     var air = 0u;
     var under = level_at(foot, 0u);
     for (var z = 0u; z < 16u; z++) {
@@ -403,14 +497,52 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
         else if (lo < 1.0 && hi > -1.0) { close |= 1u << z; }
         under = over;
     }
+    // What closes the rim: of each axis the cells at either end, if none of the ground's own is in them.
+    var rim = vec3u(0u);
+    if (rims(job, moves.x)) {
+        if (foot.x == 0u || foot.x == 15u) { rim.x = 0xffffu; }
+        if (foot.y == 0u || foot.y == 15u) { rim.y = 0xffffu; }
+        rim.z = 0x8001u;
+        for (var a = 0u; a < 3u; a++) {
+            var some = rim[a] & ~crossings;
+            rim[a] = 0u;
+            for (; some != 0u; some &= some - 1u) {
+                let c = vec3u(foot, firstTrailingBit(some));
+                var o = c;
+                if (c[a] == 15u) { o[a] = 16u; }
+                let i = o.x + POINTS * (o.y + POINTS * o.z);
+                let b = select(1u, POINTS, a == 0u);
+                let d = select(POINTS * POINTS, POINTS, a == 2u);
+                let v = vec4f(point[i], point[i + b], point[i + d], point[i + b + d]);
+                if (!is_rim(v)) { continue; }
+                let e = array<u32, 3>(1u, POINTS, POINTS * POINTS)[a];
+                let in_ = select(i + e, i - e, o[a] == 16u);
+                let rise = vec3f(v.x + v.y + v.z + v.w - point[in_] - point[in_ + b] - point[in_ + d] - point[in_ + b + d], v.y + v.w - v.x - v.z, v.z + v.w - v.x - v.y) * vec3f(1.0, 2.0, 2.0);
+                if (rise.x * rise.x >= RIM_ALONG * dot(rise, rise)) { rim[a] |= some & (~some + 1u); }
+            }
+        }
+        rim.y &= ~rim.x;
+        rim.z &= ~(rim.x | rim.y);
+        crossings |= rim.x | rim.y | rim.z;
+    }
     // A small stone can look out between the corners. Without those cells it was an arc or a few specks.
+    var small = 0u;
     for (close &= atomicLoad(&by_stones[foot.x + POINTS * foot.y]); close != 0u; close &= close - 1u) {
         let c = vec3u(foot, firstTrailingBit(close));
         let some = meeting[block_of(c)];
         let a = level_at(foot, c.z);
         let b = level_at(foot, c.z + 1u);
         let d = with_stones(list, some, near, vec4f(0.0, 0.0, 0.0, 0.5 * (min(a.x, b.x) + max(a.y, b.y))), vec3f(c) + 0.5, job.level);
-        if (d.on >= 0 && abs(d.field.w) < 0.45 * dot(abs(d.field.xyz), vec3f(1.0))) { crossings |= close & (~close + 1u); }
+        if (d.on >= 0 && abs(d.field.w) < 0.45 * dot(abs(d.field.xyz), vec3f(1.0))) { small |= close & (~close + 1u); }
+    }
+    crossings |= small;
+    // Several walls in one brick, and more cells than most have.
+    atomicAdd(&many, countOneBits(crossings));
+    workgroupBarrier();
+    if (atomicLoad(&many) > FULL) {
+        for (var bits = crossings & ~(small | rim.x | rim.y | rim.z); bits != 0u; bits &= bits - 1u) {
+            if (is_sliver(vec3u(foot, firstTrailingBit(bits)))) { crossings &= ~(bits & (~bits + 1u)); }
+        }
     }
     for (var bits = crossings; bits != 0u; bits &= bits - 1u) {
         let rank = rank_of(vec3u(foot, firstTrailingBit(bits)), seed);
@@ -452,28 +584,35 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
         for (var k = 0u; k < l; k++) { sum += eights[k]; }
         before[l] = sum;
         if (l == 15u) {
-            // Room for the splats. If the store is empty after all, the brick goes without some.
+            // Room for the splats. There always is: `govern` lets in no family that could find none (choose.wgsl).
             sum += eights[15];
             let want = i32((min(sum, MOST) + CHUNK - 1u) / CHUNK);
             let top = atomicSub(&control.chunks, want);
             let got = clamp(top, 0, want);
             if (got < want) { atomicAdd(&control.chunks, want - got); }
             let count = min(sum, u32(got) * CHUNK);
-            let turn = atomicAdd(&queue.count, u32(got));
-            atomicMax(&queue.x, (turn + u32(got) + AT_ONCE - 1u) / AT_ONCE);
+            let dug = select(0u, 1u, lists[list].shape_count != 0u);
+            let turn = atomicAdd(&queue.turns[dug].count, u32(got));
+            atomicMax(&queue.turns[dug].x, (turn + u32(got) + AT_ONCE - 1u) / AT_ONCE);
             for (var k = 0u; k < u32(got); k++) {
-                let chunk = control.stacks[FAMILIES + FIELDS + u32(top) - 1u - k];
+                let chunk = control.stacks[arrayLength(&control.stacks) - chunks_from(F) + u32(top) - 1u - k];
                 chunks[k] = chunk;
                 made[list].chunks[k] = chunk;
-                table[chunks_from(F) + job.node * 8u + k] = chunk;
+                table[chunks_from(F) + job.node * PER_PAGE + k] = chunk;
                 table[chunk] = job.node;
-                queue.list[turn + k] = vec2u(list | (k << 12u) | (min(count - k * CHUNK, CHUNK) << 16u), chunk);
+                queue.list[select(turn + k, arrayLength(&queue.list) - 1u - turn - k, dug == 1u)] = vec2u(list | (k << 12u) | (min(count - k * CHUNK, CHUNK) << 16u), chunk);
             }
             total = count;
             made[list].count = count;
-            table[hull_from(F) + 2u * job.node] = ~atomicLoad(&hollow[0]);     // a bit for each solid block of 4 cells
-            table[hull_from(F) + 2u * job.node + 1u] = ~atomicLoad(&hollow[1]);
-            nodes[job.node].state = BUILT | (atomicLoad(&octants) << 8u);
+            // More cells than there is room for even so: those that are kept stand for the others, and are drawn as much wider. Where few are missing that is next to nothing, and a wall that was cut has nothing behind it: it
+            // was open wherever a single cell was left out. So for want of room in the brick they reach over the cell beside theirs from the first one on, and finer ground comes sooner (`crowded`, forest.wgsl).
+            let apart = sqrt(f32(max(sum, 1u)) / f32(max(count, 1u)));
+            made[list].apart = select(apart, min(ONE_MISSING * apart, MOST_APART), sum > MOST);
+            let solid = known_solid(~vec2u(atomicLoad(&hollow[0]), atomicLoad(&hollow[1])), lists[list].eighths);
+            table[hull_from(F) + 2u * job.node] = solid.x;      // a bit for each solid block of 4 cells
+            table[hull_from(F) + 2u * job.node + 1u] = solid.y;
+            let below = atomicLoad(&octants) | (lists[list].eighths & 255u);
+            nodes[job.node].state = BUILT | (below << 8u) | select(0u, PACKED, sum > MOST) | select(0u, LONE, below == 0u && (lists[list].eighths & BEGINS) != 0u) | select(0u, FILLED, below == 0u && all(solid == vec2u(NONE))) | select(0u, BEGUN, (lists[list].eighths & BEGINS) != 0u);
         }
     }
     workgroupBarrier();
@@ -485,7 +624,9 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
         let word = rank >> 5u;
         var i = before[word >> 3u] + countOneBits(atomicLoad(&mask[word]) & ((1u << (rank & 31u)) - 1u));
         for (var k = word & 0x78u; k < word; k++) { i += countOneBits(atomicLoad(&mask[k])); }
-        if (i < total) { place[chunks[i / CHUNK] * CHUNK + i % CHUNK] = start_in_cell(cell, seed); }
+        let bit = 1u << cell.z;
+        let of_rim = select(0u, 1u, (rim.x & bit) != 0u) | select(0u, 2u, (rim.y & bit) != 0u) | select(0u, 3u, (rim.z & bit) != 0u);
+        if (i < total) { place[chunks[i / CHUNK] * CHUNK + i % CHUNK] = start_in_cell(cell, seed) | (of_rim << 30u); }
     }
 }
 
@@ -531,7 +672,7 @@ fn hewn(s: Stone, p: vec3f, n: vec3f, cells: f32) -> vec3f {
     let lean = 2.0 * vec3f(vec3u(other, other >> 10u, other >> 20u) & vec3u(1023u)) / 1023.0 - 1.0;
     return normalize(n + much * (lean - n * dot(lean, n)));
 }
-var<workgroup> leans : array<vec3i, 256>;
+var<workgroup> leans : array<vec4i, 256>;
 var<workgroup> spots : array<vec3i, 256>;
 
 @compute @workgroup_size(256)
@@ -539,9 +680,9 @@ fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
     let l = thread % CHUNK;
     let first = thread - l;
     let which = group.x * AT_ONCE + thread / CHUNK;
-    let turn = turns.list[which];
+    let turn = turns.list[select(which, arrayLength(&turns.list) - 1u - which, DUG)];
     let list = turn.x & 0xfffu;
-    let count = select(0u, turn.x >> 16u, which < turns.count);
+    let count = select(0u, turn.x >> 16u, which < turns.turns[u32(DUG)].count);
     if (l < count) {
         let job = lists[list].job;
         let base = job.target_ * STRIDE;
@@ -561,8 +702,13 @@ fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
         var last = vec3f(0.0);
         var left = 0.0;         // how far it is still off where it ends, because it may not leave its cell by more, nor the brick
         let close = select(CLOSE, CLOSE_AFAR, job.level < FROM_AFAR);
+        // One of the rim stays where it is, in the border face.
+        let of_rim = id >> 30u;
+        var out = vec3f(0.0);
+        if (of_rim != 0u) { let high = c[of_rim - 1u] > 8.0; p[of_rim - 1u] = select(0.0, 15.998, high); out[of_rim - 1u] = select(-1.0, 1.0, high); }
         for (var turn_ = 0u; turn_ < 5u; turn_++) {
             let s = with_stones(list, some, near, curve_at(base, p), p, job.level);
+            if (of_rim != 0u) { slope = s.field.xyz; left = s.field.w; break; }
             let far = s.field.xyz * (s.field.w / max(dot(s.field.xyz, s.field.xyz), 0.05));
             let pull = clamp(p - far, max(c - 0.25, vec3f(0.0)), min(c + 1.25, vec3f(15.998))) - p;
             p += pull;
@@ -577,11 +723,12 @@ fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
         if (on >= 0) { n = hewn(lists[list].stones[on], p, n, lists[list].stones[on].bound); }
         // The same spot on the parent: along the parent's normal to where its field is zero. All that asks the fields comes before the
         // colours: a thread that holds both at once needs twice the room, and half as many run side by side.
+        if (of_rim != 0u) { n = rim_faces(n, out, -left / max(length(slope), 0.5)); }
         var slide = 0.0;
         var way = n;
         var q = p;
         var on_there = -1;
-        if (job.source != NONE) {
+        if (job.source != NONE && of_rim == 0u) {
             // The way is kept in few bits, and it leans no further from the splat's own than they allow: how far to go is
             // measured along the way as it is kept.
             let own_way = unpack_normal(pack_normal(n, 0.0));
@@ -611,7 +758,8 @@ fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
             if (stone >= 0) { one = max(stone_bend(lists[list].stones[stone], select(p, q, k == 1u)), ON_STONE); }
             bend = select(vec2f(one), vec2f(bend.x, one), k == 1u);
         }
-        let bends = pack_bend(bend.x, bend.y);
+        let apart = made[list].apart;       // both are told in what the page says lies between two splats
+        let bends = pack_bend(bend.x * apart, bend.y * apart);
 
         let spot = Spot(corner, p * h);
         let high = altitude(spot) - left * h;           // of the ground, not of the splat
@@ -627,32 +775,69 @@ fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
         let grain = grain_at(spot, h, land);
         let kinds = kinds_between(list, p);
         land.kind = kinds.xyz; land.rock = kinds.w;
-        if (job.level < KINDS_SMOOTH) { land.kind = select(vec3f(0.0), kind_of(far.a), job.level >= LAND_SMOOTH); }
         let tints = tints_between(list, p);
         land.blotch = tints.x; land.moss = tints.y; land.ripple = tints.z; land.patch_ = tints.w;
         let own_ = own_waves(spot, h, land);
         let waves = own_.sums.w;
         let rock = bareness_at(waves, h, land);
         let moss = 0.5 + kept(3.0, h) * 0.5 * own_.moss;
-        // In large cells the height is that of the waves: the same that the winter's snow asks for. With that of the splat itself the snow kept another outline at each
-        // size of cells, and lines ran over the planet as one flew out.
         let radial = normalize(metres(spot));
-        var heights = high_in(radial,land.relief,high,h);
-        // The coarse colour belongs to the surface at the far end of the
-        // slide. A few metres of shelf relief can change the entire material.
-        heights.y += h * (dot(q-p,radial) + left) * (1.0-smoothstep(LAND_FROM.x,LAND_FROM.y,2.0*A_PIXEL*h));
-        var place_ = place_of(spot, h, land, heights, n, grain, waves, rock, moss, beds_in(list, high, land, h, own_));
+        // The coarse colour belongs to the surface at the far end of the slide. A few metres of shelf relief can change the entire material.
+        var heights = high_in(radial, land.relief, vec2f(high, high + select(h * (dot(q - p, radial) + left), 0.0, of_rim != 0u)), h, job.level, by_great(radial));
+        let sags = remade_of(remade_in(list, radial * (0.001 * (RADIUS + altitude(spot)))));
+        if (sags > 0.0) {
+            heights = vec2f(height_seen(high, heights.x, 0.0, h, sags), height_seen(high, heights.y, 0.0, 2.0 * h, sags));
+        }
+        var cuts_ : array<Cut, 2>;
+        var formations : Strata;
+        var opened = false;
+        var bared = false;
+        let hidden = hides(land.relief, heights, sqrt(max(1.0 - dot(n, radial) * dot(n, radial), 0.0)), h);
+        // Where the kind of rock comes into sight the parent knows less of it, and has other beds.
+        var elder_kind = land.kind;
+        if (job.level < KINDS_SMOOTH) {
+            let seen_ = select(vec4f(far.kind, vec3f(0.0)), far.a, job.level >= LAND_SMOOTH);
+            land.kind = kind_seen(seen_, job.level);
+            elder_kind = kind_seen(seen_, job.level - 1u);
+        }
+        let kind = land.kind;
+        var beds : Beds;
+        for (var k = 0u; k < select(1u, 2u, looks == 2u && (job.level == KIND_SHOWS || job.level == KIND_WHOLE)); k++) {
+            if (k == 1u) { land.kind = elder_kind; }
+            let one = beds_in(list, high, land, h, own_, hidden);
+            if (k == 0u) { beds = one; } else { beds.tone.y = one.tone.y; beds.rust.y = one.rust.y; }
+        }
+        land.kind = kind;
+        var place_ = place_of(spot, h, land, elder_kind, heights, n, grain, waves, rock, moss, beds);
         if (job.level >= FANS_SEEN) { place_.fans += fans_shown(place_, hollows_between(list, spot, p, job.level), spot, h); }
+        if (DUG) {
+            for (var k = 0u; k < looks; k++) {
+                let cut = cut_at(list, Spot(corner, select(p, q, k == 1u) * h), radial, select(n, way, k == 1u), h * f32(1u + k), job.level - k, place_.deep, clamp(1.3 * grain.wander[k] + 0.7 * grain.grain[k], -1.0, 1.0));
+                place_.fresh[k] = cut.fresh; place_.earth[k] = cut.earth;
+                cuts_[k] = cut;
+                opened |= cut.fresh > 0.0 && cut.deep > TINTED.x;
+                bared |= cut.fresh > 0.0;
+            }
+            if (opened) { formations = strata_at(spot, h); }
+        }
+//! tree-begin
+        var rings : Rings;
+        if (DUG) { if (bared) { rings = rings_at(spot, h, grain.grain.x); } }
+//! tree-end
         let elder_place = for_parent(place_);
         let stuff = stuff_of(lies_in(place_, 0u));
         let elder_stuff = stuff_of(lies_in(elder_place, 0u));      // its own, at every level: where two rocks meet, the short waves come into the parent's look a level or two later
-        let bare = bare_of(place_, vec4f(stuff.breaks, elder_stuff.breaks), spot, land, job.level);
+        let strewn = strewn_in(place_, vec4f(stuff.breaks, elder_stuff.breaks), spot, land, job.level);
         var ground : Lie;
         var ground_there : Lie;
         var place_now = place_;
         var stuff_now = stuff;
         for (var k = 0u; k < looks; k++) {
-            let one = lie_of(place_now, stuff_now, 0u, select(bare.x, bare.y, k == 1u), select(n, way, k == 1u), job.level - k);
+            var one = lie_of(place_now, stuff_now, 0u, look_of(strewn, k), select(n, way, k == 1u), job.level - k);
+            if (DUG) { if (opened) { one.colour = cut_through(one.colour, cuts_[k], formations, k, 1.0 + 0.45 * place_now.beds.x + 0.4 * place_now.grain.x); } }
+//! tree-begin
+            if (DUG) { one.colour = mix(one.colour, rings.colour[k], rings.part * cuts_[k].fresh * (1.0 - cuts_[k].put)); }
+//! tree-end
             if (k == 0u) { ground = one; place_now = elder_place; stuff_now = elder_stuff; } else { ground_there = one; }
         }
         // What both have in common is said to be so: kept twice, it takes room that other threads could use.
@@ -669,28 +854,37 @@ fn splats(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
         }
         let colour = pack_colour(own.colour);
         let faces = pack_normals(n, own.rough, there.rough);
-        place[splat] = pack_place(p / 16.0, slide);
+        place[splat] = pack_place(p / 16.0, slide / apart);
         look[splat] = vec2u(faces, colour | bends);
         place[elder_from(F) + splat] = pack_elder(unpack_normal(faces), unpack_colour(colour), way, there.colour);
-        leans[thread] = vec3i(n * 4096.0);
+        leans[thread] = vec4i(vec3i(n * 4096.0), select(0, i32(65536.0 * shows_in(own.colour, there.colour, n, way)), looks == 2u));
         spots[thread] = vec3i(p * 256.0);
     }
     workgroupBarrier();
-    // Three threads for each of the axes: the normals' sum, and the least and the most of the places.
-    if (l < 9u && count > 0u) {
+    // Three threads for each of the axes: the normals' sum, and the least and the most of the places. And one for what shows.
+    if (l < 10u && count > 0u) {
         let k = l % 3u;
-        let part = (turn.x >> 12u) & 7u;
+        let part = (turn.x >> 12u) & 15u;
         var sum = 0;
         var low = 1 << 20u;
         var high = 0;
         for (var i = 0u; i < count; i++) {
             if (l < 3u) { sum += leans[first + i][k]; }
+            else if (l == 9u) { sum += leans[first + i].w; }
             else { low = min(low, spots[first + i][k]); high = max(high, spots[first + i][k]); }
         }
         if (l < 3u) { made[list].parts[part].lean[k] = sum; }
+        else if (l == 9u) { made[list].parts[part].shows = sum; }
         else if (l < 6u) { made[list].parts[part].low[k] = low; }
         else { made[list].parts[part].high[k] = high; }
     }
+}
+
+// How much another picture a splat gives than its parent at the same spot: by the colour, and by how it faces, for that changes the light. Squared, 0 to 1.
+fn shows_in(a: vec3f, b: vec3f, n: vec3f, m: vec3f) -> f32 {
+    let colour = (a - b) / (dot(a + b, vec3f(0.5 / 3.0)) + 0.02);
+    let light = n - m;
+    return min(dot(colour, colour) / 3.0 + 0.5 * dot(light, light), 1.0);
 }
 
 var<workgroup> sums : Part;
@@ -713,6 +907,11 @@ fn page(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         sums.lean[l] = sum;
         sums.low[l] = low;
         sums.high[l] = high;
+    }
+    if (l == 3u) {
+        var sum = 0;
+        for (var k = 0u; k < full; k++) { sum += made[list].parts[k].shows; }
+        sums.shows = sum;
     }
     if (l == 0u) { atomicStore(&least, 1 << 20u); }
     workgroupBarrier();
@@ -737,7 +936,8 @@ fn page(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
         if (count == 0u) { middle = vec3f(8.0); reach = 13.9; }
         let spread = select(sqrt(max(0.0, 1.0 - close * close)), 2.0, close <= 0.05 || count == 0u);
         let uneven = sqrt(max(0.0, 1.0 - dot(sum, sum) / pow(4096.0 * f32(max(count, 1u)), 2.0)));
-        var crag = 0u;
+        var bench = 0u;
+        var asks = 1.0;
         if (count > 0u && job.level >= 10u && job.level <= 24u) {
             var open_ = 0.0;
             var bedded = 0.0;
@@ -754,16 +954,18 @@ fn page(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             let bench_env = smoothstep(11.0, 15.0, level_f) * (1.0 - smoothstep(21.0, 25.0, level_f));
             let crag_env = smoothstep(10.5, 13.5, level_f) * (1.0 - smoothstep(16.0, 19.0, level_f));
             let b0 = u32(round(15.0 * clamp(open_ * bedded * bench_env, 0.0, 1.0)));
-            let b1 = u32(round(15.0 * clamp(open_ * high_ * crag_env, 0.0, 1.0)));
             let s = clamp(R.rule.breaks + R.rule.bands, 0.0, 1.0);
-            crag = (u32(round(f32(b0) * s)) | (u32(round(f32(b1) * s)) << 4u)) << 24u;
+            bench = u32(round(f32(b0) * s)) << 24u;
+            asks = 1.0 + (CRAG_NEED - 1.0) * clamp(open_ * high_ * crag_env, 0.0, 1.0) * s;
         }
+        // Never less than its rock asks for: one ledge in a brick of turf changes little in it on the whole, and came late.
+        if (count > 0u && job.source != NONE && job.level <= WORTH_TO) { asks *= max(1.0, pow(sqrt(f32(sums.shows) / (65536.0 * f32(count))) / SHOWS_USUAL + 0.05, SHOWS_COUNTS)); }
         let parent = nodes[job.node].parent;
         pages[job.node] = Page(
             corner_of(job.at, job.level), 16.0 * h,
             middle * h, reach * h,
             axis, spread,
-            h, count, select(job.node, parent, parent != NONE) | crag, uneven,
+            h * made[list].apart, count, select(job.node, parent, parent != NONE) | bench | worth_word(asks) | remade_in(list, metres(Spot(corner_of(job.at, job.level), vec3f(8.0 * h))) * 0.001), uneven,
         );
     }
 }

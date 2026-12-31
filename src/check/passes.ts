@@ -5,7 +5,7 @@
 import type { Vec3 } from '../camera.ts';
 import { slowCardHint, type Gpu } from '../gpu/device.ts';
 import { Governor } from '../gpu/governor.ts';
-import { Records, structLayout } from '../gpu/layout.ts';
+import { Records, constant, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { times, unit } from '../vectors.ts';
 import { FIELD_BYTES, MADE_BYTES, plant, RADIUS } from '../world/ground.ts';
@@ -21,7 +21,7 @@ async function materials(gpu: Gpu) {
     const bytes = rockFigures(ROCK_RULE, ROCKS), buffer = gpu.device.createBuffer({ size: bytes.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     gpu.device.queue.writeBuffer(buffer, 0, bytes);
     return {
-        bindings: [buffer, wood?.tree ?? null, null, null, null, null, ...(wood?.bindings ?? [])],
+        bindings: [buffer, null, null, null, null, null, ...(wood?.bindings ?? []), ...(wood?.timber.slice(1, 2) ?? [])],
         destroy() { buffer.destroy(); wood?.destroy(); },
     };
 }
@@ -37,7 +37,8 @@ export async function recordArrives(gpu: Gpu, name: string): Promise<string> {
         const values = Array.from({ length: f.words }, () => 3 + expected.push(0));
         values.forEach((v, i) => {
             expected[slot + i] = v;
-            const part = f.words === 1 ? `R.${field}` : `R.${field}[${i}]`;
+            // More than four numbers are a row of fours.
+            const part = f.words === 1 ? `R.${field}` : f.words <= 4 ? `R.${field}[${i}]` : `R.${field}[${i >> 2}][${i & 3}]`;
             reads.push(`out[${slot + i}] = ${f.whole ? `f32(${part})` : part};`);
         });
         record.set(field, f.words === 1 ? values[0]! : values);
@@ -207,15 +208,16 @@ export async function refinesExactly(gpu: Gpu): Promise<string> {
     }
     // Exercise the shipping queue. The first jobs make both halves together and keep land,
     // then two groups share each remaining job. The high bit selects the second half.
-    const jobs = new Uint32Array(4 + 3 * kids);
+    const queues = shaderText('refine-queue'), [parts, two, other] = [constant(queues, 'PARTS'), constant(queues, 'TWO_GROUPS'), constant(queues, 'OTHER_HALF')] as const, head = 4 * parts;
+    const jobs = new Uint32Array(head + 3 * kids * parts);
     for (let k = 0; k < kids; k++) {
-        jobs[4 + k] = k;
-        jobs[4 + kids + 2 * k] = kids + k;
-        jobs[4 + kids + 2 * k + 1] = (kids + k) | 0x80000000;
+        jobs[head + k] = k;
+        jobs[head + kids + 2 * k] = (kids + k) | two;
+        jobs[head + kids + 2 * k + 1] = (kids + k) | two | other;
     }
     const queue = own(jobs.byteLength);
     device.queue.writeBuffer(queue, 0, jobs);
-    const program = await refineElsewhere(gpu, { MOST_KIDS: kids }, 'main_queued'), surface = await materials(gpu);
+    const program = await refineElsewhere(gpu, {}, 'main_queued'), surface = await materials(gpu);
     const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
     pass.setPipeline(program);
     pass.setBindGroup(0, bind(gpu, program, lists, field, null, made, fresh, queue, ...surface.bindings));
@@ -448,6 +450,19 @@ export async function governorHolds(): Promise<string> {
         const roll = dice(9);
         const shared = run(2000, 0, () => 1 + 0.8 * roll() * 0.5);
         must(shared.making.every((m) => m >= make * 31 / 100), `${said.join('; ')}: making stopped on a shared card`);
+        // Somebody waits for a cut: ground that was dug costs up to three times as much as the governor knows. No picture takes much longer for it than a sixtieth of a second, or than drawing it does, and all is as before after it.
+        const before = g.families, long = Math.max(1000 / 60, draw + 6, beat) + 1, ms: number[] = [];
+        let most = 0;
+        for (let i = 0; i < 90; i++) {
+            g.rushing = i < 80;
+            g.tick(beat);
+            const some = g.now(384 * 3), m = (i < 80 ? 3 : 1) * make * some / 100;
+            ms.push(draw + m);
+            most = Math.max(most, some);
+            if (i >= 4) g.hear(ms[i - 4]!, 384, true, 0, 0);
+        }
+        must(most >= before && ms.slice(20, 80).filter((m) => m > long * 1.25).length === 0, `${said.join('; ')}: ${most.toFixed(0)} families for a cut, in pictures of up to ${Math.max(...ms.slice(20, 80)).toFixed(1)} ms`);
+        must(g.families < 1.5 * before + 32, `${said.join('; ')}: after a cut it makes ${g.families.toFixed(0)} families, and ${before.toFixed(0)} before`);
     }
     return said.join('; ');
 }

@@ -1,4 +1,4 @@
-//! uses field blocks bands rocks lichen pans gravel cover
+//! uses field blocks bands rocks lichen pans gravel cover turf
 // WHY: for `npm run check` only (src/check/rocks.ts). Each kind of rock is worked out in cells of every size from waves that fade in one
 // by one, and what is too small to show is averaged in. If an average is off, the ground changes its tint where cells become small enough,
 // and rectangles as large as bricks stand on the plain. And stones ask for their rock in a shorter way than the ground does.
@@ -24,7 +24,7 @@ fn colours(@builtin(global_invocation_id) id: vec3u) {
     let s = Spot(vec3i(floor((up * (RADIUS + place.w) + (e[0] * x + e[1] * y) * FAR) / STEP)), vec3f(0.0));
     let n = normalize(up + (0.1 + 0.4 * at_random(id.x + 90001u)) * e[0]);
     let p = place_at(s, h, place.w + hill, n);
-    answers[id.y * SPOTS + id.x] = vec4f(ground_colour(p, stuff_of(lies_in(p, 0u)), n, 0u), p.snow.x);
+    answers[id.y * SPOTS + id.x] = vec4f(ground_colour(p, stuff_of(lies_in(p, 0u)), n, dot(n, p.up), 0u), p.snow.x);
 }
 
 // How green against red the ground is at a spot of a level plain round a place, in cells of 6 cm; half a metre from there; and 16 m from there.
@@ -33,7 +33,7 @@ fn green_at(place: vec4f, at: vec3f) -> vec2f {
     let s = Spot(vec3i(floor(at / STEP)), vec3f(0.0));
     let n = normalize(place.xyz);
     let p = place_at(s, 0.06, place.w, n);
-    let c = ground_colour(p, stuff_of(lies_in(p, 0u)), n, 0u);
+    let c = ground_colour(p, stuff_of(lies_in(p, 0u)), n, dot(n, p.up), 0u);
     return vec2f(c.y / c.x, p.rock.x);
 }
 @compute @workgroup_size(64)

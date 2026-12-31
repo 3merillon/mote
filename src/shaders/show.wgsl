@@ -17,10 +17,6 @@
 // right before them, and no ray can meet those first. They are left out, and the depth is the same.
 //
 // Blocks are bits: x, y and z in twos from the lowest, 64 of them in two halves.
-fn eighth(o: u32) -> vec2u {
-    let m = 0x00330033u << (((o & 1u) * 2u) + (((o >> 1u) & 1u) * 8u));
-    return select(vec2u(0u, m), vec2u(m, 0u), o < 4u);
-}
 fn solid_of(e: u32) -> vec2u { return vec2u(table[hull_from(F) + 2u * e], table[hull_from(F) + 2u * e + 1u]); }
 
 // What an open brick hangs itself: not the eighths whose child is open too, for that one hangs its own, finer hull.
@@ -132,6 +128,7 @@ fn hang_hull(index: u32, page: Page, n: Node) {
 
 // The part of the skyline this ground makes.
 fn raise(page: Page, rel: vec3f) {
+    if (F.mark != 0u) { return; }       // one sees past a piece that hangs in the air, below it too
     let b = bearing(rel);
     if (b.away < 2.0 * page.reach) { return; }
     // The middle of the patch lies on the ground. To its sides the ground may be lower: something off for that.
@@ -152,7 +149,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (index >= F.pages) { return; }
     // First what tells the bricks that are neither drawn nor hang a hull: half of them in flight.
     let state = nodes[index].state;
-    if ((state & BUILT) == 0u) { return; }
+    if ((state & BUILT) == 0u || (nodes[index].spare & PENDING) != 0u) { return; }
     let parent = nodes[index].parent;
     if (parent != NONE && (nodes[parent].state & OPEN) == 0u) { return; }
     let n = nodes[index];
@@ -175,12 +172,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         if (n.slide >= 1.0 && dot(rel, page.axis) > page.spread * away + page.reach) { return; }
     }
 
-    let large = too_large(n.at, n.level, vec3f(0.0), control.strain) * slope_allows(page, vec3f(0.0));
+    let large = too_large(n.at, n.level, vec3f(0.0), control.strain) * slope_allows(page, vec3f(0.0)) * crowded(n.state, page);
     // Not late while it still slides in for its distance: then its children are not due yet.
     let due = n.slide >= 1.0 || F.time - n.born < 0.2;
     if (large > 1.1 && due && (n.state & HIDDEN) == 0u && in_sight(rel, page.reach, F.ahead) && n.level < DEEPEST && (n.state >> 8u) != 0u) {
         atomicAdd(&drawing.work.late, 1u);
-        atomicMax(&drawing.work.worst, u32(large * 100.0));
+        // By the size of its cells on the screen, whatever else makes it ask sooner.
+        atomicMax(&drawing.work.worst, u32(large / (worth_of(page) * crowded(n.state, page)) * 100.0));
     }
 
     var share = 1.0;

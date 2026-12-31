@@ -4,27 +4,43 @@
  */
 import { FLIGHT_SPEED, type Camera, type Vec3 } from './camera.ts';
 import type { Gpu } from './gpu/device.ts';
+import { MIDDLE, wayThrough, type Aiming } from './gpu/look.ts';
 import type { Renderer } from './gpu/frame.ts';
 import { Governor } from './gpu/governor.ts';
-import { count, millions } from './panel.ts';
-import { flightSection, timeSection, weatherSection } from './sections.ts';
+import { askConfirm, count, millions } from './panel.ts';
+import { REPLACES, flightSection, groundSection, timeSection, weatherSection } from './sections.ts';
+import { SpadeRing } from './spade-ring.ts';
 import type { Stage } from './stage.ts';
 import { within } from './store.ts';
+import { minus, unit } from './vectors.ts';
 import { failed, keepFlight, kept, number, options } from './visit.ts';
 import { Day, sunHeight } from './world/day.ts';
-import { MOST_FAMILIES, HIGHEST_LAND, RADIUS, ROOM_SHARE, buildGround, largestRoom, roomOf, type Ground } from './world/ground.ts';
+import { HOME, WORLDS, type WorldName } from './world/broken.ts';
+import { EditKeeper, keptEdits, type Shut, type Written } from './world/edit-store.ts';
+import { MOST_ROUNDS } from './world/edits.ts';
+import { MOST_FAMILIES, HIGHEST_LAND, RADIUS, ROOM_SHARE, beginGround, largestRoom, roomOf, type Ground } from './world/ground.ts';
 import { VISITS, LANDMARKS, gaze, type Place } from './world/places.ts';
 import { ROCKS, type RockChange, type RockName } from './world/rocks.ts';
+import { packed } from './world/shapes.ts';
+import { SHOWS, Show, type ShowName } from './world/show.ts';
 import type { SnowFigures } from './world/snow.ts';
+import { Spade } from './world/spade.ts';
 import { treeLocal, worldTree } from './world/tree-site.ts';
 import { OUTLOOKS, destination, isOutlook, opening } from './world/outlooks.ts';
+import { Pieces } from './world/pieces.ts';
+import { Rise } from './world/rise.ts';
 import { Walker } from './world/walker.ts';
 import { Weather } from './world/weather.ts';
+import { WRECKS, isWreck, wreckPlace, wreckWay, type WreckName } from './world/wrecks.ts';
 
 const HOURS = 15.5;                         // fallback for places without a surveyed time
 const YEAR_PACE = 0.5;                      // years a minute when the year runs
 const STAND = 8;                            // seconds on the ground before taking off, at most
 const LEAST_ROOM = 0.1;                     // of the usual store for the ground, however little is asked for: with less there is no ground at all
+const NO_LAND = 1e-4;                       // share of the land
+const LONGEST_ANEW = 900;                   // frames that a world made whole again may take to be there
+const WAITS = 8000;                         // milliseconds that whoever measures waits for what is on its way into the picture
+const STILL = 5e-4;                         // of the way to the ground, and radians: an eye that moves less in a frame rests
 const DRAG = 0.008;                         // hours for each pixel of mouse travel, with L held
 
 export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list: () => void): Promise<Stage> {
@@ -33,12 +49,24 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
     const largest = largestRoom(gpu.device.limits);
     const share = Math.min(Math.max(number('room', failed ? ROOM_SHARE : within(kept.get('room'), 0.5, 4.2, ROOM_SHARE)), LEAST_ROOM), largest);
     // All programs are asked for in one breath, those the ground is made by before all others: as soon as they are there the first ground is
-    // begun, and the rest is compiled beside it. Room for the charts is asked for after the ground's, in `lay`: the check that the card has
+    // begun, and the rest is compiled beside it. Room for the sun's view is asked for after the ground's, in `lay`: the check that the card has
     // enough for the store must not see them.
     const room = roomOf(share);
-    const ground_ = buildGround(gpu, room), frame = renderer.prepare(true);
-    for (const making of [ground_, frame]) making?.catch(() => undefined);       // heard below
-    const scene = await ground_;
+    // What only digging needs comes last, and the start-up screen waits for that too: compiled when somebody took the spade, it held up the picture for seconds.
+    const ground_ = beginGround(gpu, room), frame = renderer.prepare(true), tools = renderer.tools();
+    for (const making of [ground_, frame, tools]) making.catch(() => undefined);       // heard below
+    let saves = kept.get('saves') === true;
+    /** The test world that is shown in place of the visitor's own: src/world/wrecks.ts. */
+    const asked = options.get('wreck');
+    let wreck: WreckName | null = isWreck(asked) ? asked : null;
+    const [scene, found] = await Promise.all([ground_, saves && !wreck ? keptEdits(ground_) : null]);
+    let digs = true;
+    const ready = scene.tools.catch((why: unknown) => { digs = false; console.error('Nobody can dig here:', why); });
+    const stored = found === 'unknown' ? null : found?.world ?? null;
+    if (wreck || stored) await ready;
+    // A start that failed may have failed over what was dug: the next one shows the world without it, and it stays written down.
+    const dug = failed || options.has('whole') || !digs ? null : stored;
+    if (wreck) scene.shaped(packed(WRECKS[wreck].shapes())); else if (dug) scene.shaped(dug.bytes);
     await renderer.lay(scene);
     camera.round = true;
     renderer.round = true;
@@ -51,7 +79,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         renderer.snow.year = date.year;
         return date;
     };
-    const rest = renderer.setScene(scene);
+    const rest = Promise.all([renderer.setScene(scene), ready, tools.catch(() => undefined)]);
     const day = new Day(place.at, place.hours ?? HOURS);
     look.sun = day.sun;
     const at_ = (hours: number): void => { day.set(hours); look.sun = day.sun; };
@@ -60,14 +88,15 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
     window.addEventListener('keyup', (event) => { if (camera.keys.of(event.code) === 'sun') dragging = false; });
     window.addEventListener('blur', () => { dragging = false; });
     camera.grab = (x) => { if (dragging) at_(day.hours + x * DRAG); return dragging; };
-    renderer.onFeet = (from, heights, probes) => walker.hear(from, heights, probes);
     camera.guide = (_, wish, seconds) => walker.guide(camera, wish, seconds);
     camera.halt = () => walker.halt(camera);
     // The ground on screen is fine enough once no more than 0.2 % of its bricks are too coarse: the mark the log
     // measured cold starts by (2026-12-18, "Ground that settles").
     const settled = (): number => {
         const { pages, late } = renderer.drawn;
-        return pages === 0 ? 0 : late <= pages * 0.002 ? 1 : Math.min(0.99, 1 - late / pages);
+        // Where no land is left, none will come.
+        if (pages === 0) return (scene.greats?.hold.land ?? 1) < NO_LAND ? 1 : 0;
+        return late <= pages * 0.002 && !pieces.starting ? 1 : Math.min(0.99, 1 - late / pages);
     };
     // Visitors expect to fly. The eye is set down on the ground first, by walking, and takes off once the screen has
     // settled and the ground under it has held it still for a second: taken off at the first touch, it hung 9.5 m up once
@@ -165,6 +194,159 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         return menu[stops.indexOf(name)];
     };
     visit(options.get('view') ?? undefined);
+    /** To where the whole of a test world is seen. */
+    const before = (name: WreckName): void => {
+        const { from, to, sun } = WRECKS[name] as (typeof WRECKS)[WreckName] & { to?: readonly [number, number, number] };
+        walk(false);
+        walker.forget();
+        camera.flight = 'free';
+        camera.look(wreckPlace(from), wreckPlace(to ?? [0, 0, 0]));
+        look.sun = wreckWay(sun);
+    };
+    if (wreck) before(wreck);
+    // What changes the ground: src/world/edits.ts.
+    const { edits } = scene, pieces = new Pieces(gpu, renderer, scene), spade = new Spade(pieces), show = new Show(edits, pieces, renderer), rise = new Rise(edits, walker);
+    renderer.onFeet = (from, heights, probes) => { pieces.feel(from, heights, probes); walker.hear(from, heights, probes); };
+    const canvas = document.getElementById('view') as HTMLCanvasElement, ring = new SpadeRing(canvas, camera, spade, () => dragging);
+    renderer.bite.timber = scene.timber;
+    /** The test world that is shown in place of the visitor's own. Nothing of it is written down, or it would be written over theirs. */
+    let broken: WorldName | null = null;
+    const shown = (): boolean => broken !== null || wreck !== null;
+    /** The visitor's own world, while a test world is shown in its place. Nothing has been done to that of a page which began with one. */
+    let own: Written | null = shown() ? { bytes: new ArrayBuffer(0), pieces: [] } : null;
+    const aside = (): void => { own ??= { bytes: edits.written(), pieces: pieces.written() }; };
+    const keeper = new EditKeeper(() => own ?? { bytes: edits.written(), pieces: pieces.written() });
+    edits.onChange = pieces.onChange = () => { if (!shown()) keeper.changed(); };
+    // What is written down and not shown would be written over by the first bite.
+    if (found) keeper.join(found === 'unknown' ? '' : found.mark, found === 'unknown' || edits.refused > 0 ? 'unread' : stored && !dug ? 'hidden' : '');
+    const SHUT: Readonly<Record<Shut, string>> = {
+        '': '',
+        unread: 'What was dug here before could not be read, or not all of it. If there is anything, it stays as it is, and what you dig now is not kept. Loading the page again may bring it back.',
+        hidden: `What you dug before is not shown. It is kept${options.has('whole') ? '' : ': load the page again to see it'}. What you dig now is not.`,
+        other: 'Another tab has saved its world since. That one is kept, and what you dig here is not. Load the page again to go on with it.',
+    };
+    /** Somebody wanted the world in the store gone, and it is still there. */
+    let stuck = false;
+    if (dug) pieces.restore(dug.pieces);
+    // A piece that is still rolling lies where it is now, and not where it was when something was last dug. And what came into the picture in the very last frame has not told of itself yet.
+    const rolls = (): boolean => !shown() && pieces.count > 0 && pieces.busy;
+    window.addEventListener('pagehide', () => { edits.done(); keeper.leaves(rolls()); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) return; edits.done(); if (rolls()) keeper.changed(); void keeper.now(); });
+    let wanted: ShowName | null = null;         // it begins as soon as it is known where one looks
+    const aiming: Aiming = {
+        // What there is to watch happens in the middle of the picture: whoever asks for it has the cursor on the panel.
+        on: () => (wanted ? MIDDLE : ring.on()),
+        version: () => pieces.state,
+        hear: (aim) => {
+            spade.hear(spade.inHand ? aim : null);
+            if (wanted && aim) { show.play(wanted, aim, camera.eye); wanted = null; }
+        },
+    };
+    /** Frames since the world was made whole: until all of it is there again the last picture stays. */
+    let anew = 0, kept_: Vec3 = [0, 0, 0];
+    /** Somebody wants what is dug saved, or no longer. */
+    const saving = (on: boolean): void => {
+        saves = on;
+        kept.set('saves', on || undefined);
+        if (on) void join(); else keeper.leave();
+    };
+    /**
+     * Ties the visitor's world to the one in the store. If nothing of it is their own yet, it gives way to that; a crater that a show made does not count. Otherwise a saved world is never written over unless somebody says so:
+     * `replaces`. While a test world is shown all of that waits until their own is back.
+     */
+    const join = async (replaces = false): Promise<void> => {
+        const wanted_ = (): boolean => saves && !shown() && !keeper.on;
+        if (!wanted_()) return;
+        const it = await keptEdits();
+        if (it !== 'unknown' && it.world) await ready;
+        if (!wanted_()) return;
+        if (it === 'unknown' || (it.world && !digs)) keeper.join('', 'unread');
+        else if (!it.world || replaces || (edits.owns && keeper.knows(it.mark))) { keeper.join(it.mark); if (edits.owns) keeper.changed(); }
+        else if (edits.owns) {
+            saving(false);
+            askConfirm(REPLACES, () => { saves = true; kept.set('saves', true); void join(true); });
+        } else {
+            show.stop();
+            pieces.clear();
+            spade.drop();
+            scene.shaped(it.world.bytes);
+            pieces.restore(it.world.pieces);
+            keeper.join(it.mark, edits.refused > 0 ? 'unread' : '');
+            kept_ = [...camera.eye];
+            anew = 1;
+        }
+    };
+    const whole_ = (): void => {
+        show.stop();
+        pieces.clear();
+        spade.drop();
+        // Up out of what was dug, if he is down in it.
+        const deep = edits.deepAt(camera.eye), r = Math.hypot(...camera.eye);
+        kept_ = camera.eye.map((v) => v * (1 + (deep > 0 ? deep + 1.7 : 0) / r)) as Vec3;
+        scene.shaped(new ArrayBuffer(0));
+        if (!shown()) void keeper.whole().then((gone) => { stuck = !gone && keeper.shut === ''; });
+        anew = 1;
+    };
+    /** One of the test worlds in place of this one, seen from one of its places: src/world/broken.ts. What was dug here is put aside, and `wreck_('none')` brings it back. */
+    const world = (name?: string, from = 0): string => {
+        if (name === undefined || !Object.hasOwn(WORLDS, name)) return Object.entries(WORLDS).map(([key, make]) => `${key}: ${make().sights.map((s, k) => `${k} ${s.name}`).join(', ')}`).join('\n');
+        const { edits: all, sights } = WORLDS[name as WorldName](), sight = sights[Math.floor(Math.abs(from)) % sights.length]!;
+        if (broken !== name) {
+            aside();
+            void keeper.now();
+            broken = name as WorldName;
+            wreck = null;
+            show.stop();
+            pieces.clear();
+            spade.drop();
+            scene.shaped(packed(all));
+            anew = 1;
+        }
+        walk(false);
+        walker.forget();
+        camera.flight = 'free';
+        camera.look(sight.eye, sight.to);
+        kept_ = [...camera.eye];
+        day.move(HOME);
+        at_(sight.hours);
+        renderer.upscaler.forget();
+        return sight.name;
+    };
+    /** One of the test worlds, and 'none' for the visitor's own again. */
+    const wreck_ = async (name?: string): Promise<string> => {
+        if (name === 'none' ? !shown() : !isWreck(name ?? null)) return [...Object.entries(WRECKS).map(([key, { says }]) => `${key}: ${says}`), 'none: The world as it was'].join('\n');
+        aside();
+        await keeper.now();
+        await ready;
+        // Told before anything is cleared, or that would count as done to the visitor's own. And that is back before it is told of.
+        if (isWreck(name ?? null)) { broken = null; wreck = name as WreckName; }
+        const mine = own;
+        show.stop();
+        pieces.clear();
+        spade.drop();
+        scene.shaped(name === 'none' ? mine?.bytes ?? new ArrayBuffer(0) : packed(WRECKS[name as WreckName].shapes()));
+        if (name !== 'none') before(name as WreckName);
+        else {
+            if (mine) pieces.restore(mine.pieces);
+            broken = wreck = own = null;
+            look.sun = day.sun;
+            home();
+            void (keeper.on ? keeper.now() : join());
+        }
+        kept_ = [...camera.eye];
+        anew = 1;
+        renderer.upscaler.forget();
+        return name === 'none' ? 'The world as it was' : WRECKS[name as WreckName].says;
+    };
+    if (options.has('world')) world(options.get('world') ?? undefined, number('from', 0));
+    const waitsForGround = (): boolean => {
+        if (anew === 0) return false;
+        if (++anew < 12 || (anew < LONGEST_ANEW && settled() < 1)) return true;
+        anew = 0;
+        renderer.upscaler.forget();
+        walker.forget();
+        return false;
+    };
     /** The page starts again with another store for the ground. `keep`: on the next visits too, and not only at this address. */
     const again = (times: number, keep: boolean): void => {
         if (keep) kept.set('room', times);
@@ -180,11 +362,11 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         // Each pass is timed only while the readouts are shown, or for the first ground made in view. What was measured last says nothing of the ground made since.
         const making = renderer.watch ? renderer.timer.mean.get('build') : undefined;
         if (governed) governor.hear(ms, MOST_FAMILIES, scene.stats.waiting > 0, renderer.drawn.late / Math.max(1, renderer.drawn.pages), making);
-        renderer.share = governed ? governor.families / MOST_FAMILIES : 1;
         whole = Math.max(whole, ms);
         last = ms;
     };
     let whole = 0, last = 0;
+    let was: { eye: Vec3; ahead: Vec3 } = { eye: [...camera.eye], ahead: camera.view().ahead };
     let lastMade = 0;
     let lastAt = performance.now();
     let worst = 0;
@@ -195,7 +377,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
                 reset: () => {
                     camera.speeds = { foot: 3, air: FLIGHT_SPEED };
                     walk(false);
-                    camera.flight = 'level';
+                    camera.flight = 'free';
                     camera.glide = 0;
                     camera.straighten();
                     keepFlight(camera);
@@ -210,9 +392,35 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
                     season(0.5, 0);
                 },
             }),
+            groundSection(camera, spade, {
+                count: () => edits.count, coming: () => edits.busy, readies: () => pieces.readies, canUndo: () => pieces.canUndo, canRedo: () => pieces.canRedo,
+                undo: () => { show.stop(); pieces.undo(); }, redo: () => pieces.redo(), whole: whole_, able: () => digs, stored: () => keeper.shut !== '', lamp: () => look.lantern > 0, light: (on) => { look.lantern = on ? 1 : 0; }, saves: () => saves, save: saving, kept: () => (shown() ? 'no, this is a test world' : !saves ? 'no' : keeper.fails ? 'no, this browser would not' : keeper.shut ? 'not on this visit' : !keeper.on || keeper.waiting ? 'in a moment' : 'on this device'), play: (name) => { wanted = name; }, playing: () => show.playing,
+            }),
             weatherSection(weather, renderer.snow),
         ],
+        hint: () => (stuck ? 'The world is whole here, but the saved one could not be deleted: this browser would not.' : SHUT[keeper.shut]),
+        clear: () => keeper.clear(),
         room: { bytes: scene.bytes, now: share, most: largest, begin: (times) => again(times, true) },
+        untouched: async () => {
+            show.stop();
+            const began = performance.now();
+            while ((edits.busy || spade.works.length > 0) && performance.now() - began < WAITS) await new Promise((done) => setTimeout(done, 20));
+            spade.drop();
+            if (keeper.waiting) void keeper.now();
+            keeper.rests = true;
+            const all = pieces.aside(), dug = scene.aside();
+            return {
+                ground: scene,
+                back: () => {
+                    const some = edits.count > 0;
+                    dug();
+                    all();
+                    keeper.rests = false;
+                    // The last picture stays until the ground is what it was.
+                    if (some || edits.count > 0) { kept_ = [...camera.eye]; anew = 1; }
+                },
+            };
+        },
         load: () => (governed ? governor.rest : last),
         learning: () => governed && !governor.learned && scene.stats.waiting > 0,
         levers: {
@@ -221,10 +429,18 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
             ground: scene, walker, governor,
             /** What holds for all rocks; and the figures of one: src/world/rocks.ts. What is given is changed, and the ground is made anew. */
             rocks: (rule?: Parameters<Ground['rocks']>[0]) => scene.rocks(rule),
-            rock: (name: RockName, figures?: RockChange) => (name in ROCKS ? scene.rock(name, figures) : `There are ${Object.keys(ROCKS).join(', ')}`),
+            rock: (name: RockName, figures?: RockChange) => (Object.hasOwn(ROCKS, name) ? scene.rock(name, figures) : `There are ${Object.keys(ROCKS).join(', ')}`),
             /** The weather by name, or single figures of it: src/world/weather.ts. */
             weather: (what?: Parameters<Weather['set']>[0]) => weather.set(what),
             season,
+            /** What changes the ground: src/world/edits.ts. `mote.edits.add([{ at, radius }])` digs a ball out, `ground: true` puts one in. */
+            edits, spade, pieces, world,
+            /** How bright the lamp is that shines where no sky does, times what is usual. 0: it is out. */
+            lamp: (value?: number) => { if (value !== undefined && value >= 0) look.lantern = value; return look.lantern; },
+            /** A planet that is hardly there any more, to look at its air: src/world/wrecks.ts. */
+            wreck: (name?: string) => wreck_(name),
+            /** Something to watch, where one looks: 'rock', 'crater', 'rain', 'great'. */
+            play: (name?: ShowName) => { if (name && Object.hasOwn(SHOWS, name)) wanted = name; return Object.keys(SHOWS).join(', '); },
             /** Metres of snow laid over all there is, or taken off; or its figures, `falls` and more: src/world/snow.ts. Without anything: what they are. */
             snow: (more?: number | Partial<Pick<SnowFigures, 'falls' | 'more' | 'glints' | 'swept'>>) => Object.assign(renderer.snow, typeof more === 'number' ? { more } : more),
             /** To another place, by its name in places.ts or as three numbers. R comes back to it, and the clock is that of the new place. */
@@ -240,6 +456,7 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         },
         settled,
         arriving: () => {
+            if (waitsForGround()) return true;
             if (!jump) return false;
             jump++;
             if (jump <= 12 || (jump < 105 && (settled() < 1 || renderer.drawn.worst > 2.2 || renderer.drawn.wide))) return true;
@@ -253,8 +470,22 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
         landed: () => !landing || walker.clearance < 5,
         step: (seconds, gap) => {
             governor.tick(gap * 1000);
-            if (day.advancing) { day.step(seconds); look.sun = day.sun; }
-            renderer.charts.forecast = day.forecast;
+            const { ahead } = camera.view();
+            governor.rushing = edits.busy && Math.hypot(...minus(camera.eye, was.eye)) < STILL * Math.max(1, walker.clearance) && Math.hypot(...minus(ahead, was.ahead)) < STILL;
+            was = { eye: [...camera.eye], ahead };
+            const families = governor.now(MOST_FAMILIES * MOST_ROUNDS);
+            edits.atOnce = governed ? Math.ceil(families / MOST_FAMILIES) : 1;
+            renderer.share = governed ? families / MOST_FAMILIES : 1;
+            edits.done();
+            if (!digs) { spade.inHand = false; wanted = null; }
+            spade.step();
+            show.step(gap, camera.eye);
+            pieces.step(seconds, camera.eye, camera.view().ahead);
+            renderer.aiming = spade.inHand || wanted ? aiming : null;
+            ring.draw(gap > 0);
+            renderer.bite.mark = gap > 0 && spade.inHand ? spade.mark(camera.eye, unit(wayThrough(camera.view(), ring.on(), canvas.clientWidth / Math.max(1, canvas.clientHeight)))) : null;
+            renderer.glow.works = gap > 0 ? pieces.works(spade.works) : [];
+            if (day.running) { day.step(seconds); look.sun = day.sun; }
             if (date.pace !== 0) {
                 const year = date.year + date.pace * seconds / 60;
                 season(year - Math.floor(year));
@@ -262,6 +493,8 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
             weather.at(performance.now() / 1000, camera.eye, date.year);
             renderer.snow.fallen = weather.fallen;
             renderer.rained = weather.wet;
+            // No ground to stand on for the moment.
+            if (anew > 0) { camera.eye = [...kept_]; return; }
             // Streaming after a long jump can put the coarse parent on the
             // wrong side of a roof. Wait for the new surface before collision.
             if (jump && isOutlook(place) && Math.hypot(...camera.motion) < 0.01) {
@@ -272,7 +505,15 @@ export async function ground(gpu: Gpu, renderer: Renderer, camera: Camera, list:
                 renderer.moving = false;
                 return;
             }
-            walker.step(camera, renderer, seconds, landing);
+            walker.peak = Math.max(walker.peak, edits.highest);
+            const from = camera.eye;
+            if (rise.step(camera, seconds)) {
+                renderer.speed = camera.eye.map((v, i) => (v - from[i]!) / Math.max(seconds, 0.001)) as Vec3;
+                renderer.soon = null;
+                renderer.moving = true;
+                return;
+            }
+            walker.step(camera, renderer, seconds, landing || rise.under(camera));
             if (landing && walker.clearance < 3) {
                 const r = Math.hypot(...camera.eye);
                 still = Math.abs(r - height) < 0.01 ? still + seconds : 0;

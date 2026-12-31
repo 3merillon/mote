@@ -18,7 +18,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let frame=sky_frame(normalize(rel-F.middle));
     let start=4u*(id.x/SKY_PROBES);
     var light=vec4f(1.0);
-    for(var k=i;k<SKY_SCALES;k++){
+    for(var k=i;k<sky_scales();k++){
         let p=(rel+grid_shift(k))/sky_step(k);
         for(var j=0u;j<4u;j++){
             let v=frame*CONES[start+j];

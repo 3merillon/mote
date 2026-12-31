@@ -9,7 +9,9 @@
 const SKY_DENSITY = 36u;
 const SKY_PROBES = 16u;
 const SKY_ZERO = 17;
-const SKY_SCALES = 21u;
+const SKY_SCALES = 23u;
+// Two more than any land needs: they take in half a world, for holes as large. Without one nobody fills them, and nobody may ask them.
+fn sky_scales() -> u32 { return select(SKY_SCALES - 2u, SKY_SCALES, F.great_count > 0u); }
 fn sky_step(i: u32) -> f32 { return f32(1u << i) * 0.0625; }
 fn grid_shift(i: u32) -> vec3f {
     let edge = 32i << i;

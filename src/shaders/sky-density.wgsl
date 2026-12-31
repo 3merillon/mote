@@ -26,6 +26,8 @@ fn field_at(at:vec3i, i:u32) -> f32 {
     for(var k=0u;k<=requested;k++){
         let node = nodes[id];
         if(node.field!=NONE && (node.state&BUILT)!=0u){ kept=node.field; of_=k; }
+        // No surface comes into it: it says itself what it is. The field of its parent has ground there that a large cell knows only by half, and the air over a crater would lose its sky (`leaf_on_way`, march.wgsl).
+        if((node.state&(OPEN|BUILT))==BUILT && ((node.state>>8u)&255u)==0u){ return select(1.0,-1.0,(node.state&FILLED)!=0u); }
         if((node.state&OPEN)==0u || node.kids==NONE || k==requested){break;}
         let o=(at >> vec3u(ROOT_BITS-k-1u)) & vec3i(1);
         id = node.kids*8u + u32(o.x+2*o.y+4*o.z);

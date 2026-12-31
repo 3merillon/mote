@@ -150,13 +150,13 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<{ r
         renderer.deep = above;
         camera.pitch = pitch;
         const making = await settle();
-        // Still, and then with the sun dragged an hour a second: then charts are drawn in every frame.
+        // Still, and then with the sun dragged an hour a second: then tiles of its view are drawn in every frame.
         for (const dragged of [false, true]) {
             const t = await frames(gpu, renderer, camera, 80, dragged ? () => { day.set(day.hours + 1 / 120); renderer.look.sun = day.sun; } : undefined);
             rows.push({
                 name: `${name}${dragged ? ', sun dragged' : ''}, ${(100 * scene.stats.full).toFixed(0)} % full`, splats: renderer.drawn.splats, bricks: renderer.drawn.pages,
                 ms: {
-                    ...Object.fromEntries(['choose', 'charts', 'air', 'cut', 'hull', 'splat', 'wide', 'snow', 'shade', 'filter'].map((k) => [k, t.get(k) ?? NaN])),
+                    ...Object.fromEntries(['choose', 'sun tiles', 'sun view', 'air', 'cut', 'hull', 'splat', 'wide', 'snow', 'shade', 'filter'].map((k) => [k, t.get(k) ?? NaN])),
                     'most to make': Math.max(...making),
                 },
             });
@@ -182,7 +182,7 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<{ r
             const t = await shownFrames(gpu, renderer, camera, screen, 80);
             upscale.push({
                 name: `${name}, ${how}`, drawn: `${renderer.width} x ${renderer.height}`, bricks: renderer.drawn.pages, splats: renderer.drawn.splats, whole: t.whole,
-                ms: Object.fromEntries(['choose', 'build', 'charts', 'splat', 'wide', 'snow', 'shade', 'filter', 'upscale', 'present'].map((k) => [k, t.ms.get(k) ?? NaN])),
+                ms: Object.fromEntries(['choose', 'build', 'sun tiles', 'sun view', 'splat', 'wide', 'snow', 'shade', 'filter', 'upscale', 'present'].map((k) => [k, t.ms.get(k) ?? NaN])),
             });
         }
     }

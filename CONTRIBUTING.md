@@ -20,6 +20,9 @@ Review the text first and share only the details you are comfortable making publ
 3. Pick a [check](README.md#check-it) that exercises the change. For a fix, show that the previous code fails it.
    Use `node scripts/hands.ts` for CPU checks and `npm run check -- "part of a name"` for a focused browser run.
    Check both atomic paths when changing the renderer. Build with `npm run build`.
+   Some older checks fail on `main` as well, mostly because the snow or the sand they look at is no longer there.
+   They are listed at the end of the newest long run in the [log](docs/log.md). Compare with `main` before you
+   blame your change.
 4. Describe how to reproduce the change by hand. Include a place, the controls to use and what a regression
    would look like. Compare the same view and settings. For timings, report the resolution, GPU, browser and
    atomic path. `npm run bench` checks that the GPU is idle.

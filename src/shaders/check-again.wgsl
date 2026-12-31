@@ -1,10 +1,11 @@
-//! uses field forest stones
+//! uses field edits forest stones
 // WHY: for `npm run check` only. A brick lets its field go and has it made again when it is needed, from its parent's and the
 // stones it kept (`keep` and `recall`, gather.wgsl). What was made from the first one must fit what is made from the second,
 // so they must be the same to the bit. This makes fields again that are still kept, by the engine's own passes, and compares.
 // And with MISSING it makes those that were let go, in room of their own, so that the exact picture has every field.
 
 override MISSING : bool = false;
+override FIELDS : u32 = 1024u;              // of the ground that is looked at
 struct Which { first : u32, count : u32, room : u32, places : u32 }     // MISSING: where the room for them begins, and how many it holds
 struct Tally { order : vec3u, bricks : atomic<u32>, words : atomic<u32>, wrong : atomic<u32>, most : atomic<u32>, lost : atomic<u32>, levels : array<atomic<u32>, 32> }
 @group(0) @binding(0) var<uniform> which : Which;                       // the nodes looked at this time
@@ -59,7 +60,7 @@ fn twins(@builtin(local_invocation_index) l: u32) {
         for (var k = i + 1u; k < all; k++) { if (made_at(k, splits) == place) { atomicAdd(&tally.wrong, 1u); } }
     }
 }
-fn made_at(i: u32, splits: u32) -> u32 { return lists[MOST_KIDS + select(MOST_SPLITS + i - splits, i, i < splits)].job.target_; }
+fn made_at(i: u32, splits: u32) -> u32 { return lists[select(lists_from(AGAIN_PART, arrayLength(&lists)) + i - splits, lists_from(SPLITS_PART, arrayLength(&lists)) + i, i < splits)].job.target_; }
 
 @compute @workgroup_size(1)
 fn order() { tally.order = vec3u(atomicExchange(&found, 0u), 1u, 1u); }

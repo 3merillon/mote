@@ -10,11 +10,13 @@ const UNDER = 25u;      // 5 x 5 rays down, a quarter of a metre apart
 const ALONG = 39u;      // points along the way, closer together near the eye
 const SECONDS = 0.8;    // as far as the eye gets in this time
 const BLOCKED = 2000000000.0;  // ray starts in rock that is also solid at eye height, shared with footing.ts
+const THROUGH = 3000000000.0;  // a ray down that has met nothing on its way out on the far side of the world: there is a hole right through, shared with footing.ts
 const OVER = 8.0;       // metres: a point in rock is told where the open air begins above it, up to here
 const ROOF = 600.0;     // metres: no roof is looked for further up
 const LEANS = 0.35;     // and a face that leans out by less than this is a wall and no roof: WALL in src/world/approach.ts
 
 // The parent's field is near enough for a foot: what it lacks is a few pixels high.
+const TRUSTS = true;
 const TALLEST = 0.0;
 const PATIENCE = 700u;
 fn exact(leaf: Leaf, p: vec3f) -> vec4f { return coarse(leaf, p); }
@@ -48,7 +50,7 @@ fn main(@builtin(local_invocation_index) i: u32) {
         let rise = F.rise * seconds;
         let away = length(F.middle);
         let half_ = sin(0.5 * angle);
-        at = -down * (rise * cos(angle) - 2.0 * away * half_ * half_) + F.course * ((away + rise) * sin(angle));
+        at = -down * (rise * cos(angle) - 2.0 * away * half_ * half_) + F.course * ((away + rise) * sin(angle) + F.straight * seconds);
         way = normalize(F.middle - at);
     }
     // A probe in rock looks down from above it, so a flight can clear
@@ -76,6 +78,7 @@ fn main(@builtin(local_invocation_index) i: u32) {
         let hit = march(select(at, vec3f(0.0), up), select(way, -down, up), 0.0, select(1e8, ROOF, up), 1.0);
         if (up) { answers[3] = select(hit.t, 1e9, hit.t < 0.0 || dot(hit.n, down) < LEANS); }
         else if (hit.t >= 0.0) { high = -hit.t; }
+        else if (hit.t == SKY.t) { high = THROUGH; }
     }
     if (ray) { answers[i * 4u] = high; return; }
     answers[i * 4u] = rock.x;

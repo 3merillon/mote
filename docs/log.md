@@ -3,6 +3,948 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-31 · Eleven findings of an outside review
+
+Each was tried first and held. All are corrected. Strokes, saving, shows and rounding have checks of their own now. The start of a shell, the room for splats and the
+solid bricks were tried by hand, with the review's own scripts.
+
+- **Holes from strokes that grow wider.** Whether a stroke reaches a brick was reckoned at the one point of its middle line that lies nearest. For one that
+  grows wider that is not the point that reaches furthest, so bricks were not told of it: 2,797 of 423,169 in the new check, and 4,732 pixels of sky through rock in
+  the review's picture. The gap to the box is now followed along the whole line, and a yes stands if it cannot be ruled out. None is missed, none told for nothing.
+- **Shapes left out as covered** by one that grows wider, though they still showed: 3,038 of 293,755. None now.
+- **Down in the hollow of `mote.world('shell')`** the eye was thrown 3,018 km out, for a brick did not tell that a shape begins in it if that is at a coarse level. It stays where it is now.
+- **Room for splats.** Of the free store, 64 pieces were set aside for a family that is let in, and with 1,024 splats a brick it can need 128. In a store that is almost full some of its bricks came without all of theirs.
+- **Solid rock that is never made**, for it shows no face, was air to the rays of whoever walks and to the light of the sky: 24,723 of 27,053 such bricks at the start. None now.
+- **Saving.** A tab left open since yesterday wrote its whole ground over a newer world. So did the switch, after a test world or a show, and a page that could not read what was there.
+  Now each writing leaves a mark, a page writes only over the world that its own goes on from, and the switch asks before it replaces one.
+- **Leaving at once.** What was dug less than 0.7 s before a reload was lost. It is written as the page goes now, in parts of 640 shapes: Chrome fetches a value over 64 KB from the page only afterwards, and
+  of 1 MB in one value nothing was left 12 times out of 12. In parts everything was there each time, up to a million shapes.
+- **Cost of saving.** Only parts that changed are written. One more hole in a world of a million takes 18 ms.
+- **What a show did** could take something of the visitor's own with it for good: a heap that its crater covered was forgotten, and an old hole that it opened again counted as dug by hand.
+- **Rounding.** A few radii began at one level on the processor and at the next one on the card, and a saved world with such a shape was refused as broken. The numbers are the card's on both sides now, and older worlds are let in.
+- **Making the world whole** left the saved one in place if saving was off. It goes too, and if it cannot be deleted the panel says so.
+
+Found on the way: a question that was asked right after another one had been answered with no could lose its yes. And the note that a world is not saved came only while the numbers were shown.
+
+## 2026-12-31 · The same light in a hole as beside it
+
+Found in flight: the light changed on the way into what was dug, and in a crater the colours washed out.
+
+- **Cause.** The picture was made brighter by how deep and how wide the hole round the eye is, for an eye that gets used to the dark. Nobody asked
+  whether it is dark there: in a crater 3 km deep in full sun it was 1.32 times as bright as above it, 9 times at the most. And a lamp came on by itself.
+- **Correction.** Both are gone. Brightness hangs on the sun's height and the light that comes to the eye, never on what was dug round it.
+  Above that crater, 2.7 km down in it, in a tunnel and with the spade in hand it is 0.92 now.
+- **The lamp** is a switch in the panel, off at first. It shines where no sky does, up to some 100 m, wherever one is.
+
+## 2026-12-31 · Every visit begins with whole ground
+
+Most people who load the page again want to start over. **Save this world** in the panel, off at first, keeps
+what was dug as before.
+
+- With the switch off nothing is written while somebody digs, and the start neither reads a saved world nor waits for one.
+- Switched on over ground that nobody has changed yet, it brings back what was saved last. Otherwise it writes this world down in its place.
+- A test world puts the visitor's own aside in memory now, so `mote.wreck('none')` brings that back without the store.
+- A new check opens the page five times: dug and gone, saved and there, switched off and gone, switched on and there again.
+
+Looked at besides, for ground far from a crater seemed to move a little: a crater of 8 m changes none of 4,758 bricks between
+1.6 and 60 radii from its middle, and the picture outside it is the same one. Beside one of 1.6 m a few small stones lie up to 7.5 cm elsewhere, none
+of them further off than 4 radii. What was seen from afar were most likely the steps of the next entry but one.
+
+## 2026-12-31 · Flying into what was dug
+
+Found in flight: a hole not much wider than the eye could hardly be flown through, and the eye hung at the rim of large craters
+for as long as the key was held.
+
+- **Cause at a rim.** A step that led nearer to rock than 20 cm was taken back as a whole, with the part along the wall and
+  the push away from it. The next picture asked for the same step. Now it goes on along that rock and is pushed off it.
+- **Cause in a hole.** The guidance that keeps a flight clear of mountains brakes for every wall it has met. In a tunnel all
+  sides are walls, up to fifty of them, and none is even. With rock over the eye and under it, less than 9 m in all, a free flight now goes where
+  the keys say, without what leads into the rock beside it.
+- **Readings between walls are too large**, by up to 2.5 times in broken rock, for they are taken along one line. There
+  a third of one counts, or two that agree from both sides.
+- **No key leads back.** The one rule for all of it: the motion never has more against the keys than the picture before had.
+- On the card a tunnel of 1.4 m across, through broken rock, is flown in 0.6 s at 37 m/s, in 1.0 s on a slant; before, never. The two
+  craters from six sides at two speeds: there every time, never in rock.
+- Three new checks without a card: holes of 1.4 to 8 m across flown 160 ways, a crater's rim 48 ways, and any keys in any order inside a hole.
+
+## 2026-12-31 · A step in ground that nobody dug
+
+Found while recording: metres from a crater of 1.6 m a lip of 6 cm ran through the ground, with the shadow
+it threw. One dig of 167 made it, and taking that back did not mend it; the same digs loaded were right.
+
+- **Cause.** While a change is on its way up to three levels are made in one frame, one after the other, and all
+  bricks made in it had the same time of birth. A stone that looked for its ground took what the round before had
+  just made for what is still to come, and lay on a guess of it. The rock breaks another way beside a stone that lies elsewhere, so the
+  bricks that were made anew did not fit the ones beside them that stay: by 64 mm at level 20, 95 mm at level 23.
+- **Correction.** Each round of a frame is the least bit later than the last (`now_in`, forest.wgsl). No cost.
+- **After it** all 167 digs, one after the other, give the ground that loading them gives, to the last step of a half
+  from level 17 to 21. In the two finest levels a few small stones differ by up to 5 cm, as they do between two runs of ground that nobody
+  touched: the known few that lie on a guess.
+- A new check holds the fields themselves against each other, dug, loaded and taken back. With one time for all rounds it
+  finds 10 of 122 bricks off by 64.5 mm, now none.
+
+## 2026-12-31 · The long round before this goes out
+
+Every check there is, on the finished branch: about 110 without a card, which all pass, and 175 on it. Whatever
+failed was run on the public version as well, and what the corrections touch once more after them. Two things were ours:
+
+- **Ledges far off came late.** Rock that is steep and bare moves by more than its normals say, and may not
+  be pressed as flat at a shallow angle. That was lost when bricks began to ask by what they show: nine in
+  ten far ledges were under 1.10 times their size, 0.99 in the public version. Now 1.07. All of it back
+  (1.03) was 5 to 11 % more splats near the ground, more than the store holds at 2560 x 1440: after 900
+  pictures 3,089 families still waited. A third of it holds, and costs less than 0.1 ms a frame in any flight.
+- **The quick half turn read 2.40 times too coarse**, 2.2 allowed. That is a brick or two in one picture of 240, and
+  chance: done six times in a row the worst goes from 2.1 to 3.9 in the public version and from 2.4 to 4.3 here, for some ten bricks
+  of 60,000 at a time, in 22 to 25 pictures there and 3 to 46 here. The check counts pictures now, not the worst brick.
+
+Then for longer than the checks do:
+
+- **Digging in every way**, ten sprees of up to 48 presses in two landscapes, seen from outside, close by and from
+  inside. Of 5.2 million rays against the ground as it is, 8 went through, each by itself, and none met the
+  sky. Three views did show nothing but sky: in two of them the test had put its eye into solid ground, 5 cm and 13 m deep, where nobody
+  gets to in the app. It looks where its eye stands now. The third, from the first spree, was never seen again.
+- **3,000 holes that lie apart**, loaded as a kept world: 1.6 s, none lost. With all of them taken away again
+  one pixel in 7,000 is another than before.
+- **Eight rains of rocks**, twice, 1,315 and 1,351 changes: of 1,642 strikes 17 are far above the ground of the end,
+  all where a later one took it away. (Looked up one by one for 7 of them.)
+- **Without 64-bit atomics**: 16 checks, exact picture, holes, digging and shadows: the same figures.
+- **At 2560 x 1440 and 4K** the store is full over stony ground, and cells are drawn larger until it holds: 1.2 to 1.4 times at 1440 lines, as
+  in the public version, and 1.6 at 4K, where that one goes to between 1.7 and 2.1. The first thing to look at when the store is next worked on.
+- **On the card** at 1920 x 1080, buffers and pictures of the whole page: 3.54 GB, 4.17 in the public version, most of the
+  difference from the shadows. The store of the ground is 3.1 GB of it in both.
+- **Twelve bites one after the other** took 0.88 s, 73 ms each, and the longest frame was 31 ms. A frame at rest among them is
+  3.99 ms, 3.94 before.
+- **The benchmark**, over a world with three holes in it: 71, 97, 82 and 133 frames a second for the four flights, 296 far out,
+  mean 9.8 ms, and the 99th of a hundred 23.2. A cut is there after 97 ms. The holes are back afterwards, undo included.
+
+**By hand:** stand on a slope below a mountain of bare rock, look at its ledges two or three kilometres off and fly
+at them. They sharpen on the way, none of them jumps.
+
+### Checks that fail on the public version too
+
+- **They look at snow or sand that is no longer at their places** (0 points found): "The shade of a boulder has no specks and darkens
+  towards the rock", "The snow below a high shelf has no grid or stripe", "Sunset shadow edges stay round while the day runs", "Coloured
+  bounce reflects terrain colour and keeps boulder contact shade dark", "The ripples of the sand end at the stones".
+- **Sky light in hollows and on shaded slopes** is further from the rays than they allow: "Sky light matches rays in all directions"
+  (three views), "Sky light holds across a shaded slope while flying fast", "Rocks on a shaded slope have no bright rings, wall spikes, or
+  cycling far shadows", "Light in a stacked cave holds on approach and after stopping", "Caves, overhangs and the planet keep their shade
+  from afar to close by", "Sunlight through the cliff reaches the floor and wall while flying in", "Thin sunlit ledges do not bleed warm
+  light onto their shaded undersides".
+- **Shadows:** "Shadows stay put while the eye moves, walking into the sun", "Shadows lie where the land hides the sun, from a step away up
+  to orbit" (0.86 % of the points over a sea of peaks are lit all the same, 0.8 allowed, 1.01 on the public version).
+- **Others:** "Detail slides in without a pop" (7 and 12 of 255, 5 and 9 allowed), "No piece of rock hangs in the air" (it finds none, and not the one put there by hand either), "Lichen is as much and as
+  bright from afar as it is disc by disc" (4.2 to 5.0 %), "Down to the real ground, snowfield" (1 flight of 8), "Level flight does what the
+  keys say over the real ground, gneiss" (1 of 4).
+
+These pass now and fail there: "Shadows stay put while the eye moves" walking and flying low, "Colour holds on the way
+to orbit" for hills from 70 m, and the fast flight under an overhang.
+
+## 2026-12-31 · What a frame costs with all of it in
+
+Whole frame on the card, median in ms at 1920 x 1080, up to 384 families a frame, both
+versions one after the other on a quiet card. "Late" is the share of the bricks on screen
+that are coarser than they should be.
+
+| Flight | Public version | Now | Late, public | now |
+| --- | ---: | ---: | ---: | ---: |
+| At rest | 3.31 | 3.83 | | |
+| Running, 15 m/s | 15.44 | 16.18 | 0.77 % | 0.65 % |
+| 60 m/s, 3 m up | 14.76 | 16.20 | 1.79 % | 1.47 % |
+| Full speed, 12 m up | 10.71 | 12.22 | 2.11 % | 1.34 % |
+| 1 km/s, 100 m up | 10.16 | 11.69 | 0.35 % | 0.24 % |
+| Down from orbit | 11.29 | 9.63 | | |
+
+Of what is dearer, the view from the sun takes 0.4 to 0.8 ms and the air 0.07. The rest is ground: more
+of it is made in the same time, and a family costs as much as before low over the ground (26 µs) and up to a
+tenth more higher up.
+
+Making ground is 10 of the 16 ms of a run over stones, and that is no news of this branch. By
+leaving things out one by one: splinters of rock 2.1 ms, sand, mud and gravel 1.3. Three
+ways to make a frame shorter were tried and are not in:
+
+- No splats for cells of which the surface only cuts a corner off, in every brick: 14 % fewer
+  splats, 0.3 ms, and pinholes ([splats in a brick](splats-in-a-brick.md#every-brick-without-slivers)).
+- Gravel in two steps, first which of eight pieces are near, then their shape: 0.07 ms.
+- A governor that gives more time the more ground is late. On a pretended screen of 60 and
+  120 pictures a second nothing changed at 1080 lines. At 2160, 2.7 % late for 3.0 %, in frames 1.9 ms longer.
+
+The governor starts with 20 µs for a family in place of 6, which was right before there were
+sixteen rocks and a World Tree. Until it had its own figure it asked for three times too much.
+
+## 2026-12-31 · What a reading of the whole change found
+
+Everything since the public version was read once more, by several readers, and what they
+found was tried before it was believed. The ones that mattered:
+
+- What somebody had dug could be lost. A start that did not finish shows the world without
+  it, so does `?whole`, and so did a browser whose store answered late: and the first bite
+  after that was written over what lay there. Now a visit that does not show it writes
+  nothing, says so, and offers to make the world whole.
+- A kept world with some thousands of holes that lie apart did not fit its table, and the
+  ground began again without being emptied first.
+- With a loose rock dug away while a bite still waited for it, the spade stopped for good.
+- In the first cuts after a change only a third of the families were made that there was
+  room for: the shaders were told of three rounds, and one was run.
+- A heap that came long ago lifted whoever stood there when something else was dug.
+- An undo while craters rained took back one's own digging with them.
+- Fresh snow had a line of dark dots where a pixel is a metre wide.
+
+**By hand:** dig a hole, wait a second, open the page again with `?whole`: the panel says
+that it is kept. Dig there, open it again without: the hole is there, the other one is not.
+
+## 2026-12-31 · The land beside a very high heap has its climate
+
+Coming down between two letters at an angle, a black patch with straight edges sprang up at
+565 km. The snow of a heap 300 km high goes by its height over the land it stands on, and
+that was asked only in bricks that a shape touches, and only of the sixteen largest. The
+bricks beside them were bare rock at that height, up to a straight line. Now land up to 1.8
+radii from a great shape asks as well, of up to 64 of them.
+
+## 2026-12-31 · Very high heaps unfold evenly
+
+"I wrote 2027 with right click and when I zoom it the detail kind of pops out." Letters of
+heaps 330 km in radius, written from orbit, were smooth from afar, and on the way in, between
+1,750 and 1,400 km, relief sprang out of them within half a second. No level came late and
+each slid in as it should. There was too much in them:
+
+- All that shapes a mountain goes by how high the ground lies, and nothing said that no
+  mountain is 400 km high. So the letters were pulled down towards the height of a ridge, as
+  far as each level could, and had gullies carved into their sides.
+- By their height they were the wildest peaks there are. The hand leaves waves of some 50 km
+  and longer, a tenth as high as they are long. Those of 16 km and shorter were four times as
+  steep as the last ones before them.
+
+From 14 to 24 km up both now fade out (`HEAPED_UP`, field.wgsl), as what makes seabeds
+already did in very deep holes. Higher up, waves of every size have one steepness. Natural
+land ends below that and stays as it is.
+
+**By hand:** from orbit, write something with the right button. Fly at it with W, and back
+out with S. The letters get more and more detail, a little at a time, down to the snow.
+
+## 2026-12-31 · One view from the sun for all shadows
+
+"Multitude of scattered planet bits must cast shadows properly from any flying bit and up
+close have good quality." Shadows came in three ways: twenty nested charts that held the
+land as heights over a plane, a second look through them for what floats, and eight
+pictures from the sun's side for shapes of more than 50 km. None of them knew a hole
+through the middle: light stood on walls that no sun reaches, and far off there was a
+stale band.
+
+Now there is one: depth as the sun sees it, in 27 levels, each with texels twice as wide
+as the one before, half a millimetre to 33 km. A level is cut into tiles, and only those
+are there that a pixel of this very frame asks for. They are drawn from the same bricks
+as the picture, in the same frame, and stay until something in them changes. So nothing
+is late or left over from before, and where nothing moves nothing is drawn.
+[The plan](shadow-plan.md) says what else was looked at, and why it is this one.
+
+A soft edge takes neither chance nor a memory of earlier frames, which is where the
+flicker of the light trial came from. The narrow cone from a place to the sun is
+followed from level to level, six by six texels on each, and all weights together are one.
+
+All shadow passes, mean and longest, in milliseconds at 1920 x 1080 against the charts:
+at rest 0.42 (0.74) for 0.79 (2.63), digging 0.35 (1.22) for 0.68 (4.82), at 8 m/s 0.87
+(1.25) for 0.86 (2.97), at 60 m/s 0.98 (1.41) for 0.86 (2.73), at 600 m/s 0.83 (1.69) for
+0.71 (2.59), the sun turned by hand 2.58 (3.32) for 2.02 (5.21). The whole frame at rest
+is up to 1.0 ms shorter among the bits and up to 0.6 ms longer elsewhere. On the card it
+keeps 178 MB where the charts had 847, and 997 in broken worlds.
+
+Eleven things came out of it, most of them by measuring. Children made in store, long
+before anybody sees them, drew tiles anew. In flight every brick that slides in did so
+too, in each frame: now such ground waits for its turn, one frame in four, and dug
+ground does not wait. The levels turned about the eye when the sun went on, so all that
+lies further off slid over its texels; each now turns about the place where it is looked
+at. Even so, one place in thirty jumped each time a level was drawn for another sun: 4.7
+% of the sun to and fro in two seconds of a day of 24 minutes. Smaller steps, larger
+steps and a look-up that leans after the sun did not mend it. Each level now has two
+sides. One is looked up while the other is drawn for where the sun will be in a second,
+and the picture goes over evenly: 0.8 to 1.1 %, as with the old charts, which did the
+same. And rays through the stored ground are no judge of what is far off: they find a
+window of a hollow world shut that the shapes leave open. So the new checks reckon the
+far shadows from the shapes. That found the sixth: a rock only exists from the level on
+whose cells are a third of its radius, and from far off its shadow is looked up on
+coarser ones. Of the soft shadows of such rocks more than half was missing. Their bricks
+are now drawn on three coarser levels as well. The seventh was seen in the hollow world:
+a soft edge made of eight single looks has feathers, and a gap one texel wide lies in
+the cave eight times. Now every texel of the cone is read, each for less the further out
+it lies. The highest and the lowest of each block of texels spare most places that work.
+And the eighth: on the way up from a slope at 3 km/s ground comes late and slides in
+within ten frames. With one drawing in four frames its shadows jumped after it, 689 of a
+million places. Where the light grazes such ground its tiles are now drawn in every
+frame, and it is 258. The old charts, which did not go by the ground at all, had none
+there.
+
+The ninth stood in the World Tree with three balls cut out of it. A tile keeps the depth
+that is nearest to the sun, so under the crown it knew nothing of the trunk, and along the
+soft edge of the crown's shadow a line of light lay in the middle of the trunk's. Tiles
+over which something hangs that high are now drawn a second time without it, into a slot of
+their own. In the tree's halls that was not enough. Room stands over room there, and the
+next floor down could hang too high as well: thin streaks of sun lay on walls with solid
+wood before the sun, 475 to 1,570 m off. The second drawing now takes what lies within the
+reach of its level first, and they are gone.
+
+The tenth came with the ground that can be cut. A brick was sent to a level by how far
+apart its splats lie, and an overfull one says there that they lie further apart than its
+cells. It goes by its cells now, and so does the limit on how wide a splat may be. The
+specks of sun in the first room of the last benchmark flight are gone with this too.
+
+The eleventh was seen in a hole of 1,500 km. Shadow edges had teeth there, one or two pixels
+high, and once that was known they were found on canyons and mountains too. A texel was
+between one and two pixels wide wherever it was looked up. Along an edge that runs nearly
+with the rows of the map each row ends in a step of one texel, and what blurs the edge is
+hardly wider than that. Asking every other texel half a texel further up made more teeth
+and smaller ones. What helped was room that the store had to spare: it holds the tiles of
+a picture of 2560 x 1440, and a smaller picture now takes as many, with texels down to half
+a pixel wide. The blur is as wide in pixels as it was, so it takes in more texels, and no
+edge got softer. The height over its own ground at which a place is asked for goes by
+pixels too. By the finer texels, ground that slid in shaded itself, and the light among the
+bits went to and fro by 2.0 to 3.0 % of the sun. Now it is 0.7 to 1.0 %, and it was 1.0 to
+1.7. At rest this costs nothing, in flight at 60 m/s 0.1 ms, and 0.5 ms while the sun is
+turned fast (1920 x 1080). In pictures of 2560 x 1440 and more a texel is as wide as it
+was, so there the teeth stay.
+
+The second drawing costs 0.2 ms on flat land and 0.6 among the bits, where much is half in
+the shade. The performance pass should look at it.
+
+Rays through the stored ground are no judge in the cut tree either: they called 3 % of the
+places wrongly lit. Whoever goes to such a place and looks at the sun sees it at 21 of 24,
+half of it where the picture has half. So where rays find too much light the check now goes
+there itself.
+
+The gas of a broken world, which came in beside this, takes its shade from the same view.
+One level always has all of such a world on it, and `first_to_sun` says how far along a
+line of light the first rock stands. When the cells of that shade are made anew is decided
+in `gas-shade.ts`: when land goes, when the sun has turned by a tenth of a degree, and as
+long as ground still comes in. The air is worked out after the sun's view for that, and not
+before it. That level reaches 63,000 km to each side of the eye, and from further out the
+world would have fallen off it: so it now follows the eye no further than 31,000 km from
+the middle. One making takes 0.3 to 0.4 ms, as it did from the old pictures. At rest it
+costs nothing. While the sun is turned, shadows and air together take 1.1 ms in view of a
+crater to the core, and 1.6 before, and 1.1 in view of pieces in flight, and 0.8 before
+(1920 x 1080). The cells are then made in every frame, and were in every third.
+
+Taken out: `charts.ts`, `chart-layers.ts`, `sun-side.ts`, eight shaders, and the loose
+pieces' own pictures from the sun.
+
+What is not good yet. A rock far off is drawn up to a third smaller than it is, and its
+shadow with it. In the cut tree about one place in 200 still has light that it should not.
+In pictures of more than 2560 x 1440 a texel is wider than a pixel. While the day runs the
+shadows cost 0.8 ms more than before (the whole frame 0.4), because they now follow the sun and do not
+jump after it. In very fast flight over slopes in a low sun some shadow edges still jump
+with the ground.
+
+Eight older checks on light failed before the join as they did with the charts, and of these
+only the cave has been run again since: "Sunset shadow edges stay round",
+where the ground never comes to rest, a boulder's shade, rocks on a shaded slope, shade kept
+from afar, thin ledges, coloured bounce, the cliff and the stacked cave. Two of them find no
+snow to look at any more. The stacked cave is not about shadows: the light it measures is
+worked out from how open a place is (`terrain_sky`, sky-access.wgsl), and that never asks
+whether the sun gets there. It is 14.45 % with the old charts and with this.
+
+By hand, about ten minutes. Hold **L** and move the mouse to
+turn the sun, **T** lets the day run, **N** takes the spade, **O** goes to orbit.
+
+1. `?world=shaft&from=0`, then 1, 2, 3: a hole through the middle. Turn the sun. Light goes
+   along the wall in one clean edge, with none where the sun cannot reach.
+2. `?world=bits&from=0`, 2 and 3: every bit throws its shadow on those behind it, sharp close
+   by and softer further off. Fly from bit to bit: the shadows stay where they are.
+3. `?world=stones&from=0`, and 3 for the evening. Go right up to a pebble: its shadow touches
+   it and is as fine as the ground.
+4. `?world=tree&from=0`: the World Tree cut by three balls. No line of light where the crown's
+   soft shadow and the trunk's sharp one lie over each other.
+5. Without anything behind the address: **Quality and performance**, **Run benchmark**, and
+   watch the last flight, through the halls of the World Tree. No specks or streaks of sun
+   on walls in the shade.
+6. Anywhere, in a low sun: **N**, dig beside a stone, heap up with the right button. The new
+   shadow comes with the new ground, and no other one twitches.
+7. **O**, wheel up, round to the evening side and back down without stopping. No bluish band,
+   and no jump of all shadows at once. Then **T**: they glide.
+8. `?wreck=bits`, then `mote.wreck('crater')` in the console: a dark shaft in the gas behind
+   each large piece, and the day on one side of the crater only. Turn the sun: the shafts
+   follow it without steps. Fly far out and turn it there too.
+
+`npm run check -- "does not reach|broken world|hollow world|flickers|sway|digs|no day lies"`.
+F12 and `mote.world()` lists all test worlds.
+
+## 2026-12-31 · Air for a world in any state
+
+"It has to work with a planet that is completely destroyed (like a sphere of gas I
+suppose) that I can see all the way through, and any form of planet bits could be
+anywhere." Until now the air ended 36 km under the old sea level, a great crater was a
+hole in the sky, and with less than 15 % of the land left there was no air at all.
+
+Now the air reaches the core wherever the rock is gone, and it stays one round ball. How
+much land is left decides what kind of air it is. A whole world has today's thin blue
+layer. As the land goes, the layer grows taller and thinner, and a ball of faint gas
+fills the space: blue at the rim, teal further in, then paler, and amber round the core.
+With nothing left one can see through it from any side. The amounts follow the land
+smoothly, and what one bite changes comes in over about two seconds.
+
+The old way asked the ground for the sky's shape, so the ground had to be round. Now a
+look asks only how far away the first rock is, whatever it belongs to. The way through
+the air is taken in five parts: from space down to the old sea level, the thick air just
+under it, the ball, and the same out again. Each part has its own spacing, so 28 steps
+are enough: against sums of 24,000 steps the light is off by less than 1 % in the
+middle, and by at most 1.8 % for 98 looks of 100, however much of the land is gone.
+
+Bits throw shade into the gas. For the picture's directions a small volume (144 x 104 x
+48) says how much sun comes in along the way, and it reads the same look-up as the
+shadows on the ground. A look through a shaft, past a shard or out of a shell needs no
+special case. That volume lies over the ball of air and not over the whole screen, or
+from far out its cells show as steps along the edge of the world.
+
+Four things for the next one who comes by here. From 66,000 km away 32 bits put the
+ground 100 m too high or too low, and the air over the whole disc was grainy, on whole
+worlds as well; a look now starts where it comes near the air. The card's own `asinh`
+loses its digits below zero, which put sunlight in the ball off by up to 8 %. Steps that
+are short at the sea must be short at the eye once that is under the sea: the haze
+jumped by 5 of 255 on the first kilometre down into a crater, and a check that looked
+every 60 km had passed over it. And three tables took 5.5 ms in each frame while the air
+changed, with the card nearly idle: few threads, and each with a long row of looks. Now
+the threads of a group share the looks of one place, and the three take 0.6 ms.
+
+A whole world looks as before: over 21 views from the ground to 60,000 km no two
+pictures differ by more than 0.04 of 255 on average. It costs the same: air and shade
+together take 0.62 ms at rest near the ground, and 0.59 before; 0.71 from the heavens,
+and 0.94 before; 1.28 in flight in orbit, and 1.32 before (1920 x 1080, medians). Broken
+worlds have become cheaper, but for one place: pieces in flight 0.64 ms, and 3.56
+before; nothing left 0.38, and 3.56 before; a third of a world 1.13, and 2.88 before; a
+crater to the core 1.61, and 1.72 before; but inside the third 1.72, and 1.46 before.
+While a great bite is on its way the tables are made anew: up to 1.2 ms in all for the
+air, for two seconds.
+
+Flown in from space to the core through six worlds, by day and by night, in 106 places
+each, closest together at the old sea level: no step in brightness anywhere. At rest
+nothing flickers (at most 0.5 of 255 in any patch of 16 pixels), and with the sun
+turning the gas changes by no more than 2 from one frame to the next.
+
+A page that opens with nothing left used to wait 30 s for ground that never comes. Now it
+starts as fast as any other.
+
+At night beside a great hole one sees the day on the other side, under the horizon, with
+no land before it. An eye used to the dark made a white flame with lumps of that, and a
+white hole of the glowing core straight below. Now it goes by the lit gas it has in sight
+and a little by the glow (exposure 5 in place of 30), and the cells of the shade are
+smaller and run into each other. When land goes, its shade goes over half a second and
+not in one step.
+
+A hall deep in the World Tree, or a cave behind a bend, was full of the blue of open
+country, brighter than its own walls. That was so before as well: nothing told the air
+that no day comes there. Now it asks the probes that the ground already goes by how much
+of the sky is seen from a place, and where none is it has no blue. A closed hollow in the
+tree went from a mean of 25 of 255 in blue to 2, and a view from 3.7 km over a cave with
+an open mouth differs by 0.005 on average. `npm run check -- "no blue"`.
+
+Not good yet: the shade in the gas is made of cells of 105 km, so a piece under about 50
+km throws none. It starts to fade 0.4 s after the land has gone, which is how long the
+sun's picture takes to come. The gas does not move. Nobody has flown through it by hand.
+
+Joined with the changing ground. The probes of the sky used to ask the field of a larger
+brick for places in the open air, and that has ground up there after digging. Now an empty
+brick says itself what it is, as it does for rays (`FILLED`), or the air over a crater
+would have lost its blue by the change above. Over a hole of 18 km and a hill beside it, from
+four places up to 25 km high, the open air is the same with that change as without. How much land is left is only worked out for
+what is in the picture, and not a second time for what is still on its way.
+
+By hand, about five minutes:
+
+1. Open the page with `?wreck=bits` and fly in with W, faster with Shift or the wheel,
+   through the middle and out the other side. Nothing may jump, and there may be no edge
+   where the ground used to be.
+2. Hold L and move the mouse: day, dusk and night. The shade behind the pieces follows.
+3. `mote.wreck('crater')` in the console: down past the rim to the core, by day and by
+   night. `mote.wreck('nothing')`: one sees through the ball of gas from every side.
+   `shaft`, `shell` and `third` are the others. `mote.wreck('none')` brings one's own
+   world back.
+4. Then dig as usual (**N**): a tunnel with a bend, or a hollow deep in the World Tree. No
+   blue haze where no sky is seen; the lamp lights the walls. Fly up a few kilometres and
+   look down at it: the haze over the land is as it was.
+5. Make one hole of 1,000 km. The air follows it down within about two seconds.
+
+`npm run check -- "air holds|no blue"`.
+
+## 2026-12-31 · The planet looks the same from every distance
+
+"What we want is perfect detail, colour, everything splat collapsing so the LOD is totally
+perfect." Built on the branch `far-ground`, brought in here.
+
+- **Snow.** With one very large hole anywhere in the world every coarse splat took itself for
+  dug ground, and the planet turned white as one flew off: 20 to 98 % of it, from 0.3 to 15 times one distance. Now 18 to
+  27 %. A brick knows for itself whether somebody has dug in it (three bits in `Page.owner`).
+- **Rocks, soil, coasts and forests** were decided in the middle of a cell. A large cell now has
+  the mean of what lies in it, and goes by its own ground instead of by the long waves alone.
+  So more colour is left from orbit, and coasts stay where they are.
+- **Beds and cliffs** go by how much depth a cell crosses, hidden stones and turf have the colour of
+  those that show.
+- **The blue band** along the edge of the planet was a shadow chart that had gone stale while
+  the eye went round. The largest one now lies round the middle of the world.
+- **Square notches** round a very large hole are gone.
+- **Finer where it shows.** A brick with cells of 32 m and more opens sooner the more its picture differs from its
+  parent's (`worth_of`, forest.wgsl).
+- **Splats drawn**, against the entry below: pasture 11.9 to 10.9 million, granite 13.0 to 12.4,
+  keystone 9.5 to 9.2, alps 4.7 to 4.6. A cut still comes after 0.07 to 0.12 seconds.
+- **Checked:** six checks of its own and those for holes. The long ones wait for the end of the
+  performance pass.
+
+By hand: take a hole of 1,000 km or more out of the planet, then fly straight away from it until
+the planet is a dot. Snow, sand and forests keep their share and their place, nothing turns
+white, and no blue rim stays on the sunlit side.
+
+## 2026-12-31 · Room for 1,024 splats in a brick
+
+"Still implement a proper solution that isn't too costly here, don't just hand it off with
+holes." And: "some of those holes are in fact empty cells, so we could perhaps find a super
+efficient flagging method to kill them."
+
+- **Cause.** One gap was left in a bite out of the World Tree, about a pixel wide at normal
+  quality. A brick had room for 512 splats and that one had more cells. The rest were left
+  out, and in a cut wall a single one of them is a hole. 2.5 to 13 % of the bricks of
+  ordinary land were as full, and up to 17 % near the tree.
+- **Now** such a brick first leaves out the cells of which the surface only cuts a corner
+  off. The splats around cover those. On open ground that alone empties most of them.
+- **And there is room for 1,024.** Of 576,758 bricks at pasture, granite, keystone and alps 5
+  still have more, near the tree one in 400. Those draw wider splats and split a level sooner at most.
+- **The gap is closed** at every size of cells from 9 to 16 times too large. Of 226,416 rays in eight
+  holes none finds a way through, and one of 10,383 at a cut in the tree with cells 6 and 11 times
+  too large. The long checks and frame times wait for the end of the performance pass.
+- **Splats drawn** went down by 1 to 4 % at pasture, granite and alps, stayed the same at
+  keystone, and went up by 4.8 % at most at the tree. The first attempt, wider splats in all full bricks,
+  took 19 to 39 % more there and was dropped.
+- **The sun charts** chose their bricks by how far apart the splats lie. An overfull one was left
+  out of them. They go by the size of its cells now.
+- **Still open** is whether every brick should leave such cells out.
+  [Splats in a brick](splats-in-a-brick.md) has that and all figures.
+
+By hand: at the World Tree cut a hole of some kilometres into the trunk with **Everything**
+(key 3), fly 20 to 250 km off and look at its far wall. No bright or dark points may stand in
+it. Then go to granite and keystone and look at broken rock from close by: as sharp and as
+closed as before.
+
+## 2026-12-31 · A flight that digs, third in the benchmark
+
+"Make sure the benchmark uses a full terrain, and add a benchmark for hole digging, perhaps in
+third position."
+
+- **Whole ground.** Whatever the visitor has dug is put aside before the first shot and is back
+  after the last, with its undo steps, also after **Esc**. Meanwhile nothing goes to the store.
+- **Digging at Sunlit arch.** Twelve seconds: three bites off the top of the arch, a tunnel of
+  twenty pieces through its pier with the camera behind them, and one hole of 460 m that takes
+  the rest. The report gains the mean time from asking for a cut to the frame that shows it.
+- **What it found at once.** Cuts took 1.65 seconds there, some more than four, against 0.1 with
+  the eye at rest. Close to a wall at 200 m/s up to 60,000 bricks are waiting, and those of the
+  cut stood in the same queue. Now they go first, and just behind them what the cut will lack a
+  third of a second on. A cut also waited for the one frame in which nothing behind it was too
+  coarse, and at that speed some brick crosses the line in every frame. Such ground is asked for
+  a tenth of a second ahead now. Each cut is there after 0.03 to 0.22 seconds, 0.11 on average.
+- **The lamp** reaches four times as far as a dug hollow is wide, before it was half as far. A
+  tunnel was black to whoever dug it.
+
+By hand: dig somewhere, open **Quality and performance**, press **Run benchmark**. The third
+flight digs. Afterwards your own hole is there, and **Z** takes it back.
+
+## 2026-12-31 · Cuts come at once, and glow until they do
+
+"Cutting has a bit of a wait each time, if we could highly optimise it so it is much more
+instant that would be awesome (without creating new holes)." And: "when I click for an edit
+something should show us it's still working."
+
+- **Cause.** A cut needs new bricks on several levels, each made from the one above, and a frame
+  made one level. Beyond that it was the governor: it kept to the time that a 120 Hz screen
+  leaves over, and did not know that dug ground costs more than other ground.
+- **Now** a frame goes through up to three levels while a cut is on its way. With the eye at
+  rest it may take a whole sixtieth of a second for it.
+- **From the click to the picture**, milliseconds, 1920 x 1080:
+
+| Bite | before | now |
+| --- | ---: | ---: |
+| 2 m off | 108 | 108 |
+| 8 m off, three in a row | 216, 179, 145 | 119, 100, 84 |
+| 60 m off | 174 | 83 |
+| 600 m off | 143 | 74 |
+| 9 km off | 199 | 135 |
+
+  The longest frame among them took 22.7 ms.
+- **The glow.** What was bitten into glows orange until its ground is there, turns red the longer
+  that takes, and fades within 0.4 seconds.
+
+By hand: **N**, click a slope close by, a cliff far off, then hold the button while moving.
+
+## 2026-12-31 · A first visit that runs through, and a spade that follows the cursor
+
+"On first load it gets stuck on the last shader in init (both when showing the first batch
+and the second batch), it hangs multiple seconds and freezes the window a bit. Improve the
+indicators at start so we see which shaders are what (and don't think 100 % after the main
+display shaders)."
+
+- **Cause.** One program made the ground, digging included, and took longer to compile than
+  all others together. What only digging needs was a second batch, asked for behind the
+  first picture. And all programs were read in one go, with the window standing still.
+- **Now** `refine.wgsl` is five programs that share the work: which levels, and which part.
+  What has been dug is worked in by programs of its own, so nobody waits for those to see the
+  ground. The longest go first. Between two of them the page gets its turn.
+- **A first visit** compiles all 87 in 20 to 22 seconds, where the first batch alone took 27.
+  The picture is late once by a second, when the browser opens the card, and once by 0.4.
+- **The start-up screen** has a row for each kind: ground, picture, shadows, digging, then
+  the ground itself. Each has its own count. The bar goes by seconds and covers all of them.
+- **No dearer.** The five parts take as long as the one did: 0.03 to 0.04 ms a family.
+
+"I would prefer the cut sphere to move with the mouse cursor. The first click with the spade
+does its thing."
+
+- **The ball** is where the cursor is. A click digs there and does not take the mouse any
+  more. The middle button, or the backquote key, held, turns the view.
+- **1, 2, 3** set what the spade takes: what gives way, soft ground only, everything.
+
+By hand: empty the browser's cache for the page, load it, and watch the rows. Then **N**, and
+click anywhere at once.
+
+## 2026-12-31 · Every stone of the rain hits the ground that is there
+
+"A rain of craters makes holes with bulges instead of each asteroid actually finding its
+impact site with true terrain, so some are sunken and some too high." And: "we might also
+have it build up some reflux depending on the impact angle speed (making realistic crater
+lips), also show the incoming impacts as lines tracing where they come from in the style of
+our digger tool."
+
+- **Cause.** Every crater was laid at the height of the middle of the picture, and its rim
+  was a dome standing level on that.
+- **Now** the card follows the way of each stone to the ground and tells how the land lies
+  round there. The rim follows its slope, and sinks until it stands out nowhere else.
+- **Lips.** Straight down the rim is even. At a slant it is two and a half times as high on
+  the far side, and a flat hit ploughs a long hole. Faster stones make larger craters.
+- **Bulges.** The dome also filled old holes beside it, with a round mound in each. Those are
+  dug once more now, by the same shapes, before the new one.
+- **In the air.** One stone in thirty ended up to hundreds of metres over a valley, and left a
+  ball of earth there. What is known of the large bricks up there is too coarse. Now each
+  brick says itself whether it is empty, and the ray to the ground of a walker or a flyer
+  gains by it too.
+- **Lines.** Each stone comes in as a thin line with a bright trail, and a ring shows where
+  it will hit and how large the crater gets. Most of them come from one part of the sky.
+
+- **Edges of colour.** Round the foot of large heaps and behind the rims of large cuts the
+  colour ended in teeth, at the edges of bricks, and as rectangles where more than a dozen
+  shapes meet. Every brick that the colour reaches now knows of it.
+
+Checked: 24 of 24 stones came down in the mountains, all where the ground was; those that no
+other hit later are 0.17 to 0.43 of their radius deep. On lands drawn by hand (slope, knob,
+valley, cliff, the side of an old hole) no rim stands out beside its crater. Five rains in one
+place are 300 stones and some 800 shapes. With craters all over the land six of 2,048 rays
+from the sky ended in the air before, by up to 3 km, and none does now.
+
+To try it: the craters in the panel, or `mote.play('rain')`, over mountains and over a
+place that has been dug already. `npm run check -- "stone of a rain|from the sky"`, and without a card
+`node scripts/hands.ts "A crater lies"`.
+
+## 2026-12-31 · The years of the World Tree, and halls that it has grown round
+
+"Make the tree interior have rings (like the cut branch) that flow through the entire tree
+logically, so when we cut it open it exposes them." And: "if there were some of the ancient
+civilization arches hidden in the wood (some stuff it engulfed as it grew) that would be
+kind of awesome."
+
+- **Rings.** Any place in the tree now has an age, from how deep it lies in the limb it is
+  part of. The years run through the trunk and every branch, close round each fork, and go
+  on through the face of the fallen branch, which looks as it did. The colours are those
+  of that face: a dark middle, gold and russet, pale sapwood, bark. The spade goes by the
+  same years, so a cut has faint steps along them.
+- **Halls.** 29 of them stand in the wood, 220 m to 4.6 km across: two rows of columns with
+  arches, broken here and there, drums that fell down, a floor of slabs. The years run
+  round them. They are not in the ground until somebody digs near one. Then the hollow is
+  dug with that bite, as a shape right before it. So they cost nothing before that, no
+  level of detail has to know of them, and taking the bite back closes the hall again.
+- **A spade lays them bare.** Whoever digs near one takes the wood and leaves the stones,
+  whole: columns are not cut to cones. Set to "Everything" the spade cuts them as well, and a
+  bite much wider than a hall takes it along, or it would hang in the air.
+- **The lamp reaches further** where somebody has dug wide: up to 3 km in the dark of a
+  great hollow, so a hall or a cut can be seen from its other end. Outside and in small
+  tunnels it is as it was.
+- **From outside** the tree is as it was: both are only asked where a cut has bared wood.
+
+What the tree has taught about digging into complicated things is written down in
+[changing-ground.md](changing-ground.md), for whatever is added next.
+
+To try it: N for the spade, radius 5 km and more, cut the trunk and a limb across and fly up
+to the cut. Then look for the halls: where the rings bend round something that is not a
+fork, dig on. `npm run check -- "out of a hall|stones of a hall"`, and without a card
+`node scripts/hands.ts "grown round"`.
+
+## 2026-12-31 · No slits where two levels meet, and no missing rock after flying off
+
+The maintainer cut a third out of the World Tree's trunk and saw holes in it, though not
+from every distance. Read out of the open page and cut again in the same order, they came
+back. A picture with cells much too large for it shows them all at once, and there were
+four causes:
+
+- The halls inside the trunk were there at one level and not at all at the one above it.
+  Where the two met their walls lay ten cells apart, and one saw through between them. A
+  hall now opens by half a cell at each level.
+- Two levels side by side seldom agree to the point about where a wall is. Where levels
+  can differ by more than splats overlap, a brick now closes its own rim.
+- A brick with more than 512 cells in its walls left out the rest, and nothing stood for
+  them. What it draws is now as much wider as it lies further apart.
+- A brick far above the size of a hole was not told what had been opened below it if
+  nobody wanted its children just then. Whoever flew off and came back found a cube of
+  nothing in the wall. It now keeps that for good. And the very largest bricks are always
+  split once a shape of a continent's size is there: from 200,000 km away the planet
+  had been whole again.
+
+With cells six times too large 57 of 9,216 rays went through the wood of that cut, and 9
+of 9,245 do now, where a sheet of wood is thinner than such a cell. With cells eleven
+times too large none does. The other check digs from 200,000 km away and comes close, and
+the other way round: 0 of 14,151 rays go through, and 14,069 without the repair. Shafts
+of 44 bites, a planet full of holes and one cut through along its axis have no sky in
+them.
+
+To try it: N for the spade, cut the World Tree in two with a few great bites, and fly round
+the cut, up to it and off again. No sky may show through wood. Then cut half of the planet
+away from far off, go down to the edge, and come back. `npm run check --
+"far away|cut in the World Tree"`.
+
+## 2026-12-31 · No more blocks in the middle of a shaft
+
+The maintainer held the button, drilled 90 km into the rock, and a dark thing with
+straight edges stood in the middle of the shaft; from close by it was a hole with the sky
+in it. All 361 shapes were read out of the open page, and the last hole dug again in
+their order. It came back every time.
+
+It was the solid ground behind the splats. A brick that is rock all through has no face,
+so it is never made, and nobody had written down where it lies either. The drill passed
+one 32 km wide at 8 km, opened it from below, and from then on its solid blocks were
+drawn: where the brick had lain that had the same place in the store before, as large as
+that one, with that one's rock. In the maintainer's world it had been 512 m wide and lay
+1.5 km ahead. One of 48,552 open bricks was wrong. What is drawn there has no colour of
+its own and borrows it from the splats around it, or from the sky.
+
+Now each brick is written down as it gets its place, with its rock as its parent has it.
+The new check does not wait for chance: it fills all free places with rubbish before each
+bite, and drills towards such a brick. Without the repair 3,395 of 14,151 rays ended on
+it, and with heaps in a hole 5,330.
+
+To try it: N for the spade, take "Everything", hold the button and drill from inside a
+hole for a minute, look round in it, and put heaps into the middle of it. Nothing with
+straight edges may stand there, and there may be no sky but at the mouth. `npm run check
+-- "place in the store"`.
+
+## 2026-12-31 · An autoclicker digs like a held button
+
+"Someone will try his autoclicker on the planet." The picture stayed smooth, but 100
+clicks a second at one spot left 541 shapes in 8 s where a held button leaves 58, dug
+less deep, went on for a second after the last click, and pushed all that could be taken
+back out of the list. Each click had bitten at once, into ground that the bite before it
+was about to take away. Now a click waits until the last bite there can be seen, and
+clicks that no hand can make are a held button: 59 shapes, and it ends with the last
+click. A hand loses nothing, also with a quick second click, which bites as soon as it
+can.
+
+Two more things came out of it. A stroke that never ended was never tidied either, and
+nothing was written down as long as somebody dug without a rest. `node scripts/hands.ts
+"clicks faster"` clicks up to 1,000 times a second.
+
+To try it: N for the spade, then click at one spot as fast as you can, or with a program.
+It should dig as steadily as with the button held, and stop when you stop. One step back
+(Z) takes back what a program clicked, and one click each of what a hand did.
+
+What the entry below changed costs nothing that can be measured. Twelve bites from 6 m up
+at 1920 x 1080 took 1,534 ms, and 1,586 ms before; 35.0 us for a brick, and 35.1.
+
+## 2026-12-31 · Rocks in holes: one answer for all bricks
+
+The maintainer mixed all three settings, heaps and steps back, and saw part of a rock
+with holes in it. Rays that must end in the first ground had never shown one, since a
+hole in a rock shows the ground behind it. Now each ray is asked whether it has gone
+through a place that its own brick calls solid (check-through.wgsl), and the same eight
+bites at the same rock left a gap a hand wide. Three things were wrong:
+
+- What a brick may forget of older bites hung on how many stones were on its list, and
+  the list was that of whichever brick had used it last. One brick forgot that a rock
+  had been cut, the next one did not.
+- Ground heaped over a cut rock, dug away again, had made the rock whole in some
+  bricks.
+- Stones of the sizes at which a floor still moves were laid on it too early, and hung
+  over it in the end, with a shadow under each.
+
+A stone is now asked for by its own middle, in the table, after the stones are listed
+(edit-sift.wgsl), and all that is said of it is the same whoever asks. `npm run check --
+"A rock that was dug"` digs at five rocks with eight bites each and looks at them from
+six sides.
+
+## 2026-12-30 · No hill that grows
+
+It looked bad, and everything a hand can do makes a better one. The show is gone, and with
+it the pieces that were made of nothing but what had been put there.
+
+## 2026-12-30 · Heaps keep their size, up to the end of the world
+
+Heaps added less the higher they stood, and nobody could tell how large the next one
+would be. Now each is as large as the ball that shows it. What would stand out of the
+world is cut off 8,000 km from its middle along any axis, flat and closed, so whoever
+goes on fills a cube. 11,638 rays on to a hill at a side of it and one at a corner, none
+goes in: `npm run check -- "end of the world"`.
+
+## 2026-12-30 · Holes as large as the planet, in rock that has layers
+
+The maintainer flew the last build, dug through half the planet and wrote down what
+broke. What came of it:
+
+- **What is hard stays.** The spade takes what gives way, soft ground only, or
+  everything (Slash). Light beds stand out as ledges, and with "soft ground only" a
+  boulder can be dug free. How hard a place is depends on the place and never on
+  the hole, so the hundredth bite in one spot finds what the first one found.
+- **No onion.** What lies below was a row of perfect shells. Now nine sizes of layer
+  are folded, broken by faults and crossed by veins. The crust is thick under
+  mountains and thin under the sea, cold slabs sink into the mantle and hot rock
+  wells up from the iron.
+- **The sun sees any shape.** Its charts know land as heights over a plane, so an
+  arch was a solid column to them. Near a hole of more than 50 km it is asked what
+  it sees itself. A shell, a skeleton of a planet and an empty sky are lit right.
+- **Air goes with the land.** A world that has lost more than 85 % of it has none.
+- **The bite is a ball of glass**, as large as what it will take and in the place
+  where it will take it.
+- **Free flight is the usual one**, and Space and C go up and down as one sees it.
+  From 1,500 km up, straight in, the middle of the planet comes after 16 s.
+- **A crater lets in whoever comes from orbit.** The way ahead was reckoned round the
+  world, also deep inside it, and the rays that look for rock ended too soon. Now
+  a free flight goes straight there, and they reach through the whole world.
+- **Heaps add less the higher they stand.** The box the world is kept in ends at
+  8,388 km, and a heap that stood out of it was cut open. Nothing rises over 8,000
+  km now, and nobody gets there by hand.
+- **Snow on a huge ball** is the same from 2,500 km and from close by.
+
+Two things came to light while testing. Who took a hole back and went to another
+place in the same second was brought back to where he had been: now he stays there.
+And the World Tree filled up again what was dug in it. Each level works out anew where
+its wood is, so of a hole a kilometre wide some was left, with square edges, and in the
+next brick none. Near the tree all of these levels work in every shape now.
+
+Looked for holes, all of it with the last version of the ground: 226,416 rays out of
+eight holes in the hills, the trunk of the World Tree and the limb that fell from it,
+458,480 in the trunk with bites of 30 cm and 406,281 with bites of 1.5 m, a fifth of
+those heaps. None goes through. 5,988 rays on to a hill built to the limit, none goes
+in. Two of these are checks now: "in a hole" and "highest there is".
+
+Two ways to measure wrongly, both met today. A field that is too coarse for the cracks
+in the bark calls them holes. And with `renderer.deep` left as it was, half floats know
+a handful of distances from 4,000 km away, and every ray seems to miss.
+
+All checks without a card pass, and on the card those of digging. Not run since: the
+fast flights and the way down to real ground, and what a frame and a bite cost.
+
+What to try, for the maintainer:
+
+1. N, wheel up to some 100 m, dig in a hillside five times in one place. The wall
+   should show ledges and layers, and no sky.
+2. Slash until it says "Soft ground only", and dig round a boulder with a bite half
+   its size. The boulder should stay.
+3. Fly up to 3,000 km, wheel up all the way, dig five times in one place, and fly in
+   and out on the other side. Then out to orbit and back in again.
+4. Dig in the trunk of the World Tree and in the fallen branch, close by and large.
+5. Right button, large, twenty times in one place. The hill grows ever more slowly
+   and stays closed.
+
+Open: a boulder that was dug free stays where it was, in the air if need be. The
+floor of a hole 48 km deep is rather dark in its lower half, and a narrow pit seen from
+outside is black by day. A ledge right under the rim keeps its grass.
+
+## 2026-12-30 · Whoever digs in one spot sees no sky through the ground
+
+The first flight found holes in the wall of a pit that had been dug bite by bite. In
+the maintainer's own view, from inside a pit of 16 bites of 15 cm, 55,257 of 102,240
+rays went through the ground and into the sky. The shapes were right, and so was the
+way they are worked in. There were two faults, and a third thing came to light.
+
+**Some bricks were not told.** `edit-file.wgsl` counted those that a shape touches in
+metres from the middle of the world, where a float is half a metre off. A brick of
+1 m that a bite of 15 cm just reached was passed over, stayed solid and stood in the
+pit, and behind it there was nothing. A large bite hides the mistake, a small one
+meets it now and then, and every further bite is one more chance. The count starts
+now from the brick that the shape lies in, in whole numbers. The same view: 0 rays.
+
+**Some were made from nothing.** A brick inherits the field of the one above it, so
+that one must keep it. `choose.wgsl` let it go although bricks that waited for the
+swap stood two levels below, and bricks that took over an unchanged neighbour had
+none at all. 11 to 21 bricks were without after 20 bites, and once a finer level was
+wanted below one of them, pieces of other ground and of sky stood there. It took
+many bites to show: 173 of 383,392 rays in two pits of 70. Now 0 are without, also
+through six steps back and forward.
+
+**What was swallowed left a trace.** A heap that a later hole had taken away again
+still made the air of its coarse bricks shallow, and the ground round the hole lay
+some millimetres off, until the heap was thrown out. Whoever lies wholly in a later
+shape is now passed over from the frame on in which that one shows (`cover`,
+`edit-tidy.wgsl`). 200 swallowed shapes changed the picture by 3.2 of 255 in the
+worst block, now by 0.2 at most.
+
+Made firmer on the way:
+
+- A level that takes too little leaves half a cell and no longer more than one, and
+  the lumps come in as the cells get fine enough for them. A face moves by 1.1 cells
+  of the coarser level at most between two of them. It was 2.4.
+- Bricks are made ahead of a face by as far as it can still move.
+
+Against the untouched land and the shapes, from inside, at places anywhere on the
+planet, with the last version: 1,890,995 rays in 75 views of 10 pits, 20 to 70 bites
+of 0.25 to 1.5 m, up to a third of them heaps, two pits among boulders and two drawn
+with 32-bit atomics. None goes into the sky. Six end 12 cm too deep, in a crease
+where a wall is seen from almost along it.
+
+Three checks are new. One digs six holes and looks out of them, one asks each brick
+for the field that others are made from, and one finds places in the shaders that
+are turned into metres too early. Each of them fails on the code as it was.
+
+## 2026-12-30 · The world can be dug, built on and broken
+
+N takes a spade in hand. Left digs, right heaps up, the middle button breaks a
+piece out that falls and rolls, and the wheel says how much, from a spade's bite
+to a continent. Z takes back and P does again. What was dug is there again at the
+next visit. Five things to watch are under "Dig and build": a rock that falls, a
+crater, a rain of 40 stones, a crater 1,000 km wide and a hill that grows.
+[Changing ground](changing-ground.md) says how it works. What was decided:
+
+- A change is a list of round shapes of 48 bytes, and that list is all that is
+  kept. Copies of the changed ground itself were ruled out: a crater of 2 km would
+  fill any disk.
+- The new ground is made beside the old one, with its shadows, and takes its place
+  in one frame. Until then every frame is the old picture, to within what two
+  frames of a world at rest differ by.
+- A piece that breaks out is a small world with a store of its own, cut from the
+  same terrain by the same shape as its hole. So both meet in one face, and moving
+  it costs no more than drawing it.
+
+Any number of shapes may meet in one place. A brick that many touch was worked by
+one group of threads at first, and one more click on top of 144 took 747 ms of the
+card, up to 73 of them in one frame. Now 125 groups share it out, and shapes that
+later ones have swallowed together are passed over. On top of 1,040 a click takes
+185 ms, shows after 0.4 s, and no frame is longer than 15 ms. A hundred clicks, 32
+of them taken back and done again, give the same ground to within 0.9 of 255. Notes
+beside each shape, of the cells in which it still mattered, saved nothing on top of
+that and left dents along the rims, so they went again.
+
+Three things came out of flying in it:
+
+- A hole right under the feet took 270 frames to show. It is a third of all the
+  ground there is at that moment, and most of the wait went into ground behind the
+  eye. The swap now insists on less the longer it takes, down to cells twice as
+  wide, and those are gone 32 frames later. The same hole takes 60 frames.
+- Whoever took a hole back while standing in it ended up in the rock. Now the eye
+  is taken up first, within half a second, and the change waits for it.
+- The picture went black after the last loose piece was gone, for the upscaler
+  still held the piece's buffers. A check of all groups finds that now.
+
+At rest the frame costs what it did: 3.30 ms standing in the valley at 1080 lines
+and 14.0 at 2160, against 3.30 and 14.2 on main. A loose piece costs 0.5 and 1 ms.
+
+All 99 CPU checks passed. The GPU checks were run in seven parts. Two new ones dig, take
+back and click hundreds of times into one spot. Ten of the older ones fail when run
+that way, and nine of those were run on main as well and fail there with the same
+numbers: a flight and a walk under an overhang that never settle, the descent on to
+the snowfield, shadows when walking into the sun, snow below a high shelf, lichen,
+ripples at the stones, the lump put there by hand and the shade of a boulder. The
+tenth is the Boulder pasture descent with its 7/12 against 5/9. With 32-bit atomics
+a hole and a loose rock look the same to within 0.03 of 255 on average.
+
+Open: a browser that never made a loose piece takes some 12 s to make its programs
+ready, once. It starts on that when the spade is taken in hand. Deep holes are as
+dark as shade is everywhere in mote, and the spade brings a lamp for that.
+
 ## 2026-12-29 · Dried mud between levels of detail
 
 A new brick starts in its parent's colours. On level ground the parent's look

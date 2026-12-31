@@ -1,4 +1,4 @@
-//! uses field forest stones
+//! uses field edits forest stones
 // WHY: for `npm run check` only. A brick is only made where its parent expects a surface. If the parent is
 // wrong, the top of a stone is missing for good, with ground right behind it, so it looks like no hole. Here
 // every brick on screen that gave no splats is searched for a surface.

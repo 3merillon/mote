@@ -60,6 +60,10 @@ export class Upscaler {
     private readonly uniform: GPUBuffer;
     private readonly sampler: GPUSampler;
     private program: GPUComputePipeline | null = null;
+    /** The same for a picture with pieces that move by themselves (loose.ts), once it was asked for. */
+    private following: GPUComputePipeline | null = null;
+    private followed: (GPUBindGroup | null)[] = [null, null];
+    private bodies: GPUBuffer | null = null;
     private shower: GPURenderPipeline | null = null;
     private histories: GPUTexture[] = [];
     private fars: GPUBuffer[] = [];
@@ -68,6 +72,7 @@ export class Upscaler {
     private picture: GPUTexture | null = null;
     private frameUniform: GPUBuffer | null = null;
     private flip = 0;
+    private asked: Promise<void> | null = null;
     private frames = 0;
     private was: Was | null = null;
     private drawn: [number, number] = [0, 0];
@@ -87,6 +92,11 @@ export class Upscaler {
             drawProgram(this.gpu, 'sharpen', [], (module) => ({ fragment: { module, entryPoint: 'show', targets: [{ format: this.format }] } })),
         ]);
     }
+
+    /** Before `gather` is first given something that moves. */
+    follow(): Promise<void> { return this.asked ??= computeProgram(this.gpu, 'upscale', { pieces: true }).then((program) => { this.following = program; }); }
+    /** Where the eye was in the last frame that was kept. */
+    get eyeWas(): Vec3 | null { return this.was?.eye ?? null; }
 
     /**
      * The sizes drawn and shown. Another size shown needs another history. Another size drawn does not: the history is kept at the size shown, and the shader is told how wide
@@ -108,6 +118,7 @@ export class Upscaler {
             this.forget();
         }
         this.groups = [null, null];
+        this.followed = [null, null];
     }
 
     /** The next frame starts a new history: a new world, or a jump. */
@@ -117,13 +128,17 @@ export class Upscaler {
     shift(): [number, number] { return shiftOf(this.frames, shiftPhases(this.shown[0], this.drawn[0])); }
 
     /** Gathers the frame just drawn (`picture`, at the size drawn) into the history. */
-    gather(encoder: GPUCommandEncoder, pass: GPUComputePassDescriptor, frame: GPUBuffer, picture: GPUTexture, view: View, focal: number, exposure: number): void {
+    gather(encoder: GPUCommandEncoder, pass: GPUComputePassDescriptor, frame: GPUBuffer, picture: GPUTexture, view: View, focal: number, exposure: number,
+        moving?: { readonly offsets: GPUTexture; readonly bodies: GPUBuffer }): void {
         if (!this.program || this.histories.length === 0) return;
         if (picture !== this.picture || frame !== this.frameUniform) {
             this.picture = picture;
             this.frameUniform = frame;
             this.groups = [null, null];
+            this.followed = [null, null];
         }
+        // When the last piece is gone all that was made for them goes, and the next one that breaks out gets its own.
+        if (moving && moving.bodies !== this.bodies) { this.bodies = moving.bodies; this.followed = [null, null]; }
         const [width, height] = this.drawn;
         const r = this.record;
         const was = this.was;
@@ -144,11 +159,12 @@ export class Upscaler {
         this.gpu.device.queue.writeBuffer(this.uniform, 0, r.bytes);
 
         const i = this.flip;
-        this.groups[i] ??= bind(this.gpu, this.program, frame, this.uniform, picture.createView(), this.histories[i ^ 1]!.createView(), this.sampler,
-            this.fars[i ^ 1]!, this.histories[i]!.createView(), this.fars[i]!);
+        const program = moving && this.following ? this.following : this.program, groups = program === this.program ? this.groups : this.followed;
+        const all = [frame, this.uniform, picture.createView(), this.histories[i ^ 1]!.createView(), this.sampler, this.fars[i ^ 1]!, this.histories[i]!.createView(), this.fars[i]!] as const;
+        groups[i] ??= program === this.program ? bind(this.gpu, program, ...all) : bind(this.gpu, program, ...all, moving!.offsets.createView(), ...Array.from({ length: 21 }, () => null), moving!.bodies);
         const compute = encoder.beginComputePass(pass);
-        compute.setPipeline(this.program);
-        compute.setBindGroup(0, this.groups[i]!);
+        compute.setPipeline(program);
+        compute.setBindGroup(0, groups[i]!);
         compute.dispatchWorkgroups(Math.ceil(this.shown[0] / 8), Math.ceil(this.shown[1] / 8));
         compute.end();
         this.flip ^= 1;

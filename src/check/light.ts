@@ -7,13 +7,14 @@ import type { Gpu } from '../gpu/device.ts';
 import type { Renderer } from '../gpu/frame.ts';
 import { constant } from '../gpu/layout.ts';
 import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
-import { along, cross, gap } from '../vectors.ts';
+import { along, cross, further, gap } from '../vectors.ts';
 import { Day } from '../world/day.ts';
 import { VISITS, gaze } from '../world/places.ts';
 import { SNOW } from '../world/snow.ts';
 import { Weather } from '../world/weather.ts';
 import type { Ground } from '../world/ground.ts';
 import { wholeNodes } from './again.ts';
+import { airHolds, airSheltered } from './air.ts';
 import { skyIsWhole } from './open-sky.ts';
 import { percent } from './tools.ts';
 
@@ -23,7 +24,7 @@ export interface Tools {
     must(ok: boolean, otherwise: string): void;
     read(buffer: GPUBuffer, bytes?: number): Promise<ArrayBuffer>;
     settle(): Promise<void>;
-    stand(place: Vec3, above: number, side: number, pitch: number): Promise<void>;
+    stand(place: Vec3, above: number, side: number, pitch: number, from?: number): Promise<void>;
     idle(): Promise<unknown>;
     /** The rock that leans out, and a place below it, by direction, metres away and metres lower. */
     leaning: Vec3;
@@ -38,7 +39,7 @@ export class Followed {
     private readonly t: Tools;
     private readonly points: GPUBuffer;
     private readonly answers: GPUBuffer;
-    private readonly programs: Record<'remember' | 'ask' | 'march_there' | 'march_all' | 'lit_at' | 'bounce_at' | 'specks', GPUComputePipeline>;
+    private readonly programs: Record<'remember' | 'ask' | 'march_there' | 'march_all' | 'march_sun' | 'lit_at' | 'bounce_at' | 'specks', GPUComputePipeline>;
 
     private constructor(t: Tools, programs: Followed['programs']) {
         this.t = t;
@@ -51,13 +52,13 @@ export class Followed {
 
     static async here(t: Tools, patch?: readonly [number, number]): Promise<Followed> {
         const make = (entry: string): Promise<GPUComputePipeline> => computeProgram(t.gpu, 'check-shade', { entry });
-        const [remember, ask, march_there, march_all, lit_at, bounce_at, specks] = await Promise.all([
+        const [remember, ask, march_there, march_all, march_sun, lit_at, bounce_at, specks] = await Promise.all([
             patch ? computeProgram(t.gpu, 'check-shade', {
                 entry: 'remember', constants: { step_px: 1, left_px: patch[0], top_px: patch[1] },
             }) : make('remember'),
-            make('ask'), make('march_there'), make('march_all'), make('lit_at'), make('bounce_at'), make('specks'),
+            make('ask'), make('march_there'), make('march_all'), computeProgram(t.gpu, 'check-shade', { entry: 'march_sun', constants: { TRUSTS: 1 } }), make('lit_at'), make('bounce_at'), make('specks'),
         ]);
-        const f = new Followed(t, { remember, ask, march_there, march_all, lit_at, bounce_at, specks });
+        const f = new Followed(t, { remember, ask, march_there, march_all, march_sun, lit_at, bounce_at, specks });
         f.remember();
         return f;
     }
@@ -81,11 +82,17 @@ export class Followed {
         gpu.device.queue.submit([encoder.finish()]);
     }
 
+    /** What a shader that asks for the sun is bound to, from 0 to 7. */
+    private sun(nodes: GPUBuffer | null = null, field: GPUBuffer | null = null): (GPUBuffer | GPUTextureView | GPUSampler | null)[] {
+        const { renderer } = this.t;
+        return [renderer.uniform, nodes, field, ...renderer.sunMap.looks, renderer.nearest];
+    }
+
     /** Four numbers a point: how much of the sun is free, the same by a ray, the share of sky, the same by rays. -1: no ground. */
     async ask(ray = false): Promise<Float32Array> {
         const { gpu, renderer, ground, read } = this.t;
         const size = Math.ceil(this.points.size / 48 / 64);
-        this.run('ask', [renderer.uniform, null, null, ...renderer.charts.looks, null, null, this.points, this.answers, null, renderer.charts.rows, ...Array(12).fill(null), renderer.openings.createView()], size);
+        this.run('ask', [...this.sun(), renderer.sampler, null, null, null, this.points, this.answers, ...Array(14).fill(null), renderer.openings.createView()], size);
         if (ray) {
             const nodes = await wholeNodes(gpu, ground);
             this.run('march_there', [renderer.uniform, nodes, ground.ground!.field, ...Array<null>(9).fill(null), this.points, this.answers], size);
@@ -100,6 +107,12 @@ export class Followed {
         return Array.from({ length: i.length / 12 }, (_, k) => [0, 1, 2].map((c) => i[12 * k + c]! * unit + f[12 * k + 4 + c]!) as Vec3);
     }
 
+    /** Of places from `spots`, which lie in the picture as the eye looks now. The sun's view is only kept for what the picture shows, so out of sight a shadow may be as it was. */
+    seen(spots: readonly Vec3[]): Uint8Array {
+        const { camera, renderer } = this.t, { eye, ahead, right, up, fov } = camera.view(), tall = Math.tan(fov * 0.5), wide = tall * renderer.width / renderer.height;
+        return Uint8Array.from(spots, (p) => { const far = further(p, eye, ahead); return far > 0 && Math.abs(further(p, eye, right)) < wide * far && Math.abs(further(p, eye, up)) < tall * far ? 1 : 0; });
+    }
+
     /** Where the points lie, metres from the middle of the world, and how large the ground's cells are there; null where there is no ground. */
     async places(): Promise<(readonly [Vec3, number] | null)[]> {
         const raw = await this.t.read(this.points);
@@ -110,7 +123,7 @@ export class Followed {
         });
     }
 
-    /** Share of sky by charts and by rays, for one point in each group of `stride`. */
+    /** Share of sky as the picture has it and by rays, for one point in each group of `stride`. */
     async sky(stride = 8): Promise<[number, number][]> {
         const { gpu, renderer, ground, idle } = this.t;
         const nodes = await wholeNodes(gpu, ground), { field } = ground.ground!;
@@ -126,6 +139,22 @@ export class Followed {
         const pairs: [number, number][] = [];
         for (let i = 0; i < a.length; i += 4 * stride) if (a[i]! >= 0) pairs.push([a[i + 2]!, a[i + 3]!]);
         return pairs;
+    }
+
+    /** The sun as the picture has it, by 32 rays to its disc, how many cells off the nearest thing in the way is, how large such a cell is, and which place it is: for one point in each group of `stride` that faces the sun. */
+    async disc(stride = 4): Promise<[number, number, number, number, number][]> {
+        const { gpu, renderer, ground, read, idle } = this.t, nodes = await wholeNodes(gpu, ground), { field } = ground.ground!;
+        const part = gpu.device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        await this.ask();
+        for (let k = 0; k < 4; k++) {
+            gpu.device.queue.writeBuffer(part, 0, new Uint32Array([k, stride, 0, 0]));
+            this.run('march_sun', [renderer.uniform, nodes, field, ...Array<null>(9).fill(null), this.points, this.answers, part], Math.ceil(this.points.size / 48 / (64 * stride)));
+            await idle();
+        }
+        const a = new Float32Array(await read(this.answers)), facing = await this.facing(renderer.look.sun), all: [number, number, number, number, number][] = [];
+        part.destroy(); nodes.destroy();
+        for (let k = 0; k < facing.length; k += stride) if (facing[k]! > 0.02 && a[4 * k]! >= 0) all.push([a[4 * k]!, a[4 * k + 1]!, a[4 * k + 3]!, a[4 * k + 2]!, k]);
+        return all;
     }
 
     /** Lost sky relative to a clear hemisphere, open share, normal elevation, visible share. */
@@ -145,7 +174,7 @@ export class Followed {
     /** Indirect ambient, normal elevation, sky share and sun bounce. -1 off the ground. */
     async bounceAt(): Promise<Float32Array> {
         const { renderer, read } = this.t;
-        this.run('bounce_at', [renderer.uniform, ...Array(7).fill(null), renderer.charts.looks[5]!, null, null, null, this.points, this.answers, ...Array(14).fill(null), renderer.openings.createView()],
+        this.run('bounce_at', [renderer.uniform, ...Array(7).fill(null), renderer.sampler, null, null, null, this.points, this.answers, ...Array(14).fill(null), renderer.openings.createView()],
             Math.ceil(this.points.size / 48 / 64));
         return new Float32Array(await read(this.answers));
     }
@@ -153,8 +182,7 @@ export class Followed {
     /** Four numbers a point: sun free, r + g + b, r, and b in the drawn picture. -1: no ground. */
     async litAt(): Promise<Float32Array> {
         const { renderer, read } = this.t;
-        const [, shades, lands, , , level] = renderer.charts.looks;
-        this.run('lit_at', [renderer.uniform, null, null, null, shades!, lands!, null, null, level!, null, renderer.smoothed!.createView(), null, this.points, this.answers, null, renderer.charts.rows],
+        this.run('lit_at', [...this.sun(), null, null, renderer.smoothed!.createView(), null, this.points, this.answers],
             Math.ceil(this.points.size / 48 / 64));
         return new Float32Array(await read(this.answers));
     }
@@ -170,8 +198,7 @@ export class Followed {
         const encoder = gpu.device.createCommandEncoder();
         encoder.clearBuffer(this.answers);
         gpu.device.queue.submit([encoder.finish()]);
-        const [, shades, lands, , , level] = renderer.charts.looks;
-        this.run('specks', [renderer.uniform, nodes, field, null, shades!, lands!, null, null, level!, null, renderer.smoothed!.createView(), renderer.offsets!.createView(), null, this.answers, part, renderer.charts.rows],
+        this.run('specks', [...this.sun(nodes, field), null, null, renderer.smoothed!.createView(), renderer.offsets!.createView(), null, this.answers, part],
             Math.ceil((rect[2]! - rect[0]!) / 8), Math.ceil((rect[3]! - rect[1]!) / 8));
         const a = new Float32Array(await read(this.answers));
         part.destroy();
@@ -214,8 +241,8 @@ export async function lightChecks(t: Tools): Promise<void> {
     const frames = async (n: number, each?: (i: number) => void): Promise<void> => {
         for (let i = 0; i < n; i++) { each?.(i); renderer.frame(camera.view(), null); await idle(); }
     };
-    /** Every chart anew, for the sun and the eye as they are now. */
-    const afresh = async (): Promise<void> => { renderer.charts.hurry = 99; await frames(8); renderer.charts.hurry = 0; };
+    /** Every tile of the sun's view anew, for the sun and the eye as they are now. */
+    const afresh = async (): Promise<void> => { renderer.sunMap.forget(); await frames(3); };
 
     // Some checks hold the light against rays, and those go through the ground as it was made, which has no snow on it. High in the mountains that lies metres deep, over
     // whole boulders and over an eye beside one. So there it is a hand's breadth, white and without a depth of its own.
@@ -225,7 +252,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         try { return await run(); } finally { Object.assign(renderer.snow, { falls }); }
     };
 
-    /** What `look_` finds with every chart drawn anew. */
+    /** What `look_` finds with all of the sun's view drawn anew. */
     const anew = async <T>(look_: (f: Followed) => Promise<T>): Promise<T> => {
         await afresh();
         const f = await Followed.here(t);
@@ -238,6 +265,8 @@ export async function lightChecks(t: Tools): Promise<void> {
         await frames(2);
         return skyIsWhole(t.gpu, renderer);
     });
+    await check('The air holds along flights through worlds in any state', () => airHolds(t.gpu));
+    await check('Air that sees no sky has no blue', () => airSheltered(t.gpu));
 
     for (const [name, above, hours, pitch] of [['mountains in the evening', 700, 17.6, -0.2], ['hills in the evening', 60, 17.7, -0.25], ['a range from far up', 12000, 17.5, -0.6]] as const) {
         await check(`Shadows fall where rays to the sun say, ${name}`, onPaintedSnow(async () => {
@@ -286,7 +315,7 @@ export async function lightChecks(t: Tools): Promise<void> {
     ] as const) {
         await check(`Sky light matches rays in all directions, ${name}`, async () => {
             renderer.resize(1600, 900);
-            // Each way the eye looks shows other stones, and the charts miss more of some than of others: among stones
+            // Each way the eye looks shows other stones, and the grids of the sky miss more of some than of others: among stones
             // one way alone was 1.0 to 3.0 points off. So the place is judged from four, never from whichever way the
             // check before happened to leave the eye looking.
             const ways: Vec3[] = name === 'standing among stones' ? [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]] : [[0, 0, 1]];
@@ -303,11 +332,8 @@ export async function lightChecks(t: Tools): Promise<void> {
             const off = pairs.map(([a, b]) => Math.abs(a - b)).sort((x, y) => x - y);
             const mean = (k: 0 | 1): number => pairs.reduce((s, p) => s + p[k], 0) / pairs.length;
             const report = `${pairs.length} points; share of sky ${percent(mean(0))}, by rays ${percent(mean(1))}; off by ${percent(at(off, 0.5))} for the middle point, ${percent(at(off, 0.9))} for all but a tenth`;
-            // Among stones at step 6 the charts matched the rays within half a point from all four ways. The quality pass after
-            // it (coarse charts keep the upper surface across a rim, roofs are passed down, charts overlap less) ended light
-            // bleeding into shade and cost about two points of sky among stones: 2.0 from the four together.
             const most = name.startsWith('under') ? 0.08 : name === 'standing among stones' ? 0.03 : 0.02;
-            // Rock with a real shape has ledges and slabs finer than a chart from above can hold: the middle point went from under 12 % to 12.6.
+            // Rock with a real shape has ledges and slabs finer than a coarse grid can hold: the middle point went from under 12 % to 12.6.
             must(pairs.length > 500 && Math.abs(mean(0) - mean(1)) < most && at(off, 0.5) < (name.startsWith('under') ? 0.135 : 0.04), report);
             return report;
         });
@@ -338,7 +364,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         return report;
     }));
 
-    // Close to the same boulder's shadow on snow. Steep splats on the stone's side must leave no pinholes in the sun chart
+    // Close to the same boulder's shadow on snow. Steep splats on the stone's side must leave no pinholes in the sun's view
     // that leak bright specks into the shade, and the rock's shaded back must not throw direct sun back onto the snow beside
     // or under it and make that snow brighter than the shade further out.
     //
@@ -375,8 +401,8 @@ export async function lightChecks(t: Tools): Promise<void> {
         const nearR = nearRed / Math.max(nearN, 1), farR = farRed / Math.max(farN, 1);
 
         renderer.snow.falls = SNOW.falls;
-        // High above a layered cliff butte at 1440 lines (`charts_from = 9`), where fine cliff bricks
-        // are thinned onto charts of middling size: neither steep rock beds nor thinned splats may leak sun pinholes.
+        // High above a layered cliff butte at 1440 lines, where fine cliff bricks
+        // are drawn on texels wider than their splats: neither steep rock beds nor thinned splats may leak sun pinholes.
         renderer.resize(2560, 1440);
         const eEye: Vec3 = [1245647.9383769166, 3807066.022520222, -4958518.714782269];
         const eHeading: Vec3 = [-0.9804039580355407, 0.09881716735723306, -0.17042079246306321];
@@ -388,14 +414,14 @@ export async function lightChecks(t: Tools): Promise<void> {
         const [cliffSpecks, cliffNarrow] = await anew((f) => f.specks([920, 840, 1600, 1020]));
 
         const report = `speck tiles at the boulder ${specks} (and ${narrow} at edges and in clefts), at the cliff ${cliffSpecks} (${cliffNarrow}); shaded snow near the rock (${nearN} points) light ${nearMean.toFixed(4)} (red ${nearR.toFixed(4)}), further out (${farN} points) ${farMean.toFixed(4)} (red ${farR.toFixed(4)})`;
-        // Since rock has clefts and lips of its own, a texel or two of the chart wide, edges are rough and the sun reaches a little way down the far side of a cleft: 200 tiles of
+        // Since rock has clefts and lips of its own, a texel or two of the sun's view wide, edges are rough and the sun reaches a little way down the far side of a cleft: 200 tiles of
         // 130 000. They have a limit too, or light that creeps along the foot of a stone would go unseen. From a metre off a few crests of broken rock in the shade keep one as well.
         must(specks <= 30 && cliffSpecks <= 3 && narrow <= 350 && cliffNarrow <= 30 && nearN > 15 && farN > 15 && nearMean <= farMean * 1.02 && nearR <= farR * 1.35, report);
         return report;
     }));
 
-    // Under a boulder's overhang and under a flying mote in the evening, the chart chosen for the overhang's rim and the
-    // valley beyond must come from the world-space roof height rather than camera distance, and a higher coarse top must not
+    // Under a boulder's overhang and under a flying mote in the evening, the sky at the overhang's rim and in the
+    // valley beyond must not depend on how far off the eye is, and what flies above must not
     // turn the horizon beside a flying mote into a dark wall.
     await check('Sky light under a rock and a flying mote stays put while the eye moves', onPaintedSnow(async () => {
         renderer.resize(1600, 900);
@@ -472,7 +498,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         mBack.sort((x, y) => x - y);
         fm.destroy();
         const report = `boulder step ${percent(bStep)} (whole 99.5 % ${percent(bWhole)}); flying mote vs rays 95 % under ${percent(at(off, 0.95))}, ground step 99 % ${percent(mStep)} (tremble 99 % ${percent(at(mBack, 0.99))})`;
-        // Against rays 0.22 was the limit before rock had ledges and slabs of its own, which the charts are too coarse for: 23.0 % since. The steps are held as tightly as ever.
+        // Against rays 0.22 was the limit before rock had ledges and slabs of its own, which the grids of the sky are too coarse for: 23.0 % since. The steps are held as tightly as ever.
         must(pairs.length > 500 && bStep < 0.04 && bWhole < 0.08 && at(off, 0.95) < 0.24 && mStep < 0.035 && at(mBack, 0.99) < 0.08, report);
         return report;
     }));
@@ -515,7 +541,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         for (let i = 0; i < now.length; i += 4) if (now[i]! >= 0 && truth[i]! >= 0 && truth[i]! <= 0.02) d.push(Math.abs(now[i + 2]! - truth[i + 2]!));
         d.sort((x, y) => x - y);
         const mean = d.reduce((x, y) => x + y, 0) / Math.max(d.length, 1);
-        const report = `${d.length} shaded points at 330 m/s; sky off settled charts by ${percent(mean, 2)} on the mean, 99.5 % under ${percent(at(d, 0.995))}`;
+        const report = `${d.length} shaded points at 330 m/s; sky off the settled one by ${percent(mean, 2)} on the mean, 99.5 % under ${percent(at(d, 0.995))}`;
         // The slope has ledges now: one point in two hundred is off by 10.5 %, the mean by 0.7 % as before.
         must(d.length > 5000 && mean < 0.02 && at(d, 0.995) < 0.12, report);
         return report;
@@ -524,7 +550,7 @@ export async function lightChecks(t: Tools): Promise<void> {
     // Close to a boulder wall, across boulders on a steep shaded sunset slope, and flying towards a valley shadow edge:
     // vertical rock sides must not take small bumps above them for a roof, snow at a boulder's foot must not glow warmer
     // than open shaded snow or leak sunward sky through the rock, rock undersides must keep their horizon sky, and bricks
-    // splitting across a sun chart's hole must not cycle distant shadow edges.
+    // splitting from one level of the sun's view to the next must not cycle distant shadow edges.
     await check('Rocks on a shaded slope have no bright rings, wall spikes, or cycling far shadows', onPaintedSnow(async () => {
         renderer.resize(1600, 900);
         const lookFrom = (eye: Vec3, heading: Vec3, pitch: number): void => {
@@ -534,9 +560,9 @@ export async function lightChecks(t: Tools): Promise<void> {
         const sun: Vec3 = [0.984286778758981, 0.17364817766693033, -0.0320288550095511];
         look.sun = sun;
 
-        // 1. Close vertical rock face and rock-to-snow crease; then the hollow under a slab that leans. A chart from above knows nothing of
+        // 1. Close vertical rock face and rock-to-snow crease; then the hollow under a slab that leans. A coarse grid knows little of
         // an underside, and with every one taken to be as low as a boulder's belly a third of the sky was missing there (`HOLLOW_UNDER`).
-        // On the upright one a few places close to its foot see less sky by the charts than there is: 0.5 % of its wall.
+        // On the upright one a few places close to its foot see less sky than there is: 0.5 % of its wall.
         let wallN = 0, wallSpikes = 0, wallDark = 0, steepN = 0;
         const crease = async (deep: number): Promise<{ n: number; bias: number }> => {
             renderer.deep = deep;
@@ -602,7 +628,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         const meanBelly = bellyErr / Math.max(bellyN, 1);
         const rRing = ringRed / Math.max(ringN, 1), rOpen = openRed / Math.max(openN, 1);
 
-        // 3. Far shadow edges while flying on, from charts drawn afresh, in three views of the slope that show many. A point
+        // 3. Far shadow edges while flying on, all drawn afresh first, in three views of the slope that show many. A point
         // cycles if its light goes back and forth: by more, on the way, than from the first frame to the last.
         const up = Math.hypot(...aEye);
         const lookOver = async (above: number, turn: number): Promise<void> => {
@@ -637,7 +663,7 @@ export async function lightChecks(t: Tools): Promise<void> {
             }
         }
 
-        // The same slope from 200 m up, where two charts meet: bricks that split across the hole in the larger one shade
+        // The same slope from 200 m up, where two levels of the sun's view meet: bricks that split between them must not shade
         // ground there that lies open to the sun. Open: the rays of a point and of all eight round it get through.
         await lookOver(200, 1.57);
         const row = Math.floor(renderer.width / APART), around = [-row - 1, -row, -row + 1, -1, 0, 1, row - 1, row, row + 1];
@@ -649,7 +675,7 @@ export async function lightChecks(t: Tools): Promise<void> {
             if (open[i * 4]! < 0.97) shaded++;
         }
 
-        // 4. Close craggy boulder wall while zooming out: no dark self-wall gashes or chart-level pops.
+        // 4. Close craggy boulder wall while zooming out: no dark self-wall gashes, no pops from one level to the next.
         camera.look([-571137.729, 6076231.473, -1834910.06], [-571137.171, 6076231.44, -1834910.484]);
         renderer.deep = 0.35;
         await settle();
@@ -771,7 +797,7 @@ export async function lightChecks(t: Tools): Promise<void> {
             const back = tremble(0), backSky = tremble(2);
             const report = `back and forth in 2 seconds: the mean point ${percent(back.reduce((x, y) => x + y, 0) / back.length, 2)}, 99 % under ${percent(at(back, 0.99))}, sky ${percent(backSky.reduce((x, y) => x + y, 0) / backSky.length, 2)} and ${percent(at(backSky, 0.99))}; in one frame the sun on 99 % of points changes by at most ${percent(worst('sun', 0.99))}, on 99.9 % by ${percent(worst('sun', 0.999))}, the sky by ${percent(worst('sky', 0.999))}; `
                 + `after 2 seconds the mean point has changed by ${percent(whole.reduce((x, y) => x + y, 0) / whole.length, 2)} and ${percent(sky.reduce((x, y) => x + y, 0) / sky.length, 2)}`;
-            // What is left is mostly the sky's change of detail: a stone that goes from one chart into the next, coarser one.
+            // What is left is mostly the sky's change of detail: a stone that goes from one grid into the next, coarser one.
             const mean = (d: number[]): number => d.reduce((x, y) => x + y, 0) / d.length;
             must(whole.length > 10000 && mean(back) < 0.01 && at(back, 0.99) < 0.12 && mean(backSky) < 0.015 && at(backSky, 0.99) < 0.12, report);
             return report;
@@ -779,14 +805,12 @@ export async function lightChecks(t: Tools): Promise<void> {
     }
 
     // A shadow that comes and goes again while the eye moves on: the sun on a point goes one way by `FLASH` or more and
-    // comes back within a quarter of a second. Charts are drawn anew while the eye moves, and each comes in over a few
-    // frames, so what one changes may come in, never come and go. The ground is held, so only the light is judged (with
+    // comes back within a quarter of a second. Tiles of the sun's view are drawn anew while the eye moves,
+    // so what one changes may come, never come and go. The ground is held, so only the light is judged (with
     // the ground live the points remembered at the start lie on coarser ground than the one being made). Weighed as the
     // eye sees it: the sun is multiplied by how far the ground faces it, and only points that face it by `SEEN` count.
-    // A place that flies by at 60 m/s comes twice as near and goes again within that time, and finer charts answer for it
+    // A place that flies by at 60 m/s comes twice as near and goes again within that time, and finer levels answer for it
     // while it is near: that is detail and no flash. So it must come back while the place is about as far off as before.
-    // Before, a chart drawn anew spoke for places at its rim, where it holds only the bricks that fit in it whole: 33 such
-    // points flashed flying fast; see `sure` in sun.wgsl.
     {
         const FLASH = 0.3, WINDOW = 15, FRAMES = 240, SEEN = 0.25, MOST = 8, AS_FAR = 0.15;      // doublings of the distance
         const flashCases = [['walking', 1.7, 4, 16.5, 0.5], ['flying low', 6, 12, 17, 0.5], ['flying fast', 25, 60, 17, 0.5],
@@ -809,9 +833,10 @@ export async function lightChecks(t: Tools): Promise<void> {
                 for (let i = 0; i < FRAMES; i++) {
                     camera.eye = camera.eye.map((v, k) => v + camera.heading[k]! * speed / 60) as Vec3;
                     await frames(1);
-                    const a = await f.ask();
+                    const a = await f.ask(), seen = f.seen(spots), before = series.at(-1);
                     const s = new Float32Array(a.length / 4);
-                    for (let k = 0; k < s.length; k++) s[k] = a[k * 4]!;
+                    // What has gone by, out of the picture, stays as it was seen last.
+                    for (let k = 0; k < s.length; k++) s[k] = before && !seen[k] ? before[k]! : a[k * 4]!;
                     series.push(s);
                     eyes.push([...camera.eye]);
                 }
@@ -860,8 +885,8 @@ export async function lightChecks(t: Tools): Promise<void> {
             full = t.ground.stats.full;
         }
         const f = await Followed.here(t);
-        const first = await f.ask();
-        let last = first, worst = 0, worstAt = 0;
+        const first = await f.ask(), spots = await f.spots(t.ground.unit);
+        let last = first, seen = f.seen(spots), worst = 0, worstAt = 0;
         const path = new Float32Array(first.length);
         // A look over the shoulder: half round in half a second, a moment there, back, and a second to settle.
         const turns = [...Array<number>(30).fill(Math.PI / 30), ...Array<number>(10).fill(0), ...Array<number>(30).fill(-Math.PI / 30), ...Array<number>(60).fill(0)];
@@ -869,9 +894,14 @@ export async function lightChecks(t: Tools): Promise<void> {
             camera.turn(angle);
             await frames(1);
             const now = await f.ask();
-            const step = at(apart(last, now, 0), 0.999);
+            const was = seen;
+            seen = f.seen(spots);
+            const steps: number[] = [];
+            // What is out of the picture, before or after, changes unseen, and counts as still.
+            for (let k = 0; k < now.length; k += 4) if (now[k]! >= 0 && last[k]! >= 0) steps.push(seen[k / 4] && was[k / 4] ? Math.abs(now[k]! - last[k]!) : 0);
+            const step = at(steps.sort((x, y) => x - y), 0.999);
             if (step > worst) { worst = step; worstAt = i; }
-            for (let k = 0; k < now.length; k += 4) path[k]! += Math.abs(now[k]! - last[k]!);
+            for (let k = 0; k < now.length; k += 4) if (seen[k / 4] && was[k / 4]) path[k]! += Math.abs(now[k]! - last[k]!);
             last = now;
         }
         f.destroy();
@@ -881,7 +911,6 @@ export async function lightChecks(t: Tools): Promise<void> {
         moved.sort((x, y) => x - y);
         const mean = (d: number[]): number => d.reduce((x, y) => x + y, 0) / d.length;
         const report = `in one frame the sun on 99.9 % of points changes by at most ${percent(worst)} (frame ${worstAt}); all its changes added up: the mean point ${percent(mean(moved), 2)}, 99 % under ${percent(at(moved, 0.99))}; back where it was, the mean point is off by ${percent(mean(whole), 2)}, 99 % under ${percent(at(whole, 0.99))}`;
-        // Before the charts were drawn anew while new ground came, 4.1 %.
         must(whole.length > 10000 && worst < 0.035, report);
         return report;
     });
@@ -894,7 +923,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         for (const [name, place, above, pitch, hour] of [
             ['standing', VISITS.start.at, 1.7, -0.14, 16.8], ['over boulders and hills', VISITS.start.at, 700, -0.2, 17.6], ['in the mountains', VISITS.alps.at, 1.7, -0.17, 16.8], ['over a sea of peaks', VISITS.gneiss.at, 12000, -0.52, 17],
             ['at the foot of a wall', VISITS.cliff.at, 1.7, -0.14, 16.8], ['over ranges', VISITS.alps.at, 40000, -0.61, 17], ['from orbit', VISITS.valley.at, 150000, -0.79, 17],
-            // What hides the sun here stands far beyond the edge of the charts that are asked: without what they hear from the larger ones, this ground lies in the sun.
+            // What hides the sun here stands far beyond the edge of the finer levels: without the larger ones, this ground lies in the sun.
             ['in the shade of far mountains', VISITS.gneiss.at, 1.7, -0.2, 16.4], ['and early in the day', VISITS.limestone.at, 1.7, -0.2, 6.8],
         ] as [string, Vec3, number, number, number][]) {
             camera.heading = [0, 0, 1];
@@ -918,7 +947,7 @@ export async function lightChecks(t: Tools): Promise<void> {
         return said.join('; ');
     }));
 
-    // What rises far off each chart of the sky has from the next larger one. Drawn in the wrong order, what the largest saw while the ground was still coarse came down through all the others, one in 200 frames: the
+    // Found in the first days of the sky's charts, which are gone: what the largest saw while the ground was still coarse came down through all the others, one in 200 frames: the
     // shade of a mountain was right at first, a third darker 8 seconds later, and right again after 12.
     await check('The shade is as light right after a leap as when all has come to rest', async () => {
         renderer.resize(1280, 720);
@@ -932,7 +961,8 @@ export async function lightChecks(t: Tools): Promise<void> {
         await settle();
         const f = await Followed.here(t), seen: Float32Array[] = [];
         for (let k = 0; k < 16; k++) { seen.push(await f.ask()); await frames(90); }
-        renderer.charts.hurry = 99; await frames(60); renderer.charts.hurry = 0;
+        await afresh();
+        await frames(60);
         const last = await f.ask();
         f.destroy();
         const off = seen.map((a) => { let sum = 0, all = 0, wide = 0; for (let i = 0; i < a.length; i += 4) if (a[i]! >= 0 && last[i]! >= 0) { const d = a[i + 2]! - last[i + 2]!; all++; sum += d; if (Math.abs(d) > 0.05) wide++; } return { mean: sum / all, wide: wide / all, all }; });
@@ -960,7 +990,6 @@ export async function lightChecks(t: Tools): Promise<void> {
         try {
             Object.assign(renderer.snow, { falls: 0.4, winter: 0.72 });
             for (let j = 0; j < 112; j++) {
-                renderer.charts.hurry = j >= 84 && j < 92 ? 99 : 0;
                 renderer.frame(view, null);
                 await idle();
             }
@@ -990,7 +1019,7 @@ export async function lightChecks(t: Tools): Promise<void> {
                 must(stripe.length > 480 && sky.length > 900 && line < 0.045 && step < 0.10 && square < 0.035, report);
                 return report;
             } finally { f.destroy(); }
-        } finally { renderer.charts.hurry = 0; Object.assign(renderer.snow, was); }
+        } finally { Object.assign(renderer.snow, was); }
     });
 
     // A whole-view grid misses the sawteeth between samples. Follow adjacent
@@ -1026,9 +1055,6 @@ export async function lightChecks(t: Tools): Promise<void> {
                     for (let i = 0; i < n; i++) { renderer.frame(view, null); await idle(); }
                 };
                 await draw(84);
-                renderer.charts.hurry = 99;
-                await draw(8);
-                renderer.charts.hurry = 0;
                 await draw(20);
                 const f = await Followed.here(t, s.at);
                 try {
@@ -1047,7 +1073,6 @@ export async function lightChecks(t: Tools): Promise<void> {
                     for (let j = 0; j < 96; j++) {
                         day.step(1 / 60);
                         look.sun = day.sun;
-                        renderer.charts.forecast = day.forecast;
                         await draw(1);
                         const now = await f.ask();
                         for (const i of ids) {
@@ -1068,9 +1093,9 @@ export async function lightChecks(t: Tools): Promise<void> {
                         ' per pixel, ' + moved.length + ' moving, 95th percentile weighted step ' + percent(step, 2) + ', peak ' + percent(jump, 2));
                     smooth &&= dark > 2000 && bright > 3000 && slopes.length > 1500 && moved.length > 1000 &&
                         slope < s.slope && step < 0.026 && jump < 0.085;
-                } finally { f.destroy(); renderer.charts.forecast = null; }
+                } finally { f.destroy(); }
             }
-        } finally { renderer.charts.hurry = 0; Object.assign(renderer.snow, was); }
+        } finally { Object.assign(renderer.snow, was); }
         must(smooth, said.join('; '));
         return said.join('; ');
     });
@@ -1088,19 +1113,16 @@ export async function lightChecks(t: Tools): Promise<void> {
             await afresh();
             const f = await Followed.here(t);
             day.running = perSecond === 1 / 60;
-            try {
-                await frames(count, () => {
-                    if (day.running) day.step(1 / 60);
-                    else day.set(day.hours + perSecond / 60);
-                    look.sun = day.sun;
-                    renderer.charts.forecast = day.forecast;
-                });
-            } finally { renderer.charts.forecast = null; }
+            await frames(count, () => {
+                if (day.running) day.step(1 / 60);
+                else day.set(day.hours + perSecond / 60);
+                look.sun = day.sun;
+            });
             const now = await f.ask();
             await afresh();
             const truth = await f.ask();
-            // The truth drawn twice, nothing moved: charts that left bricks out (a batch list too short for the store)
-            // disagreed with themselves on 0.6 to 2.4 % of points, which is what made this check pass or fail at random.
+            // The truth drawn twice, nothing moved: a view that leaves bricks out (a batch list too short for the store)
+            // disagrees with itself, and this check passes or fails at random.
             await afresh();
             const again = await f.ask();
             f.destroy();
@@ -1297,11 +1319,11 @@ export async function lightChecks(t: Tools): Promise<void> {
     }));
 
     // Overhangs, deep alcoves and planetary terminators must hold their direct shadows and cave sky occlusion from kilometres
-    // away right down to close quarters, without waiting for the finest charts to arrive.
+    // away right down to close quarters, without waiting for the finest levels to arrive.
     await check('Caves, overhangs and the planet keep their shade from afar to close by', onPaintedSnow(async () => {
         // Measure the same rock on every level. From 1.8 km the old view of the leaning
         // rock saw the intervening hillside. Take the reference rays once at the cliff,
-        // then move the eye and ask the new charts about those exact world coordinates.
+        // then move the eye and ask about those exact world coordinates.
         renderer.resize(1000, 750);
         const said: string[] = [];
         const cliffEye = t.under(0, 235, 67), cliffWall = t.under(0, 0, 52);

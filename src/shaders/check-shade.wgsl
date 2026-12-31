@@ -1,18 +1,21 @@
-//! uses field curve forest march chart sun open-sky sky-grid sky-access
-// WHY: for `npm run check` only. Shadows come from charts of the land. Here the same
+//! uses field curve forest march sun-map sun open-sky sky-grid sky-access
+// WHY: for `npm run check` only. Shadows come from the sun's own view of the world. Here the same
 // question is asked of the ground itself, by marching a ray to the sun. And points on the ground are remembered, so
 // that the light on them can be followed while the eye or the sun moves.
 
-@group(0) @binding(4) var shades : texture_2d_array<f32>;
-@group(0) @binding(5) var lands : texture_2d_array<f32>;
+@group(0) @binding(3) var<uniform> levels : array<SunLevel, SUN_MAPS>;
+@group(0) @binding(4) var sun_table : texture_2d_array<u32>;
+@group(0) @binding(5) var sun_store : texture_2d_array<u32>;
+@group(0) @binding(6) var sun_roofs : texture_2d_array<u32>;
+@group(0) @binding(7) var texels_ : sampler;
 @group(0) @binding(8) var level_ : sampler;
 @group(0) @binding(10) var picture : texture_2d<f32>;                   // nearness in the fourth channel
 @group(0) @binding(11) var offsets : texture_2d<u32>;                   // and which way the ground faces
 @group(0) @binding(12) var<storage, read_write> points : array<Point>;
-@group(0) @binding(13) var<storage, read_write> answers : array<vec4f>;  // sun by chart, sun by ray, sky by probes, sky by rays
-@group(0) @binding(15) var sun_rows : texture_2d<u32>;                  // SunRow of each chart of the land, then of those before them
+@group(0) @binding(13) var<storage, read_write> answers : array<vec4f>;  // sun by the sun's view, sun by ray, sky by probes, sky by rays
 struct Point { at : vec3i, there : u32, rest : vec3f, cell : f32, n : vec3f, px : u32 }
 
+override TRUSTS : bool = false;        // true for the rays that stand against the sun's view: that is drawn from splats, and an empty brick has none
 const TALLEST = 0.0;
 const PATIENCE = 3000u;
 fn exact(leaf: Leaf, p: vec3f) -> vec4f { return coarse(leaf, p); }
@@ -55,7 +58,7 @@ fn ask(@builtin(global_invocation_id) id: vec3u) {
     if (p.there == 0u) { answers[id.x] = vec4f(-1.0); return; }
     let rel = from_eye(F, p.at) + p.rest;
     var free = 0.0;
-    if (dot(p.n, F.sun) > 0.0) { free = sun_free(rel, p.n, 4u); }
+    if (dot(p.n, F.sun) > 0.0) { free = sun_free(rel, p.n); }
     let sky = sky_on(rel, p.n, vec3f(1.0, 0.0, 0.0), OpenSky(vec3f(1.0), vec3f(0.0), vec3f(0.0), vec3f(0.0)));
     answers[id.x] = vec4f(free, answers[id.x].y, sky.share, answers[id.x].w);
 }
@@ -68,7 +71,7 @@ fn lit_at(@builtin(global_invocation_id) id: vec3u) {
     if (p.there == 0u) { answers[id.x] = vec4f(-1.0); return; }
     let rel = from_eye(F, p.at) + p.rest;
     var free = 0.0;
-    if (dot(p.n, F.sun) > 0.0) { free = sun_free(rel, p.n, 4u); }
+    if (dot(p.n, F.sun) > 0.0) { free = sun_free(rel, p.n); }
     let xy = vec2i(i32(p.px & 0xffffu), i32(p.px >> 16u));
     let c = textureLoad(picture, xy, 0);
     answers[id.x] = vec4f(free, c.r + c.g + c.b, c.r, c.b);
@@ -92,12 +95,12 @@ fn sun_at(p: vec2i) -> f32 {
     let q = shown_at(vec2u(p));
     if (q.there == 0u) { return 1.0; }
     if (dot(q.n, F.sun) <= 0.0) { return 0.0; }
-    return sun_free(from_eye(F, q.at) + q.rest, q.n, 4u);
+    return sun_free(from_eye(F, q.at) + q.rest, q.n);
 }
 
-// Specks of sun in a shadow, in the box `part` (x0, y0, x1, y1) of the picture: pixels the charts give sun, while those
+// Specks of sun in a shadow, in the box `part` (x0, y0, x1, y1) of the picture: pixels that are given sun, while those
 // twelve pixels off have none on at least seven of eight sides, and a ray to the sun is blocked however it is lifted. They
-// are pinholes between steep or thinned splats on a sun chart. Judged by the sun and not by how bright the pixel is, which
+// are pinholes between steep or thinned splats. Judged by the sun and not by how bright the pixel is, which
 // changes with the sky and with what the ground throws back.
 const SPECK = 0.05;     // of the sun: less than this nobody sees
 @group(0) @binding(14) var<uniform> part : vec4u;
@@ -127,7 +130,7 @@ fn specks(@builtin(global_invocation_id) id: vec3u) {
     if (march(rel + here.n * (3.0 * cell), rim, 0.0, 1e6, 1.0).t < 0.0) { return; }
     let slot = ((u32(p.y) / 4u) * (u32(F.width) / 4u) + u32(p.x) / 4u) % arrayLength(&answers);
     // In a cleft or under a lip hardly wider than the rays are lifted they begin inside the other side, and cannot say anything. And on rough ground the edge of a shadow is
-    // rough too, by a texel of the chart. Such places are counted apart: a hole is what has the shade all round it.
+    // rough too, by a texel. Such places are counted apart: a hole is what has the shade all round it.
     var shaded = 0;
     for (var k = 0; k < 8; k++) { if (sun_at(p + steps[k] * 3) < 0.01) { shaded++; } }
     if (shaded < 7 || min(off_it, ahead) < 6.0 * cell) { answers[slot].y = 1.0; } else { answers[slot].x = 1.0; }
@@ -174,4 +177,27 @@ fn march_there(@builtin(global_invocation_id) id: vec3u) {
         free = select(1.0, 0.0, shut);
     }
     answers[id.x].y = free;
+}
+
+// How much of the sun's disc is free over a place, by 32 rays, of which a call sends eight: `part.x` says which, `part.y` for one point in how many. And how far off the nearest thing in the way is, in cells of the
+// ground there: the stored field knows the ground to about one of them, and what stands closer than a few cannot be judged. How large such a cell is it says too.
+@compute @workgroup_size(64)
+fn march_sun(@builtin(global_invocation_id) id: vec3u) {
+    let index = id.x * part.y;
+    if (index >= arrayLength(&points)) { return; }
+    let p = points[index];
+    if (part.x == 0u) { answers[index] = vec4f(answers[index].x, 0.0, answers[index].z, 1e30); }
+    if (p.there == 0u || dot(p.n, F.sun) <= 0.0) { return; }
+    let rel = from_eye(F, p.at) + p.rest;
+    let cell = max(leaf_at(rel).edge / 16.0, p.cell);
+    let b = beside(F.sun);
+    var free = 0.0;
+    var nearest = answers[index].w;
+    for (var k = part.x % 4u; k < 32u; k += 4u) {
+        let r = sqrt((f32(k) + 0.5) / 32.0) * LAND_SOFT * F.sun_wide;
+        let turn = f32(k) * 2.39996;
+        let hit = march(rel + p.n * (1.5 * cell), normalize(F.sun + b * (r * vec2f(cos(turn), sin(turn)))), 0.0, 4e7, 1.0);
+        if (hit.t < 0.0) { free += 1.0; } else { nearest = min(nearest, hit.t / cell); }
+    }
+    answers[index] = vec4f(answers[index].x, answers[index].y + free / 32.0, cell, nearest);
 }

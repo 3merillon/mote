@@ -11,12 +11,12 @@ import { FLIGHT_SPEED, SPRINT_LIMIT, type Camera, type Vec3 } from '../camera.ts
 import type { Renderer } from '../gpu/frame.ts';
 import type { Feet } from '../gpu/look.ts';
 import { contact, OVERHANG } from './contact.ts';
-import { approach, goesOn, halt, LEAST, WALL, learn, see, still, suits, wary, type Probe, type Round, type Sight, type Wall } from './approach.ts';
+import { approach, goesOn, halt, LEAST, WALL, learn, see, smooth, SKIN, still, suits, wary, type Probe, type Round, type Sight, type Wall } from './approach.ts';
 import { Regain } from './regain.ts';
 import { HIGHEST_LAND, RADIUS } from './ground.ts';
 import { nearest } from './slide.ts';
 import { EYE, fall, Foot, KNEELING, running, STEP_UP } from './foot.ts';
-import { BLOCKED, Footing, underWay } from './footing.ts';
+import { BLOCKED, Footing, THROUGH, underWay } from './footing.ts';
 import { lookingSoon } from './looking.ts';
 import { along, cross, dot, further, minus, times, unit } from '../vectors.ts';
 
@@ -34,8 +34,8 @@ const CROWN = RADIUS + 144000;
 
 // Lower bound on the distance to the union of the terrain sphere and the
 // crown's box. The same bound is safe for an orbital step across the box.
-function airLeft(p: Vec3): number {
-    const high = Math.hypot(...p) - TOP;
+function airLeft(p: Vec3, top: number): number {
+    const high = Math.hypot(...p) - top;
     if (!worldTree || high <= 0) return high;
     p = treeLocal(p);
     return Math.min(high, Math.max(p[0] - CROWN, RADIUS - p[0], Math.abs(p[1]) - 123000, Math.abs(p[2]) - 80000));
@@ -65,7 +65,7 @@ function bound(p: Probe, neighbour: Probe): void {
 
 
 /** The eye's height from the middle of the world, and its motion, split into rising and level. */
-interface Travel { r: number; up: Vec3; rise: number; level: number; course: Vec3 }
+interface Travel { r: number; up: Vec3; rise: number; level: number; course: Vec3; straight: boolean }
 function travel(camera: Camera): Travel {
     const { eye, motion } = camera;
     const r = Math.hypot(...eye) || 1;
@@ -73,7 +73,7 @@ function travel(camera: Camera): Travel {
     const rise = dot(motion, up);
     const flat = along(motion, 1, up, -rise);
     const level = Math.hypot(...flat);
-    return { r, up, rise, level, course: level > 1e-6 ? along(flat, 1 / level, flat, 0) : [0, 0, 0] };
+    return { r, up, rise, level, course: level > 1e-6 ? along(flat, 1 / level, flat, 0) : [0, 0, 0], straight: camera.free && camera.deep > 0.5 };
 }
 /**
  * The sights with one more, while no key is held: one for each way that a key may ask for next, and a question that was put at walking pace does not take the place of one that saw half a
@@ -88,15 +88,38 @@ function every(before: readonly Sight[], now: Sight, long: number): Sight[] {
     }
     return [now, ...others.slice(0, SIGHTS - 1)];
 }
-/** Where the eye gets in so many seconds: round the world, not straight on. */
-function onward({ r, up, rise, course }: Travel, arc: number, seconds: number, to: Vec3 = [0, 0, 0]): Vec3 {
+/** How fast it goes round the world, radians a second: not at all where it flies `straight`. */
+const arcOf = ({ straight, level, r }: Travel): number => (straight ? 0 : Math.min(1.5, level / r));
+/** Where the eye gets in so many seconds: round the world, not straight on. But a free flight deep inside it has nothing to go round. */
+function onward({ r, up, rise, level, course, straight }: Travel, arc: number, seconds: number, to: Vec3 = [0, 0, 0]): Vec3 {
     const away = r + rise * seconds;
+    if (straight) {
+        for (let k = 0; k < 3; k++) to[k] = up[k]! * away + course[k]! * level * seconds;
+        return to;
+    }
     const high = Math.cos(arc * seconds) * away, on = Math.sin(arc * seconds) * away;
     for (let k = 0; k < 3; k++) to[k] = up[k]! * high + course[k]! * on;
     return to;
 }
 
+/** The places of the probes of a question, from the middle of the world. */
+export function asking({ way, phase = 0 }: Feet): Vec3[] {
+    if (!way) return [];
+    const arc = arcOf(way);
+    return Array.from({ length: ALONG }, (_, i) => onward(way, arc, SECONDS * ((i === 0 ? 0 : i + phase) / (ALONG - 1)) ** 1.5));
+}
+
 const SHOULDERS = 0.32;  // metres a walker keeps from walls
+
+/** A motion without what goes into any of these faces, the last of which is the one that was met now. Between two of them only the way along both is left, and between three none. */
+function off(v: Vec3, faces: readonly Vec3[]): Vec3 {
+    const last = faces.at(-1)!, into = (w: Vec3, out: Vec3): boolean => dot(w, out) < -1e-6 * Math.hypot(...w);
+    if (!into(v, last)) return v;
+    const one = along(v, 1, last, -dot(v, last)), other = faces.find((out) => into(one, out));
+    if (!other) return one;
+    const both = cross(last, other), size = Math.hypot(...both), edge = size > 1e-3 ? times(both, dot(v, both) / size ** 2) : times(v, 0);
+    return faces.some((out) => into(edge, out)) ? times(v, 0) : edge;
+}
 
 /** Makes a motion go outwards at least so fast. */
 function press(v: Vec3, out: Vec3, need: number): void {
@@ -120,6 +143,11 @@ const outAt = (high: number): number => {
     const t = Math.min(1, Math.max(0, Math.log(Math.max(1, high) / OUT[0]) / Math.log(OUT[1] / OUT[0])));
     return t * t * (3 - 2 * t);
 };
+
+/** Metres under the sea's level where a free flight begins to go straight on instead of round the world, and where it does nothing else. */
+const INSIDE = [30000, 200000] as const;
+/** Over a hole that goes right through the world there is no ground to go by. There the nearest rock says how fast, as if ground lay so many times as far away: the way through takes a quarter of a minute. */
+const OPEN = 2;
 
 /** Who comes down flies no further in a second than so many times the height, and what is always allowed near the ground. */
 const DOWN = 3;
@@ -145,10 +173,16 @@ const PUSH = 5;
 const STAY = 0.5;
 /** On foot: seconds for which rock is remembered that lay nearest, and metres round the place where it did. In the corner between two blocks he knew now of one and now of the other, and ran along each into the other, twice a second. */
 const LEANS = 1, BESIDE = 0.6;
+/** Metres from the ground to the roof: less is a passage. */
+const PASSAGE = 9;
+/** Metres that a reading has to leave over (`vouched`). */
+const VOUCHES = 0.03;
 /** With the key for down held it comes nearer to the ground by at least this part of what the key asks for. */
 const NEARER = 0.7;
 
 export class Walker {
+    /** From the middle of the world to the highest thing on it, metres. Whoever heaps up more says so. */
+    peak = TOP;
     /** Metres from the eye straight down to the ground, as far as known. */
     clearance = Infinity;
     /** Metres to the nearest ground on any side. */
@@ -264,7 +298,7 @@ export class Walker {
         if (camera.coasting && this.foot?.grounded) camera.landed();
         const t = travel(camera);
         if (camera.walking && this.foot) t.rise = this.foot.speed;
-        this.fast = camera.lift < -0.05 ? t.level : Math.max(t.level, this.fast * Math.exp(-seconds / 2));
+        this.fast = camera.sinks ? t.level : Math.max(t.level, this.fast * Math.exp(-seconds / 2));
         renderer.feet = this.ask(camera, t);
         this.clock += seconds;
         this.beat = seconds;
@@ -275,7 +309,7 @@ export class Walker {
         this.hurry(camera, t, seconds);
         camera.closeFlight = 0;
         if (worldTree && !camera.walking) this.aroundWood(camera,seconds);
-        const high = Number.isFinite(this.nearest) ? this.nearest : airLeft(camera.eye);
+        const high = Number.isFinite(this.nearest) ? this.nearest : airLeft(camera.eye, this.peak);
         renderer.deep = Math.max(0.1, Number.isFinite(this.nearest) ? this.nearest : 100);
         renderer.speed = start && !settle && !this.recovering && seconds > 0 ? times(minus(camera.eye, start), 1 / seconds) : [...camera.motion];
         this.start = null;
@@ -294,6 +328,7 @@ export class Walker {
      */
     private hurry(camera: Camera, t: Travel, seconds: number): void {
         const { r } = t;
+        camera.deep = smooth(INSIDE[0], INSIDE[1], RADIUS - r);
         if (!camera.free && !camera.walking) { this.quicken(camera, t, seconds); return; }
         if (Number.isFinite(this.clearance)) {
             const ground = r - this.clearance;
@@ -302,7 +337,7 @@ export class Walker {
             const least = 0.6 * this.clearance, most = 1.6 * this.clearance + 200;
             this.land = r - Math.min(most, Math.max(least, r - this.land));
         }
-        this.high = Math.max(0, Number.isNaN(this.land) ? airLeft(camera.eye) : r - this.land);
+        this.high = Math.max(0, Number.isNaN(this.land) ? airLeft(camera.eye, this.peak) : r - this.land);
         const low = Math.max(0, Math.min(this.high, this.clearance, this.ahead(t)));
         this.low = Number.isFinite(this.low) ? this.low + (low - this.low) * (1 - Math.exp(-seconds / (low < this.low ? 0.1 : 4))) : low;
         const pace = camera.walking ? 1 : freePace(this.high, camera.speed);
@@ -321,13 +356,13 @@ export class Walker {
      * speed would go in and out over every ridge; sooner where he is close to it, and as he goes down to it himself, in step with the way that is left.
      */
     private quicken(camera: Camera, { r, rise }: Travel, seconds: number): void {
-        const known = Number.isFinite(this.clearance), clear = known ? Math.max(0, this.clearance) : Math.max(0, airLeft(camera.eye));
+        const known = Number.isFinite(this.clearance), clear = known ? Math.max(0, this.clearance) : Math.max(0, airLeft(camera.eye, this.peak));
         if (known) {
             const ground = r - this.clearance, falls = !(ground >= this.land), left = Math.exp(-seconds * (falls ? 8 : 0.04 + 1.2 * Math.exp(-clear / 100)));
             const denom = clear - rise * seconds;
             this.land = Number.isNaN(this.land) ? ground : ground + (this.land - ground) * left * (falls || rise >= 0 || denom <= 1e-6 ? 1 : clear / denom);
         }
-        this.high = Math.max(0, Number.isNaN(this.land) ? airLeft(camera.eye) : r - this.land);
+        this.high = Math.max(0, Number.isNaN(this.land) ? airLeft(camera.eye, this.peak) : r - this.land);
         camera.pace = freePace(this.high, camera.speed);
         camera.out = outAt(this.high);
         // The most there is: what can still be asked about and be loaded in time. Not by the way straight down alone: over the edge of a cliff that is 5 m in one picture and 300 m in the next, and
@@ -358,7 +393,7 @@ export class Walker {
         this.grid = null;
         const { way } = from;
         if (!way) return;
-        const arc = Math.min(1.5, way.level / way.r);
+        const arc = arcOf(way);
         // The last answer takes the place of the oldest one.
         // But one about a way that is not flown tells of walls and takes no other's place: with it among the last four the ridge ahead was not known, at 700 m/s by 10 m.
         const look = question.guess >= 0 && !question.idle && this.answered;
@@ -428,6 +463,9 @@ export class Walker {
         this.sights = question.idle ? every(this.sights, sight, way.level * SECONDS) : [sight, ...this.sights.slice(0, SIGHTS - 1)];
         if (look) this.kept.forEach((p, i) => copy(p, this.probes[i]!));
     }
+
+    /** Metres of rock round the eye, as far as the card has said: 0 in the open. */
+    get depth(): number { return this.answered ? Math.max(0, -this.probes[0]!.far) : 0; }
 
     forget(): void {
         this.nearby = Infinity;
@@ -542,7 +580,7 @@ export class Walker {
         if (this.raised) way.rise += 1.4 / Math.max(0.09, lead + 2 * this.beat);
         return {
             at, down: along(t.up, -1, t.up, 0),
-            course: way.course, arc: Math.min(1.5, way.level / t.r), rise: way.rise, way, phase: PHASES[this.asking++ % PHASES.length]!,
+            course: way.course, arc: arcOf(way), straight: way.straight ? way.level : 0, rise: way.rise, way, phase: PHASES[this.asking++ % PHASES.length]!,
         };
     }
 
@@ -671,7 +709,7 @@ export class Walker {
         const t = travel(camera);
         return {
             eye: camera.eye, up: t.up, clearance: this.clearance, roof: this.roof(t), near: this.rock(camera.eye), probes: this.answered ? this.probes : [], older: !this.answered ? [] : this.off > SIGHTS ? this.older : [...this.older, ...this.ways], walls: this.walls, sights: camera.free ? this.sights.slice(0, 3) : this.sights,
-            level: this.fast, motion: camera.motion, down: camera.lift < -0.05, wish: this.wants, climbs: this.climbs, most: (FURTHEST - t.r) / 0.3, gentle: this.gentle, late: Math.min(1, this.late + this.beat), beat: this.beat, afoot: camera.walking,
+            level: this.fast, motion: camera.motion, down: camera.sinks, wish: this.wants, climbs: this.climbs, most: (FURTHEST - t.r) / 0.3, gentle: this.gentle, late: Math.min(1, this.late + this.beat), beat: this.beat, afoot: camera.walking,
         };
     }
 
@@ -752,12 +790,15 @@ export class Walker {
         const rise = dot(wish, camera.up);
         this.wants = along(wish, 1, camera.up, -rise);
         this.climbs = camera.walking ? 0 : Math.max(0, camera.lift + rise);
+        this.keyed = along(wish, 1, camera.up, camera.lift);
+        this.went = [...camera.motion];
+        this.within = !camera.walking && this.answered && !this.lost && this.roof(travel(camera)) + this.clearance < PASSAGE;
         if (!camera.walking && !camera.free) {
             this.wish = along(wish, 1, camera.up, -dot(wish, camera.up));
             // A new camera has no observations. In level flight the wheel can
             // still carry its orbital speed through the first picture. Stay in
             // place until the first measurement, just as on an initial landing.
-            if (!this.answered && airLeft(camera.eye) <= 0) return [0, 0, 0];
+            if (!this.answered && airLeft(camera.eye, this.peak) <= 0) return [0, 0, 0];
             const lift = camera.lift - this.follow(camera, wish), round = this.round(camera);
             const v = this.regain.motion(wish, camera.up, camera.held, seconds, (way) => contact(round, way, lift, this.held, Math.exp(-this.beat * BEND)));
             this.held = Math.max(0, dot(v, camera.up) - dot(wish, camera.up) - lift);
@@ -768,7 +809,7 @@ export class Walker {
         // Using the mean for both allowed orbital speeds over the first ridge.
         const steep = Math.min(1, Math.max(0, -dot(v, camera.up) / (speed || 1) / 0.1));
         const level = this.top(), down = 700 + DOWN * Math.min(this.high, this.low);
-        const most = this.answered || airLeft(camera.eye) > 0 ? level + (down - level) * steep : 50;
+        const most = this.answered || airLeft(camera.eye, this.peak) > 0 ? level + (down - level) * steep : 50;
         if (speed > most) for (let k = 0; k < 3; k++) v[k]! *= most / speed;
         if (camera.walking) {
             // Limit airborne input to 3 m/s², even with Shift or a sudden turn.
@@ -808,7 +849,44 @@ export class Walker {
             return v;
         }
         this.wish = along(v, 1, camera.up, -dot(v, camera.up));
-        return approach(this.round(camera), v, Math.max(-most, Math.min(most, camera.lift)));
+        if (this.within) return this.through(camera, along(v, 1, camera.up, camera.lift));
+        return this.onwards(approach(this.round(camera), v, Math.max(-most, Math.min(most, camera.lift))), v);
+    }
+
+    /** All that the keys ask for in flight, metres a second. */
+    private keyed: Vec3 = [0, 0, 0];
+    /** The motion of the picture before. */
+    private went: Vec3 = [0, 0, 0];
+    /** Rock is over the eye and under it, and both are close: a hole that somebody has dug, or a cave. */
+    private within = false;
+    /**
+     * The motion inside a passage: what the keys ask for, without what goes into the rock beside it. The land has no say there. `approach` keeps a height over the ground and brakes for every wall it has met, and
+     * where all sides are walls, none of them even, it had fifty in mind and crept.
+     */
+    private through(camera: Camera, v: Vec3): Vec3 {
+        const faces: Vec3[] = [], was = v, { up } = camera, rise = dot(v, up), room = (far: number): number => Math.max(0, far - LEAST) / 0.1;
+        v = along(v, 1, up, Math.max(-room(this.clearance), Math.min(room(this.roof(travel(camera))), rise)) - rise);
+        for (const soon of [0, 0.05, 0.1, 0.15]) {
+            const face = this.rock(along(camera.eye, 1, v, soon));
+            if (!face) continue;
+            const far = face.far + soon * -dot(v, face.out), most = Math.max(0, far - LEAST - 0.05) / 0.1, into = -dot(v, face.out) - most;
+            if (into <= 0) continue;
+            faces.push(face.out);
+            v = most > 0 ? along(v, 1, face.out, into) : off(v, faces);
+        }
+        return this.onwards(v, was);
+    }
+
+    /**
+     * No key leads back: a motion without what goes against that which the keys ask for, as a whole and along the ground. Who rises may give way to rock that leans out over him. `was`: motions before
+     * anything bent it. What all of them have against the keys is from those that were held before, and no matter.
+     */
+    private onwards(v: Vec3, ...was: Vec3[]): Vec3 {
+        for (const keys of this.climbs > 0 ? [this.keyed] : [this.wants, this.keyed]) {
+            const short = Math.min(0, Math.max(...was.map((w) => dot(w, keys)))) - dot(v, keys), square = dot(keys, keys);
+            if (short > 0 && square > 1e-6) v = along(v, 1, keys, short / square);
+        }
+        return v;
     }
 
     /**
@@ -884,8 +962,11 @@ export class Walker {
                 this.afterDrag = air.left / air.mean;
             }
         }
+        else if (this.within && camera.free) { const v = this.through(camera, camera.motion); for (let k = 0; k < 3; k++) camera.motion[k] = v[k]!; }
         else {
+            const was = [...camera.motion] as Vec3;
             halt(this.round(camera), camera.motion);
+            if (camera.free) { const v = this.onwards(camera.motion, was, this.went); for (let k = 0; k < 3; k++) camera.motion[k] = v[k]!; }
             this.stick(this.besideLimb(camera,camera.motion));
         }
     }
@@ -1103,7 +1184,7 @@ export class Walker {
      * the part inside a measured open sphere, using the same conservative
      * fraction of a distant reading as flight. */
     private openAir(place: Vec3, course: Vec3, up: Vec3): number {
-        let free = airLeft(place);
+        let free = airLeft(place, this.peak);
         for (const points of [this.probes, this.older]) for (const p of points) {
             if (p.hidden || !(p.far > LEAST && p.far < 1e8)) continue;
             // On level ground the independent ray down can confirm the whole
@@ -1147,30 +1228,30 @@ export class Walker {
         const course = !walking || coasting ? times(way, 1 / distance) : null;
         if (course) {
             const nearest = Math.max(0, Math.min(1, -dot(start, way) / (distance * distance)));
-            if (Math.hypot(...along(start, 1, way, nearest)) > TOP && airLeft(start) > distance) return;
+            if (Math.hypot(...along(start, 1, way, nearest)) > this.peak && airLeft(start, this.peak) > distance) return;
         }
         const limit = this.untilRock(start, way, up);
         const roof = this.roof({ r: Math.hypot(...start) });
-        if (!walking && limit === 1 && this.switched === null && roof > 3 &&
+        if (!walking && limit === 1 && this.switched === null && !this.within && roof > 3 &&
             camera.eye.every((v, k) => v === aimed[k]) && !this.corner(start, way, up)) return;
         for (let i = 1, checks = 0; i <= pieces; i++, checks++) {
             // Never spread the close checks farther apart to cover an orbital
             // step. Stop at the last verified position if the readings run out.
             const exhausted = !!course && checks >= 128;
-            if (course && !exhausted) {
+            if (course && !exhausted && !this.within) {
                 const free = this.openAir(along(start, 1, way, (i - 1) / pieces), course, up);
                 const skip = Math.min(pieces, Math.floor(limit * pieces), i - 1 + Math.floor(free * pieces / distance));
                 if (skip >= i) { i = skip; continue; }
             }
             const part = Math.min(i / pieces, limit), place = along(start, 1, way, part);
-            const room = !exhausted && this.room(place, up, walking);
+            const room = !exhausted && !this.within && this.room(place, up, walking);
             // After a sharp turn the old path can all be clear floor beside a
             // wall. Only trust measured space here, or an escape from contact.
-            let open = !!room && room.high >= 0;
+            let open = this.within ? !exhausted && this.vouched(place) : !!room && room.high >= 0;
             const before = !open || part === 0 ? this.rock(start) : null;
             if (!exhausted && before && before.far < LEAST && dot(before.out, way) > 0) {
                 const near = this.rock(place);
-                open ||= !!near && near.far > before.far && dot(near.out, way) > 0;
+                open ||= this.within ? this.leaves(place, before.far) : !!near && near.far > before.far && dot(near.out, way) > 0;
             }
             if (open && part === i / pieces) continue;
             let share = open ? part : (i - 1) / pieces;
@@ -1187,7 +1268,8 @@ export class Walker {
                 }
             }
             camera.eye = along(start, 1, way, share);
-            for (let k = 0; k < 3; k++) camera.motion[k]! *= share;
+            if (walking || exhausted) for (let k = 0; k < 3; k++) camera.motion[k]! *= share;
+            else this.glance(camera, along(way, 1 - share, way, 0));
             // The diagonal step can close on rising ground even as a lift alone
             // would leave it. Keep that outward part before trying forwards again.
             if (walking && !share && before?.floor && dot(before.out, up) > 0) {
@@ -1201,6 +1283,71 @@ export class Walker {
             this.nearest = this.rock(camera.eye)?.far ?? this.nearest;
             break;
         }
+    }
+
+    /**
+     * Whether a place close to rock is open for certain. Between two walls a reading says up to 2.5 times what they are away (feet.wgsl), so one alone counts for a third of it. Two on either side of the place that tell of the same
+     * face count for what lies between them.
+     */
+    private vouched(place: Vec3): boolean {
+        const close: { p: Probe; to: Vec3; far: number; away: number }[] = [];
+        for (const points of [this.probes, this.older]) for (const p of points) {
+            if (p.hidden || p.far <= 0) continue;
+            const to = minus(place, p.at), away = Math.hypot(...to);
+            if (p.far / 3 - away > VOUCHES) return true;
+            if (away < BESIDE && p.far + dot(p.out, to) > SKIN + VOUCHES) close.push({ p, to, far: p.far, away });
+        }
+        return close.some((a, i) => close.some((b, j) => j > i && dot(a.p.out, b.p.out) > 0.97 && dot(a.to, b.to) < -0.7 * a.away * b.away));
+    }
+
+    /** Whether a place is further from the rock than `from` metres, by a reading taken right beside it: a hand's breadth further on the way out of one wall may lead into the one across. */
+    private leaves(place: Vec3, from: number): boolean {
+        let least = 0.15, far = -Infinity;
+        for (const points of [this.probes, this.older]) for (const p of points) {
+            const to = minus(place, p.at), away = Math.hypot(...to);
+            if (p.far !== 0 && away < least) { least = away; far = p.far + dot(p.out, to); }
+        }
+        return far > from;
+    }
+
+    /**
+     * What rock leaves of a step in flight, which `crossing` has cut short: it goes on along that rock, as far as is known to be open, and a little away from where it is too close. Taken back as a whole, with
+     * the part along the wall and the push away from it, it was the same step again in the next picture, and an eye that had touched the rim of a hole hung there for as long as the key was held.
+     */
+    private glance(camera: Camera, left: Vec3): void {
+        const faces: Vec3[] = [], whole = left;
+        let motion = camera.motion, done = 0;
+        for (let turn = 0; turn < 3; turn++) {
+            const here = this.rock(camera.eye);
+            if (!here || faces.some((out) => dot(out, here.out) > 0.99)) break;
+            faces.push(here.out);
+            // First away from it, and by itself: that close every point of the rock ahead is in the way of the rest.
+            if (here.far < LEAST) this.reach(camera, times(here.out, Math.min(0.1, PUSH * this.beat, (LEAST - here.far) * (1 - Math.exp(-this.beat * 12)))), here.far);
+            left = this.onwards(off(left, faces), whole);
+            motion = off(motion, faces);
+            const share = this.reach(camera, left);
+            done += share * Math.hypot(...left);
+            left = times(left, 1 - share);
+            if (share === 1) break;
+        }
+        motion = this.onwards(motion, camera.motion);
+        const share = done / Math.max(1e-6, done + Math.hypot(...left));
+        for (let k = 0; k < 3; k++) camera.motion[k] = motion[k]! * share;
+    }
+
+    /** Moves the eye as far along a step as is known to be open, and says how large a share of it that was. `from`: metres to the rock that it leads away from; there it is enough that it does. */
+    private reach(camera: Camera, step: Vec3, from = Infinity): number {
+        const start = camera.eye, long = Math.hypot(...step), pieces = Math.ceil(long / 0.04);
+        if (long < 1e-6) return 1;
+        const limit = this.untilRock(start, step, camera.up);
+        let share = 0;
+        for (let i = 1; i <= pieces && i <= 32 && i / pieces <= limit; i++) {
+            const place = along(start, 1, step, i / pieces);
+            if (!this.vouched(place) && !this.leaves(place, from)) break;
+            share = i / pieces;
+        }
+        camera.eye = along(start, 1, step, share);
+        return share;
     }
 
     /** Anticipate the highest nearby patch the crouched eye must clear. A point
@@ -1260,7 +1407,7 @@ export class Walker {
         const way = minus(eye, start), distance = Math.hypot(...way);
         // High above the terrain the boot cannot reach the ground this frame.
         // Keep the integration independent of orbital travel distance.
-        const aloft = camera.coasting && airLeft(start) - distance + Math.min(0, this.foot?.speed ?? camera.entryRise) * seconds > 10;
+        const aloft = camera.coasting && airLeft(start, this.peak) - distance + Math.min(0, this.foot?.speed ?? camera.entryRise) * seconds > 10;
         const pieces = aloft ? 1 : Math.min(64, Math.max(1, Math.ceil(seconds * 120), Math.ceil(distance / 0.12)));
         const dt = seconds / pieces, move = times(way, 1 / pieces);
         const kneel = !camera.coasting && camera.does('down'), held = camera.does('up');
@@ -1436,11 +1583,14 @@ export class Walker {
         this.lost ||= this.answered && this.probes[0]!.far < 0 && !!here && here.far < 0;
         for (const p of this.leans) p.age += seconds;
         this.stays = this.lost ? this.stays + seconds : 0;
-        const free = airLeft(camera.eye);
-        this.nearest = here ? here.far : free > 0 ? free : this.nearest;
+        const free = airLeft(camera.eye, this.peak);
+        // In the midst of a great hole all rock is so far that no way out can be told, only that nothing is nearer than so much.
+        const own = this.probes[0]!, open = here || !this.answered ? 0 : own.far - Math.hypot(...minus(camera.eye, own.at));
+        this.nearest = here ? here.far : Math.max(free, open) > 0 ? Math.max(free, open) : this.nearest;
         const ground = camera.walking ? NaN : this.ground(camera, t);
         if (!Number.isNaN(ground)) this.below = ground;
-        if (!Number.isNaN(this.below) && (!Number.isNaN(ground) || (free <= 0 && !camera.walking))) this.clearance = t.r - this.below;
+        if (Number.isNaN(ground) && this.heights?.[12] === THROUGH) { this.below = NaN; this.clearance = OPEN * this.nearest; }
+        else if (!Number.isNaN(this.below) && (!Number.isNaN(ground) || (free <= 0 && !camera.walking))) this.clearance = t.r - this.below;
         else if (free > 0) this.clearance = free;
         // Whoever has flown here has seen the ground come, and goes on foot from where he is. Only who is put somewhere anew is set on the ground at once.
         if (camera.walking) this.walk(camera, t, seconds, placing, here);
@@ -1526,12 +1676,12 @@ export class Walker {
 
     /** Where the eye will be in `seconds`, and never in the ground. */
     private soon(t: Travel, seconds: number): Vec3 {
-        const there = onward(t, Math.min(1.5, t.level / t.r), seconds);
+        const there = onward(t, arcOf(t), seconds);
         const rock = this.rock(there);
         const least = Math.min(1, Math.max(LEAST, this.nearest));
         if (rock) return rock.far < least ? along(there, 1, rock.out, least - rock.far) : there;
         const r = Math.hypot(...there);
-        let ceiling = TOP;
+        let ceiling = this.peak;
         if (worldTree) {
             const local = treeLocal(there);
             if (local[0] > 0 && Math.hypot(local[1],local[2]) < 128000) ceiling = CROWN;

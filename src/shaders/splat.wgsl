@@ -66,7 +66,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
 
     // Smaller than a pixel's corner: exactly one pixel, the one it falls in.
     if (r < 0.7072) {
-        if (on_screen) { offer(u32(home.y) * row + u32(home.x), id, 1.0 / z); }
+        if (on_screen) { offer(u32(home.y) * row + u32(home.x), id | F.mark, 1.0 / z); }
         return;
     }
 
@@ -124,7 +124,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i:
         // No splat may take a pixel whose middle it misses, not even the one its own middle is in: that put
         // teeth on every outline, and they jumped whenever detail changed.
         if (dot(off, off) <= footprint * footprint * there * there) {
-            offer(u32(pixel.y) * row + u32(pixel.x), id, there);
+            offer(u32(pixel.y) * row + u32(pixel.x), id | F.mark, there);
         }
     }
 }

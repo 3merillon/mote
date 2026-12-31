@@ -5,6 +5,7 @@
 import type { Scene } from '../scene/scene.ts';
 import { WIDE_BYTES, WORK_BYTES } from './frame-answers.ts';
 import type { Programs } from './frame-programs.ts';
+import type { Loose } from './loose.ts';
 import type { PassTimer } from './timing.ts';
 
 /** Splats exactly as near as another, a frame. At 4K up to 33,000 were counted; beyond the list the first one keeps the pixel. */
@@ -29,6 +30,10 @@ export interface Picture {
     readonly hull: GPUTextureView;
     readonly drawing: GPUBuffer; readonly inPicture: GPUBuffer; readonly meter: GPUBuffer; readonly wide: GPUBuffer; readonly noneWide: GPUBuffer;
     readonly ties: GPUBuffer | null;
+    /** Pieces that have come loose, and what shade binds then. */
+    readonly loose: { readonly all: Loose; readonly shade: GPUBindGroup } | null;
+    /** Draws what the sun sees, as far as this picture needs it (sun-map.ts), and the air, which asks that. */
+    readonly shadows: ((says: (label: string) => GPUComputePassDescriptor) => void) | null;
 }
 
 /** A pass of one program. */
@@ -41,7 +46,7 @@ export function compute(encoder: GPUCommandEncoder, says: GPUComputePassDescript
 }
 
 /** Everything from the cut to the filter. `timed`: this one is shown, and its passes are timed; the other is what the pop meter compares it with. */
-export function drawPicture(encoder: GPUCommandEncoder, { programs: p, groups, spare, scene, paint, width, height, hull: solid, drawing, inPicture, meter, wide: widest, noneWide, ties }: Picture,
+export function drawPicture(encoder: GPUCommandEncoder, { programs: p, groups, spare, scene, paint, width, height, hull: solid, drawing, inPicture, meter, wide: widest, noneWide, ties, loose, shadows }: Picture,
     timer: PassTimer, timed: boolean): void {
     const named = (label: string): GPUComputePassDescriptor => ({ label, ...timer.pass(label) });
     const across = Math.ceil(width / 16), rows = Math.ceil(height / 8);
@@ -95,9 +100,13 @@ export function drawPicture(encoder: GPUCommandEncoder, { programs: p, groups, s
     wide.setBindGroup(0, groups.wide);
     wide.drawIndirect(widest, 0);
     wide.end();
+    loose?.all.splats(encoder, says, (label) => (timed ? timer.pass(label) : {}));
     // Once all splats are written, and before anything asks who has a pixel.
     if (p.ties && groups.ties) one('ties', p.ties, groups.ties, MOST_TIES / 64);
+    shadows?.(says);
     if (paint) one('snow', p.snow, groups.snow, Math.ceil(width / 8), rows);
-    one('shade', p.shade, groups.shade, across, Math.ceil(height / 16));
+    loose?.all.paint(encoder, says, paint);
+    if (loose) one('shade', loose.all.programs.shade, loose.shade, across, Math.ceil(height / 16));
+    else one('shade', p.shade, groups.shade, across, Math.ceil(height / 16));
     one('filter', p.filter, groups.filter, across, rows);
 }

@@ -324,18 +324,24 @@ For whoever works on them next. All of it measured on the one card, most of it m
 | Empty bricks foretold | A quarter give no splat, but only 0 to 2 % can be known before the field is made |
 | Lift of the sun's look of 2 texels instead of 1.6 | Four times as many light spots |
 | The tilt of guessed waves under stones beside coarser ground | Next to nothing: 4.1 % misplaced instead of 4.3 |
+| No splat for a cell of which the surface only cuts a corner off, in every brick | 14 % fewer splats, 0.3 ms a frame, and [pinholes](splats-in-a-brick.md#every-brick-without-slivers) |
+| Gravel in two steps, first which of eight pieces reach the place, then their shape | 0.07 ms of 4, for a second loop |
 
 ## Open
 
+- **Broken rock and loose ground near the eye.** Running over stony ground, making it takes 10 of 16 ms. Of those the splinters of
+  the rock (`pieces_at`, blocks.wgsl) are 2.1, and sand, mud and gravel 1.3. Each weight looks at eight pieces of each size. A
+  list of the pieces that a brick meets, made once for all its weights, would save most of that, but `refine` has no room left
+  for it: 25 KB of shared memory, all that is asked of a card.
 - **More ground a frame.** `MOST_FAMILIES` (384) is reached in every flight. With a family at a third of its cost, part of the
   gain could be spent on ground that arrives sooner. Not changed: it is a choice between smoothness and detail.
 - **The far mean heights in 6 bytes a texel instead of 8**: 67 MB, for a second look-up.
 - **Making ground before the shading is compiled**: at most 0.33 s on a first visit.
 - **Slopes of the shorter colour waves prepared by the idle threads of `cells`**: perhaps 0.15 µs a family.
-- **Charts from above while the day runs** are drawn anew every 0.0018 radians of the sun. Twice that would halve their
-  drawings, if the light thrown back by the ground does not step for it.
 
 ## For the trees
+
+From before digging and before the sun had [one view](shadow-plan.md): what is said here of charts is history, the rest holds.
 
 Tried on copies on 22 December, the branch's working files against this pass: 23 files clash, in 114 places. Against main
 alone it is one. Most of it lies in `charts.ts`, `frame.ts`, `ground.ts`, `shade`, `dome` and `sun`, where the two have to be

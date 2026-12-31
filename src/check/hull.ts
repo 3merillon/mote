@@ -6,7 +6,7 @@
 import type { View } from '../camera.ts';
 import type { Renderer } from '../gpu/frame.ts';
 import { COMMON, shaderText } from '../gpu/programs.ts';
-import { structLayout } from '../gpu/layout.ts';
+import { constant, structLayout } from '../gpu/layout.ts';
 import type { Ground } from '../world/ground.ts';
 
 export interface Tight {
@@ -26,7 +26,7 @@ export async function hullHoldsTight(renderer: Renderer, ground: Ground, view: V
     const bit = (name: string): number => Number(new RegExp(`const ${name}\\s*=\\s*(\\d+)u`).exec(forest)![1]);
     const BUILT = bit('BUILT'), OPEN = bit('OPEN');
     const n = new Int32Array(await read(ground.ground!.nodes));
-    const table = new Uint32Array(await read(ground.table)), solidFrom = ground.chunkCount + 8 * ground.pageCount;
+    const table = new Uint32Array(await read(ground.table)), solidFrom = ground.chunkCount + constant(COMMON, 'PER_PAGE') * ground.pageCount;
     const count = new Uint32Array(await read(renderer['drawing']!, work.size))[work.fields['hull_blocks']!.offset / 4]!;
     const cubes = new Uint32Array(await read(renderer['blocks'], count * 4));
     const at = (e: number, field: string, k = 0): number => n[e * node.size / 4 + node.fields[field]!.offset / 4 + k]!;

@@ -1,6 +1,6 @@
 // WHY: most of an eight by eight tile lies in one cell of each long snow wave.
 // Each lane finds one corner slope. A pixel across the cell boundary still asks
-// for its own eight, as do chart texels. The short wind waves cross too often.
+// for its own eight. The short wind waves cross too often.
 var<workgroup> snow_cells : array<vec3i, 8>;
 var<workgroup> snow_slopes : array<vec3f, 64>;
 var<private> sharing_snow : bool;

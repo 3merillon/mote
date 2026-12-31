@@ -3,11 +3,12 @@
  * and from close, and their number follows from how many splats are wanted.
  */
 import type { Gpu } from '../gpu/device.ts';
-import { Records, structLayout } from '../gpu/layout.ts';
+import { constant, Records, structLayout } from '../gpu/layout.ts';
 import { COMMON, bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import type { Scene } from './scene.ts';
 
 export const PAGE_SPLATS = 256;
+const PER_PAGE = constant(COMMON, 'PER_PAGE');
 const SPREAD = 3.15;            // metres between neighbours in the field
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
@@ -84,10 +85,10 @@ export async function buildMarbles(gpu: Gpu, specs: readonly MarbleSpec[]): Prom
     // scaled by zero: past the end that reads some word of the buffer (WebGPU's bounds rule), and any word is safe.
     const place = own('place', splatCount * 4);
     const look = own('look', splatCount * 8);
-    // The four chunks of each page lie side by side. First the page of each, then the chunks of each page, with room for eight.
-    const owners = filled('owners', Uint32Array.from({ length: pageCount * 12 }, (_, i) => {
+    // The four chunks of each page lie side by side. First the page of each, then the chunks of each page, `PER_PAGE` for each.
+    const owners = filled('owners', Uint32Array.from({ length: pageCount * (4 + PER_PAGE) }, (_, i) => {
         const at = i - pageCount * 4;
-        return at < 0 ? i >> 2 : (at >> 3) * 4 + (at & 3);
+        return at < 0 ? i >> 2 : Math.floor(at / PER_PAGE) * 4 + at % PER_PAGE % 4;
     }));
 
     const program = await computeProgram(gpu, 'marbles');

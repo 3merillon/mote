@@ -113,6 +113,7 @@ export class BenchDialog {
             }));
             byId('bench-method').textContent = (metrics.escapeFps && !quick
                 ? 'Above 1,000 km/s the pullback averaged ' + metrics.escapeFps + ' ' + clock + ' fps. ' : '') +
+                (metrics.cutMs === null ? '' : 'A cut was in the picture after ' + metrics.cutMs + ' ms on average. ') +
                 (metrics.timed ? 'GPU timestamps' : 'Wall time to queue completion') +
                 ' measure rendering work. Frame rate also depends on your display. Terrain GB counts the ground store.';
             return this.preview();

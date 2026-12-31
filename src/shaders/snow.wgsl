@@ -1,5 +1,5 @@
-// WHY: the weather and season determine how much of the ground is white. The same rule applies to a pixel in
-// snow-find.wgsl and to a texel on a chart of reflected colour. Uses field.wgsl and the date from src/world/snow.ts.
+// WHY: the weather and season determine how much of the ground is white. Asked for each pixel by
+// snow-find.wgsl. Uses field.wgsl and the date from src/world/snow.ts.
 //
 // A place has a number for how cold it is on the whole (`snow_on`, field.wgsl), and the seasons swing round it. While that is over a line it snows, always as much; while it is
 // under, snow thaws, by how far under. So on low land snow comes late and goes early, up a mountain it lies deep and long, and from some height on more falls in a year than
@@ -155,38 +155,24 @@ const HOLDS = vec2f(0.55, 0.79);        // from 57 to 38 degrees
 fn holds_at(level: f32) -> f32 { return smoothstep(HOLDS.x, HOLDS.y, level); }
 // How much of it is, where it is uneven by `spread` more than can be seen: the slopes of all waves too short to show, as one number (`unseen_in`). Without that a large cell in the mountains
 // took its walls for a gentle hillside, and lost its rock.
-fn share_held(level: f32, spread: f32) -> f32 {
-    if (spread <= 0.012 || level <= 0.0) { return holds_at(level); }
+fn share_held(level: f32, spread: f32, walls: f32) -> f32 {
+    let own = holds_at(between_walls(level, walls));
+    if (spread <= 0.012 || level <= 0.0) { return own; }
+    return mix(own,less_steep(1.10 + walls, 0.029, level, spread),smoothstep(0.012,0.104,spread));
+}
+// How ground lies between the upright rock that is in it but does not show (`unseen_walls`, snow-far.wgsl: metres of it in a metre of ground). What climbs in steps is flatter on each step, and there the snow lies. Taken for one
+// steep ramp, the highest mountains lost half of their snow from 400 m to 13 km.
+fn between_walls(level: f32, walls: f32) -> f32 {
+    if (walls <= 0.0 || level <= 0.05) { return level; }
+    let climbs = max(sqrt(max(1.0 / (level * level) - 1.0, 0.0)) - walls, 0.0);
+    return inverseSqrt(1.0 + climbs * climbs);
+}
+// The share of uneven ground whose slope (1 at 45 degrees) is less than `most`, a step as soft as `soft` says.
+fn less_steep(most: f32, soft: f32, level: f32, spread: f32) -> f32 {
     let seen = max(0.0,1.0 / max(level * level, 0.01) - 1.0);
     let half_ = 0.5 * spread * spread;
-    let broad = 1.0 / (1.0 + exp(-1.7 * (1.10 - sqrt(seen + half_)) / sqrt(0.029 + half_)));
-    return mix(holds_at(level),broad,smoothstep(0.012,0.104,spread));
+    return 1.0 / (1.0 + exp(-1.7 * (most - sqrt(seen + half_)) / sqrt(soft + half_)));
 }
-// What large cells do not show of the land, as spreads: the slopes of all waves too short for cells of `h`, and how far peaks and valleys too small for pixels of that width stand out of the
-// land, metres. Both come from the waves that the land is made of, level by level (`steepness`), so what goes out of the picture comes back here.
-const A_WAVE = 0.87;            // the slope of a wave, for one so steep,
-const ITS_HEIGHT = 1.76;        // and its height in cells: 8 waves of noise, whose spread is 0.22
-struct Unseen { slopes : f32, metres : f32 }
-fn unseen_in(relief: f32, high: f32, h: f32, pixel: f32) -> Unseen {
-    var slopes = 0.0;
-    var metres = 0.0;
-    // Each wave already resolved in both dimensions contributes zero to both sums.
-    let resolved = 7.0 * max(h, pixel);
-    for (var level = 4u; level < 14u; level++) {
-        let cell = cell_size(level);
-        if (8.0 * cell >= resolved) { continue; }
-        let steep = steepness(level, relief, 0.0, high).x;
-        let slope = steep * (1.0 - smoothstep(3.0, 7.0, 8.0 * cell / h));
-        let up = steep * cell * (1.0 - smoothstep(3.0, 7.0, 8.0 * cell / pixel));
-        slopes += slope * slope;
-        metres += up * up;
-    }
-    // And the slopes of those of 128 m down to 2 m, of which the snow itself fills the shorter ones.
-    let rocky = mix(0.034, 0.088, rocky_on_the_whole(relief));
-    slopes += rocky * rocky * 6.0 * smoothstep(1.0, 30.0, h);
-    return Unseen(A_WAVE * sqrt(slopes), ITS_HEIGHT * sqrt(metres));
-}
-
 // The share of a wide stretch of ground that is white. `spread`: how far what cannot be seen moves its line up and down, in steps of 3200 m.
 fn white_on(w: Winter, z: f32, spread: f32) -> f32 {
     let over = w.over + IN_HOLLOWS * z;
@@ -206,11 +192,13 @@ fn white_on(w: Winter, z: f32, spread: f32) -> f32 {
 }
 
 // Wind takes it off the treads of steep ground, and warmth does, here and not there. With all of them white alike a broken slope was drawn over with thin level lines from top to bottom, like a map. So where the land is steep some
-// stretches have lost theirs, in waves of 32, 16 and 8 m. What fills pits stays. What comes out is the share within a pixel `h` wide, whatever size of cells draws it. `level`: how the ground faces on the whole.
+// stretches have lost theirs, in waves of 32, 16 and 8 m. What fills pits stays. What comes out is the share within a pixel `h` wide, whatever size of cells draws it. `level`: how the ground faces on the whole,
+// and `spread` as in `share_held`: a cell that knew only how it lies itself had no steep ground in it from some hundred metres on, and mountains grew whiter with every step back.
 const SWEPT = vec2f(0.88, 0.70);    // from 28 to 45 degrees
 const SWEPT_OFF = 0.45;             // the share of such treads
-fn left_by_wind(s: Spot, level: f32, h: f32) -> f32 {
-    let steep = smoothstep(SWEPT.x, SWEPT.y, level);
+fn left_by_wind(s: Spot, level: f32, spread: f32, walls: f32, h: f32) -> f32 {
+    var steep = smoothstep(SWEPT.x, SWEPT.y, between_walls(level, walls));
+    if (spread > 0.012) { steep = mix(steep, 1.0 - less_steep(0.76 + walls, 0.02, level, spread), smoothstep(0.012, 0.104, spread)); }
     if (steep <= 0.0 || F.snow_swept <= 0.0) { return 1.0; }
     var sum = 0.0;
     var left = 1.0;

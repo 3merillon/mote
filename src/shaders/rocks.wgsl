@@ -32,7 +32,6 @@ fn province_in(s: Spot) -> f32 {
 }
 // Deserts have more sandstone, and high mountains more of what lay deep. Where two rocks meet the line wanders, in waves of 2 km and 500 m: `province_of`, blocks.wgsl.
 fn bedded_of(kind: vec3f) -> f32 { return smoothstep(-0.34, 0.94, layered(kind)); }
-const BEDDED_MEAN = 0.446;
 const CONTACT = 0.032;          // how wide the line between two rocks is, in the same noise: softened further by erosion
 // On gentle ground rivers, ice and frost have carried it far and wide.
 fn contact_on(relief: f32) -> f32 { return CONTACT * (1.0 + 1.65 * (1.0 - smoothstep(0.1, 0.6, relief))); }

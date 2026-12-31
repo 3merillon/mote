@@ -19,7 +19,8 @@ const called = (keys: readonly Key[]): string => keys.map((k) => KEYS[k]).join('
 
 /** Which way the keys mean, as anybody would say it who looks along the gaze: length one, or none. */
 export function meant(camera: Camera, keys: readonly Key[]): Vec3 {
-    const up = unit(camera.eye), { ahead } = camera.view(), right = unit(cross(ahead, up));
+    // In free flight up is the camera's own.
+    const view = camera.view(), up = camera.free ? view.up : unit(camera.eye), { ahead } = view, right = unit(cross(ahead, up));
     const ways: Partial<Record<Key, Vec3>> = { KeyW: ahead, KeyS: along(ahead, -1, up, 0), KeyD: right, KeyA: along(right, -1, up, 0), Space: up, KeyC: along(up, -1, up, 0) };
     return unit(keys.reduce<Vec3>((sum, k) => along(sum, 1, ways[k] ?? [0, 0, 0], 1), [0, 0, 0]));
 }

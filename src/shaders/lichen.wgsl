@@ -108,15 +108,20 @@ fn with_crusts(stone: vec3f, bears: vec3f, old: f32, l: Lichen) -> vec3f {
     return mix(mix(near,brights,share.y),flake,l.shown.y);
 }
 
+// What raises a tuft: the waves of the bright crusts, of the grey ones, the speck and the grain. `turf.wgsl` counts with the same.
+const TUFT_WAVES = vec4f(0.56, -0.32, 0.35, 0.24);
+const TUFT_LIGHT = vec3f(0.74, 0.63, 0.44);
+const TUFTS_IN_MEADOW = 0.28;
+fn tufts_show(h: f32) -> vec2f { return 0.32 * kept(0.98, h) + 0.40 * kept(0.47, h) + 0.28 * kept(0.21, h); }
 // Shaded moss pillows, tiny lighter shoot tips and bare creases. Both present and parent
 // reuse the existing filtered grains. The broad colour survives when the detail disappears.
 fn moss_on(colour: vec3f, l: Lichen, grain: f32, meadow: f32) -> vec3f {
     // Each band inherits its own footprint filter from the surface grains.
     // Keep the octave means neutral, especially across a continuous meadow.
-    let tuft = 0.32*kept(0.98,l.h).x + 0.40*kept(0.47,l.h).x + 0.28*kept(0.21,l.h).x;
+    let tuft = tufts_show(l.h).x;
     if (tuft <= 0.0) { return colour; }
-    let raised = smoothstep(-0.83,0.83,0.56*l.a-0.32*l.b+0.24*grain+0.35*l.speck) - 0.5;
+    let raised = smoothstep(-0.83,0.83,dot(TUFT_WAVES,vec4f(l.a,l.b,l.speck,grain))) - 0.5;
     let tips = kept(0.023,l.h).x*(smoothstep(-0.48,0.48,l.speck+0.10*l.a)-0.5);
-    let light = vec3f(0.74,0.63,0.44)*raised*tuft + vec3f(0.36,0.26,0.08)*tips;
-    return colour * (1.0 + light * mix(1.0,0.28,meadow));
+    let light = TUFT_LIGHT*raised*tuft + vec3f(0.36,0.26,0.08)*tips;
+    return colour * (1.0 + light * mix(1.0,TUFTS_IN_MEADOW,meadow));
 }

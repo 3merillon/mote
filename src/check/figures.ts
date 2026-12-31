@@ -15,5 +15,6 @@ function room(wgsl: string, struct: string, list: string): number {
 export const NUMBER = constant(COMMON, 'NUMBER');
 /** Metres to one step of the whole numbers that places are kept in. */
 export const STEP = constant(shaderText('field'), 'STEP');
-/** `List`, stones.wgsl: the job, then the stones. */
-export const LIST_BYTES = structLayout(shaderText('forest'), 'Job').size + 16 + structLayout(shaderText('stones'), 'Stone').size * room(shaderText('stones'), 'List', 'stones');
+/** `List`, stones.wgsl: the job, then the stones, then what was dug out there or put in. */
+export const LIST_BYTES = structLayout(shaderText('forest'), 'Job').size + 16 + structLayout(shaderText('stones'), 'Stone').size * room(shaderText('stones'), 'List', 'stones')
+    + 16 + structLayout(shaderText('edits'), 'Edit').size * room(shaderText('stones'), 'List', 'shapes');

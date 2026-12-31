@@ -60,7 +60,7 @@ struct Place {
     snow   : vec2f,     // how cold it is: `snow_on`, field.wgsl
     alpine : vec2f,     // too high or too deep for moss
     abyss : vec2f,      // shelf sediment gives way to dark silt
-    province : f32, climate : f32, strata : f32,
+    province : vec2f, climate : vec2f, strata : vec2f,
     bedded : vec2f,
     lime   : vec2f,     // of folded beds, how much is lime and not slate
     contact : vec2f,    // how wide the lines between rocks are
@@ -70,6 +70,7 @@ struct Place {
     gravel : Gravel,    // which is this (gravel.wgsl)
     bare   : f32,       // how much of the ground is bare rock on the whole
     steep  : vec2f,     // are cells small enough to show each side of a rise?
+    slopes : vec2f,     // and how steep the ground is that they do not show: `unseen_in`, field.wgsl
     beds   : vec2f,     // layers in the rock, dark to light, -1 to 1
     rust   : vec2f,     // and where it is stained
     moss   : vec2f,     // light or dark
@@ -86,14 +87,18 @@ struct Place {
     grit   : vec2f,
     fans   : vec2f,     // how much of it is a fan of rubble (rocks.wgsl)
     clay   : Clay,      // dried mud (pans.wgsl)
+    fresh  : vec2f,     // where somebody has dug, or put ground there (cuts.wgsl), and how much of that is soil
+    earth  : vec2f,
+    tied : Tied,    // what turf and its light have in common that does not show (turf.wgsl)
 }
 
 // The same place with the parent's numbers first: so one piece of a program does for both, one after the other. All parts are named, for one left out would go unseen.
 fn for_parent(p: Place) -> Place {
-    return Place(p.up, p.relief, p.dry, p.sand, p.sanded.yx, p.deep, p.meadow.yx, p.snow.yx, p.alpine.yx, p.abyss.yx, p.province, p.climate, p.strata, p.bedded.yx, p.lime.yx, p.contact.yx, p.mixed.yx, p.rock.yx, p.crops.yx,
+    return Place(p.up, p.relief, p.dry, p.sand, p.sanded.yx, p.deep, p.meadow.yx, p.snow.yx, p.alpine.yx, p.abyss.yx, p.province.yx, p.climate.yx, p.strata.yx, p.bedded.yx, p.lime.yx, p.contact.yx, p.mixed.yx, p.rock.yx, p.crops.yx,
         Gravel(p.gravel.tone.yx, p.gravel.gap.yx), p.bare,
-        p.steep.yx, p.beds.yx, p.rust.yx, p.moss.yx, p.grain.yx, p.speck.yx, p.wander.yx, p.tone.yx, p.seam.yx, array<Lichen, 2>(p.lichen[1], p.lichen[0]), p.tongue.yx,
-        p.clump.yx, p.loose.yx, p.shard.yx, p.grit.yx, p.fans.yx, Clay(p.clay.share.yx, p.clay.light.yx, p.clay.level));
+        p.steep.yx, p.slopes.yx, p.beds.yx, p.rust.yx, p.moss.yx, p.grain.yx, p.speck.yx, p.wander.yx, p.tone.yx, p.seam.yx, array<Lichen, 2>(p.lichen[1], p.lichen[0]), p.tongue.yx,
+        p.clump.yx, p.loose.yx, p.shard.yx, p.grit.yx, p.fans.yx, Clay(p.clay.share.yx, p.clay.light.yx, p.clay.level), p.fresh.yx, p.earth.yx,
+        Tied(p.tied.grain.yx, p.tied.tufts.yx, p.tied.tint.yx, p.tied.both.yx));
 }
 
 // Of the rock at the spot, for cells of h: `Lies` for the splat and for its parent. Where a wave is too short to show, there is as much of
@@ -103,26 +108,28 @@ fn lies_in(p: Place, k: u32) -> Lies {
     // of the splat get the same fields, each filtered for its own footprint.
     let wave = p.wander[k]*R.rule.frayed;
     let carried = p.mixed[k];
-    return Lies(p.province + 0.032*wave + carried, p.bedded[k], p.lime[k],
-        p.contact[k], p.climate - 0.106*wave + 1.38*carried);
+    return Lies(p.province[k] + 0.032*wave + carried, p.bedded[k], p.lime[k],
+        p.contact[k], p.climate[k] - 0.106*wave + 1.38*carried);
 }
 fn contact_of(h: f32, relief: f32) -> vec2f { return contact_on(relief) + 0.019 * (1.0 - kept(384.0, h)) + 0.072 * (1.0 - kept(4096.0, h)) + 0.20 * (1.0 - kept(32768.0, h)) + 0.35 * (1.0 - kept(131072.0, h)); }
-fn bedded_in(kind: vec3f, h: f32) -> vec2f { return mix(vec2f(BEDDED_MEAN), vec2f(bedded_of(kind)), 0.54*kept(640.0,h) + 0.46*kept(2048.0,h)); }
+// Of a large cell only its kind on the whole is known (`kind_seen`, field.wgsl), and these two hang on it almost in a straight line. In a row they are how much there is in the cell and in its parent's, and `elder` is what the parent knows of the kind.
+fn bedded_in(kind: vec3f, elder: vec3f, h: f32) -> vec2f { return select(vec2f(bedded_of(kind), bedded_of(elder)), 0.21 + 0.78 * vec2f(kind.x, elder.x), vec2f(h, 2.0 * h) > vec2f(PART_SEEN)); }
+fn lime_on_the_whole(kind: vec3f, elder: vec3f, h: f32) -> vec2f { return select(vec2f(lime_mean(kind), lime_mean(elder)), 0.456 + 0.178 * vec2f(kind.x, elder.x), vec2f(h, 2.0 * h) > vec2f(PART_SEEN)); }
 // `bent`: metres, how far other waves than the folds' bend the line. Each by less than it is long: bent by 90 m in waves of 16 m, as it was once,
 // a line folds back on itself, and there is no line any more but islands of one rock in the other.
-fn lime_in(province: f32, kind: vec3f, deep: f32, bent: vec2f, level: f32, h: f32) -> vec2f {
+fn lime_in(province: vec2f, kind: vec3f, elder: vec3f, relief: f32, deep: f32, bent: vec2f, level: f32, h: f32, through: vec2f) -> vec2f {
     // Asked for where there are folded beds only.
-    if (h < 512.0 && (province < R.rule.borders.y - 0.26 || province > R.rule.borders.z + 0.26)) { return vec2f(0.5); }
-    let keep = kept(LIME_SHOWS, h);
-    let mean = mix(vec2f(0.5), vec2f(lime_mean(kind)), kept(2048.0, h));
+    if (h < 512.0 && all((province < vec2f(R.rule.borders.y - 0.26)) | (province > vec2f(R.rule.borders.z + 0.26)))) { return vec2f(0.5); }
+    // Of the folds the longest must show. And in low country a band is no more than a hint: what lies on the rock there comes from far around, and whole ones drew lines over the plains like those of a map.
+    let keep = beds_left(TURNS, through) * kept(4096.0, h) * mix(0.28, 1.0, smoothstep(0.1, 0.6, relief));
+    let mean = lime_on_the_whole(kind, elder, h);
     if (keep.x <= 0.0) { return mean; }
     let soft = mix(0.115, SMEARED, smoothstep(0.70, 0.95, level));
     let own = lime_at(deep + bent.x, kind, soft);
     var parent = own;
-    if (h > 0.12) { parent = lime_at(deep + bent.y, kind, soft); }
-    return mix(mean, vec2f(own, parent), keep*(0.28+0.72*kept(96.0,h)));
+    if (h > 0.12) { parent = lime_at(deep + bent.y, elder, soft); }
+    return mix(mean, vec2f(own, parent), keep);
 }
-const LIME_SHOWS = 512.0;       // metres: `kept`. What a band of them is wide on a hillside
 
 // How much of the ground sand covers. Its two waves are 1000 and 65 km long, and where they alone drew the edge a desert seen from orbit was a heap of round worms. So
 // the waves that make one stretch of land differ from the next, from 16 km down, push that edge to and fro. Those of them that these cells cannot show make it softer instead, by as much
@@ -137,8 +144,9 @@ fn sanded_in(arid: f32, wander: vec2f, h: f32) -> vec2f {
 }
 const SAND_WANDERS = 0.29;
 // The rest of a place, from what the waves came to. `highs`: how high the ground lies at the spot, in metres, for the splat and for its parent (`high_in`, field.wgsl). Not the spot itself, which may
-// miss the ground by a part of its cell: from orbit that is kilometres, and such splats shone white, in dotted rings where bricks meet.
-fn place_of(s: Spot, h: f32, land: Land, highs: vec2f, n: vec3f, g: Grains, waves: f32, rock: vec2f, moss: vec2f, beds: Beds) -> Place {
+// miss the ground by a part of its cell: from orbit that is kilometres, and such splats shone white, in dotted rings where bricks meet. `elder`: the kind of rock as its parent knows it. That is another only at the two sizes of
+// cells where more of it comes into sight (`kind_seen`), and with the whole place worked out twice for those, every brick of any size took a tenth longer to make.
+fn place_of(s: Spot, h: f32, land: Land, elder: vec3f, highs: vec2f, n: vec3f, g: Grains, waves: f32, rock: vec2f, moss: vec2f, beds: Beds) -> Place {
     var r : Place;
     r.up = normalize(metres(s));
     r.relief = land.relief;
@@ -157,14 +165,15 @@ fn place_of(s: Spot, h: f32, land: Land, highs: vec2f, n: vec3f, g: Grains, wave
     // structural soil depth unchanged for the stone and footing decisions.
     let broad = 1.0-kept(2048.0,h);
     let spread = vec2f(0.16) + 0.14*broad;
-    let water = 0.092*g.wander - 0.042*land.kind.y + 0.087*g.crust_a;
-    // Apply to both footprints so the deposit is continuous through a slide.
-    let footprint = vec2f(h,2.0*h);
-    let spread_h = sqrt(vec2f(31.0*31.0) + 0.25*footprint*footprint);
+    let water = 0.092*g.wander - 0.042*vec2f(land.kind.y, elder.y) + 0.087*g.crust_a;
+    // How far the ground lies above and below these heights within a cell, and how steep it is there, for both. By the width of the cells alone each coast was as high as a cell is wide,
+    // and in cells of 8 km the plains were two fifths sea floor.
+    let spread_h = beds.hidden.metres;
+    r.slopes = beds.hidden.slopes;
     // The roots cross datum at a steep angle. The narrow beach mask would
     // draw a single contour across them. Spread the soil into the silt in
     // uneven pockets here, while leaving the coast beyond the roots alone.
-    var fringe = spread_h;
+    var fringe = 31.0;
     var rise = highs+19.5+7.0*g.wander;
 //! tree-begin
     if (dot(r.up,TREE_UP)>0.99994) {
@@ -174,31 +183,31 @@ fn place_of(s: Spot, h: f32, land: Land, highs: vec2f, n: vec3f, g: Grains, wave
         rise += roots*(580.0*g.wander+285.0*g.crust_a-95.0);
     }
 //! tree-end
-    let seafloor = 1.0-smoothstep(-fringe,fringe,rise);
-    r.abyss = 1.0-smoothstep(-2180.0-spread_h,-180.0+spread_h,highs+130.0*g.wander);
-    r.beds *= 1.0-0.55*r.abyss*(1.0-kept(90.0,h));
+    let seafloor = 1.0-eased(-fringe,fringe,rise,spread_h);
+    r.abyss = 1.0-eased(-2211.0,-149.0,highs+130.0*g.wander,spread_h);
     r.meadow = (1.0-seafloor) * (1.0-smoothstep(0.35,0.89,land.relief)) *
         (1.0-smoothstep(-0.04-spread,-0.04+spread,vec2f(land.arid)-water));
     // Tree line follows the valleys. Drainage offsets the turf limit at both
     // footprints, while the local surface normal keeps cliff faces bare.
-    let pasture = upland_soil(land.relief,land.arid,highs-1080.0*water-260.0*land.kind.y);
+    let pasture = upland_soil(land.relief,land.arid,highs-1080.0*water-260.0*vec2f(land.kind.y, elder.y),spread_h);
     r.meadow = max(r.meadow, (1.0-seafloor)*pasture*
         (0.77+0.23*smoothstep(vec2f(-0.14),vec2f(0.09),water-0.38*land.arid)));
     let lies = 1.0 - 0.8 * land.relief;
     r.sand = lies * r.dry;
     // Where soil lies deep enough for a meadow no sand does: green country a day's walk from a desert was one half dunes.
     r.sanded = lies * sanded_in(land.arid, g.wander, h) * (1.0 - R.rule.meadows * r.meadow);
-    r.province = province_of(land.province, land.relief, r.dry, land.kind);
-    r.strata = layered(land.kind);
-    r.climate = district(land.relief,land.arid,land.kind,r.province);
-    let exposed = headland_share(land.relief,r.province,r.climate);
-    let cliff = exposed * (1.0-smoothstep(vec2f(38.0),190.0+spread_h,abs(highs)));
+    r.province = vec2f(province_of(land.province, land.relief, r.dry, land.kind), province_of(land.province, land.relief, r.dry, elder));
+    r.strata = vec2f(layered(land.kind), layered(elder));
+    r.climate = vec2f(district(land.relief,land.arid,land.kind,r.province.x), district(land.relief,land.arid,elder,r.province.y));
+    let exposed = vec2f(headland_share(land.relief,r.province.x,r.climate.x), headland_share(land.relief,r.province.y,r.climate.y));
+    let cliff = exposed * max(eased(-221.0,-38.0,highs,spread_h)-eased(38.0,221.0,highs,spread_h),vec2f(0.0));
     let bank = clamp(0.86+0.26*g.wander,vec2f(0.54),vec2f(1.0));
     r.sanded = mix(r.sanded,bank,seafloor)*(1.0-0.85*cliff);
     r.snow = vec2f(climate_height(r.up, highs.x), climate_height(r.up, highs.y)) / 3200.0 + polar_at(r.up);       // `snow_on`, for both
-    r.alpine = max(seafloor,smoothstep(vec2f(1300.0), vec2f(2600.0), highs));
+    r.alpine = max(seafloor,eased(1300.0,2600.0,highs,spread_h));
 
     let unseen = unseen_of(h);
+    r.tied = tied_in(h);
     // Their pieces lie mixed where they are loose. On a wall rock is in its place, and one bed is of this kind and the next of that: there it was the hide of a giraffe.
     let level = dot(n, r.up);
     let loose = vec2f(1.0 / (ONE_WAVE * A_ALL)) * g.crust_a;
@@ -210,8 +219,8 @@ fn place_of(s: Spot, h: f32, land: Land, highs: vec2f, n: vec3f, g: Grains, wave
     r.tongue = tongues_at(s, h, n, r.up);
     // A rock's rubble lies below it, over the next one: there the line reaches down in fingers.
     let bent = R.rule.frayed * (60.0 * g.wander + 9.0 * beds.blotch) + 9.0 * max(r.tongue, vec2f(0.0));
-    let bedded = bedded_in(land.kind, h);
-    let lime = lime_in(r.province, land.kind, beds.deep, bent, level, h);
+    let bedded = bedded_in(land.kind, elder, h);
+    let lime = lime_in(r.province, land.kind, elder, land.relief, beds.deep, bent, level, h, beds.hidden.through);
     for (var k = 0u; k < 2u; k++) {
         r.bedded[k] = mix(bedded[k], lies_where(bedded[k], 0.55*z[k] + 1.35*g.wander[k] + 0.7*r.tongue[k], unseen.a[k]), 0.46);
         r.lime[k] = mix(lime[k], lies_where(lime[k], 0.64*z[k] - 1.3*g.wander[k] + 0.51*r.tongue[k], unseen.a[k]), 0.46);
@@ -266,7 +275,9 @@ fn land_at(s: Spot) -> Land { return Land(relief_at(s), arid_of(s, vec2f(noise_i
 fn place_at(s: Spot, h: f32, high: f32, n: vec3f) -> Place {
     let land = land_at(s);
     let waves = rock_waves(s, land);
-    return place_of(s, h, land, vec2f(high), n, grain_at(s, h, land), waves, bareness_at(waves, h, land), moss_at(s, h, land), beds_at(s, high, land, h));
+    let level = dot(n, normalize(metres(s)));
+    let beds = beds_at(s, high, land, h, hides(land.relief, vec2f(high), sqrt(max(1.0 - level * level, 0.0)), h));
+    return place_of(s, h, land, land.kind, vec2f(high), n, grain_at(s, h, land), waves, bareness_at(waves, h, land), moss_at(s, h, land), beds);
 }
 
 // How old and fit for lichen its rock is: cool and damp places, neither drifted over by sand nor under snow, and faces that see the sky.
@@ -334,7 +345,7 @@ fn fossil_colour(base: vec3f, l: Lichen, slope: f32, grain: f32, p: Place) -> ve
     // A contact can carry iron pigment onto neighbouring ground. Only
     // the structural rock can grow a trunk. Use the same land before
     // surface mixing, level, palette and form as the main lift in landmark.
-    let rock = style_at(R.rule,p.climate,p.province,p.strata,BANDS_AT);
+    let rock = style_at(R.rule,p.climate.x,p.province.x,p.strata.x,BANDS_AT);
     let form = R.shapes[rock.kind].form;
     if ((form!=3u && form!=5u) || rock.much<=0.0) { return base; }
     let site = relic_at(ways_at_(l.spot),l.spot,form);
@@ -546,18 +557,19 @@ fn ancient_bark(l: Lichen, grain: f32, n: vec3f, base: vec3f) -> vec3f {
     return mix(base,relief,0.96*tree.w);
 }
 //! tree-end
-fn ground_colour(s: Place, stuff: Stuff, n: vec3f, k: u32) -> vec3f {
+// `level`: how the ground faces there, 1 for up.
+fn ground_colour(s: Place, stuff: Stuff, n: vec3f, level: f32, k: u32) -> vec3f {
     let grain = s.grain[k] + 0.22 * s.tongue[k];
-    let level = dot(n, s.up);
     // In rubble all that marks a rock lies mixed, piece by piece, and what fell lately has neither gone grey nor grown a crust.
     let whole_ = 1.0 - s.fans[k];
+    let old = 1.0 - s.fresh[k];
     let loose = R.rule.gravel * (1.0 - whole_ * s.crops[k]) * smoothstep(0.58, 0.80, level);         // on anything steeper nothing stays
     let pieces = 0.75 * loose * s.gravel.tone[k];
     let gaps = (1.0 - loose * s.gravel.gap[k]) / (1.0 - loose * GAPS);         // no darker on the whole than ground without them
-    let tone = whole_ * (0.95 * s.beds[k] + stuff.marks * s.tone[k]) + pieces + (0.70 + 1.3 * s.fans[k]) * grain + stuff.speckle * s.speck[k] + FRESH * s.fans[k];
-    var stone = with_crusts(rock_colour(stuff, tone, whole_ * s.rust[k] + 0.8 * grain), stuff.crust, whole_ * lichen_there(s, k, level) * mix(0.34, 0.80, s.crops[k] * smoothstep(0.03, 0.22, 1.0 - level)), s.lichen[k]);
+    let tone = whole_ * (0.95 * s.beds[k] + stuff.marks * s.tone[k]) + pieces + (0.70 + 1.3 * s.fans[k]) * grain + stuff.speckle * s.speck[k] + FRESH * (s.fans[k] + 0.6 * (1.0 - old));
+    var stone = with_crusts(rock_colour(stuff, tone, whole_ * s.rust[k] + 0.8 * grain), stuff.crust, whole_ * old * lichen_there(s, k, level) * mix(0.34, 0.80, s.crops[k] * smoothstep(0.03, 0.22, 1.0 - level)), s.lichen[k]);
     // What lies open to the sky goes grey, whatever it was: algae darken lime, and dust and lichen make lava pale. Walls keep their colour.
-    stone = mix(stone, PATINA * (1.0 + 0.5 * tone), R.rule.patina * (1.0 - 0.84*stuff.ferric) * (0.2 + 0.8 * whole_) * smoothstep(0.70, 0.93, level));
+    stone = mix(stone, PATINA * (1.0 + 0.5 * tone), old * R.rule.patina * (1.0 - 0.84*stuff.ferric) * (0.2 + 0.8 * whole_) * smoothstep(0.70, 0.93, level));
     stone *= (1.0 - whole_ * stuff.joints * s.seam[k]) * gaps;
     // Close by a coarse rock is not one colour, but the feldspar in it is pink and the quartz a cold grey: as much one way as the other, so from further off it keeps its colour.
     let grown = kept(CRYSTAL_SHOWS, s.lichen[k].h).x;
@@ -575,8 +587,9 @@ fn ground_colour(s: Place, stuff: Stuff, n: vec3f, k: u32) -> vec3f {
     let rich = R.rule.meadows * s.meadow[k];
     let dry = clamp(0.5 + 0.8 * s.wander[k] + 0.12 * s.clump[k], 0.0, 1.0);
     let sward = mix(vec3f(0.034, 0.098, 0.026), vec3f(0.103, 0.174, 0.042), 0.45 * s.moss[k] + 0.55 * dry);
-    let moss = mix(mix(vec3f(0.085, 0.130, 0.035), vec3f(0.175, 0.190, 0.060), s.moss[k]), sward, rich) * (1.0 + 0.7 * grain);
-    let has = ground_shares(s, level, k);
+    let turf = mix(mix(vec3f(0.085, 0.130, 0.035), vec3f(0.175, 0.190, 0.060), s.moss[k]), sward, rich);
+    let moss = turf * (1.0 + 0.7 * grain);
+    let has = mix(ground_shares(s, level, k), vec2f(0.0, 1.0 - s.earth[k]), s.fresh[k]);
     if (stuff.ferric > 0.0) {
         stone = mix(stone, oxidised(stone,s.lichen[k],grain), stuff.ferric);
     }
@@ -585,14 +598,19 @@ fn ground_colour(s: Place, stuff: Stuff, n: vec3f, k: u32) -> vec3f {
     let deposit = mix(0.62*stone + 0.38*stuff.turf.xyz*(1.0 + 0.64*grain),
                       stone * vec3f(0.83,0.69,0.61), stuff.ferric);
     let cushion = moss_on(moss, s.lichen[k], grain, rich);
-    let ground = has.y * stone + has.x * mix(cushion,deposit,thin) + (1.0-has.x-has.y)*soil;
+    // And what a coarse cell owes to waves it does not show: where turf stands they make it brighter than it is on the whole, and the soil between darker (turf.wgsl).
+    let tufted = TUFT_LIGHT * mix(1.0, TUFTS_IN_MEADOW, rich);
+    let more = rises_by(has.x, s.loose[k]);
+    let owed = turf * (more * (0.7 * s.tied.grain[k] + tufted * s.tied.tufts[k]) + has.x * 0.7 * tufted * s.tied.both[k])
+        + more * mix(s.tied.tint[k] * vec3f(0.090, 0.060, 0.025), (0.45 * s.tied.tint[k] + 0.55 * 0.12 * s.loose[k] * s.loose[k]) * vec3f(0.069, 0.076, 0.016), rich);
+    let ground = has.y * stone + has.x * mix(cushion,deposit,thin) + (1.0-has.x-has.y)*soil * (1.0 - 0.6 * s.tied.grain[k] * more / max(1.0 - has.x, 0.02)) + (1.0 - thin) * owed;
     let own = mix(vec3f(0.41,0.323,0.216), mix(stuff.light,stuff.stain,0.35),R.rule.taint);
     // Clay is what was finest in it: paler, less red, and without its grain. It lies as flat as the water it came in.
     let clay = s.clay.share[k] * smoothstep(s.clay.level.x, s.clay.level.y, level + 0.05 * grain);
     let sand = mix(own * (1.0 + 0.25 * grain), mix(own, vec3f(0.44, 0.37, 0.27), 0.65) * (1.0 + 0.06 * grain) * s.clay.light[k], clay);
-    let depth = s.abyss[k];
+    let depth = s.abyss[k] * old;
     let silt = mix(sand, (0.22*stone+vec3f(0.066,0.062,0.059))*(1.0+0.38*grain+0.17*s.wander[k]),depth);
-    let sediment = s.sanded[k] * smoothstep(0.55+0.22*depth, 0.80+0.16*depth, level);
+    let sediment = s.sanded[k] * old * smoothstep(0.55+0.22*depth, 0.80+0.16*depth, level);
     var colour = mix(mix(ground,stone,0.83*depth),silt,sediment);
     if (stuff.ferric+stuff.fossil>0.0 && s.lichen[k].h<20.0) {
         colour = fossil_colour(colour,s.lichen[k],level,grain,s);
@@ -603,11 +621,5 @@ fn ground_colour(s: Place, stuff: Stuff, n: vec3f, k: u32) -> vec3f {
         colour = stained_earth(s.lichen[k],grain,colour);
     }
 //! tree-end
-    // The larger the footprint, the more weathered debris and soil share its colour.
-    // The colour of distant debris is an average over several scales. A
-    // one-octave cutoff bleached the blue channel in a ring at 32 and 256 m.
-    let h = s.lichen[k].h;
-    let haze = 0.18*h/(h+45.0) + 0.24*h/(h+520.0);
-    let grey = dot(colour,vec3f(0.28,0.59,0.13));
-    return clamp(mix(colour,grey*vec3f(1.09,0.99,0.88),haze),vec3f(0.0),vec3f(1.0));
+    return clamp(colour,vec3f(0.0),vec3f(1.0));
 }

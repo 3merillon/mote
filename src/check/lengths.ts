@@ -3,7 +3,7 @@
  * places is waited for twice. Nothing shows that but the wait: no picture changes and no test fails. This counts it from the text alone, so it needs neither a card nor a browser.
  * What is left out by a constant (`if (LEAF)`) counts here all the same, for that is only known to the compiler.
  */
-import { compileTierOf, pickNextCompile, shaderWeight } from '../gpu/programs.ts';
+import { compileTierOf, pickNextCompile, secondsOf, type Purpose } from '../gpu/programs.ts';
 import type { Check } from './hands.ts';
 
 const FILES = import.meta.glob<string>('../shaders/*.wgsl', { query: '?raw', import: 'default', eager: true });
@@ -53,16 +53,14 @@ export async function lengthChecks(check: Check): Promise<void> {
         return `${all.length} programs, the longest ${all.slice(0, 3).map((p) => `${p.program} with ${p.words} words`).join(', ')}; the most that is called more than once is ${say(worst[0]!)}`;
     });
 
-    await check('Programs wait in tiers of ground-making and drawing, longest first in each', async () => {
-        const queue = [
-            { name: 'empty', tier: compileTierOf(undefined), weight: shaderWeight('empty') },
-            { name: 'splat', tier: compileTierOf(undefined), weight: shaderWeight('splat') },
-            { name: 'feet', tier: compileTierOf('build'), weight: shaderWeight('feet') },
-            { name: 'refine', tier: compileTierOf('build'), weight: shaderWeight('refine') },
-        ];
+    await check('Programs wait in tiers of ground-making, drawing and digging, longest first in each, and the giants before all', async () => {
+        const queue = (['empty picture', 'shade picture', 'edit-find digging', 'feet ground', 'refine ground', 'emit.splats digging'] as const).map((line) => {
+            const [name, purpose] = line.split(' ') as [string, Purpose], weight = secondsOf(name);
+            return { name, tier: compileTierOf(purpose, weight), weight };
+        });
         const order: string[] = [];
         while (queue.length > 0) order.push(pickNextCompile(queue)!.name);
-        const expected = ['refine', 'feet', 'splat', 'empty'];
+        const expected = ['emit.splats', 'refine', 'feet', 'shade', 'empty', 'edit-find'];
         if (order.join(',') !== expected.join(',')) throw new Error(`wrong compile order: ${order.join(' -> ')}`);
         return order.join(' -> ');
     });

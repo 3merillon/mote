@@ -10,8 +10,10 @@ const TREE_EAST = vec3f(0,0,1);
 const TREE_ORIGIN = vec3i(1630976000,0,0);
 fn tree_local(v: vec3f) -> vec3f { return vec3f(dot(v,TREE_UP),dot(v,TREE_NORTH),dot(v,TREE_EAST)); }
 fn near_tree_grid(at: vec3i) -> bool {
-    return all(abs(vec3f(at)-vec3f(TREE_ORIGIN))<vec3f(54000000.0));
+    return all(abs(vec3f(at)-vec3f(TREE_ORIGIN))<vec3f(TREE_GRID));
 }
+const TREE_GRID = 54000000.0;
+const WOOD_TO = 13u;        // the last level that works out where the wood is: refine.wgsl
 
 struct Frame {
     eye_at  : vec3i,    // where the eye is: whole steps of `unit` metres from the world's middle
@@ -42,12 +44,12 @@ struct Frame {
     turn    : u32,      // counts frames
     course  : vec3f,    // level direction of travel, for the rays that look along the way
     arc     : f32,      // how fast it goes round the world, radians a second
+    straight : f32,     // or straight on along `course`, metres a second: deep inside the world there is nothing to go round
     speed   : vec3f,    // the eye's, metres a second
     clock   : u32,      // counts frames in which the eye moved
     rise    : f32,      // how fast it climbs, metres a second
     budget  : u32,      // families of bricks made in a frame
     haze    : f32,      // dust in the air, times what is usual
-    charts_from : u32,  // level of the smallest chart: chart.wgsl
     high    : f32,      // the eye above the sea, kilometres
     haze_near : f32,    // the stretch the haze is worked out for, kilometres from the eye
     haze_far : f32,
@@ -55,10 +57,6 @@ struct Frame {
     bounce  : f32,      // light thrown back by the ground, times what is true
     shift   : vec2f,    // the picture is moved by under a pixel each frame, for the upscaler: pixels
     chunks  : u32,      // the scene's chunks of 64 splats: where the second part of a shared store begins
-    // Of the charts, a bit for each: reading a record by its index costs as much as a sample of a picture.
-    suns_held : u32,    // of the land: there is one
-    suns_two  : u32,    // the one before is still there, going out
-    suns_due  : u32,    // drawn anew in this frame
     // The snow (snow.wgsl, src/world/snow.ts). Of two numbers the first is for the northern half of the world, the second for the southern.
     snow_deep : f32,    // metres that fall in the sixth part of a year. 0: there is no snow anywhere
     snow_date : vec2f,  // the time of year as an angle: 0 is the middle of winter
@@ -68,14 +66,38 @@ struct Frame {
     snow_glints : f32,  // how much it sparkles where the sun falls on it, times what is usual
     snow_swept : f32,   // how much of it the wind has taken off steep ground, times what is usual
     rock_breaks : f32,  // how much rock breaks into blocks, times what is usual: what large cells leave out of it goes by that (`unseen_walls`, snow-far.wgsl)
-    sun_wide : f32,     // the sun's radius seen from a distance of 1, as its shadows have it: SUN_WIDTH (chart.wgsl), times how soft they are wanted
+    sun_wide : f32,     // the sun's radius seen from a distance of 1, as its shadows have it: SUN_WIDTH (sun-map.wgsl), times how soft they are wanted
     wet     : f32,      // how wet the open ground is, 0 to 1: wet.wgsl
     // How light becomes a picture: tone.wgsl.
     tone    : f32,      // 1: along AgX, 0: along the curve before it
     punch   : f32,      // how much of the contrast and colour that AgX takes away is given back, 0 to 1
     open_   : f32,      // how far the darkest tones are lifted
     phase   : f32,      // how far the points along the feet's way are moved, in parts of the way to the next one
+    lamp    : f32,      // the lamp beside the eye: `lamplight`, shade.wgsl. 0: it is out
+    mark    : u32,      // on the numbers of all splats drawn with this record: which piece they are of (src/gpu/piece-view.ts). 0: the land
+    begins  : u32,      // the first level that shows any of it. 0 for the land
+    // Great holes, and heaps as great: balls, kilometres from the middle of the world, the largest first (src/world/great.ts). Of a heap the radius is below zero.
+    greats  : array<vec4f, 16>,
+    sinks   : array<vec4f, 64>,     // where the ground round them sinks or rises, also round those that are still to come: it is made before it is shown, and must know of them (`by_great`, emit.wgsl). Radii as they were cut
+    great_count : u32,  // so many there are. 0: nobody has dug one
+    sink_count : u32,
+    // The air by how much land there still is: `stuff` in air.wgsl uses it, src/world/gas.ts works it out.
+    air_land : f32,     // the share of the land that is there: 1 is all of it
+    air_tall : f32,     // how many times as tall as over a whole world the layer of air is,
+    air_much : f32,     // and how dense at the sea
+    air_sag : f32,      // kilometres under the sea to which it stays so
+    air_ball : f32,     // how much there is of the thin gas inside the world,
+    air_out : f32,      // and how far from the middle that ends, kilometres
+    air_top : f32,      // kilometres above the sea: here all of it ends
+    air_shade : f32,    // 0 to 1: how far it is known what rock hides of the sun inside the world: gas-shade.wgsl
+    air_turn : f32,     // 0 to 1: how far the shade in the gas has gone over from what it was before the land changed to what it is now,
+    air_was : f32,      // and how far it had on its way there when that began. Below 0: there was none, or the sun stands elsewhere
+    air_box : vec4f,    // the part of the screen that the ball of air takes up: corner and size, in parts of its width and height. The picture of what rock lets in (haze.wgsl) is laid over that
+    // How the cells lie that know what rock hides of the sun in the gas (gas-shade.wgsl): the axes across, up and towards the sun as they were made for, each over the size of all of them, and 0.5 to add
+    gas_sides : array<vec4f, 3>,
 }
+const MOST_GREAT = 16u;
+const MOST_SINKS = 64u;
 
 // Where the view's axis meets the picture, in pixels from its corner: the middle, moved by this frame's shift
 // (src/gpu/upscaler.ts). Every pass that goes between a pixel and a direction asks here, or the passes would draw
@@ -97,7 +119,8 @@ const COLOURED_BOUNCE  = 2048u; // what the ground throws back has the colour of
 
 // Splats are stored in chunks of 64. A splat's number is its chunk times 64 plus its place there.
 const CHUNK = 64u;
-const NUMBER = 0x7fffffffu;       // a splat's number in the picture, without the mark nearest32.wgsl puts on it
+const NUMBER = 0x0fffffffu;       // a splat's number in the picture, without the mark nearest32.wgsl puts on it, and without `Frame.mark`
+const MARK   = 0x30000000u;
 
 // No pass binds more than eight storage buffers, which every card offers, so things that are read together share a
 // store, each in a part of its own that starts at a fixed place. Where it lies by splat or chunk comes first, so the
@@ -105,11 +128,12 @@ const NUMBER = 0x7fffffffu;       // a splat's number in the picture, without th
 // The place store: where each splat lies (`pack_place`), from 0, then how its parent looked (`pack_elder`).
 fn elder_from(f: Frame) -> u32 { return f.chunks * CHUNK; }
 // The chunk table: the page of each chunk, from 0. The ground keeps two more parts after it: the chunks of each page,
-// eight a page, and its solid blocks, a bit for each, two words a page.
+// `PER_PAGE` for each, and its solid blocks, a bit for each, two words a page.
+const PER_PAGE = 16u;
 fn chunks_from(f: Frame) -> u32 { return f.chunks; }
-fn hull_from(f: Frame) -> u32 { return f.chunks + 8u * f.pages; }
+fn hull_from(f: Frame) -> u32 { return f.chunks + PER_PAGE * f.pages; }
 
-// A page is a patch of up to 512 splats in up to 8 chunks. The first part of any length covers it evenly.
+// A page is a patch of up to 1024 splats in up to `PER_PAGE` chunks. The first part of any length covers it evenly.
 struct Page {
     origin  : vec3i,    // corner of the cube that holds the page, in steps of Frame.unit
     size    : f32,      // edge of that cube, metres
@@ -119,10 +143,13 @@ struct Page {
     spread  : f32,      // sine of the widest angle between the axis and a normal in the page
     spacing : f32,      // metres between neighbours when every splat is drawn
     count   : u32,
-    owner   : u32,      // the thing it belongs to (low 24 bits), and in the top byte how urgently its rock strata ask for detail
+    owner   : u32,      // the thing it belongs to (low 21 bits), then `remade_of` in 3 bits, `bench` in 4 more, and in the top 4 how much detail it asks for (`worth_of`, forest.wgsl)
     uneven  : f32,      // how far its normals scatter: 0 for a plane
 }
-const OWNER_NODE = 0x00ffffffu;
+const OWNER_NODE = 0x001fffffu;
+// Whether somebody has dug in a brick or heaped something up, and how far such a shape carries the ground along that it does not touch: `height_seen`, field.wgsl. 0: nobody has.
+fn remade_of(owner: u32) -> f32 { let k = (owner >> 21u) & 7u; return f32((1u << k) >> 1u); }
+fn remade_word(sags: f32) -> u32 { return (1u + u32(clamp(ceil(log2(max(sags, 1.0))), 0.0, 6.0))) << 21u; }
 fn owner_of(p: Page) -> u32 { return p.owner & OWNER_NODE; }
 
 // From the eye to a place. The large numbers are taken from each other while they are whole, so nothing is lost.

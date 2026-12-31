@@ -87,7 +87,7 @@ fn pick(@builtin(global_invocation_id) id: vec3u) {
     let groups = (count + CHUNK - 1u) / CHUNK;
     let first = F.pages + atomicAdd(&drawing.work.batches, groups);
     for (var k = 0u; k < groups; k++) {
-        drawing.list[first + k] = pack_batch(index, table[chunks_from(F) + index * 8u + k], min(CHUNK, count - k * CHUNK));
+        drawing.list[first + k] = pack_batch(index, table[chunks_from(F) + index * PER_PAGE + k], min(CHUNK, count - k * CHUNK));
     }
 }
 

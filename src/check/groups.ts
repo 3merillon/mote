@@ -6,13 +6,16 @@ import { Camera, type Vec3 } from '../camera.ts';
 import { Renderer } from '../gpu/frame.ts';
 import { buildMarbles, marbleField } from '../scene/marbles.ts';
 import { along, unit } from '../vectors.ts';
-import { buildGround, RADIUS, roomOf } from '../world/ground.ts';
+import type { Gpu } from '../gpu/device.ts';
+import { buildGround, RADIUS, roomOf, type Ground } from '../world/ground.ts';
+import { Pieces, soundPiece } from '../world/pieces.ts';
 import { VISITS } from '../world/places.ts';
+import { packed } from '../world/shapes.ts';
 import type { Check } from './hands.ts';
 import { standIn, type StandIn } from './stand-in.ts';
 import { must } from './tools.ts';
 
-/** Startup, terrain, weather, resizing, pop meter and marbles. */
+/** Startup, terrain, weather, resizing, pop meter, digging, a piece that breaks out, and marbles. */
 async function everything(card: StandIn): Promise<void> {
     const { gpu, target } = card, renderer = new Renderer(gpu, 'bgra8unorm'), camera = new Camera(), { look } = renderer;
     const place = VISITS.granite, up = unit(place.at), aside: Vec3 = [-up[2], 0, up[0]];
@@ -24,7 +27,7 @@ async function everything(card: StandIn): Promise<void> {
             camera.look(eye(), eye().map((v, k) => v + aside[k]! - 0.3 * up[k]!) as Vec3);
             renderer.feet = { at: eye(), down: up.map((v) => -v) as Vec3, course: aside, arc: pace / RADIUS };
             renderer.frame(camera.view(), onto);
-            for (let k = 0; k < 9; k++) await Promise.resolve();         // what was asked for has come
+            await new Promise((done) => { setTimeout(done); });         // what was asked for has come
         }
     };
     camera.round = renderer.round = true;
@@ -55,6 +58,21 @@ async function everything(card: StandIn): Promise<void> {
     look.plain = false;
     look.upscale = true;
     await frames(2, 3);
+    renderer.bite.timber = ground.timber;
+    // Straight ahead: what is out of view is not drawn.
+    renderer.bite.mark = { at: eye().map((v, k) => v + 300 * aside[k]! - 90 * up[k]!) as Vec3, radius: 40, kind: 0, first: 0, seed: 1, doing: 'dig' };
+    renderer.glow.works = [{ at: renderer.bite.mark.at, to: [0, 0, 0], radius: 40, end: 40, digs: true, since: performance.now(), done: 0 }];
+    await digging(gpu, renderer, ground, eye, () => frames(1, 0));
+    renderer.bite.mark = null;
+    renderer.glow.works = [];
+    // A stone on its way: its line, and where it will hit.
+    await renderer.tools();
+    renderer.lines.all = [{ from: eye(), to: [0, 0, 0], sure: 0, sureTo: 1, wide: 2 }];
+    let met = 0;
+    must(renderer.strikes.ask([{ from: eye(), way: up.map((v) => -v) as Vec3, last: 1e6, wide: 10, far: 10, up, side: aside }], (all) => { met = all.length; }), 'nobody may ask where a stone falls');
+    await frames(8, 0);
+    must(met === 1, 'whoever asks where a stone falls hears nothing');
+    renderer.lines.all = [];
     const marbles = await buildMarbles(gpu, marbleField(20000));
     camera.round = renderer.round = false;
     await renderer.setScene(marbles);
@@ -63,6 +81,74 @@ async function everything(card: StandIn): Promise<void> {
     renderer.feet = null;
     for (let i = 0; i < 3; i++) renderer.frame(camera.view(), target.createView());
     marbles.destroy();
+}
+
+/** The ground is dug, a piece breaks out of it, is dug in itself, goes back and comes again; and a long list of holes is tidied and thinned out. The pretended card says nothing of new ground, so it is said for it. */
+async function digging(gpu: Gpu, renderer: Renderer, ground: Ground, eye: () => Vec3, frame: () => Promise<void>): Promise<void> {
+    const { edits } = ground, pieces = new Pieces(gpu, renderer, ground), at = (deep: number): Vec3 => { const p = eye(), l = Math.hypot(...p); return p.map((v) => v * (1 - (300 + deep) / l)) as Vec3; };
+    const until = async (what: string, done: () => boolean, most = 200): Promise<void> => {
+        for (let k = 0; k < most; k++) {
+            if (done()) return;
+            for (const world of [edits, ...pieces.dug]) for (let stamp = 1; stamp < 80; stamp++) world.hear(stamp << 20);
+            pieces.step(1 / 60, eye(), [0, 0, 1]);
+            await frame();
+            edits.done();
+        }
+        throw new Error(`${what} never came${pieces.trouble && `: ${pieces.trouble}`}`);
+    };
+    edits.add([{ at: at(0), radius: 3 }, { at: at(1), radius: 2, ground: true }]);
+    await until('a hole', () => !edits.busy);
+    must(edits.closing(at(1)) === 0, 'ground that came long ago lifts whoever is there');
+    // Two at work at a time, as a rain and a hand: each has strokes of its own.
+    const rain = edits.add([{ at: at(20), radius: 1 }]), own = edits.add([{ at: at(24), radius: 1 }]);
+    must(own !== rain && edits.add([{ at: at(28), radius: 1 }], rain) === rain, 'one goes on with the stroke of the other');
+    await until('three more', () => !edits.busy);
+    edits.undo();
+    await until('the last of the rain back', () => !edits.busy);
+    must(edits.last === own && edits.count === 4, `after one was taken back ${edits.count} of 4 are there`);
+    must(edits.add([{ at: at(28), radius: 1 }], rain) !== rain, 'it goes on with a stroke that was taken back');
+    await until('another', () => !edits.busy);
+    for (let k = 0; k < 3; k++) edits.undo();
+    await until('all three back', () => !edits.busy);
+    await pieces.warm();
+    pieces.free({ at: at(1), radius: 5, rough: 0.3 });
+    await until('a piece', () => pieces.count === 1 && !edits.busy);
+    for (let k = 0; k < 6; k++) { pieces.step(1 / 60, eye(), [0, 0, 1]); await frame(); }
+    const on = pieces.worked(1);
+    must(on.edits !== edits, 'a hand that points at a piece digs in the land');
+    on.edits.add([{ at: at(0), radius: 1 }]);
+    await until('a hole in a piece', () => !on.edits.busy);
+    pieces.undo();
+    await until('that taken back', () => !on.edits.busy);
+    pieces.undo();
+    await until('the piece back in its hole', () => pieces.count === 0 && !edits.busy);
+    pieces.redo();
+    await until('the piece out again', () => pieces.count === 1 && !edits.busy);
+    const kept = pieces.written();
+    must(kept.length === 1 && kept.every(soundPiece), 'the piece is not written down');
+    pieces.clear();
+    // Some time after the last of them all that was made for them is let go. What comes then must not be shown with what is gone.
+    for (let k = 0; k < 5000 && renderer.loose; k++) pieces.step(1 / 60, eye(), [0, 0, 1]);
+    must(!renderer.loose, 'the room of pieces that are gone is never given back');
+    await frame();
+    pieces.restore(kept);
+    await until('the piece of the last visit', () => pieces.count === 1);
+    for (let k = 0; k < 4; k++) { pieces.step(1 / 60, eye(), [0, 0, 1]); await frame(); }
+    pieces.clear();
+    for (let k = 0; k < 36; k++) edits.add([{ at: at(k), radius: 1 }]);
+    await until('many strokes', () => !edits.busy);
+    ground.shaped(packed(Array.from({ length: 4200 }, (_, k) => ({ at: at(k), radius: 2 }))));
+    for (let k = 0; k < 90; k++) await frame();
+    // So many lie in one place that some of them no longer do anything.
+    edits.add([{ at: at(0), radius: 3 }]);
+    await until('one more hole', () => !edits.busy);
+    edits.table.crowd = 1;
+    for (let k = 0; k < 4; k++) await frame();
+    // One that is wide enough for the sun to look at the world from its own side (sun-map.ts).
+    edits.add([{ at: at(0), radius: 4e5 }]);
+    await until('a great hole', () => !edits.busy);
+    must(ground.greats?.count === 1, 'nobody sees that a great hole is one');
+    for (let k = 0; k < 24; k++) await frame();
 }
 
 /** Five things that it uses, one of them in a function further down; and one that nobody does, for there the name means something else. */

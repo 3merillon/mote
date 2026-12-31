@@ -19,4 +19,5 @@ fn bearing(rel: vec3f) -> Bearing {
     return Bearing((atan2(flat_.y, flat_.x) / 6.2831853 + 0.5) * f32(WAYS), high / away, away);
 }
 fn ring_of(away: f32) -> u32 { return u32(clamp(log2(away) * 2.5 + 2.0, 0.0, f32(RINGS - 1u))); }
+fn ring_starts(ring: u32) -> f32 { return exp2((f32(ring) - 2.0) / 2.5); }
 const FINE = 65536.0;           // the table holds whole numbers

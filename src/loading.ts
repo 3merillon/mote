@@ -4,7 +4,7 @@
  * says why in plain words.
  */
 import { NoGpu } from './gpu/device.ts';
-import { compiling } from './gpu/programs.ts';
+import { PURPOSES, compiling } from './gpu/programs.ts';
 import { called, type ActionName, type Keys } from './keys.ts';
 import { byId } from './panel.ts';
 
@@ -20,14 +20,22 @@ const SPANS: Readonly<Record<Step, readonly [number, number]>> = {
 };
 const SAID: Readonly<Record<Step, string>> = {
     card: 'Checking the graphics card',
-    shaders: 'Compiling world shaders',
+    shaders: 'Compiling shaders',
     ground: 'Building the first ground',
 };
+
+/** So many of the programs the browser is at are named. */
+const NAMED = 3;
+function said(item: HTMLLIElement, text: string): void {
+    const output = item.querySelector('output')!;
+    if (output.value !== text) output.value = text;
+}
 
 export class Loading {
     private readonly root = byId('loading');
     private readonly bar = byId<HTMLProgressElement>('bar');
     private readonly said = byId('said');
+    private readonly now = byId('compiling');
     private step: Step = 'card';
     private raf = 0;
     private lastDraw = 0;
@@ -45,7 +53,7 @@ export class Loading {
     begin(step: Step, detail?: string): void {
         this.step = step;
         const here = ORDER.indexOf(step);
-        for (const item of this.root.querySelectorAll<HTMLLIElement>('#steps li')) {
+        for (const item of this.root.querySelectorAll<HTMLLIElement>('#steps li[data-step]')) {
             const at = ORDER.indexOf(item.dataset.step as Step) - here;
             item.dataset.state = at < 0 ? 'done' : at === 0 ? 'now' : 'later';
         }
@@ -73,18 +81,25 @@ export class Loading {
         this.bar.value = Math.max(this.bar.value, from + (to - from) * Math.min(1, Math.max(0, done)));
     }
 
+    /** What is compiled for what, how far that is, and what the browser is at. All of it is asked for in one breath, so the bar knows the whole of it from the start. */
     private programs(): void {
-        const { start } = compiling;
-        if (start.asked > 0) this.detail('shaders', `${start.made} of ${start.asked}`);
-        if (this.step === 'shaders' && start.asked > 0) {
-            this.share(start.made / start.asked);
+        let weight = 0, done = 0;
+        for (const purpose of PURPOSES) {
+            const count = compiling[purpose], item = this.root.querySelector<HTMLLIElement>(`#steps li[data-purpose="${purpose}"]`)!;
+            weight += count.weight;
+            done += count.done;
+            item.dataset.state = count.asked === 0 ? 'later' : count.made < count.asked ? 'now' : 'done';
+            if (count.asked > 0) said(item, `${count.made} of ${count.asked}`);
         }
+        if (this.step === 'shaders' && weight > 0) this.share(done / weight);
+        const names = [...compiling.now], text = names.slice(0, NAMED).join(', ') + (names.length > NAMED ? ` and ${names.length - NAMED} more` : '');
+        if (this.now.textContent !== text) this.now.textContent = text;
     }
 
     /** A few words beside a step. */
     detail(step: Step, text: string): void {
-        const output = this.root.querySelector<HTMLOutputElement>(`#steps li[data-step="${step}"] output`);
-        if (output && output.value !== text) output.value = text;
+        const item = this.root.querySelector<HTMLLIElement>(`#steps li[data-step="${step}"]`);
+        if (item) said(item, text);
     }
 
     /** Fades the screen out over the world, which is drawn by now. */

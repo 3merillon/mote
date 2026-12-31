@@ -1,4 +1,4 @@
-//! uses field forest stones blocks bands rocks stone-form
+//! uses field edits forest stones blocks bands rocks stone-form
 // WHY: for `npm run check` only (src/check/seats.ts). A stone is set on the ground as it is one level before its own, and seven levels later the ground there is finished: broken, cut along its beds, strewn
 // with pieces. Whether the stone still sits on it is asked of the finished ground and not of the rule that set it down: here every stone near the eye says where its lower side is, and the check
 // asks the bricks as drawn how far those places are from anything solid.

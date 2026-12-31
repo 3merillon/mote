@@ -1,8 +1,6 @@
 // WHY: the dead crown occupies a single patch of the sphere. Heights and radii are
 // in km, like air.wgsl. The host emits a run of tapered segments after each box.
-struct Limb { a: vec4f, b: vec4f }
-struct Skeleton { limbs: array<Limb,512> }
-@group(0) @binding(7) var<uniform> fossil: Skeleton;
+// The records themselves, and what all of it is like inside: wood.wgsl.
 
 // A crooked, flaring arch leading into a broader room. q points out
 // along +Z. A cupped stone collar follows the mouth, like an old knot.
@@ -61,37 +59,24 @@ fn arcade(n: vec3f, width: f32, start: f32, end: f32, cave: f32) -> f32 {
     return d;
 }
 
-// Each family of flutes has a fixed count around the trunk. As the trunk
-// bends away from its axis the circumference can shrink to zero on a face.
-// Lose the finer cuts first, before one groove spans fewer than a few cells.
-fn fluting(r: f32, count: f32, cell: f32) -> f32 {
-    let spacing = r/count; // circumference / count, in turns of 2pi
-    return smoothstep(0.42*cell,1.22*cell,spacing);
-}
-
 fn chambers(p: vec3f, d: f32, cell: f32) -> f32 {
     let r = length(p.xz);
     let turn = atan2(p.z,select(1.0,p.x,r>0.01));
-    let low = smoothstep(1.5,6.0,p.y)*(1.0-smoothstep(61.0,79.0,p.y))*(1.0-smoothstep(19.0,27.0,r));
-    let a = turn+0.032*p.y+0.09*sin(0.26*p.y+2.0*turn)+0.039*cos(0.47*p.y-3.0*turn);
-    let knot = length(vec2f(p.x+2.1,(p.y-23.0)*0.58));
-    let off = 2.2*sin(0.44*p.y+turn) + 3.1*exp(-0.088*knot*knot);
-    let shape = smoothstep(0.8,7.0,r);
-    let flank = smoothstep(2.25,11.0,r);
-    let fine = smoothstep(3.2,14.0,r);
-    let flute = 0.93*sin(8.0*a+off)*fluting(r,8.0,cell)
-        + 0.53*cos(17.0*a+0.62*off)*flank*fluting(r,17.0,cell)
-        + 0.32*sin(33.0*a+off)*fine*fluting(r,33.0,cell);
+    let low = trunk_low(p,r);
+    let flutes = flutes_at(p,r,turn,cell);
+    let a = flutes.a;
+    let off = flutes.off;
+    let flute = flutes.flute;
     let split = 0.21*sin(54.0*a+1.25*flute+off)*fluting(r,54.0,cell)
         + 0.10*cos(95.0*a+1.3*flute)*fluting(r,95.0,cell);
-    let rib = shape*flute*(1.0-smoothstep(0.35,2.5,cell));
     // The grain divides around a knot. Its hollow core has two weathered rims.
     let eye = length(vec2f(p.x-3.7+0.18*sin(1.1*p.y),0.49*(p.y-15.7)));
     let burl = (0.55*cos(4.1*eye)+0.20*cos(9.7*eye)-0.18)*(1.0-smoothstep(1.2,3.1,eye))*smoothstep(4.0,10.0,p.z);
     let grain = 0.084*sin(138.0*a+1.1*flute+1.6*sin(9.0*a+off)+1.3*p.y);
-    let cuts = fine*(split+grain*fluting(r,138.0,cell));
-    let wood = d + low*(rib+(cuts+burl)*(1.0-smoothstep(0.085,0.39,cell)));
-    if (cell>=2.0) { return wood; }
+    let cuts = flutes.fine*(split+grain*fluting(r,138.0,cell));
+    let wood = d + low*(flutes.rib+(cuts+burl)*(1.0-smoothstep(0.085,0.39,cell)));
+    // Too coarse for any hall. There is no solid core yet, or nothing would look for them further down.
+    if (cell>=16.0) { return max(wood,-0.90*cell); }
     // Seven irregular flights around the trunk. Each includes a great hall,
     // a smaller adjoining aperture, and a chamber on the opposite side.
     var cave = 90.0;
@@ -124,8 +109,10 @@ fn chambers(p: vec3f, d: f32, cell: f32) -> f32 {
     cave = min(cave,min(min(gate.x,balcony.x),min(left.x,min(right.x,crossing))));
     lip = max(lip,max(max(left.y,right.y),max(gate.y,balcony.y)));
     // Keep the main flight corridor, carve sideways into its banks.
-    if (cell<0.512 && p.z>3.0 && p.z<17.5 && abs(nave.x)<7.0 && abs(nave.y)<4.7) {
+    var known = cave;
+    if (p.z>3.0 && p.z<17.5 && abs(nave.x)<7.0 && abs(nave.y)<4.7) {
         let carved = arcade(nave,2.46,7.96,15.65,cave);
+        known = min(cave,carved);
         cave = mix(cave,carved,1.0-smoothstep(0.13,0.45,cell));
     }
     // Ribs left standing inside the first two halls. Widen the roots and
@@ -139,10 +126,16 @@ fn chambers(p: vec3f, d: f32, cell: f32) -> f32 {
     let bow = max(max(arc,1.25-centre.y),abs(centre.z)-0.49);
     let pier = max(length(vec2f(nave.x-0.74*sin(0.79*nave.y),nave.z-8.4))-0.35-0.12*nave.y*nave.y,abs(nave.y)-3.9);
     cave = max(cave,-min(min(col,bow),pier));
+    // A hall opens by half a cell at each level. All at once its walls went ten cells back from one level to the
+    // next, and where two levels met inside the trunk one saw through it.
     let edge = 1.0-smoothstep(0.2,2.0,cell);
-    let carved = max(wood-0.60*lip,-cave);
+    let carved = max(wood-0.60*lip*edge,-cave-0.5*cell*smoothstep(0.10,0.50,cell));
     // Smoothly relinquish the outer roots and upper forks.
-    return mix(wood,carved,edge*low);
+    let open = mix(wood,carved,low);
+    // The normal terrain bound assumes no cut deeper than 1.35 cells. Until the halls are there in full
+    // the wood round them stays shallow: neither a sealed hull nor an excuse to drop an eighth of the
+    // next level. All other wood has its true depth, for the hull is what stands behind a crack.
+    return select(open,max(open,-0.90*cell-max(known,0.0)),cell>=0.256);
 }
 
 // Warped, uneven planes with a broad, rounded shoulder beside the split.
@@ -363,10 +356,6 @@ fn old_tree(at: vec3i, level: u32, parent: f32) -> f32 {
         best = mix(best,max(collar,best-0.91),close*(1.0-smoothstep(4.4,5.9,r)));
         best = max(best,min(face.z,min(6.0-r,7.0-face.z)));
     }
-    // The normal terrain bound assumes no cut deeper than 1.35 cells.
-    // Until the vaulted cuts resolve, this is negative wood, but neither
-    // a sealed hull nor an excuse to drop a whole eighth of the next level.
-    if (hollow && cell >= 0.256) { best = max(best, -0.90*cell); }
     let tree = best/cell;
     let planted = (1.0-smoothstep(4.0,16.0,cell))*(1.0-smoothstep(2.9,3.75,tree));
     return mix(mix(parent,min(parent,tree),planted),min(tree,3.75),front);

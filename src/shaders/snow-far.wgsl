@@ -1,13 +1,20 @@
-// WHY: the view and the charts of reflected light must agree on how white the ground is. The width to use for
-// weather and relief is that of the pixel or texel. Switching at a cell boundary would draw a line across the land.
+// WHY: how white the ground is, over a pixel of any width and in cells of any size. The width to use for
+// weather and relief is that of the pixel. Switching at a cell boundary would draw a line across the land.
 
 // Close up use the height of the point in the picture. From far away the highest of many splats in a pixel wins.
 // Using that height made the land grow whiter with distance, so over a wide pixel take the mean from the terrain waves.
-fn high_at(s: Spot, up: vec3f, relief: f32, pixel: f32) -> f32 {
+// `sags`: above 0 somebody has dug or heaped something up in this brick (`remade_of`), whose cells are `cells` wide. In no other does a place go by its own height: once anybody had dug anywhere, every one was asked whether it did not stand
+// over the land, and the flat splats of large cells do, by kilometres. So the whole world turned white from far off.
+fn high_at(s: Spot, up: vec3f, relief: f32, pixel: f32, cells: f32, sags: f32) -> f32 {
     let far = smoothstep(LAND_FROM.x, LAND_FROM.y, pixel);
-    if (far <= 0.0) { return altitude(s); }
-    return mix(altitude(s), land_height(up, relief, pixel), far);
+    let own = altitude(s);
+    if (far <= 0.0) { return own; }
+    var land = land_height(up, relief, pixel);
+    if (sags > 0.0) { land = height_seen(own, land, unseen_in(relief, land, pixel, pixel).metres, cells, sags); }
+    return mix(own, land, far);
 }
+// Ten kilometres down no snow falls, however far north.
+fn falls_at(high: f32) -> f32 { return smoothstep(-12000.0, -7000.0, high); }
 
 // Rock breaks into beds and blocks that are steeper than any wave: ledges that hold snow, and walls that hold none. The walls are 160 to 4 m high, and then come stones and splinters, so each time that cells are half as wide more of
 // them come into sight, and a cell that is wider than a ledge takes the whole flight of stairs for a ramp, which holds snow. Without them the same mountain was white by 79 parts in a hundred in fine cells and by 87 in wide ones. How many there are was
@@ -32,8 +39,11 @@ fn walls_seen(walls: f32, n: vec3f, up: vec3f, to_eye: vec3f) -> f32 {
 }
 
 // How much of the ground is white and how fresh it is for the glints. No glints are visible where less than half
-// a pixel is white.
+// a pixel is white, nor in pixels wider than a hand (`glints`, snow-look.wgsl). From a metre on that number says how much darker the snow is for the slopes that do not show, as `light_lost` (skin.wgsl) says it of bare
+// ground. Laid on without, it was as bright in wide cells as on a level field, and white mountains grew lighter by a third from 100 km up to 2,000.
 struct Stretch { white : f32, fresh : f32 }
+const TILT_COSTS = 1.08;
+fn is_far(pixel: f32) -> bool { return pixel > 1.0; }
 fn snow_over(s: Spot, up: vec3f, n: vec3f, relief: f32, high: f32, cells: f32, pixel: f32, to_eye: vec3f) -> Stretch {
     // Above the snow belt the petrified wood sheds its cover. The dry basin
     // at the foot keeps its normal weather. Both shade and bounce ask here.
@@ -56,7 +66,7 @@ fn snow_over(s: Spot, up: vec3f, n: vec3f, relief: f32, high: f32, cells: f32, p
     var w = winter_on(g, up, high, wanders.by);
     // Wider pixels can still contain snowy peaks above the mean.
     if (F.snow_more <= 0.0 && (F.snow_deep<=0.0 || w.over < BELOW_LINE-0.05-0.001*pixel)) { return Stretch(0.0, 0.0); }
-    var unseen = Unseen(0.0, 0.0);
+    var unseen = Hidden(0.0, 0.0);
     if (cells > 1.0 || pixel > 1.0) { unseen = unseen_in(relief, high, cells, pixel); }
     let peaks = (climate_height(up, high + unseen.metres) - climate_height(up, high - unseen.metres)) / 6400.0;
     // Far above the line all is white, and far below it nothing, whichever way it faces.
@@ -65,10 +75,11 @@ fn snow_over(s: Spot, up: vec3f, n: vec3f, relief: f32, high: f32, cells: f32, p
     let hidden = vec4f(IN_HOLLOWS * hollow.unseen, peaks, 0.5 * IN_SHADE * unseen.slopes, wanders.unseen);
     let share = white_on(w, hollow.deep, length(hidden));
     let walls = unseen_walls(relief, level, w, cells);
-    let held = share_held(level, unseen.slopes) * left_by_wind(s, level, pixel);
+    let held = share_held(level, unseen.slopes, walls) * left_by_wind(s, level, unseen.slopes, walls, pixel);
     let white = share * held * (1.0 - walls_seen(walls, n, up, to_eye));
     var fresh = 0.0;
-    if (white >= 0.5 && F.snow_glints > 0.0) {
+    // The passes that write this and read it measure a pixel in two ways. Near a metre, where the number changes its meaning, it must be nothing, or fresh snow had a line of dark dots there.
+    if (white >= 0.5 && F.snow_glints > 0.0 && pixel < 0.1) {
         // A light dusting on clear ground sparkles less. Sample the local climate without the hollow
         // under this pixel so neighbouring glints fade together as they thaw.
         var extra = F.snow_more;
@@ -76,13 +87,6 @@ fn snow_over(s: Spot, up: vec3f, n: vec3f, relief: f32, high: f32, cells: f32, p
         let sparkle = smoothstep(-0.02, 0.20, max(w.full, 0.0) + extra) * (1.0 - w.thaws);
         fresh = white_on(w, 0.0, length(hidden.yzw)) * sparkle;
     }
+    if (is_far(pixel)) { return Stretch(white * (1.0 - sheds), 1.0 - exp(-TILT_COSTS * unseen.slopes * unseen.slopes)); }
     return Stretch(white*(1.0-sheds), fresh*(1.0-sheds));
-}
-// The share of the ground at `rel` that is white, over a width of `wide` metres, where that ground faces `n` on the whole.
-fn white_over(rel: vec3f, n: vec3f, wide: f32) -> f32 {
-    if (F.snow_deep <= 0.0 && F.snow_more <= 0.0) { return 0.0; }
-    let up = normalize(rel - F.middle);
-    let s = spot_at(rel);
-    let relief = relief_at(s);
-    return snow_over(s, up, n, relief, high_at(s, up, relief, wide), wide, wide, up).white;
 }

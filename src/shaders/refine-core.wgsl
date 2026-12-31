@@ -25,8 +25,6 @@ const FOLD_BITS = ROOT_BITS + 6u;       // less the level: folds at least so lon
 const ROCK_SMOOTH = 22u;        // a brick is a metre wide, the shortest wave 8
 const CLAY_FROM = 20u;          // a brick is 4 m wide, the shortest wave 64
 
-// What waits for one of the two programs, an entry for each group of threads: the brick's list, and in the top bit which half of its rows, where two groups share one.
-const OTHER_HALF = 0x80000000u;
 struct RefineQueue { x : atomic<u32>, y : u32, z : u32, pad : u32, list : array<u32> }
 struct RefineQueueRead { x : u32, y : u32, z : u32, pad : u32, list : array<u32> }
 

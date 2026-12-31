@@ -152,10 +152,10 @@ fn arid_at(s: Spot) -> f32 { return sand_from(arid_in(s)); }
 fn deep_soil(relief: f32, arid: f32) -> f32 { return smoothstep(0.80, 0.42, relief) * smoothstep(0.03, -0.11, arid); }
 // Snow-free shoulders can hold deep turf even in a district of high relief.
 // Both ground colour and the boulder beds follow the same broad growing zone.
-fn upland_soil(relief: f32, arid: f32, high: vec2f) -> vec2f {
+// `spread`: how far the ground lies above and below `high` within a cell, metres.
+fn upland_soil(relief: f32, arid: f32, high: vec2f, spread: vec2f) -> vec2f {
     let valley = smoothstep(0.27,0.72,relief)*(1.0-smoothstep(0.06,0.36,arid));
-    return valley*smoothstep(vec2f(90.0),vec2f(480.0),high)*
-        (1.0-smoothstep(vec2f(1580.0),vec2f(2870.0),high));
+    return valley*max(eased(90.0,480.0,high,spread)-eased(1580.0,2870.0,high,spread),vec2f(0.0));
 }
 // Bare continental edges and sheltered sand belts share this exposure
 // measure from the rock province, regional relief and climate.
@@ -173,6 +173,11 @@ fn base_height(p: vec3f) -> f32 { return length(p) - RADIUS; }
 // 250 m the mountains and the plains differ; below that it is rock that matters.
 // `high` is how high the ground lies there: valleys fill up and are smooth, peaks are rough.
 const CRAGS = 0.040;            // and how much steeper there, down to waves of a metre
+// No mountain stands as high, metres. That was heaped up, and what shapes mountains keeps out of it (`high_country`). By its height it was the wildest of them all: smooth down to waves of 50 km, as the hand had left it, and then
+// four times as steep from waves of 16 km on, so relief sprang out of it as one came near. It has waves of one steepness in every size.
+const HEAPED_UP = vec2f(14000.0, 24000.0);
+const HEAPED_STEEP = 0.06;
+fn heaped_up(high: f32) -> f32 { return smoothstep(HEAPED_UP.x, HEAPED_UP.y, high); }
 fn steepness(level: u32, relief: f32, rock: f32, high: f32) -> vec2f {
     if (level >= 14u) {
         // In the mountains the ground is rock whether it crops out or not: under a hand of rubble a face is as craggy as beside it. With `rock` alone, which comes in patches of 16 m, half of every
@@ -182,8 +187,9 @@ fn steepness(level: u32, relief: f32, rock: f32, high: f32) -> vec2f {
     }
     let e = f32(level);
     if (level <= 3u) { return vec2f(0.0015, 0.0); }
+    let heaped = heaped_up(high);
     let wild = select(clamp((high - 100.0) / 1900.0, 0.25, 1.5), 1.0, level < 7u);
-    let mountain = 0.165 * wild * exp2(-0.62 * max(0.0, 8.0 - e));
+    let mountain = mix(0.165 * wild * exp2(-0.62 * max(0.0, 8.0 - e)), HEAPED_STEEP, heaped);
     // Broken hills and long swales inland. Only the strand near the
     // reference sphere loses part of this relief to coastal planation.
     let rolling = smoothstep(5.3,8.0,e)*(0.32+0.68*smoothstep(65.0,510.0,abs(high)));
@@ -191,7 +197,7 @@ fn steepness(level: u32, relief: f32, rock: f32, high: f32) -> vec2f {
     let plain = (max(0.0030, 0.042 * exp2(-0.36 * (14.0 - e))) +
                  rolling*(0.026+0.024*smoothstep(8.0,12.0,e))) * (1.0-0.42*beach*(1.0-smoothstep(0.04,0.33,relief)));
     // Only the upper ridgelines grow sharper. Small rocks retain the same spectrum.
-    let crest = smoothstep(2600.0, 6100.0, high) * smoothstep(6.0, 8.0, e);
+    let crest = smoothstep(2600.0, 6100.0, high) * smoothstep(6.0, 8.0, e) * (1.0 - heaped);
     return vec2f(mix(plain, mountain * (1.0 + 0.055 * crest), relief), (0.75 + 0.10 * crest) * relief);
 }
 // Mountain ranges stand on land that is lifted as a whole. One level does it, coarse enough to hold it and fine
@@ -343,11 +349,14 @@ fn abyss_wave(up: vec3f, n: vec4f, level: u32, high: f32, raw: f32, base: f32, a
 }
 fn deep_zone(level: u32, high: f32) -> f32 {
     if (level < 7u || level > 11u) { return 0.0; }
-    return 1.0-smoothstep(-2420.0,-740.0,high);
+    return (1.0-smoothstep(-2420.0,-740.0,high))*smoothstep(DUG_OUT,DUG_OUT+1500.0,high);
 }
+// No seabed lies as low, metres: there somebody has dug, and what makes seabeds keeps out. It gave a crater of 2000 km a seabed again.
+const DUG_OUT = -15000.0;
+// How much of all that shapes a mountain is wanted there. None on what was heaped up: a heap of 400 km was pulled down to the height of a ridge, as far as each level could, and had gullies carved into its sides.
 fn high_country(level: u32, relief: f32, height: f32) -> f32 {
-    if (level <= LIFTED || level > 12u) { return 0.0; }
-    return smoothstep(0.38, 0.76, relief) * smoothstep(175.0, 1320.0, height);
+    if (level <= LIFTED || level > 12u || height >= HEAPED_UP.y) { return 0.0; }
+    return smoothstep(0.38, 0.76, relief) * smoothstep(175.0, 1320.0, height) * (1.0 - heaped_up(height));
 }
 
 //! tree-begin
@@ -738,38 +747,107 @@ fn land_face(s: Spot, relief: f32) -> vec3f {
 // A weight of the lattice is a mean of what lies round it, which takes a tenth off a wave of eight cells. And what stands on a slope is moved along with it, so mountains come out
 // higher than the sum of their waves: by 200 m, measured against the ground as drawn from 300 to 1200 km up. The two then differ by 70 m on the whole, in cells of any size.
 const RIDGE_MEAN = 0.043;       // of `ridge` in `octave`, over all of the noise
+const LAST_WAVE = 11u;          // the level of the shortest of them
+const OVER_WAVES = 200.0;       // metres, in the highest country
+// One more level of them: how high the land lies with it. `keep`: how much of its wave is seen, `raw`: that wave.
+fn land_step(up: vec3f, relief: f32, waves_: vec4f, terrain: vec2f, level: u32, high: f32, raw: f32, keep: f32) -> f32 {
+    let country = high_country(level, relief, high);
+    let steep = mountain_wave(steepness(level, relief, 0.0, high), terrain, country);
+    var wave = 8.0 * steep.x * steep.y * RIDGE_MEAN;
+    if (keep > 0.0) {
+        let mountain = alpine_wave(up,waves_,level,high,raw,octave(raw,steep),country * alpine_belt(waves_,relief));
+        wave = mix(wave,abyss_wave(up,waves_,level,high,raw,mountain,deep_zone(level,high)),keep);
+    }
+    let land = high - cell_size(level) * wave;
+    if (level == LIFTED) { return deep_floor(land + range_lift(waves_, relief)); }
+    return land;
+}
+fn land_raw(up: vec3f, level: u32, high: f32) -> f32 {
+    let bits = ROOT_BITS - 1u - level;
+    let p = up * (RADIUS + high) / STEP;
+    let at = vec3i(floor(p));
+    return 0.9 * noise(at >> vec3u(bits), vec3f(at & vec3i((1 << bits) - 1)) / f32(1u << bits), 200u + level);
+}
+fn wave_kept(level: u32, h: vec2f) -> vec2f { return smoothstep(vec2f(3.0), vec2f(7.0), 8.0 * cell_size(level) / h); }
 fn land_height(up: vec3f, relief: f32, h: f32) -> f32 {
     var high = 0.0;
     let waves_ = range_waves(up);
     let terrain = ranges_at(waves_);
-    for (var level = 1u; level <= 11u; level++) {
-        let bits = ROOT_BITS - 1u - level;
-        let keep = smoothstep(3.0, 7.0, f32(1u << bits) * STEP / h);
-        let steep = mountain_wave(steepness(level, relief, 0.0, high), terrain, high_country(level, relief, high));
-        var wave = 8.0 * steep.x * steep.y * RIDGE_MEAN;
-        if (keep > 0.0) {
-            let p = up * (RADIUS + high) / STEP;
-            let at = vec3i(floor(p));
-            let f = vec3f(at & vec3i((1 << bits) - 1)) / f32(1u << bits);
-            let raw = 0.9 * noise(at >> vec3u(bits), f, 200u + level);
-            let belt = high_country(level,relief,high) * alpine_belt(waves_,relief);
-            let mountain = alpine_wave(up,waves_,level,high,raw,octave(raw,steep),belt);
-            wave = mix(wave,abyss_wave(up,waves_,level,high,raw,mountain,deep_zone(level,high)),keep);
-        }
-        high -= cell_size(level) * wave;
-        if (level == LIFTED) { high = deep_floor(high + range_lift(waves_, relief)); }
+    for (var level = 1u; level <= LAST_WAVE; level++) {
+        let keep = wave_kept(level, vec2f(h)).x;
+        var raw = 0.0;
+        if (keep > 0.0) { raw = land_raw(up, level, high); }
+        high = land_step(up, relief, waves_, terrain, level, high, raw, keep);
     }
-    return high + 200.0 * relief;
+    return high + OVER_WAVES * relief;
 }
-// How high a place lies whose own cells are h wide and give it `high`: for them, and for cells twice as large. Small ones are right about it. Of large ones see `high_at` (snow-far.wgsl).
 const LAND_FROM = vec2f(120.0, 600.0);      // metres a pixel is wide, or a cell nearly so
 const A_PIXEL = 0.9;                        // of a cell: cells are 0.75 to 1.5 pixels wide
-fn high_in(up: vec3f, relief: f32, high: f32, h: f32) -> vec2f {
+// The waves know nothing of what somebody has dug or heaped up. A ball of a thousand kilometres had snow on its top close by and none from far off, for there it was asked how high the land would be without it. So
+// where a brick was remade, and a place of it lies so far over the land or under it that no wave takes it there, it goes by its own height. `spread`: of the waves that are too short to show, metres. `h`: its cells. Nor
+// does the round world itself take it there: cells of 262 km lay it 4 km too high.
+// The rim of a very large hole is rounded by the cells it was first cut with, and the ground sinks towards it for tens of kilometres, in bricks too that know of no hole. So there it must lie further off, `sags` times: with one
+// measure for holes of all sizes the bricks at the rim were sea floor and those beside them land, in squares.
+const REMADE_FROM = vec2f(1500.0, 3000.0);
+const SAGS = 0.02;              // of a shape's radius: so far the ground sinks round it
+const TOO_ROUND = 0.5;          // of the square of a cell over the radius of the world
+fn height_seen(high: f32, land: f32, spread: f32, h: f32, sags: f32) -> f32 {
+    return mix(land, high, smoothstep(REMADE_FROM.x * sags, REMADE_FROM.y * sags, abs(high - land) - 3.0 * spread - TOO_ROUND * h * h / RADIUS));
+}
+// How high a place lies for cells of `h`, which are those of `level`, and for cells twice as large. `highs`: how high the ground lies there as they draw it. That is right but for the waves that they are too wide for, so what
+// comes in with those is added, as far as a pixel would show it, and on the whole beyond. By the waves alone, as it was, a place lay 50 m to 400 m off in cells of 256 m and more, and right in smaller ones: on flat land the
+// coast then moved by kilometres from one size of cells to the next. And round the great tree the ground is lower than any wave says.
+// The largest cells miss the round world itself by kilometres, and of the lift of whole continents they know nothing (`LIFTED`). There the waves alone must do. And they must round a hole hundreds of kilometres wide, `sunk`: there
+// the ground sinks by kilometres, far beyond the hole, and by its own height all that land was sea floor.
+const BY_ITSELF = vec2f(5000.0, 30000.0);       // metres
+fn high_in(up: vec3f, relief: f32, highs: vec2f, h: f32, level: u32, sunk: f32) -> vec2f {
+    if (level > LAST_WAVE) { return highs; }
     let wide = A_PIXEL * vec2f(h, 2.0 * h);
-    let far = smoothstep(vec2f(LAND_FROM.x), vec2f(LAND_FROM.y), wide);
-    var r = vec2f(high);
-    for (var k = 0u; k < 2u; k++) { if (far[k] > 0.0) { r[k] = mix(high, land_height(up, relief, wide[k]), far[k]); } }
-    return r;
+    let waves_ = range_waves(up);
+    let terrain = ranges_at(waves_);
+    var land = vec2f(0.0);
+    var drawn = vec2f(0.0);         // the same with no more waves than those cells have
+    for (var l = 1u; l <= LAST_WAVE; l++) {
+        let keep = wave_kept(l, wide);
+        var raw = 0.0;
+        if (keep.x > 0.0) { raw = land_raw(up, l, land.x); }
+        for (var k = 0u; k < 2u; k++) { land[k] = land_step(up, relief, waves_, terrain, l, land[k], raw, keep[k]); }
+        drawn = select(drawn, land, vec2u(l) <= vec2u(level, level - 1u));
+    }
+    let waves_alone = max(vec2f(smoothstep(BY_ITSELF.x, BY_ITSELF.y, h)), sunk * smoothstep(vec2f(LAND_FROM.x), vec2f(LAND_FROM.y), wide));
+    return land + mix(highs - drawn, vec2f(OVER_WAVES * relief), waves_alone);
+}
+// What large cells do not show of the land, as spreads: the slopes of all waves too short for cells of `h`, and how far peaks and valleys too small for pixels of that width stand out of the
+// land, metres. Both come from the waves that the land is made of, level by level (`steepness`), so what goes out of the picture comes back here.
+const A_WAVE = 0.87;            // the slope of a wave, for one so steep,
+const ITS_HEIGHT = 1.76;        // and its height in cells: 8 waves of noise, whose spread is 0.22
+struct Hidden { slopes : f32, metres : f32 }
+fn unseen_in(relief: f32, high: f32, h: f32, pixel: f32) -> Hidden {
+    var slopes = 0.0;
+    var metres = 0.0;
+    // Each wave already resolved in both dimensions contributes zero to both sums.
+    let resolved = 7.0 * max(h, pixel);
+    // Small cells hide none of them.
+    for (var level = select(4u, 14u, resolved <= 8.0 * cell_size(13u)); level < 14u; level++) {
+        let cell = cell_size(level);
+        if (8.0 * cell >= resolved) { continue; }
+        let steep = steepness(level, relief, 0.0, high).x;
+        let slope = steep * (1.0 - smoothstep(3.0, 7.0, 8.0 * cell / h));
+        let up = steep * cell * (1.0 - smoothstep(3.0, 7.0, 8.0 * cell / pixel));
+        slopes += slope * slope;
+        metres += up * up;
+    }
+    // And the slopes of those of 128 m down to 2 m, of which the snow itself fills the shorter ones.
+    let rocky = mix(0.034, 0.088, rocky_on_the_whole(relief));
+    slopes += rocky * rocky * 6.0 * smoothstep(1.0, 30.0, h);
+    return Hidden(A_WAVE * sqrt(slopes), ITS_HEIGHT * sqrt(metres));
+}
+// A step from `a` to `b` in something of which a cell shows only the mean, while within it lies as much above and below as `spread` says (its standard deviation). What comes out is the mean over the cell. A step taken
+// at the mean alone is another one in cells of every size, and so the coasts and the tree line lay elsewhere in each.
+fn eased(a: f32, b: f32, x: vec2f, spread: vec2f) -> vec2f {
+    let middle = 0.5 * (a + b);
+    let half_ = sqrt(vec2f(0.25 * (b - a) * (b - a)) + 5.0 * spread * spread);
+    return smoothstep(middle - half_, middle + half_, x);
 }
 // The octave a level adds is worked out in refine.wgsl. Its waves are 8 cells long: shorter ones would not survive on its lattice.
 const DETAIL_REACH = 1.60;      // cells: no octave moves the surface further
@@ -810,6 +888,14 @@ fn folds(s: Spot, least: u32, most: u32) -> f32 {
 // Of the rock at large: how far it has layers, 0 to 1, in waves of 8 and 1 km; and two smooth numbers whose
 // zeros are faults, where one side has slipped against the other.
 fn kind_of(n: vec4f) -> vec3f { return vec3f(smoothstep(-0.02, 0.16, n.x + 0.55 * n.y), n.z - 0.06, n.w + 0.05); }
+// What a cell shows of it. The wave of 8 km from cells of 1 km down, the others from 128 m: what is hidden then counts by its mean. All of it came in at once, in cells of 256 m, and every mountain changed its colour there.
+const KIND_SHOWS = 8u;
+const KIND_WHOLE = 11u;
+const PART_SEEN = 200.0;        // metres: in larger cells the shorter waves are hidden
+fn kind_seen(n: vec4f, level: u32) -> vec3f {
+    if (level >= KIND_WHOLE) { return kind_of(n); }
+    return vec3f(select(0.41, smoothstep(-0.275, 0.415, n.x), level >= KIND_SHOWS), -0.06, 0.05);
+}
 fn rock_kind(s: Spot) -> vec3f { return kind_of(waves_in(s, vec4u(21u, 18u, 19u, 17u), vec4u(71u, 72u, 73u, 74u))); }
 // From this level on a brick is small beside all waves of the land, and asks for them at its corners only.
 const LAND_SMOOTH = 10u;        // it is 4 km wide, the shortest wave 33
@@ -896,7 +982,30 @@ fn banded(d: f32, k: u32) -> f32 {
 
 // The beds in the colours. `depth`: see `folds`. Small ripples along every line, or the thin ones look ruled.
 // `deep`: how deep in them the place lies, metres; `ripple` and `blotch`: how its lines are bent, for the marks of the rock (rocks.wgsl).
-struct Beds { tone : vec2f, rust : vec2f, deep : f32, ripple : f32, blotch : f32 }
+struct Beds { tone : vec2f, rust : vec2f, deep : f32, ripple : f32, blotch : f32, hidden : Hides }
+// What a cell of `h` and its parent hide: slopes and heights (`unseen_in`), and through how much depth they go, metres, as a spread. That is by how large and how steep they are, and by the heights and folds in them. A bed
+// shows in a cell that lies within it, and in one that goes through several there is their mean. Asked only how large a cell is, a flat sea floor, where one bed reaches for kilometres, had the mean of all beds in cells of
+// 16 m and changed its colour at 8, and on a gentle hill the bands went out long before one could no longer have seen them.
+struct Hides { slopes : vec2f, metres : vec2f, through : vec2f }
+const SPREAD_OF = 0.29;         // of something even, to how wide it is
+fn hides(relief: f32, highs: vec2f, steep: f32, h: f32) -> Hides {
+    let own = unseen_in(relief, highs.x, h, A_PIXEL * h);
+    let elder = unseen_in(relief, highs.y, 2.0 * h, A_PIXEL * 2.0 * h);
+    let metres_ = vec2f(own.metres, elder.metres);
+    let slope = SPREAD_OF * h * vec2f(1.0, 2.0) * sqrt(steep * steep + 0.03);
+    var sum = slope * slope + metres_ * metres_;
+    for (var k = 1u; k < 4u; k++) {
+        let bend = A_FOLD * FOLDS[k].y * (1.0 - kept(STEP * f32(1u << u32(FOLDS[k].x)), h));
+        sum += bend * bend;
+    }
+    return Hides(vec2f(own.slopes, elder.slopes), metres_, sqrt(sum));
+}
+const A_FOLD = 0.27;            // the spread of a wave of noise
+// How much of the difference between beds so thick is left in a cell and in its parent.
+fn beds_left(thick: f32, through: vec2f) -> vec2f {
+    let t = through / thick;
+    return max(1.03 * exp(-5.0 * t * t) - 0.03, vec2f(0.0));
+}
 fn blotch_at(s: Spot, land: Land) -> f32 { return land.blotch + rest(s, land, 15u, 38u) + 0.6 * rest(s, land, 13u, 37u); }
 fn ripple_at(s: Spot, land: Land, h: f32) -> f32 {
     var d = land.ripple;
@@ -906,27 +1015,26 @@ fn ripple_at(s: Spot, land: Land, h: f32) -> f32 {
 }
 fn depth_at(s: Spot, high: f32, land: Land, ripple: f32) -> f32 { return high + land.fold + folds(s, 0u, land.folds_from) + ripple; }
 fn unstained(bedded: f32) -> f32 { return -0.44 * (1.0 - bedded); }     // so rust is rare there, in cells of any size
-fn blotched(blotch: f32, bedded: f32, h: f32) -> Beds {        // rock of one piece is blotched, not banded
+fn blotched(blotch: f32, bedded: f32, h: f32, hidden: Hides) -> Beds {        // rock of one piece is blotched, not banded
     let whole = kept(32.0, h) * (1.0 - bedded);
-    return Beds(whole * 0.55 * blotch, whole * 1.1 * blotch + unstained(bedded), 0.0, 0.0, blotch);
+    return Beds(whole * 0.55 * blotch, whole * 1.1 * blotch + unstained(bedded), 0.0, 0.0, blotch, hidden);
 }
 // They show where the rock was laid bare lately, and drown in dust and cracks elsewhere.
 fn laid_bare(blotch: f32, bedded: f32) -> f32 { return bedded * mix(0.35, 1.0, smoothstep(-0.35, 0.20, blotch)); }
-fn beds_kept(k: u32, h: f32) -> vec2f { return kept(1.6 * thickness(k), h); }
-fn beds_at(s: Spot, high: f32, land: Land, h: f32) -> Beds {
-    if (h > 16.0) { return Beds(vec2f(0.0), vec2f(unstained(land.kind.x)), select(0.0, depth_at(s, high, land, 0.0), h < BANDS_TO), 0.0, 0.0); }
+fn beds_at(s: Spot, high: f32, land: Land, h: f32, hidden: Hides) -> Beds {
+    if (h > 16.0) { return beds_of(land.blotch, 0.0, select(0.0, depth_at(s, high, land, 0.0), h < BANDS_TO), land, h, hidden); }
     let ripple = ripple_at(s, land, h);
-    return beds_of(blotch_at(s, land), ripple, depth_at(s, high, land, ripple), land, h);
+    return beds_of(blotch_at(s, land), ripple, depth_at(s, high, land, ripple), land, h, hidden);
 }
-fn beds_of(blotch: f32, ripple: f32, d: f32, land: Land, h: f32) -> Beds {
-    var r = blotched(blotch, land.kind.x, h);
+fn beds_of(blotch: f32, ripple: f32, d: f32, land: Land, h: f32, hidden: Hides) -> Beds {
+    var r = blotched(blotch, land.kind.x, h, hidden);
     r.ripple = ripple;
     r.deep = d;
-    if (land.kind.x <= 0.0) { return r; }
+    if (land.kind.x <= 0.0 || h >= BANDS_TO) { return r; }
     var weight = 0.50 * laid_bare(blotch, land.kind.x);
     for (var k = 0u; k < BEDS; k++) {
         let thick = thickness(k);
-        let keep = beds_kept(k, h);
+        let keep = beds_left(thick, hidden.through);
         if (keep.x <= 0.0) { break; }
         let past = across_faults(land.kind, k);
         var tone = 0.0;
@@ -943,7 +1051,7 @@ fn beds_of(blotch: f32, ripple: f32, d: f32, land: Land, h: f32) -> Beds {
     }
     return r;
 }
-const BANDS_TO = 128.0;          // metres: in larger cells not even bands of rock show (`LIME_SHOWS`, cover.wgsl)
+const BANDS_TO = 1024.0;         // metres: from here on the longest folds go through several bands of rock in every cell (`FOLDS`)
 const RUST_LAG = 7.3;           // beds
 // How far the beds stand out of the rock at one level, in its cells. Each size of bed is cut into the rock
 // once, at the first level whose cells can hold it.
@@ -1034,6 +1142,7 @@ fn polar(up: vec3f, front: f32) -> f32 {
 //
 // The same waves say more than how light the rock is: what of it is as fine as crystals (`speck`), and where lichen grows, by two sums
 // that have little to do with each other. A wave costs, a sum of waves does not. What each of the short ones, from 4 mm to 2 m, counts for:
+const GRAIN_HIGH = 0.28;
 struct Grains { grain : vec2f, speck : vec2f, crust_a : vec2f, crust_b : vec2f, wander : vec2f, clump : vec2f }
 const COUNTS = array<vec4f, 10>(vec4f(0.0, 0.0, 0.8, 0.0), vec4f(0.0, 0.0, 0.9, 0.0), vec4f(0.20, 0.0, 0.9, 0.0), vec4f(0.35, 0.45, 0.8, 0.15), vec4f(0.50, -0.45, 0.45, 0.25),
     vec4f(0.75, 0.60, 0.0, 0.40), vec4f(0.70, -0.45, 0.0, 0.60), vec4f(0.0, 0.60, 0.0, 0.90), vec4f(0.35, -0.30, 0.0, 0.80), vec4f(0.0, 0.0, 0.0, 0.55));
@@ -1063,7 +1172,7 @@ fn grain_at(s: Spot, h: f32, land: Land) -> Grains {
         if (bits == 0u) { break; }
         bits = select(select(bits - 1u, fine, bits == LAST_TONE), bits - 2u, bits > LAST_TONE);
     }
-    r.grain = clamp(grain * 0.28, vec2f(-1.0), vec2f(1.0));
+    r.grain = clamp(grain * GRAIN_HIGH, vec2f(-1.0), vec2f(1.0));
     return r;
 }
 // The mean of `rockiness_of` over its waves, measured. The guess above, which shapes the ground, is half of that on the plains, and as a colour

@@ -240,7 +240,8 @@ const open = ({ probes, older }: Round, place: Vec3): boolean => [probes, older]
  * block of it stands out by half a metre: he was in it for as long as he slid. Only for steps that are short enough for the points to lie close: faster than that, walls and ground have the say.
  * `stride`: metres, how long they may be.
  */
-const SKIN = 0.12, STRIDE = 1.5, CREEP = 1.5, AFOOT = 0.4;       // AFOOT: metres a second, as CREEP is for a flight; who leans on a cleft with W held is not to be pressed into it. STRIDE: metres in a sixtieth of a second at the least, for the points lie as far apart as the eye is fast and not as its pictures are
+export const SKIN = 0.12;
+const STRIDE = 1.5, CREEP = 1.5, AFOOT = 0.4;       // AFOOT: metres a second, as CREEP is for a flight; who leans on a cleft with W held is not to be pressed into it. STRIDE: metres in a sixtieth of a second at the least, for the points lie as far apart as the eye is fast and not as its pictures are
 export function wary(round: Round, motion: Vec3, stride = STRIDE): Vec3 {
     const { near, walls, up, eye, beat } = round, speed = size(motion);
     if (!near || near.far > 3 || speed * Math.max(beat, 1 / 60) > stride || speed < CREEP || (walls.length === 0 && !round.afoot && Math.abs(dot(near.out, up)) > WALL)) return motion;

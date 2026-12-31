@@ -4,7 +4,8 @@
  * check-plain.wgsl compares the outputs using the original stone lists.
  */
 import type { Gpu } from '../gpu/device.ts';
-import { bind, computeProgram } from '../gpu/programs.ts';
+import { constant } from '../gpu/layout.ts';
+import { bind, computeProgram, shaderText } from '../gpu/programs.ts';
 import { FIELD_BYTES, MADE_BYTES, type Ground } from '../world/ground.ts';
 import { refineElsewhere } from './again.ts';
 import { LIST_BYTES } from './figures.ts';
@@ -22,7 +23,8 @@ export async function plainAsFull(gpu: Gpu, ground: Ground): Promise<Plainly> {
     const own = (size: number, usage: number): GPUBuffer => device.createBuffer({ size, usage });
     const which = own(16, UNIFORM | COPY_DST), found = own(4, STORAGE), tally = own(192, STORAGE | COPY_SRC), nobody = own(48, STORAGE);
     const lists = own(PART * LIST_BYTES, STORAGE), order = own(16, STORAGE | INDIRECT | COPY_DST), told = own(TOLD, STORAGE | COPY_SRC);
-    const [plainQ, fullQ] = [0, 1].map(() => own(16 + PART * 4, STORAGE | INDIRECT | COPY_DST)) as [GPUBuffer, GPUBuffer];
+    const parts = constant(shaderText('refine-queue'), 'PARTS');
+    const [plainQ, fullQ] = [1, parts].map((n) => own((16 + PART * 4) * n, STORAGE | INDIRECT | COPY_DST)) as [GPUBuffer, GPUBuffer];
     const [fieldPlain, fieldFull] = [0, 1].map(() => own(PART * FIELD_BYTES, STORAGE)) as [GPUBuffer, GPUBuffer];
     const [madePlain, madeFull] = [0, 1].map(() => own(PART * MADE_BYTES, STORAGE | COPY_DST)) as [GPUBuffer, GPUBuffer];
     // Its fields go to a store of their own.
@@ -38,7 +40,7 @@ export async function plainAsFull(gpu: Gpu, ground: Ground): Promise<Plainly> {
     ]);
     for (let first = 0; first < ground.pageCount; first += PART) {
         device.queue.writeBuffer(which, 0, new Uint32Array([first, PART, 0, 0]));
-        for (const queue of [plainQ, fullQ]) device.queue.writeBuffer(queue, 0, new Uint32Array([0, 1, 1, 0]));
+        [plainQ, fullQ].forEach((queue, k) => device.queue.writeBuffer(queue, 0, new Uint32Array(Array.from({ length: k === 0 ? 4 : 4 * parts }, (_, i) => i % 4 === 1 || i % 4 === 2 ? 1 : 0))));
         const encoder = device.createCommandEncoder();
         const run = (label: string, steps: [GPUComputePipeline, GPUBindGroup, number | GPUBuffer][]): void => {
             const pass = encoder.beginComputePass({ label });
@@ -55,7 +57,7 @@ export async function plainAsFull(gpu: Gpu, ground: Ground): Promise<Plainly> {
         encoder.copyBufferToBuffer(tally, 0, order, 0, 12);
         run('made by both', [
             [recall, bind(gpu, recall, lists, nodes, null, null, stock), order],
-            [full, bind(gpu, full, lists, field, null, madeFull, fieldFull, null, ground.rockFigures, ground.fossil, null,null,null,null, ...ground.wood), order],
+            [full, bind(gpu, full, lists, field, null, madeFull, fieldFull, null, ground.rockFigures, null, null,null,null,null, ...ground.wood, ...ground.timber.slice(1, 2)), order],
             [route, bind(gpu, route, lists, null, order, null, plainQ, fullQ, null, null, ground.rockFigures), PART / 64],
             [plain, bind(gpu, plain, lists, field, null, madePlain, null, fullQ, plainQ, null, ground.rockFigures, fieldPlain, null,null, ...ground.wood), plainQ],
         ]);

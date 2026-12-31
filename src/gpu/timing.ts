@@ -8,6 +8,7 @@
 import type { Gpu } from './device.ts';
 
 const SLOTS = 6;        // results arrive several frames late
+const PASSES = 96;      // in a frame, at most: some thirty of the picture, and a dozen for each piece that has come loose (loose.ts). One more would not be timed
 const LAST = 'present';  // the name of a frame's last pass
 const BLEND = 0.06;     // a running mean: the browser rounds each time to 0.1 ms
 
@@ -27,10 +28,12 @@ export class PassTimer {
     private slot: Slot | null = null;
     private each = true;
     private readonly gpu: Gpu;
+    private readonly passes: number;
     private doneAt = 0;     // when the card was last heard to be done
 
-    constructor(gpu: Gpu, passes = 40) {
+    constructor(gpu: Gpu, passes = PASSES) {
         this.gpu = gpu;
+        this.passes = passes;
         const bytes = passes * 16;
         this.set = gpu.timed ? gpu.device.createQuerySet({ type: 'timestamp', count: passes * 2 }) : null;
         this.resolve = gpu.timed
@@ -60,6 +63,8 @@ export class PassTimer {
             if (name === LAST) return { timestampWrites: { querySet: this.set, endOfPassWriteIndex: 1 } };
             return first ? { timestampWrites: { querySet: this.set, beginningOfPassWriteIndex: 0 } } : {};
         }
+        // The last place is that of the frame's last pass, or the whole would end too early.
+        if (this.slot.names.length >= this.passes - (name === LAST || this.passes === 1 ? 0 : 1)) return {};
         const i = this.slot.names.push(name) - 1;
         return { timestampWrites: { querySet: this.set, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } };
     }

@@ -1,4 +1,6 @@
 /** WHY: what the renderer needs to know of anything made of splats, and nothing more. */
+import type { Change } from '../world/edits.ts';
+import type { Greats, Sinks } from '../world/great.ts';
 import type { RockRule } from '../world/rocks.ts';
 
 /** The renderer's own buffers, for scenes that decide themselves what to draw. */
@@ -37,7 +39,16 @@ export interface Scene {
     hear?(counts: ArrayBuffer, at: number): void;
     /** What the scene heard, as far as others ask for it: families of bricks made since the start, those still to be made, and how many bricks there are. */
     readonly stats?: { readonly made: number; readonly waiting: number; readonly bricks: number };
-    /** What a ray marches through to find the ground under the eye, and what the charts are drawn from. */
+    /** What a ray marches through to find the ground under the eye, and what the sun's view is drawn from. */
     readonly ground?: { readonly nodes: GPUBuffer; readonly field: GPUBuffer; readonly stock: GPUBuffer; readonly lists: GPUBuffer; readonly plans: GPUBuffer; readonly rocks: GPUBuffer; rule(): RockRule };
+    /** Something in it is about to become another, all in one frame: src/world/edits.ts. */
+    readonly change?: Change | null;
+    /** What was dug out of it on the scale of worlds, and how often it has changed: src/world/great.ts. */
+    readonly greats?: Greats;
+    /** So many levels of its ground are made in this frame, each from the one before: more than one only while a change is on its way. */
+    readonly rounds?: number;
+    /** Where the ground goes with those, also with what is still to come: it is made before anybody sees it. */
+    readonly sinks?: Sinks;
+    readonly dug?: number;
     destroy(): void;
 }

@@ -26,6 +26,9 @@
 @group(0) @binding(5) var<storage, read> was_far : array<f32>;     // how far each shown pixel's surface was, metres; sky below 0
 @group(0) @binding(6) var result : texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var<storage, read_write> far : array<f32>;
+//! piece-begin
+@group(0) @binding(8) var offsets : texture_2d<u32>;                // which piece a pixel shows, in the highest byte of the second word: shade.wgsl
+//! piece-end
 
 const PI = 3.14159265;
 const SKY = -1.0;
@@ -134,7 +137,18 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) group: 
     let z = F.deep / max(nearest, 1e-30);
     // A point of ground seen from the eye, or a direction of sky, which the eye's step does not move.
     let rel = select(normalize(ray), ray * z, ground);
-    let was_rel = select(rel, rel + U.moved, ground);
+    var was_rel = select(rel, rel + U.moved, ground);
+//! piece-begin
+    // A piece that has come loose has moved by itself. Which one it is says the pixel that lies nearest, for the depth is that one's too.
+    if (ground) {
+        var own = 0u;
+        for (var k = 0; k < 9; k++) {
+            let o = vec2i(k % 3 - 1, k / 3 - 1);
+            if (near_by[row + o.y * EDGE + o.x].w == nearest) { own = textureLoad(offsets, clamp(base + o, vec2i(0), vec2i(size) - 1), 0).y >> 24u; }
+        }
+        if (own != 0u) { let b = bodies[own - 1u]; was_rel = vec3f(dot(b.was_x, vec4f(rel, 1.0)), dot(b.was_y, vec4f(rel, 1.0)), dot(b.was_z, vec4f(rel, 1.0))); }
+    }
+//! piece-end
     let was_z = dot(was_rel, U.was_ahead);
     let was_uv = (0.5 * vec2f(U.was_width, U.was_height) + vec2f(dot(was_rel, U.was_right), -dot(was_rel, U.was_up)) * U.was_focal / max(was_z, 1e-9))
         / vec2f(U.was_width, U.was_height);

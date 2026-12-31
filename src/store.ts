@@ -8,8 +8,8 @@
 export interface Shelf { getItem(name: string): string | null; setItem(name: string, text: string): void; removeItem?(name: string): void }
 
 const PLACE = 'mote', VERSION = 1;
-/** What is kept, each under its own name. `letters`: what is printed on the keys, where the browser does not say (keys.ts). `starting`: a start has begun and not come to its end; `fell`: the one with these settings before it did not either (main.ts). */
-export type Drawer = 'keys' | 'letters' | 'quality' | 'light' | 'room' | 'flight' | 'page' | 'open' | 'starting' | 'fell';
+/** What is kept, each under its own name. `letters`: what is printed on the keys, where the browser does not say (keys.ts). `starting`: a start has begun and not come to its end; `fell`: the one with these settings before it did not either (main.ts). `saves`: what is dug is to be there again at the next visit (world/edit-store.ts). */
+export type Drawer = 'saves' | 'keys' | 'letters' | 'quality' | 'light' | 'room' | 'flight' | 'page' | 'open' | 'starting' | 'fell';
 
 export class Kept {
     private readonly shelf: Shelf | null;

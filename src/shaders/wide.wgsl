@@ -72,5 +72,5 @@ fn show(in: Disc, @builtin(sample_mask) covered: u32) {
     if (t < F.near) { return; }
     let p = vec2u(in.at.xy);
     if (textureLoad(hull, p, 0) * t > F.near) { return; }
-    offer(p.y * u32(F.width) + p.x, in.id, 1.0 / t);
+    offer(p.y * u32(F.width) + p.x, in.id | F.mark, 1.0 / t);
 }

@@ -1,4 +1,4 @@
-//! uses field forest stones
+//! uses field edits forest stones
 // WHY: for `npm run check` only. The finest bricks keep no field, so before the rays are sent, the field of
 // every brick on screen is made again by the passes that made its splats. This lists those bricks.
 

@@ -6,7 +6,6 @@
 // `top`: overhead. `low`: what comes to that further down, `rim`: and what only close to the edge. `side`: how much more it is towards the sun's side, and less away from it.
 struct OpenSky { top : vec3f, low : vec3f, side : vec3f, rim : vec3f }
 fn told_sky(a: vec4f, b: vec4f, c: vec4f) -> OpenSky { return OpenSky(a.rgb, b.rgb, c.rgb, vec3f(a.w, b.w, c.w)); }
-fn of_sky(s: OpenSky, share: f32) -> OpenSky { return OpenSky(s.top * share, s.low * share, s.side * share, s.rim * share); }
 
 // How the two fall off: the second and the eighth power of what `y`, the sine of the height, lacks of 1.
 fn falls_off(y: f32) -> vec2f {

@@ -43,6 +43,24 @@ The **Physical snow** switch is disabled.
 
 [Original orbit-to-pebble flight](assets/media/orbit-to-pebble.webp) · [Original film on X](https://x.com/3merillon/status/2134029486584901721) · [@3merillon](https://x.com/3merillon)
 
+## Dig, build and blow up
+
+Press **N** for the spade. A ball of glass shows what a bite would take, and the wheel makes it as small as a spade or, from
+orbit, as large as a continent. The left button digs, the right button heaps up ground. Hold it to go deeper or draw a trench.
+**1**, **2** and **3** choose how hard it bites: in rock with hard beds the ledges stay, and a boulder can be dug free.
+**Z** takes the last of it back.
+
+What lies inside is there: beds that fold and are broken, veins, caves of glowing rock further down, and the rings of the World
+Tree. Shadows, sky light, snow and air follow the new shape. **Dig and build** in the panel also has craters and
+a rain of rocks, and `mote.wreck('bits')` in the console shows a world that is already in pieces.
+
+Every visit begins with whole ground. Switch **Save this world** on in the same section, and what you dug is there again at the next
+visit. It stays in this browser, and nothing is sent anywhere. The switch asks before it writes over a world that was saved earlier. If two tabs are open, the
+first that saves goes on saving, and the panel of the other one says that it does not. **Make the world whole again** deletes a saved world, and so does
+resetting everything. `?whole` in the address shows the world untouched for one visit and keeps what was saved. The panel says when a world could not be saved.
+
+How it works, what it costs and where it ends: [changing ground](docs/changing-ground.md).
+
 ## Change a material
 
 Sixteen materials shape the cliffs and the loose rock below them. Try a change in the browser console.
@@ -67,34 +85,41 @@ The GPU table has 32 slots, with 16 available for new materials. To use one, sta
 - **Visible surfaces.** A depth hull hides covered pages and catches holes. A splat competes for its
   pixel with a single 64-bit atomic operation or a pair of 32-bit words. A filter blends nearby splats
   at their projected positions.
-- **Light.** Nested charts follow the sun. A 3D grid samples the visible sky in twelve directions,
+- **Light.** One view from the sun, drawn in tiles as fine as the pixels that need them, gives every
+  shadow, from a pebble's to a moon's. A 3D grid samples the visible sky in twelve directions,
   including under ledges and branches. The atmosphere models twelve bands of light. A day lasts 24 minutes.
 - **Precision.** Positions use whole steps of 1/256 m plus a small remainder. Subtracting the camera’s
   position before converting to floating point keeps small details steady on a planet 6,371 km in radius.
 - **Temporal smoothing.** The renderer combines successive views at the display resolution. It can also
   upscale a smaller frame, for example from 1440 lines to 4K.
 
-In one 1920 × 1080 flight replay with the tree enabled, GPU frame time was **6.79 ms at the median**
-and **8.51 ms at the 95th percentile** on an RTX 3080 in Chrome 159 with 64-bit atomics.
-This measures GPU work on a fixed route. Frame rate also depends on the view, display and browser.
-See [the measurements](docs/log.md) for the route, loading times and limits of the comparison.
+At 1920 × 1080 the GPU needs about **3.9 ms for a frame at rest** and **10 to 16 ms in fast flight**, on an
+RTX 3080 in Chrome 159 with 64-bit atomics. In flight most of that goes into making new ground, up to
+a limit that follows your display. Frame rate also depends on the view, display and browser.
+See [the measurements](docs/log.md) for the flights and for what a frame is spent on.
 
 ## Run the flight benchmark
 
 Open **Quality and performance → Run benchmark**. Follow a dune crest into the sunrise, skim the
-pebbles on a snowy slope, then climb above the valley. The last shot pulls back from the carved
-galleries inside the World Tree until the whole planet comes into view. With the tree
-switched off, the last shot starts over Trench bend.
+pebbles on a snowy slope, then climb above the valley. The third shot digs: three bites off the top
+of a rock arch, a tunnel through its pier with the camera close behind, and one hole that takes the
+rest. The last shot pulls back from the carved galleries inside the World Tree until the whole planet
+comes into view. With the tree switched off, the last shot starts over Trench bend.
 
-Allow about 50 seconds on a desktop GPU. Keep the tab visible. **H** toggles the readouts and
+Everything you have dug is put aside for the benchmark, so all shots start from the same terrain. It
+is back afterwards, undo included.
+
+Allow about a minute on a desktop GPU. Keep the tab visible. **H** toggles the readouts and
 **Esc** cancels. For a clean recording, run `mote.benchmark({ clean: true })` in the console.
 The final view holds the globe and the mote.gs wordmark for three seconds before the report opens.
 
-The two ten-second landscape shots and the 24-second pullback all render at **native 1920 × 1080**.
+The two ten-second landscape shots, the twelve seconds of digging and the 24-second pullback all
+render at **native 1920 × 1080**.
 Preparation between shots and the final hold are untimed.
 The report separates the frame rate on the page from the estimated rendering rate and includes
 a reading for the part of the pullback above 1,000 km/s. If GPU timestamps are unavailable or
-incomplete, all three shots use wall time to queue completion. Compare runs with the same
+incomplete, all shots use wall time to queue completion. **Cuts** is the mean time from asking for a
+piece of ground to be dug to the frame that shows it gone. Compare runs with the same
 flight version, final scene and timing mode. The p99 column shows the time within which 99% of
 measured frames finished rendering.
 
@@ -111,9 +136,10 @@ field in a single workgroup and reconstructing unused fields on demand
 ([#5](https://github.com/3merillon/mote/pull/5)). Reconstruction saves 0.75 GB.
 The [performance notes](docs/performance-pass.md) explain the changes and measurements.
 
-Yowshi also contributed coloured ground bounce, faster terrain generation, denser shadow charts,
-a sky computed in twelve bands of light and AgX tone mapping
-([#12](https://github.com/3merillon/mote/pull/12)). Try the **Light** panel to compare them.
+Yowshi also contributed coloured ground bounce, faster terrain generation, a sky computed in
+twelve bands of light and AgX tone mapping ([#12](https://github.com/3merillon/mote/pull/12)). Try the **Light**
+panel to compare them. The denser shadow charts from the same pull request served until one view from the sun took
+their place.
 
 [@Ava14281](https://github.com/Ava14281) built a living planet on mote
 ([#13](https://github.com/3merillon/mote/pull/13)). Explore seeded worlds or Earth with oceans,
@@ -135,7 +161,7 @@ Visit **[ava.mote.gs](https://ava.mote.gs)** or check out the [ava branch](https
   and uses up to eight storage buffers per shader. Inspect your browser's limits with
   `(await navigator.gpu.requestAdapter()).limits` in the console.
 - **GPU memory** · At 1920 × 1080 with the tree enabled, WebGPU buffers and textures used
-  about 4.18 GB, including 3.10 GB for terrain in the [1080p replay](docs/log.md).
+  about 3.54 GB, including 3.1 GB for terrain ([measured](docs/log.md) on 31 December).
   The browser and driver need additional room. `?room=1` halves the terrain budget.
 - **Local build** · Install Node.js 24 or newer.
 
@@ -153,19 +179,27 @@ splats of marbles. `npm run build` puts a static site in `dist/`, ready for any 
 
 | Key | Does |
 | --- | --- |
-| Click, then mouse | Look around. Esc lets the mouse go. Dragging works too |
-| W A S D or arrows | Move. When flying, Space goes up and C down. In free flight C goes straight down to the ground, wherever you look |
+| Click, then mouse | Look around. Esc lets the mouse go. Dragging works too. With the spade in hand the mouse points instead |
+| W A S D or arrows | Move. When flying, Space goes up and C down: up and down as you see it in free flight, and over the ground in level flight |
 | Shift | Sprint on foot, up to 15 m/s. Fly faster in the air |
 | Wheel | Set the speed for walking or flight independently. Walking tops out at 6 m/s. Flight speeds up with altitude |
 | F | Walk or fly. Switching to walking in the air carries your momentum into the fall |
 | Space / C | On foot, jump or crouch. Release C to stand when there is headroom |
-| B | Fly with a level horizon, as you do at the start, or freely. Freely, nothing is up: the mouse turns the camera about its own axes, without end, and W A S D move it along them |
+| B | Fly freely, as you do at the start, or with a level horizon. Freely, nothing is up: the mouse turns the camera about its own axes, without end, and all keys move it along them. So you can fly right through a planet that has a hole |
 | Q E | Roll, in free flight |
 | G | Takes the horizon level, softly |
 | O | Go to orbit. The outer limit is 600,000 km from the centre |
 | R | Return to the selected place |
 | J | Free a stuck camera |
 | T | Lets the day run: 24 hours in 24 minutes |
+| N | Takes the spade in hand, or puts it away. The ball of glass shows what it would take |
+| Left button or comma, held | Digs where the cursor is, with the spade in hand |
+| Right button or full stop, held | Heaps up ground there |
+| Middle button or backquote, held | Turns the view, with the spade in hand |
+| 1, 2, 3 | Dig what gives way, soft ground only, or everything. Hard beds stand out of the hole as ledges, and boulders can be dug free. Slash goes from one to the next |
+| Middle button, clicked, or M | Breaks out a piece, which falls and rolls. On a piece that lies there already: gives it a push |
+| Wheel, spade in hand | How much is dug at once, as a part of how far off it is. From orbit that is a continent |
+| Z / P | Takes back what was dug or built last, or does it again |
 | L held, mouse | Drags the sun through the day. The slider on the panel does the same |
 | Y | Start or pause the seasons. A year takes two minutes |
 | X | Shadows, on or off |
@@ -179,7 +213,8 @@ Press **K**, select a binding and press the new key. If the key already has an a
 Movement uses the same physical keys across layouts. On keyboards that swap Y and Z, use the key labelled Y
 for the seasons.
 
-The browser remembers panel sections, key bindings, lighting, quality and flight settings.
+The browser remembers panel sections, key bindings, lighting, quality and flight settings, and what you dug if you
+switched **Save this world** on.
 Place and time start afresh on each visit. Open **Numbers** for individual GPU pass times.
 
 **Quality and performance.** High is what mote is made for, and what it starts with: every pixel of the window is drawn.
@@ -198,6 +233,7 @@ end is followed by one with the usual settings, and if it happens twice in a row
 What the address says goes before what was kept. `?height=1440` draws fewer lines on a taller screen and upscales. `?at=cliff` begins the
 walk somewhere else: choose a [tour stop](src/world/outlooks.ts), a [survey](src/world/places.ts) or three numbers for a direction from the centre.
 `?room=2.5` gives the ground 2.5 times 1.5 GB (2 unless asked, at most 4.2, and less on a card whose buffers stop below 2 GB).
+`?whole` shows the world without what was saved, which stays there. `?world=` and `?wreck=` start with a test world or a wreck ([levers](#levers)).
 Use `?scene=marbles&splats=20` to make 20 million splats of marbles.
 
 ## Levers
@@ -232,6 +268,7 @@ Use these in the browser console. Call a setting without an argument to read its
 | `mote.colouredBounce(true)` | Use more of the surface colour in the estimate of reflected light. Saved between visits | true |
 | `mote.bands(false)` | Use twelve bands of light for the atmosphere. Saved between visits | true |
 | `mote.go('cliff')` | Start at a [named place](src/world/places.ts), or pass three numbers for a direction from the centre. R returns there | `daybreak` |
+| `mote.world('bits', 1)` | Shows a [test world](src/world/broken.ts) in place of yours: `shaft`, `shell`, `craters`, `bits`, `stones`, `tree` or `whole`, from one of its places, 0 and up. Nothing of it is kept, and `mote.wreck('none')` brings yours back. Also in the address: `?world=bits&from=1` | |
 | `mote.relocate(1)` | Visit a rock by number (1–16) or a landmark by name. Call `mote.relocate()` for the ordered list | |
 | `mote.rocks()` | Inspect the common geology settings. Pass a partial object to rebuild with new values | [Rules](src/world/rocks.ts) |
 | `mote.rock('granite')` | Inspect one rock. A second argument changes its shape or colour and rebuilds the ground | [Rock types](src/world/rocks.ts) |
@@ -243,6 +280,12 @@ Use these in the browser console. Call a setting without an argument to read its
 | `mote.tone(1)` | Blend from the original tone curve to AgX | 0 |
 | `mote.shade(0)` | Lift dark surfaces | 0 |
 | `mote.punch(0.6)` | AgX contrast and saturation | 0.6 |
+| `mote.play('crater')` | Something that happens where you look: `rock`, `crater`, `rain` or `great` (1,000 km wide) | |
+| `mote.wreck('bits')` | A planet that is hardly there any more, seen whole: `crater`, `shaft`, `shell`, `third`, `bits` or `nothing`. It is not kept, and `mote.wreck('none')` brings your own world back. `?wreck=bits` starts with one | none |
+| `mote.edits.add([{ at, radius: 40 }])` | Dig out a ball. `at` is a place in metres from the centre, `to` draws it out into a round bar, `ground: true` puts one in. `mote.edits.undo()` takes it back | |
+| `mote.spade.inHand` | The spade as an object: `share` is its size as a part of the distance, `loosen()` breaks out a piece | false |
+| `mote.pieces` | The pieces that lie about, at most three. `mote.pieces.free({ at, radius: 5 })` breaks one out | |
+| `mote.lamp(1)` | A lamp beside the eye that shines where no daylight comes, as **Lamp** in the panel does, and how bright. 0 is off | 0 |
 | `mote.unstick()` | Free a stuck camera (J) | |
 | `mote.benchmark()` | Run the flight benchmark. Pass `{ clean: true }` to hide readouts or `{ quick: true }` for a brief smoke test | |
 | `mote.reset()` | Reset the settings | |
