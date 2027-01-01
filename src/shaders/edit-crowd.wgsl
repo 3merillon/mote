@@ -226,7 +226,7 @@ fn make_weight(list: u32, all_: Shapes, job: Job, c: vec3u, place: vec3i) {
         if (select(-nearest <= max(least, -DEEP), nearest >= min(most, DEEP), solid)) { continue; }
         let own = back || job.level <= done_at(s);
         var d = 0.0;
-        if (own) { d = brought(s, job, c, place, off, least, &parent); } else { d = dug_from(s, place, off, job.level) / h; }
+        if (own) { d = brought(s, job, c, place, off, select(least, min(was, most), solid), &parent); } else { d = dug_from(s, place, off, job.level) / h; }
         if (solid) {
             if (stuff == NONE && d * h < lent_to(axis.w, h)) {
                 if ((d + least) * h >= takes_back(axis.w, h)) { if (takes == NONE) { takes = least_by; } }

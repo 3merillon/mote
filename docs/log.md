@@ -3,6 +3,20 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2027-01-01 · No cut in the flank of a heap
+
+- **How it was found.** A tool digs and heaps up by itself, as somebody would who wants to break it: held and clicked, along paths, with the eye flying, leaping and turning, taken back and done again, from 15 cm to thousands of kilometres, by all three settings, in the
+  land, in the wood of the World Tree and in its halls, during the shows, with a half, a quarter and twice the memory, at 720 and 1440 lines. Several times a second it asks the picture whether rock shows bare or a ray goes through it, and after each spree all
+  bricks whether they fit together. 174 sprees and 5,150 pictures: two faults,
+  this one and that of the entry above. Besides these it met two spots in the wood of the World Tree where bricks are at odds though nobody has dug there. Those are left open.
+- **Cause.** A heap comes further out from level to level, and a brick looks that much further for its face. But it looks by the field, and where somebody has dug "Soft ground only" beside a heap, hard beds stand out and soft ones are gone, and the field
+  climbs by four cells from one to the next. So a brick of 512 m was told of two and a half cells of air where the heap was half a cell away, said that it is all air, and the flank of a heap of 370 m was cut off straight there.
+- **Correction.** The guard for holes holds for heaps too, the other way round: a place that the parent has further in the air than bricks were made for stays air (`opens.wgsl`).
+- **Cost.** Only where the heap would bring the ground nearer, one look at the parent's field for a weight. A heap of 30 m takes 17 to 25 ms of the card before and 23 to 24 after, one of
+  300 m 34 and 33 to 35, and beside twelve soft digs 60 to 62 and 62 to 64: no more than single runs lie apart.
+
+The check "left out" digs this scene too. Without the guard 94 places on two sides of bricks are wrong, by up to 5.6 cells.
+
 ## 2027-01-01 · No crack between two bricks
 
 Left open by the entry "No sky in the wall of a hole": at the edge of a ledge one could now and then see through a gap of one pixel.

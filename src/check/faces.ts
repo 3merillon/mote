@@ -29,6 +29,13 @@ const CRATER_OPEN: Vec3 = plus(times(CRATER_EYE, 0.7), 0.3, CRATER[0]!.at);
 const HEAP: Edit = { at: [6311225.859, -28839.766, -141412.062], radius: 13143.013, rough: 0.2, ground: true, seed: 21241, deep: 59392 };
 const HEAP_EYE: Vec3 = [6325712.875, -32060.265, -134232.491], HEAP_AHEAD: Vec3 = [-0.247132, 0.054479, -0.967449];
 
+/** Ground put there in a stroke, 370 m wide, and a hole of 1,200 m dug over its flank that took the soft beds and left the hard ones. Beside those the field climbs so steeply that a brick of 512 m never heard of the flank, called itself air, and the heap was cut off straight there. */
+const FLANK: readonly Edit[] = [
+    { at: [5455573.734, 915354.527, 3155962.734], radius: 367.196, to: [381.553, -69.577, 274.204], rough: 0.2, ground: true, seed: 32311, deep: 343.25 },
+    { at: [5456464.859, 915308.809, 3156563.934], radius: 1205.301, to: [-536.395, 149.767, -267.337], rough: 0.2, hold: TAKES.soft, seed: 29676, deep: 31.59375 },
+];
+const FLANK_EYE: Vec3 = [5456197.83, 915405.05, 3156434.51], FLANK_AHEAD: Vec3 = [-0.18661, 0.075982, -0.979492];
+
 /**
  * And some that go wrong in other ways, by their number: of up to three bites of one hardness, some round the World Tree. One of 130 m and one of 490 m lost their lumps in the wall as that crater did, by sixty cells. In the one of
  * 19 km a root runs through the wall like a slot: no cell saw it that was wider, and the first level that did opened all of it, into bricks that nobody had made.
@@ -143,10 +150,11 @@ export async function faceChecks(t: Tools): Promise<void> {
         });
         await check('Bricks that are left out are what those beside them say, rock or air', async () => {
             camera.flight = 'free';
+            renderer.resize(1280, 720);
             renderer.deep = 2620;
             let asked = 0, worst = 0;
             const wrong: string[] = [];
-            for (const [name, { bites, eye, gaze }] of [['the crater', { bites: CRATER, eye: CRATER_EYE, gaze: CRATER_AHEAD }] as const, ...HOLES.map((k) => [`hole ${k}`, holeOf(k)] as const)]) {
+            for (const [name, { bites, eye, gaze }] of [['the crater', { bites: CRATER, eye: CRATER_EYE, gaze: CRATER_AHEAD }] as const, ['the flank of a heap', { bites: FLANK, eye: FLANK_EYE, gaze: FLANK_AHEAD }] as const, ...HOLES.map((k) => [`hole ${k}`, holeOf(k)] as const)]) {
                 camera.look(eye, plus(eye, 1000, gaze));
                 ground.shaped(packed(bites));
                 await settle();
@@ -157,7 +165,7 @@ export async function faceChecks(t: Tools): Promise<void> {
                 if (faces.wrong > 0) wrong.push(`${name}, ${facesText(faces)}`);
             }
             must(wrong.length === 0, wrong.join('; '));
-            return `${1 + HOLES.length} holes, ${count(asked)} places beside bricks that draw nothing: where others say anything else it is by ${worst.toFixed(2)} cells at most`;
+            return `${2 + HOLES.length} holes, ${count(asked)} places beside bricks that draw nothing: where others say anything else it is by ${worst.toFixed(2)} cells at most`;
         });
         await check('No rock shows bare in the wall of a hole, nor over the crest of a heap in it', async () => {
             camera.flight = 'free';
