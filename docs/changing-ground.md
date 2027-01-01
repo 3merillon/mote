@@ -36,6 +36,10 @@ The lumps of a shape come in one by one, each as soon as a cell is fine enough f
 **Bricks are made ahead of the face.** Children are only made where a parent has a surface or is close to one. Where a bite goes deeper with the next level, the face comes to lie in ground that had none.
 So each list of shapes also says how far the face can still move, into the ground and out of it (`moves_of`, `stones.wgsl`), and `emit.wgsl` makes the children that much further.
 
+**And no face goes further than that.** Such a sum can be wrong, and it was: whoever then stood in the hole saw the sky through its wall. So each level asks the field it is made from what it said of a place (`opens.wgsl`). A place that lies
+deeper in the rock there than bricks were made for stays rock, whatever the shape says. What the levels may take one after the other comes to just what the first of them looked for. This costs one look at the parent's field for weights that
+a shape brings air to, and nothing anywhere else.
+
 **In a hurry.** While somebody waits for their own cut, ground is chosen and made in up to three rounds a frame, and each round goes one level further down (`Edits.rounds`, `atOnce`). With the eye at rest a frame may also take the whole of
 a sixtieth of a second for it (`rushing`, `governor.ts`). What a change waits for is made before all other ground, but for every fourth round, in which it stands in line with the rest.
 
@@ -100,7 +104,7 @@ A shape says how much of its radius the hardest ground keeps from it: `Edit.hold
 - **It goes by the place and by the size of the layers, never by the hole.** What one bite could not take the next one of its size finds again, two holes that meet agree, and so do two bricks.
 - **A hole shows two sizes of layer**, about as thick as a third to all of its radius, and those three and a half times thinner. Thinner ones would be a sawtooth, and of thicker ones it holds a single one.
 - **It costs no holes.** A layer that is still too thin for the cells of a level counts as hard there, so no level takes what a finer one wants to keep. `still_moves` reckons with what may still turn out soft, and
-  the check of the finer bricks goes through all sizes.
+  the check of the finer bricks goes through all sizes. The lumps of the shape are asked for through all of the wall that hard ground keeps, and not only near the ball itself.
 - **Bites in one place still cover each other**, since what the one could not take the other cannot either (`keeps_more`, `edits.wgsl`).
 
 ## Stones in holes and heaps
@@ -275,7 +279,13 @@ Figures of 255, in blocks of 16 x 16 pixels of 8,040. Two frames of a world at r
 
 - **Every brick that a shape can reach is told of it.** `edit-file.wgsl` counts them from the brick that the shape lies in, in whole numbers. Counted in metres from the middle of the world, a float is half a metre off, and a brick that a small bite
   just reached never heard of it. It stayed solid in the middle of the hole, and whoever looked in from inside saw the sky through it. No shader may turn a place into metres before it has taken a near one from it.
+- **No face runs out of its bricks.** What one level opens lies where the one above it has looked for a surface: `opens.wgsl`. And by the World Tree, where each level works out anew where the wood is, no level brings rock back where the one above it
+  had dug it away.
 - **What others are made from stays.** A brick inherits the field of the one above it. That one keeps its field as long as anything stands two levels below it, and those that still wait for the swap count too, as do the ones that take over a neighbour nothing has changed in. Let go too early (`choose.wgsl`), whatever is split there later is made from nothing, and pieces of other ground and of sky stand in the wall of a pit.
+- **And it is there before anything is made from it.** In the air of a hole, where one more bite begins, a brick shows nothing and yet has a field of its own (`LONE`, `forest.wgsl`), for its parent's knows nothing of that bite. It asks for it when somebody
+  comes near, and so does its parent, in the same pass over all bricks. Where the parent's thread came first, both fields were made at once, the child's from whatever had lain in its parent's place before: of 648 such fields 112, whenever somebody
+  went on digging inside a hole. The brick said air while its field said rock, and whoever walked there, and every finer brick made from it later, went by the field. So it waits one round after it has first seen its parent's field (`PLAN_SAW`, `choose.wgsl`).
+  That costs one bit in a word that is written anyway, and at most one frame, for these few bricks alone.
 - **No brick is without a place.** Rock or air all through is never made: it has no face. But a shape can open such a brick from below, and from then on the blocks of solid rock behind the splats hang in it. So each brick is written down when it gets its place in the store, with where it lies and which of its blocks are rock, as its parent has it (`bare`, choose.wgsl). Without that it had what the brick before it had left there, and pieces of that stood in the air of a shaft.
 - **Shadows change with the ground.** They are drawn from the bricks that are in the picture, in the frame that shows them. There is nothing that could be late.
 - **No numbers that hang on the eye.** Whether a brick is split, how deep a shape reaches and which lumps it has come from the shape and the place alone. So flying off and coming back gives the same hole, and so does the next visit.
@@ -283,7 +293,7 @@ Figures of 255, in blocks of 16 x 16 pixels of 8,040. Two frames of a world at r
 - **Stones know which ground they stand on.** A stone looks for its place in the bricks beside its own. While a change is on its way it looks in those that are to come, never in what the change takes away.
 - **A start that failed** may have failed over what was dug. The next one shows the world without it, and what was dug stays written down. `?whole` in the address does the same.
 
-`npm run check -- dug` digs, heaps up, takes back and clicks a hundred times into one spot, and lays the pictures over each other. `npm run check -- "in a hole"` digs eight holes bite by bite, by all three settings, two of them in the wood of the World Tree, and looks out of each from inside: every ray has to end in rock. `npm run check -- "place in the store"` first writes rubbish into every free place of the store, each time before it digs or heaps up deep in the rock, and looks whether any of it can be seen. `npm run check -- "end of the world"` heaps up a hill to a side of that cube and one to a corner, and looks for a way into it. `npm run check -- "made for a change"` bites sixteen times ahead of the eye and asks each brick for the field that its grandchildren are made from. `node scripts/hands.ts` looks at the shapes as they are written down, at a spade that is clicked up to 1,000 times a second, at rock that falls and at what a foot feels of it, without a card.
+`npm run check -- dug` digs, heaps up, takes back and clicks a hundred times into one spot, and lays the pictures over each other. `npm run check -- "in a hole"` digs eight holes bite by bite, by all three settings, two of them in the wood of the World Tree, and looks out of each from inside: every ray has to end in rock. `npm run check -- "finds the face|left out"` asks shapes of every size and hardness how far their face goes from level to level, then digs five holes that once had gaps in their walls and compares every brick that draws nothing with what those beside it say. `npm run check -- "only being made"` bites on and on in the air of a pit and looks at every frame on the way: no field may come from one that is made in the same one. `npm run check -- "place in the store"` first writes rubbish into every free place of the store, each time before it digs or heaps up deep in the rock, and looks whether any of it can be seen. `npm run check -- "end of the world"` heaps up a hill to a side of that cube and one to a corner, and looks for a way into it. `npm run check -- "made for a change"` bites sixteen times ahead of the eye and asks each brick for the field that its grandchildren are made from. `node scripts/hands.ts` looks at the shapes as they are written down, at a spade that is clicked up to 1,000 times a second, at rock that falls and at what a foot feels of it, without a card.
 
 ## Later: a boulder that comes loose
 

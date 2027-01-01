@@ -1,4 +1,4 @@
-//! uses field edits forest stones layers ruins wood firm spares
+//! uses field edits forest stones layers ruins wood firm spares opens
 // WHY: works what somebody dug or put there into the fields of the bricks that only a few shapes touch, nearly all that were ever dug in. It comes right after the field is made without any of them (refine.wgsl, refine-plain.wgsl)
 // and before anybody reads it. Those with many go through edit-crowd.wgsl in its place, by the same rules and to the same end, so a brick of the one kind has the same ground at its border as one of the other beside it.
 //
@@ -15,6 +15,8 @@ struct Crowd {
 @group(0) @binding(4) var<storage, read> crowd : Crowd;
 @group(0) @binding(5) var<uniform> F : Frame;                       // forest.wgsl names it. Not asked for here
 @group(0) @binding(6) var<storage, read_write> field : array<u32>;
+
+fn kept_word(i: u32) -> u32 { return field[i]; }
 
 const LANES = 256u;
 const WEIGHTS = SIDE * SIDE * SIDE;
@@ -63,16 +65,20 @@ fn worked_on(list: u32, job: Job, origin: vec3i, i: u32, value: f32) -> f32 {
     var r = value;
     let steps = 1 << (ROOT_BITS - 4u - job.level);
     let row = i / SIDE;
-    let at = origin + (vec3i(vec3u(i % SIDE, row % SIDE, row / SIDE)) - 1) * steps;
+    let w = vec3u(i % SIDE, row % SIDE, row / SIDE);
+    let at = origin + (vec3i(w) - 1) * steps;
     let h = cell_size(job.level);
     let back = grows_back(at, job.level);
+    var parent = NOT_ASKED;
     for (var k = 0u; k < lists[list].shape_count; k++) {
         let s = lists[list].shapes[k];
         // By the place and not by the brick, for the next one has this weight as well.
         let role = select(s.role, TRIMS, s.role == WORKED && job.level > done_at(s) && !back);
         if (role > TRIMS) { continue; }
-        let d = dug_from(s, at, from_end(s, at), job.level) / h;
+        let off = from_end(s, at);
+        var d = 0.0;
+        if (role == WORKED) { d = brought(s, job, w, at, off, r, &parent); } else { d = dug_from(s, at, off, job.level) / h; }
         r = with_shape(role, is_solid(s), d, r, value);
     }
-    return select(r, round_stones(list, at, vec3f(vec3i(vec3u(i % SIDE, row % SIDE, row / SIDE)) - 1), job.level, back, value, r), r > value);
+    return select(r, round_stones(list, at, vec3f(w) - 1.0, job.level, back, value, r), r > value);
 }

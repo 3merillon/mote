@@ -475,6 +475,7 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
     var crossings = 0u;
     var close = 0u;
     var worth = 0u;
+    var deep = 0u;
     let open_ = atomicLoad(&exposed) != 0u;
     let broken = open_ && R.rule.breaks > 0.0 && block_level(next) >= 0;
     let sunk = open_ && (R.rule.breaks > 0.0 || R.rule.bands > 0.0 || R.rule.gullies > 0.0);
@@ -493,6 +494,7 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
         let hi = max(under.y, over.y);
         if (hi >= -sink) { air |= 1u << (z >> 2u); }
         if (lo < stands && hi > -band) { worth |= 1u << (z >> 3u); }
+        if (hi < 0.0) { deep |= 1u << (z >> 3u); }
         if (lo < 0.0 && hi >= 0.0) { crossings |= 1u << z; }
         else if (lo < 1.0 && hi > -1.0) { close |= 1u << z; }
         under = over;
@@ -549,7 +551,8 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
         atomicOr(&mask[rank >> 5u], 1u << (rank & 31u));
     }
     let eighth = (foot.x >> 3u) | ((foot.y >> 3u) << 1u);
-    if (worth != 0u) { atomicOr(&octants, ((worth & 1u) << eighth) | ((worth >> 1u) << (eighth + 4u))); }
+    worth |= deep << 8u;
+    if (worth != 0u) { atomicOr(&octants, ((worth & 0x101u) << eighth) | (((worth >> 1u) & 0x101u) << (eighth + 4u))); }
     let block = (foot.x >> 2u) + 4u * (foot.y >> 2u);
     if ((air & 3u) != 0u) { atomicOr(&hollow[0], ((air & 1u) | ((air & 2u) << 15u)) << block); }
     if ((air & 12u) != 0u) { atomicOr(&hollow[1], (((air >> 2u) & 1u) | ((air & 8u) << 13u)) << block); }
@@ -611,8 +614,9 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
             let solid = known_solid(~vec2u(atomicLoad(&hollow[0]), atomicLoad(&hollow[1])), lists[list].eighths);
             table[hull_from(F) + 2u * job.node] = solid.x;      // a bit for each solid block of 4 cells
             table[hull_from(F) + 2u * job.node + 1u] = solid.y;
-            let below = atomicLoad(&octants) | (lists[list].eighths & 255u);
-            nodes[job.node].state = BUILT | (below << 8u) | select(0u, PACKED, sum > MOST) | select(0u, LONE, below == 0u && (lists[list].eighths & BEGINS) != 0u) | select(0u, FILLED, below == 0u && all(solid == vec2u(NONE))) | select(0u, BEGUN, (lists[list].eighths & BEGINS) != 0u);
+            let below = (atomicLoad(&octants) | lists[list].eighths) & 255u;
+            let rocks = atomicLoad(&octants) >> 8u;
+            nodes[job.node].state = BUILT | (below << 8u) | (rocks << ROCK_FROM) | select(0u, PACKED, sum > MOST) | select(0u, LONE, below == 0u && (lists[list].eighths & BEGINS) != 0u) | select(0u, FILLED, below == 0u && rocks != 0u) | select(0u, BEGUN, (lists[list].eighths & BEGINS) != 0u);
         }
     }
     workgroupBarrier();

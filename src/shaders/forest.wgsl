@@ -24,6 +24,7 @@ const PACKED = 32u;     // the surface crosses more of its cells than it has roo
 const MOST_APART = 2.0; // so it draws them wider: so much at the most, which is a level
 const BEGUN = 64u;      // a shape begins at its level: its parent has nothing of that one, however large it is. For the sun's view, which must have it on its coarser levels too
                         // bits 8 to 15: eighths in which a finer surface can appear
+const ROCK_FROM = 16u;  // bits 16 to 23: and of the others, which are rock. Nobody makes those, so this is all that is ever known of them
 struct Node {
     at     : vec3i,     // its place among the bricks of its level
     level  : u32,

@@ -78,15 +78,15 @@ export async function makeAgain(gpu: Gpu, ground: Ground, control?: 'no stones' 
     return { bricks: w[3]!, words: w[4]!, wrong: w[5]!, lost: w[7]!, most: w[6]!, levels: [...w.subarray(8, 40)] };
 }
 
-/** Asked after each frame, counts the fields that were made into one place at once: `twins`, check-again.wgsl. */
-export async function openTwins(gpu: Gpu, ground: Ground): Promise<{ look(): void; count(): Promise<{ fields: number; twins: number }> }> {
+/** Asked after each frame, counts the fields that were made into one place at once, and those made from one that was itself only being made: `twins`, check-again.wgsl. */
+export async function openTwins(gpu: Gpu, ground: Ground): Promise<{ look(): void; count(): Promise<{ fields: number; twins: number; early: number; alone: number }> }> {
     const { device } = gpu;
-    const { lists, plans } = ground.ground!;
+    const { nodes, lists, plans } = ground.ground!;
     const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
     const tally = device.createBuffer({ size: 192, usage: STORAGE | COPY_SRC }), back = device.createBuffer({ size: 192, usage: MAP_READ | COPY_DST });
     const constants = { FIELDS: ground.room.fields };
     const program = await computeProgram(gpu, 'check-again', { entry: 'twins', constants });
-    const group = bind(gpu, program, null, null, lists, tally, null, null, null, null, null, null, plans);
+    const group = bind(gpu, program, null, nodes, lists, tally, null, null, null, null, null, null, plans);
     return {
         look() {
             const encoder = device.createCommandEncoder();
@@ -104,7 +104,7 @@ export async function openTwins(gpu: Gpu, ground: Ground): Promise<{ look(): voi
             await back.mapAsync(GPUMapMode.READ);
             const w = new Uint32Array(back.getMappedRange().slice(0));
             for (const buffer of [tally, back]) buffer.destroy();
-            return { fields: w[3]!, twins: w[5]! };
+            return { fields: w[3]!, twins: w[5]!, early: w[7]!, alone: w[6]! };
         },
     };
 }

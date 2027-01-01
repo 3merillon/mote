@@ -27,6 +27,7 @@ import { impactChecks } from './impacts.ts';
 import { dugChecks } from './dug.ts';
 import { collapseChecks } from './collapse.ts';
 import { compare, hung, liftStones, missed, picture, remake, settle, truthAt } from './exact.ts';
+import { faceChecks } from './faces.ts';
 import { flightChecks } from './flight.ts';
 import type { Check } from './hands.ts';
 import { hullHoldsTight } from './hull.ts';
@@ -733,6 +734,7 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
     await brokenChecks(tools);
     await burrowChecks(tools);
     await strokeChecks(tools);
+    await faceChecks(tools);
     await timberChecks(tools);
     await boulderChecks(tools);
     await impactChecks(tools);

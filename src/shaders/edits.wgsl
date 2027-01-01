@@ -123,11 +123,14 @@ fn axis_from(s: Edit, p: vec3f) -> vec4f {
 // How far outside the shape a place lies, metres; below zero inside, and the other way round for one that keeps what is in it. `than`: further from its face than this nobody asks how rough it is.
 fn shape_from(s: Edit, off: vec3f, than: f32) -> f32 { return turned(s) * outside(s, off, than, 0.0).x; }
 // `finest`: lumps whose waves are shorter than this are left out, those up to twice as long are there in part, and `y` says how far what is missing may move the face.
+//
+// Hard ground keeps the face back, by up to `hold_of` of the radius, so on the way in it is that much further to where nobody asks. That was forgotten once. `than` is so many cells of a level, and so each level left
+// the lumps out of more of such a wall than the one before: in a crater of 99 km the face went 8.5 km from one level to the next, into bricks that nobody had made, and in the wall stood a piece of sky.
 fn outside(s: Edit, off: vec3f, than: f32, finest: f32) -> vec2f {
     let p = axis_from(s, off);
     let d = length(p.xyz) - p.w;
     let rough = rough_of(s) * p.w;
-    if (rough <= 0.0 || abs(d) > rough + than) { return vec2f(d, 0.0); }
+    if (rough <= 0.0 || d > rough + than || d < -(rough + hold_of(s) * p.w + than)) { return vec2f(d, 0.0); }
     var wave = LUMPS * p.w;
     var lumps = 0.0;
     var left = 0.0;

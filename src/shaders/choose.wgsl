@@ -19,6 +19,7 @@ const PLAN_FOOT = 4096u;
 const PLAN_READY = 8192u;       // it would open now if it had its children
 const PLAN_NEXT = 32768u;       // it wants another family beside the one it has
 const PLAN_NEWS = 16384u;       // it opens, closes, or the skyline judges it another way
+const PLAN_SAW = 65536u;        // of a `LONE` one that has no field: its parent has one
 
 @group(0) @binding(0) var<uniform> F : Frame;
 @group(0) @binding(1) var<storage, read_write> nodes : array<Node>;
@@ -355,7 +356,7 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
         // Further up it only has to know that there will be something below: a hole deep in the rock, or a hill in the air.
         else if (n.kids == NONE && ((n.state >> 8u) & eighths) != eighths) { nodes[e].state = n.state | (eighths << 8u); }
     }
-    let can_split = n.level < DEEPEST && (n.state >> 8u) != 0u && extra == 0u && (n.spare & (DOOMED | HAS_NEXT)) == 0u;
+    let can_split = n.level < DEEPEST && ((n.state >> 8u) & 255u) != 0u && extra == 0u && (n.spare & (DOOMED | HAS_NEXT)) == 0u;
     let next = extra != 0u && n.level < DEEPEST && (n.kids != NONE || need > max(1.0, keep));
 
     let kid_open = n.kids != NONE && (n.kin & 0xffu) != 0u;
@@ -399,9 +400,13 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
         else if (!grandkids && !foot && !fresh && (n.kin >> 16u) == 0u && !lone_asks(n.kids)) { plan |= PLAN_LET_GO; }
     }
     // In the middle of a hole as large as the world there is nothing but such bricks. Asked by its parent's field, the ground was where it had always been, and nobody was let into the hole.
+    // It waits one round after it has first seen a field there. Its parent asks for its own in this same pass, and whichever of the two threads came first decided whether both fields were made at once: then this one was made
+    // from whatever had lain in that place before. The brick went on to say that it is air while its field said rock, for good, and every brick made from it later would have stood in the hole. In the round after that the
+    // parent's is made, and the parent has heard of this one, and keeps it.
     else if ((n.state & LONE) != 0u && n.field == NONE && !fresh) {
-        if (n.parent == NONE || nodes[n.parent].field != NONE) { again(e, most_splits()); }
-        plan |= PLAN_NEWS;          // so that its parent hears of it, and keeps what this one is made from
+        let there = n.parent == NONE || nodes[n.parent].field != NONE;
+        if (there && (plans.each[e] & PLAN_SAW) != 0u) { again(e, most_splits()); }
+        plan |= PLAN_NEWS | select(0u, PLAN_SAW, there);         // news: so that its parent hears of it
     }
 
     // Only children that would be kept: with `keep` above 1, ground out of view was made and let go again in every frame.
@@ -618,8 +623,9 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
         bare(kid, at, n.level + 1u, solid_in(solid, o));
         atomicStore(&sight[kid], atomicLoad(&sight[e]));
         let made = ((worth >> o) & 1u) != 0u;
-        // One that nobody makes is done, and says itself whether it is ground or air: without that rays and the sun's gas went through solid rock there.
-        let whole = select(0u, FILLED, all(solid_in(solid, o) == vec2u(NONE)));
+        // One that nobody makes is done, and says itself whether it is ground or air: without that rays and the sun's gas went through solid rock there. Its parent's field says which. The hull once did, where all of its
+        // blocks were solid: but that stays further below the ground than a surface is looked for, and a brick with one corner that near to it called itself air, however deep in the rock the rest of it lay.
+        let whole = select(0u, FILLED | (255u << ROCK_FROM), ((n.state >> (ROCK_FROM + o)) & 1u) != 0u);
         nodes[kid] = Node(at, n.level + 1u, e, NONE, NONE, select(BUILT | whole, 0u, made), now_in(control.round), select(0.0, 1.0, (F.flags & NO_SLIDING) != 0u), 0u, 0u);
         if (next || fresh) {
             let same = ((shared_ >> o) & 1u) != 0u;

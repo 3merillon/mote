@@ -3,6 +3,38 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2027-01-01 · No sky in the wall of a hole
+
+Found in flight: a triangle of sky in the wall of a crater of 99 km.
+
+- **Cause.** Hard ground keeps the face of a hole back by up to three quarters of its radius. But the lumps of a shape were asked for only within four cells of the ball itself. In the wall that hard ground
+  had kept, each finer level so left them out of more of it than the one before, and the face jumped: by 8.5 km from level 8 to level 9. Bricks are made only where a coarser one expects a surface. There it
+  came into one that nobody had made, and nothing was drawn.
+- **Correction.** Lumps are asked for through all of the wall that can be kept (`outside`, `edits.wgsl`).
+- **Not the only one.** 24 holes from 40 m to 300 km across, of every hardness, half of them round the World Tree, were dug with the old code and the new one and looked at from inside. With the old code bricks that
+  draw nothing were not what those beside them say in 13 of them, by up to 57 cells. In three of those bricks were missing from the wall itself, as in the crater. In the others the face had stayed where it was and only the
+  brick's own word was wrong. None now in any of the 24, over 20 million places.
+- **Two more kinds by the tree.** A root runs through the wall of a hole like a slot, some hundred metres wide and kilometres deep. No coarse cell sees it, and the first level that did opened all of it. And each level works out
+  anew where the wood is, and so some brought rock back that the one before had dug away.
+- **A guard that needs no sum.** Each level now asks the field it is made from. What lies deeper in the rock there than bricks were made for stays rock, whatever a shape says, and by the tree what was dug stays dug (`opens.wgsl`).
+  So a reason that nobody has thought of cannot open such a gap either.
+- **Solid bricks that called themselves air.** One with a single corner near the surface did, however deep in the rock the rest of it lay. No picture showed it, but the rays of whoever walks and the light of the sky went
+  through that rock. Each brick now writes down for its eighths which are rock, from the same field that says whether a surface comes there (`ROCK_FROM`, `forest.wgsl`), and one that nobody makes is what its parent wrote.
+- **A field made from one that was not there yet.** In the air of a hole, where one more bite begins, a brick shows nothing and has a field of its own, which is let go and made again from its parent's (`LONE`). Parent and child
+  asked for theirs in the same pass. Where the parent's thread came first, both were made in the same frame, and the child's came from whatever had lain in that place before: 112 of 648 such fields in the new check. With the old code 2 to
+  16 bricks of false rock stayed in the air of a pit after every series of 63 bites in it, eight times out of eight. They drew nothing, but whoever walked there and all finer ground made from them went by their fields. It may be what a long
+  spree once left behind. Now such a brick waits one round after it has first seen its parent's field (`PLAN_SAW`, `choose.wgsl`): a bit in a word that is written anyway, and a frame at most. None of 648, and none in 65 holes dug one after the other.
+- **Cost.** Nothing for ground that nobody has touched: the guard runs for bricks with shapes alone, and the rest is a comparison a cell. Nine bites of soft ground each, four runs with either code: bites of 300 m take 273 ms of the card in place
+  of 260, those of 1,200 m 250 in place of 245, over some 20 frames, and are in the picture after the same 260 ms. Single runs lie up to 30 ms apart.
+- **What looks different.** Deep ledges in hard ground have their lumps now, so a hole dug before has a somewhat different wall.
+- **Still open.** At the edge of a ledge one can now and then see through a gap of one pixel. The bricks on both sides agree there, so it is the drawing and not the ground, and it was so before.
+
+Three checks are new: `npm run check -- "finds the face|left out|only being made"`, half a minute. With the old code all three fail. In the first, 306 places of 21 million lie beyond what the level before looked
+for, by up to 26 cells. In the last the crater is wrong at 27,821 places, by up to 55 cells, and so are four holes of the 24.
+
+To see it: fly to the foot of the World Tree, take the spade (N), 3 for soft ground only, turn the wheel up to some 100 km and dig two or three overlapping holes. Fly in and look round at the walls: rock on all sides, and no
+piece of sky but through the opening.
+
 ## 2026-12-31 · Eleven findings of an outside review
 
 Each was tried first and held. All are corrected. Strokes, saving, shows and rounding have checks of their own now. The start of a shell, the room for splats and the

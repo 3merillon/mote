@@ -26,7 +26,8 @@ fn told_at(rel: vec3f) -> Told {
     var e = u32(r.x + ROOTS.x * (r.y + ROOTS.y * r.z));
     for (var level = 0u; level < DEEPEST; level++) {
         if ((nodes[e].state & BUILT) == 0u) { break; }
-        if (nodes[e].field != NONE) { best = e; }
+        // Where a shape begins at a brick that has no field nobody says what is there: the field above it knows nothing of that one.
+        if (nodes[e].field != NONE) { best = e; } else if ((nodes[e].state & BEGUN) != 0u) { best = NONE; }
         if (nodes[e].kids == NONE) { break; }
         let o = (spot >> vec3u(ROOT_BITS - 1u - level)) & vec3i(1);
         e = nodes[e].kids * 8u + u32(o.x | (o.y << 1u) | (o.z << 2u));
@@ -34,7 +35,7 @@ fn told_at(rel: vec3f) -> Told {
     if (best == NONE) { return Told(0.0, 0.0); }
     let n = nodes[best];
     let h = cell_size(n.level);
-    return Told(curve_at(n.field * STRIDE, clamp((rel - from_eye(F, corner_of(n.at, n.level))) / h, vec3f(0.0), vec3f(15.999))).w, h);
+    return Told(surface_off(curve_at(n.field * STRIDE, clamp((rel - from_eye(F, corner_of(n.at, n.level))) / h, vec3f(0.0), vec3f(15.999)))), h);
 }
 
 @compute @workgroup_size(8, 8)

@@ -1,4 +1,4 @@
-//! uses field edits forest stones edit-table layers ruins wood firm spares
+//! uses field edits forest stones edit-table layers ruins wood firm spares opens
 // WHY: where somebody has dug for a long time dozens of shapes touch a brick, or hundreds. Such a brick gets its field without any of them (refine.wgsl), and here, before anybody else reads it, all of them are
 // worked in, with the same rules and the same result: two bricks side by side have the same ground at their border, whichever way each of them was made.
 //
@@ -29,6 +29,7 @@ struct Crowd {
 @group(0) @binding(8) var<storage, read_write> marks : array<atomic<u32>>;
 
 fn word(i: u32) -> u32 { return filed[i]; }
+fn kept_word(i: u32) -> u32 { return atomicLoad(&field[i]); }
 
 const MOST  = 2048u;            // shapes, a power of two. Should there be more, the oldest are left out
 const LANES = 64u;              // threads: one for each part of a cell of the table, and one for each weight of a block
@@ -206,6 +207,7 @@ fn make_weight(list: u32, all_: Shapes, job: Job, c: vec3u, place: vec3i) {
     var stuff = NONE;                       // what ground that was put there it lies in
     var lends = NONE;                       // or which lends it its colour. Neither if a later hole is so much nearer that it took that back (cut_at, cuts.wgsl): then that hole
     var takes = NONE;                       // has to be known, for the brick may know of that ground by another of its weights
+    var parent = NOT_ASKED;
     var at_word = (all_.total + 31u) / 32u;
     var left = 0u;
     while (least < DEEP && most > -DEEP && least < most) {
@@ -222,8 +224,9 @@ fn make_weight(list: u32, all_: Shapes, job: Job, c: vec3u, place: vec3i) {
         // No nearer than that, whatever its lumps do.
         let nearest = (turned(s) * (length(axis.xyz) - axis.w) - rough_of(s) * axis.w) / h;
         if (select(-nearest <= max(least, -DEEP), nearest >= min(most, DEEP), solid)) { continue; }
-        let d = dug_from(s, place, off, job.level) / h;
         let own = back || job.level <= done_at(s);
+        var d = 0.0;
+        if (own) { d = brought(s, job, c, place, off, least, &parent); } else { d = dug_from(s, place, off, job.level) / h; }
         if (solid) {
             if (stuff == NONE && d * h < lent_to(axis.w, h)) {
                 if ((d + least) * h >= takes_back(axis.w, h)) { if (takes == NONE) { takes = least_by; } }

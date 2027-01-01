@@ -175,7 +175,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let large = too_large(n.at, n.level, vec3f(0.0), control.strain) * slope_allows(page, vec3f(0.0)) * crowded(n.state, page);
     // Not late while it still slides in for its distance: then its children are not due yet.
     let due = n.slide >= 1.0 || F.time - n.born < 0.2;
-    if (large > 1.1 && due && (n.state & HIDDEN) == 0u && in_sight(rel, page.reach, F.ahead) && n.level < DEEPEST && (n.state >> 8u) != 0u) {
+    if (large > 1.1 && due && (n.state & HIDDEN) == 0u && in_sight(rel, page.reach, F.ahead) && n.level < DEEPEST && ((n.state >> 8u) & 255u) != 0u) {
         atomicAdd(&drawing.work.late, 1u);
         // By the size of its cells on the screen, whatever else makes it ask sooner.
         atomicMax(&drawing.work.worst, u32(large / (worth_of(page) * crowded(n.state, page)) * 100.0));

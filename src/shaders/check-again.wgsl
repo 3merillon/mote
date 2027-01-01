@@ -59,6 +59,14 @@ fn twins(@builtin(local_invocation_index) l: u32) {
         atomicAdd(&tally.bricks, 1u);
         for (var k = i + 1u; k < all; k++) { if (made_at(k, splits) == place) { atomicAdd(&tally.wrong, 1u); } }
     }
+    // Or one is made again from another that is made again beside it: what it finds there is whatever lay in that place before.
+    for (var i = splits + l; i < all; i += 64u) {
+        let job = lists[lists_from(AGAIN_PART, arrayLength(&lists)) + i - splits].job;
+        let source = job.source;
+        if (source == NONE || job.node == NONE) { continue; }
+        if ((nodes[job.node].state & LONE) != 0u) { atomicAdd(&tally.most, 1u); }
+        for (var k = splits; k < all; k++) { if (made_at(k, splits) == source) { atomicAdd(&tally.lost, 1u); } }
+    }
 }
 fn made_at(i: u32, splits: u32) -> u32 { return lists[select(lists_from(AGAIN_PART, arrayLength(&lists)) + i - splits, lists_from(SPLITS_PART, arrayLength(&lists)) + i, i < splits)].job.target_; }
 

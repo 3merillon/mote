@@ -19,3 +19,7 @@ fn curve_at(base: u32, p: vec3f) -> vec4f {
     }
     return r;
 }
+
+// How far off the surface lies, cells, from what `curve_at` says. On ground that nobody has touched the value itself says so. But where hard beds lie beside soft ones in a wall that somebody dug it goes from ten cells of rock
+// to fifty of air in one, and the surface is less than a cell away.
+fn surface_off(there: vec4f) -> f32 { return there.w / max(length(there.xyz), 1.0); }
