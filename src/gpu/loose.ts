@@ -87,7 +87,7 @@ export class PieceView {
         const own = (label: string, size: number, usage: number): GPUBuffer => gpu.device.createBuffer({ label: `${label} of a piece`, size, usage });
         this.uniform = own('frame', frame.size, UNIFORM | COPY_DST);
         this.drawing = own('drawing', WORK_BYTES + (scene.pageCount + scene.chunkCount) * 8, STORAGE | INDIRECT | COPY_DST | COPY_SRC);
-        this.sight = own('sight', scene.pageCount * 4, STORAGE);
+        this.sight = own('sight', scene.pageCount * 8, STORAGE);
         this.backs = Array.from({ length: 4 }, () => ({ buffer: own('counts', COUNT_BYTES, MAP_READ | COPY_DST), busy: false }));
     }
 

@@ -1,4 +1,4 @@
-//! uses field edits forest stones skyline
+//! uses field edits forest stones skyline rock-levels footings
 // WHY: decides what ground exists and what is drawn, for every brick at once, with nothing asked of the
 // processor. In order: choose, control, retire, accept, orders; then the bricks are made; then commit.
 //
@@ -32,7 +32,7 @@ const PLAN_SAW = 65536u;        // of a `LONE` one that has no field: its parent
 // The same store for those who read what nobody is writing: an `atomicLoad` goes all the way to the memory for each number.
 @group(0) @binding(7) var<storage, read_write> skyline_done : array<i32>;
 @group(0) @binding(9) var<uniform> E : Edits;
-@group(0) @binding(8) var<storage, read_write> sight : array<atomic<u32>>;     // when each brick was last on screen, by F.clock
+@group(0) @binding(8) var<storage, read_write> sight : array<atomic<u32>>;     // when each brick was last on screen, by F.clock. After them for each who waits for it: footings.wgsl
 
 // How many of each there is room for, and how many families are made in a frame at most.
 fn families() -> u32 { return arrayLength(&nodes) / 8u; }
@@ -260,7 +260,8 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     // that follows only makes a need smaller, save what a brick asks for by itself.
     let most_asked = WORTH.y * select(1.0, MOST_APART, (n.state & PACKED) != 0u);
     let top = top_split(n.level);
-    if (n.kids == NONE && most_large * most_asked * AHEAD <= 1.0 && !top) {
+    let footing = footing_asked(e);
+    if (n.kids == NONE && most_large * most_asked * AHEAD <= 1.0 && !top && footing == 0u) {
         plans.each[e] = select(0u, PLAN_NEWS, (n.state & HIDDEN) != 0u);
         return;
     }
@@ -376,7 +377,8 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
         open = n.parent == NONE || (nodes[n.parent].state & OPEN) != 0u;
     }
     let prepare = need <= 1.0 && reserve > 1.0 && control.room > 0.16 && control.strain == 1.0 && F.budget > 64u;
-    let wants = n.kids == NONE && can_split && (need > max(1.0, keep) || prepare);
+    if (footing != 0u && n.kids == NONE && !can_split) { refuse_footing(e); }
+    let wants = n.kids == NONE && can_split && (need > max(1.0, keep) || prepare || footing != 0u);
     let foot = (n.kids != NONE || wants) && under_foot(centre, 8.0 * h);
     let hidden = need < before;
     let ready = !open && now > 1.0 && slide >= 0.999 && !hidden && need >= keep;
@@ -386,7 +388,7 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
     if (n.kids != NONE) {
         // Turning back can need the same families again within a second.
         // Retain recent winners longer than the rest, still releasing fields.
-        var unwanted = !open && !was_open && max(need, reserve) < keep && (n.spare & MARKS) == 0u && !next;
+        var unwanted = !open && !was_open && max(need, reserve) < keep && (n.spare & MARKS) == 0u && !next && footing == 0u;
         if (unwanted && turning && (control.keep < KEEP_MOST - 0.1 || control.room > 0.06) && now > 0.8) {
             let last = atomicLoad(&sight[e]);
             if ((last != 0u && F.clock - last < 135u) || (control.room > 0.10 && now > 1.15)) { unwanted = false; }
@@ -454,8 +456,15 @@ fn choose(@builtin(global_invocation_id) id: vec3u) {
             // First of all the tops of what is to come, all of them: a stone looks for the ground it stands on in the bricks beside its own.
             if (next) { bucket = 63u; plan |= PLAN_NEXT; nodes[e].spare = n.spare | AWAITS; }
         }
-        atomicAdd(&control.wish[bucket], 1u);
-        plan |= bucket + 1u;
+        // Nobody stands on ground that is not there yet. Whoever is asked for by others comes as soon as they would. To look costs a walk down for every brick beside, so only those look that by what it took in the last round would get in:
+        // with twenty thousand waiting it was half a millisecond a frame. Where it takes less all at once the rest look in the round after.
+        bucket = max(bucket, footing);
+        if (control.waiting != 0u && bucket + 1u < control.bar) {
+            atomicAdd(&control.wish[bucket], 1u);
+        } else if (footing_there(n, bucket)) {
+            atomicAdd(&control.wish[bucket], 1u);
+            plan |= bucket + 1u;
+        } else { plan &= ~PLAN_NEXT; }
     }
     plans.each[e] = plan;
 }
@@ -544,6 +553,7 @@ fn retire(@builtin(global_invocation_id) id: vec3u) {
     let e = id.x;
     let plan = plans.each[e];
     if ((plan & (PLAN_DROP | PLAN_LET_GO)) == 0u) { return; }
+    if ((plan & PLAN_DROP) != 0u && footing_asked_now(e)) { return; }
     let family = nodes[e].kids;
     // Not while one of them asks for children of its own, which it may where its parent counts as hidden and it
     // does not. Its place would be given away and filled in the same frame.
@@ -591,6 +601,9 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
     let plan = plans.each[e];
     let wish = plan & PLAN_WISH;
     if (wish == 0u || wish - 1u < control.bar) { return; }
+    // `retire` may have let its family go in this very round: who splits only because a boulder stands on it may be wanted less than its parent. Split all the same, it stood in a place that was somebody else's, and
+    // slabs of rock hung in a pit.
+    if ((nodes[e].state & BUILT) == 0u) { return; }
     if (wish - 1u == control.bar && atomicSub(&control.left, 1) <= 0) { return; }
     let n = nodes[e];
     let family = control.stacks[u32(atomicSub(&control.families, 1) - 1)];

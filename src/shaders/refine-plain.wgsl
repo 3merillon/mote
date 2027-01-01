@@ -1,4 +1,4 @@
-//! uses field edits forest stones blocks pans sand gravel refine-queue refine-core refine-more
+//! uses field edits forest stones rock-levels blocks pans sand gravel refine-queue refine-core refine-more
 // WHY: ultra-light specialization of `refine.wgsl` for plain fine bricks (level >= SMOOTH, no rock ledges, no stones that join it or break),
 // which on moist low land are most of them; where rock breaks or sand and gravel lie it gives them back (refine-more.wgsl). Eliminating `line[3648]` (14.6 KB), `aside[960]` (3.8 KB), `beds`, `kinds`,
 // `rough_row`, and `stone_at` cuts workgroup shared memory by 6.2x (24.6 KiB -> 3.9 KiB) and streams directly to `field`

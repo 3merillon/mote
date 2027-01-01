@@ -1,4 +1,4 @@
-//! uses field blocks bands rocks lichen pans gravel cover turf
+//! uses field rock-levels blocks bands rocks lichen pans gravel cover turf
 // WHY: for `npm run check` only (src/check/rocks.ts). Each kind of rock is worked out in cells of every size from waves that fade in one
 // by one, and what is too small to show is averaged in. If an average is off, the ground changes its tint where cells become small enough,
 // and rectangles as large as bricks stand on the plain. And stones ask for their rock in a shorter way than the ground does.

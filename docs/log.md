@@ -18,7 +18,11 @@ Found at the trunk of the World Tree: a hole of 14 m, and 19 m beside it, in bar
 - **Limbs that ended in the air** had another cause and nothing to do with digging. A finer brick is made where the coarser one has its face near enough, and how near was measured on land. The ribs of the tree move by up to 3.7 cells from one level to the finer ones, where land moves by 1.75, and a limb
   ended straight at the edge of a brick. It now has distances of its own for each level (`WOOD_MOVES`, `wood.wgsl`).
 - **Cracks one pixel wide** are now closed in every world and not only in a dug one: a limb some fifty kilometres off is a few cells thick, and through a crack in it one sees the sky.
-- **Cost.** Closing the cracks: 0.08 to 0.13 ms at 1080 lines. A large dig shows after 0.25 to 0.32 s as before, a small one after 0.02 to 0.03.
+- **Boulders cut in half at the edge of a brick**, in land that nobody has dug in. A boulder stands on the ground of one level before its own, and that lies in another brick more often than not. Where that was not made so fine yet, its place was reckoned. Once the
+  ground was made five in a hundred stood elsewhere, and the bricks made in the meantime kept the old place: some ten corners in a million differed, by up to half a cell, and a boulder that one brick showed was missing in the next. Now a brick waits until all ground is there that its
+  boulders stand on, and what lacks is made first (`footings.wgsl`). In the worst of twelve views 272 of 3,157 bricks of one level had a boulder on reckoned ground. Now it is 20 of 3,618, and none at all in three of the four places.
+- **Cost.** Closing the cracks: 0.08 to 0.13 ms at 1080 lines. The rule for boulders: 0.04 to 0.08 ms in flight, nothing at rest. A large dig shows after 0.25 to 0.32 s as before, a small one after 0.02 to 0.03.
+- **Left open.** The smallest stones of a brick, those of its own level, are still put on reckoned ground where the next brick is not made yet. Cut ones are two to four pixels wide, are seen only while ground is still coming, and go as soon as their brick is split.
 
 `npm run check -- "leaves no s"` digs in the bark and in hillsides and holds all bricks against those beside them, half a minute. With the old code it finds the figures above. `npm run check -- "no limb of"` asks a million places near the limbs.
 

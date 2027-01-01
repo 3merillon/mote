@@ -1,4 +1,4 @@
-//! uses field edits fossil forest stones blocks bands pans sand gravel refine-queue refine-core ruins wood
+//! uses field edits fossil forest stones rock-levels blocks bands pans sand gravel refine-queue refine-core ruins wood
 // WHY: makes a brick's field from its parent's. Cubic B-spline refinement is exact: without the detail
 // the child holds the very same surface, which is why no seam or step can open between two levels.
 //
@@ -488,7 +488,7 @@ fn rest_of(list: u32, job: Job, origin: vec3i, first: u32, row: u32, busy: bool,
 
 // The stones that have grown large enough become ground. Those that are broken at once must be there before that.
 fn joins_early(level: u32) -> bool { return level >= SMOOTH && RULE.rule.breaks > 0.0 && block_level(level) >= 0 && breaks_too(level - SWALLOWED, level, 0u); }
-//
+
 // Only as far from a stone as every brick that has the weight also has the stone on its list (gather.wgsl). High over the ground a stone once stood for the nearest ground in one brick and not in the one beside it. Nobody sees what
 // the weights say up there, but `faces_at` asks them, at a brick's corners, and by its answer the rock breaks all over the brick: two bricks that nobody had ever dug in did not fit, by up to half a cell.
 const STONE_TO = 4.0;

@@ -1,4 +1,4 @@
-//! uses field edits curve forest stones blocks bands rocks scree lichen pans gravel cover turf skin layers ruins wood firm strata rings cuts spares prints
+//! uses field edits curve forest stones rock-levels blocks bands rocks scree lichen pans gravel cover turf skin layers ruins wood firm strata rings cuts spares prints
 // WHY: turns a brick's field into splats. Every cell the surface passes through gives one splat, pulled
 // onto the surface. Normal and colour are worked out here, once, and so is the look of the parent at the same
 // spot: a new splat starts out as a piece of its parent and slides from there to itself.

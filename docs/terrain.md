@@ -134,6 +134,23 @@ the shape of the wood run `npm run check -- "no limb of"`, which asks a million 
 the limbs, and raise a level's pair if it says so. Where it is too small a rib ends straight
 at the edge of a brick.
 
+## Boulders and the ground they stand on
+
+A boulder stands on the ground one level coarser than its own, in the brick it stands in. That
+brick is often not the one that shows it. So before a brick is split, `choose.wgsl` looks
+whether all bricks are split on which the boulders of its field stand: of each coarser level
+the seven beside, towards it (`footings.wgsl`). Whatever lacks is asked for with the same
+urgency and made first, and the brick waits a round or two for it.
+
+Without that, such a boulder was put where the ground was reckoned to be. In five of a hundred
+bricks it stood elsewhere once that ground was made, and as the rock keeps off boulders the
+next brick then broke otherwise too. Each kept what it had been made with.
+
+Two places still reckon. The smallest stones of a brick, those of its own level, stand on
+ground that a neighbour may not have yet: waited for, every ring of finer bricks would
+ask for one more around it. They are put right when that brick is split itself. And a brick
+that cannot be split says so, and then nobody waits for it.
+
 ## The crosscut and fallen limb
 
 `world/tree-fall.ts` generates 36 candidate rests relative to the cut and planting basis.

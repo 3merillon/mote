@@ -270,7 +270,7 @@ export class Renderer {
         this.drawing?.destroy();
         this.inPicture?.destroy();
         this.sight?.destroy();
-        this.sight = device.createBuffer({ label: 'sight', size: scene.pageCount * 4, usage: GPUBufferUsage.STORAGE });
+        this.sight = device.createBuffer({ label: 'sight', size: scene.pageCount * 8, usage: GPUBufferUsage.STORAGE });
         this.clock = SIGHT_START;
         const { STORAGE, INDIRECT, COPY_DST, COPY_SRC } = GPUBufferUsage;
         this.drawing = device.createBuffer({

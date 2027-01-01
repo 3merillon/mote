@@ -1,4 +1,4 @@
-//! uses field edits curve forest stones blocks bands rocks scree stone-form
+//! uses field edits curve forest stones rock-levels blocks bands rocks scree stone-form
 // WHY: lists the stones that touch a brick, before its field and splats are made. Looking them up for every
 // point would cost a hundred times more: a brick has thousands of points and meets a handful of stones.
 //

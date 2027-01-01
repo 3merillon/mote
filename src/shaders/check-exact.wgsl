@@ -1,4 +1,4 @@
-//! uses field edits curve forest stones blocks bands rocks scree lichen pans gravel cover turf skin light march
+//! uses field edits curve forest stones rock-levels blocks bands rocks scree lichen pans gravel cover turf skin light march
 // WHY: for `npm run check` only, never for the screen: a picture of the ground worked out another way, one
 // ray a pixel, so the checks can tell whether the splats leave holes or put anything in the wrong place.
 

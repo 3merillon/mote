@@ -1,4 +1,4 @@
-//! uses field curve forest blocks bands rocks scree
+//! uses field curve forest rock-levels blocks bands rocks scree
 // WHY: for `npm run check` only (src/check/scree.ts). Fans of rubble are found from two levels of the ground, without ever looking uphill. This looks: from places all over
 // the mountains round the eye it walks up the slope, and says how steep the ground is there and how steep above.
 

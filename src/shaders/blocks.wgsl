@@ -59,17 +59,10 @@ fn across_way(way: vec3i, s: Spot, aside: f32) -> u32 {
 }
 
 // The level that breaks a size out makes its faces, and the three after it their edges. So each level works at two sizes: its own, and the one before.
-const BLOCKS_FROM = 14u;       // so far that all sizes are counted alike; but the largest, of 80 m, is no size of block any more: one level makes the walls and benches of a mountainside in its place (bands.wgsl)
-const GREAT_AT = 13u;           // three levels, each for beds a quarter as thick as those before it: the cliffs of a range, which are seen from 8 km off; the bands of a mountainside; and the low walls of hills
-const BANDS_AT = 15u;
-const LOW_AT = 17u;
-fn makes_bands(level: u32) -> bool { return level == GREAT_AT || level == BANDS_AT || level == LOW_AT; }
-const BLOCKS_TO = 28u;
 const BLOCKS = 4u;              // so many sizes are blocks between three families of joints. The smaller are splinters of any shape. With 3, what is a metre wide looked like a mosaic from a few steps away, and not like ledges
 fn blocks_at(level: u32) -> bool { return level == GREAT_AT || (level >= BANDS_AT && level < BLOCKS_FROM + 2u * BLOCKS + 2u); }       // does a level work at any?
 // Less than this and nothing is done. With splinters among the sizes that a level works at, a trace of them shows.
 fn least_broken(level: u32) -> f32 { return select(0.002, LEAST_BROKEN, level >= GREAT_AT && level < BLOCKS_FROM + 2u * BLOCKS); }
-fn block_level(level: u32) -> i32 { return select(-1, i32((max(level, BLOCKS_FROM) - BLOCKS_FROM) / 2u), level == GREAT_AT || (level >= BANDS_AT && level <= BLOCKS_TO)); }
 fn size_cell(k: u32) -> f32 { return exp2(4.0 - 2.0 * f32(k)); }       // metres: a cell of the level that breaks size k out
 // That many levels after its own, or one less, for a size begins at every second level only, a stone breaks as all rock does, into pieces much smaller than itself. `older`: 0 for the size a level
 // breaks out, 2 for the one before.
