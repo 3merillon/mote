@@ -16,7 +16,7 @@ fn word(i: u32) -> u32 { return atomicLoad(&filed[i]); }
 const AT_ONCE = 16u;            // cells in a run
 const SHARES = 32u;             // shapes asked in each of them
 const ALL    = PARTS * IN_CELL;
-const THREADS = 64u;            // one for each part of a cell
+const THREADS = 64u;            // each takes some parts of a cell
 
 @compute @workgroup_size(THREADS)
 fn pick(@builtin(global_invocation_id) id: vec3u) {
@@ -46,11 +46,13 @@ fn judge(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
     let one = cell_from(atomicLoad(&crowded[1u + slot]));
     let level = word(one + 4u) & 255u;
     let at = vec3i(vec3u(word(one + 5u), word(one + 6u), word(one + 7u)));
-    let cell = find_cell(at, level, l);
-    var here = 0u;
-    if (cell != NONE) { here = held_in(cell); }
-    for (var i = 0u; i < IN_CELL; i++) { numbers[l * IN_CELL + i] = NONE; if (i < here) { numbers[l * IN_CELL + i] = live_in(cell, i, E.shown); } }
-    if (here > 0u) { atomicMax(&parts, l + 1u); }
+    for (var part = l; part < PARTS; part += THREADS) {
+        let cell = find_cell(at, level, part);
+        var here = 0u;
+        if (cell != NONE) { here = held_in(cell); }
+        for (var i = 0u; i < IN_CELL; i++) { numbers[part * IN_CELL + i] = NONE; if (i < here) { numbers[part * IN_CELL + i] = live_in(cell, i, E.shown); } }
+        if (here > 0u) { atomicMax(&parts, part + 1u); }
+    }
     workgroupBarrier();
     let sets = word(TOLD_CROWD) / AT_ONCE + 1u;
     let mine = (group.y + SHARES * (E.turn / sets)) % (IN_CELL * max(atomicLoad(&parts), 1u));

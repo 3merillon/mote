@@ -140,7 +140,7 @@ export function groundSection(camera: Camera, spade: Spade, does: {
             },
             {
                 kind: 'choice', label: 'Takes', keys: { takeGround: () => { spade.takes = 'ground'; }, takeSoft: () => { spade.takes = 'soft'; }, takeAll: () => { spade.takes = 'all'; }, takes: () => spade.turn() }, options: [['ground', 'What gives way'], ['soft', 'Soft ground only'], ['all', 'Everything']], value: () => spade.takes, set: (takes) => { spade.takes = takes as Takes; },
-                hint: 'What gives way: hard rock keeps ledges and knobs. Soft ground only: rock and boulders stay, and can be dug free. Everything: a clean round hole.',
+                hint: 'What gives way: hard rock keeps ledges and knobs. Soft ground only: rock and boulders stay, and can be dug free. Everything: a clean round hole. After thousands of bites in one place only that digs on.',
             },
             { kind: 'choice', label: 'Heaps are of', options: [['land', 'What is there'], ['earth', 'Bare earth']], value: () => spade.stuff, set: (stuff) => { spade.stuff = stuff as Stuff; } },
             { kind: 'switch', label: 'Lamp', state: does.lamp, act: () => does.light(!does.lamp()), hint: 'Shines from beside the eye where no daylight comes. Without it a hole is as dark as it is.' },

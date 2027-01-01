@@ -31,8 +31,8 @@ struct Crowd {
 fn word(i: u32) -> u32 { return filed[i]; }
 fn kept_word(i: u32) -> u32 { return atomicLoad(&field[i]); }
 
-const MOST  = 2048u;            // shapes, a power of two. Should there be more, the oldest are left out
-const LANES = 64u;              // threads: one for each part of a cell of the table, and one for each weight of a block
+const MOST  = 4096u;            // shapes, a power of two, and more than a cell of the table holds. Should there be more, the oldest are left out
+const LANES = 64u;              // threads: each takes some parts of a cell of the table, and one weight of a block
 const EDGE  = 5u;               // blocks of four weights along the edge of a brick, the last a weight shorter
 const HALF_BLOCK = 2.6;         // cells from its middle to its corner
 const DEEP  = 4.0;              // cells: a weight that far from the surface may be further from it still, and nobody asks
@@ -47,16 +47,18 @@ var<workgroup> found : atomic<u32>;
 var<workgroup> cleared : atomic<u32>;           // nothing that came before this one matters: edit-find.wgsl
 var<workgroup> told : u32;
 
-// The shapes from number `least` on that touch the brick, into `numbers`; or only which of them clears it. One part of a cell to a thread.
+// The shapes from number `least` on that touch the brick, into `numbers`; or only which of them clears it. The parts of a cell are shared out among the threads.
 fn look(job: Job, l: u32, least: u32, keep: bool) {
     let below = select(E.shown, E.coming, (job.octant & JOB_FRESH) != 0u);
     for (var levels = E.levels & ((2u << job.level) - 1u); levels != 0u; levels &= levels - 1u) {
         let level = firstTrailingBit(levels);
-        let cell = find_cell(job.at >> vec3u(job.level - level), level, l);
-        if (cell == NONE) { continue; }
-        for (var i = 0u; i < held_in(cell); i++) {
-            let n = live_in(cell, i, below);
-            if (n != NONE) { consider(job, n, least, keep); }
+        for (var part = l; part < PARTS; part += LANES) {
+            let cell = find_cell(job.at >> vec3u(job.level - level), level, part);
+            if (cell == NONE) { break; }
+            for (var i = 0u; i < held_in(cell); i++) {
+                let n = live_in(cell, i, below);
+                if (n != NONE) { consider(job, n, least, keep); }
+            }
         }
     }
 }

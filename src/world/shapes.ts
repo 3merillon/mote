@@ -10,7 +10,7 @@ import { shaderText } from '../gpu/programs.ts';
 const text = shaderText('edits');
 export const SHAPE_BYTES = structLayout(text, 'Edit').size;
 export const LEVELS_IN = constant(text, 'LEVELS_IN'), CHANGED = constant(text, 'CHANGED');
-const ROUGHEST = constant(text, 'ROUGHEST');
+export const ROUGHEST = constant(text, 'ROUGHEST');
 const at_ = wordsOf(structLayout(text, 'Edit'));
 const AT = at_.at!, RADIUS = at_.radius!, TO = at_.to!, END = at_.end!, FIRST = at_.first!, SEED = at_.seed!;
 /** The words of a shape that say what kind it is, and how wide. */

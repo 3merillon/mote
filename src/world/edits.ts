@@ -14,14 +14,16 @@ import type { EditPrograms, Kind } from './edit-programs.ts';
 import { NONE_GREAT, NO_SINKS, greatOnes, sinksOf, type Greats, type Sinks } from './great.ts';
 import { meets, sparing, type Ruin } from './ruins.ts';
 import { Works, type Work } from './works.ts';
+import { mostBeside } from './full.ts';
 import { anyLasting, lasting, lent } from './lasting.ts';
 import { CHANGED, KIND, SHAPE_BYTES, ballRound, inPieces, pack, read, sound, touching, type Edit, type Written } from './shapes.ts';
 
 const HEAD = structLayout(shaderText('edits').replace(/\s*change : array<[^\n]*/, ''), 'Edits');
 const table = shaderText('edit-table');
 const HEAD_WORDS = constant(table, 'HEAD'), MARK_WORDS = constant(table, 'MARK_WORDS'), CELL_WORDS = constant(table, 'CELL_WORDS');
-const TOLD = { cells: constant(table, 'TOLD_CELLS'), marks: constant(table, 'TOLD_MARKS'), lost: constant(table, 'TOLD_LOST'), held: constant(table, 'TOLD_HELD'), crowd: constant(table, 'TOLD_CROWD') } as const;
-const thinning = shaderText('edit-thin'), THIN = { cells: constant(thinning, 'AT_ONCE'), shares: constant(thinning, 'SHARES'), all: constant(table, 'PARTS') * constant(table, 'IN_CELL') } as const;
+const TOLD = { cells: constant(table, 'TOLD_CELLS'), marks: constant(table, 'TOLD_MARKS'), lost: constant(table, 'TOLD_LOST'), held: constant(table, 'TOLD_HELD'), crowd: constant(table, 'TOLD_CROWD'), full: constant(table, 'TOLD_FULL') } as const;
+const thinning = shaderText('edit-thin'), THIN = { cells: constant(thinning, 'AT_ONCE'), shares: constant(thinning, 'SHARES') } as const;
+const PARTS = constant(table, 'PARTS'), IN_CELL = constant(table, 'IN_CELL');
 const CROWD_FROM = constant(shaderText('edits'), 'CROWD_FROM');
 const CROWD_HEAD = constant(shaderText('edit-find'), 'CROWD_HEAD'), CROWD_FEW = constant(shaderText('edit-find'), 'CROWD_FEW'), CROWD_EDGE = constant(shaderText('edit-crowd'), 'EDGE'), ROOM_SHAPES = constant(shaderText('stones'), 'ROOM_SHAPES');
 const STEP = constant(shaderText('field'), 'STEP');
@@ -40,6 +42,8 @@ const FIRST = 2;
 const LONGEST_WAIT = 600;           // frames after which a change is shown with what is there: on a card whose store is full it may never be complete
 const HEAD_ROOM = 1.7;              // metres of air that whoever comes up out of closing ground has below his eye
 const TIDY_FIRST = 1024;            // shapes before the list is gone through for the first time
+const SPARE = 16;                   // parts of a cell: with fewer left it is taken for full,
+const LOOKS = 24;                   // and after so many shapes more the list is gone through again there
 
 /** Of the world and of all pieces that came out of it, one after the other: so the last one done is known, wherever it was done. */
 let strokes = 0;
@@ -141,13 +145,17 @@ export class Edits {
     /** Counts the changes that are in the picture. */
     version = 0;
     private nextLook = TIDY_FIRST;
+    /** How many there were after the last look. */
+    private looked = 0;
+    /** Something came since then that covers others. */
+    private cleared = false;
     private armed_ = false;
     /** Halls that the ground has grown round, for whoever digs into one: src/world/ruins.ts. */
     ruins: readonly Ruin[] = [];
     /** Bricks that the change on its way still wants, as the card last said. */
     lacks = 0;
     /** Of the table, some frames ago. */
-    readonly table = { cells: 0, marks: 0, lost: 0, held: 0, crowd: 0 };
+    readonly table = { cells: 0, marks: 0, lost: 0, held: 0, crowd: 0, full: 0 };
 
     constructor(gpu: Gpu) {
         this.gpu = gpu;
@@ -228,7 +236,7 @@ export class Edits {
      * back together with it. `hold`: it is asked in every frame once the new ground is there, and nothing changes until it says so too. Gives the number of the stroke, or 0 if there was nothing to do.
      */
     add(wanted: readonly Edit[], on: boolean | number = false, hold?: () => boolean): number {
-        const { opens, shapes } = this.meet(wanted), edits = [...opens, ...shapes].flatMap(inPieces);
+        const { opens, shapes } = this.meet(wanted), edits = [...opens, ...shapes].flatMap(inPieces).filter((edit) => this.fits(edit));
         if (edits.length === 0) return 0;
         this.undone = [];
         this.stroke = typeof on === 'number' ? (on > this.ended ? on : ++strokes) : on && this.stroke > 0 ? this.stroke : ++strokes;
@@ -238,6 +246,23 @@ export class Edits {
             this.want({ bytes, first: some.reduce((least, _, k) => Math.min(least, read(bytes, k).first), 99), stroke: this.stroke, ...(hold ? { hold } : {}) }, some[0]!.asked);
         }
         return this.stroke;
+    }
+    /**
+     * Is there room for it where it would lie? A cell of the table that is all but full takes nothing more that leaves hard ground standing. What takes everything there, or fills it, covers many of the others, so for that the
+     * last places are kept. No spade fills a cell to the brim, but a world from before there was this rule may come with one: there whatever makes room is taken, or nobody could ever dig himself free.
+     */
+    private fits(edit: Edit): boolean {
+        const clears = (edit.hold ?? 0) === 0 || edit.ground === true, most = PARTS - (clears ? SPARE / 4 : SPARE), beside = this.table.full < most ? 0 : mostBeside(this.all, this.coming, edit);
+        const fits = beside < most * IN_CELL || (clears && beside >= PARTS * IN_CELL);
+        if (fits) this.cleared ||= clears; else this.makeRoom();
+        return fits;
+    }
+    /** What is covered may still be on the list. It goes, if nobody has looked for a while, or something came that covers others. That can be taken back no more then, for until then they stay: whoever goes on there has made up his mind. */
+    private makeRoom(): void {
+        if (this.nextLook === 0 || !(this.cleared || this.coming - this.looked >= LOOKS)) return;
+        if (this.cleared) while (this.steps.length > 0 && this.steps[0]!.end <= this.shown) this.base = this.steps.shift()!.end;
+        this.cleared = false;
+        this.nextLook = 0;
     }
     /** What these shapes open that was closed until now, which comes before them, and they themselves, told what to leave standing. */
     meet(wanted: readonly Edit[]): { opens: Edit[]; shapes: readonly Edit[] } {
@@ -368,7 +393,7 @@ export class Edits {
         this.highest = 0;
         for (let n = 0; n < count; n++) this.note(n);
         this.settle();
-        this.tidied = 0;
+        this.tidied = this.looked = 0;
         this.refill = true;
         this.takes++;
         this.version++;
@@ -552,7 +577,7 @@ export class Edits {
         this.start(start, this.coming);
     }
     /** So many runs, and each shape in a crowded cell has been asked about. */
-    private thinAll(): void { this.thins = (Math.floor(this.table.crowd / THIN.cells) + 1) * Math.ceil(THIN.all / THIN.shares); }
+    private thinAll(): void { this.thins = (Math.floor(this.table.crowd / THIN.cells) + 1) * Math.ceil((this.table.full > 0 ? Math.min(PARTS, this.table.full + 2) : PARTS) * IN_CELL / THIN.shares); }
     private start(from: number, to: number): void {
         this.stamp = (this.stamp + 1) & 0xfff;
         this.begun = this.frame;
@@ -589,7 +614,7 @@ export class Edits {
         else encoder.clearBuffer(this.filed);
         this.lengthen();
         this.thinAll();
-        Object.assign(table, { cells: 0, marks: 0, lost: 0, crowd: 0 });
+        Object.assign(table, { cells: 0, marks: 0, lost: 0, crowd: 0, full: 0 });
         this.refill = this.purge = false;
         this.tidied = 0;
         this.dirty = true;
@@ -723,7 +748,7 @@ export class Edits {
         const room = this.room.cells;
         queueMicrotask(() => { back.buffer.mapAsync(GPUMapMode.READ).then(() => {
             const w = new Uint32Array(back.buffer.getMappedRange());
-            if (room === this.room.cells) Object.assign(this.table, { cells: w[TOLD.cells]!, marks: w[TOLD.marks]!, lost: w[TOLD.lost]!, held: w[TOLD.held]!, crowd: w[TOLD.crowd]! });
+            if (room === this.room.cells) Object.assign(this.table, { cells: w[TOLD.cells]!, marks: w[TOLD.marks]!, lost: w[TOLD.lost]!, held: w[TOLD.held]!, crowd: w[TOLD.crowd]!, full: w[TOLD.full]! });
             back.buffer.unmap();
             back.busy = false;
         }, () => { back.busy = false; }); });
@@ -761,6 +786,7 @@ export class Edits {
         }
         const gone = this.shown - kept;
         this.nextLook = Math.max(TIDY_FIRST, 2 * kept);
+        this.looked = kept;
         if (gone === 0) return;
         for (const step of this.steps) step.end -= gone;
         this.base -= gone;

@@ -146,7 +146,8 @@ export class Pieces {
         this.all.push(piece);
         // What the world is like there now: the hole itself comes after it in the world, and the piece is cut out of what was before.
         const before = joined(edits.around(shape.at, reach), packed(opens));
-        edits.add([{ ...shape, ground: false, keeps: false }], false, () => piece.ready || piece.lost || ++piece.waited > PATIENCE);
+        // Where the ground takes nothing more (full.ts) nothing comes out of it either.
+        if (edits.add([{ ...shape, ground: false, keeps: false }], false, () => piece.ready || piece.lost || ++piece.waited > PATIENCE) === 0) { this.lose(piece); return; }
         piece.stroke = edits.last;
         void this.make(piece, before, reach).catch((why: unknown) => { this.trouble = String((why as Error)?.stack ?? why); this.lose(piece); });
     }

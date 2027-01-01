@@ -3,6 +3,22 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2027-01-01 · A place that is dug in for an hour keeps all of its shapes
+
+Found while looking for the limits after digging at random (see the next entry).
+
+- **Cause.** A cell of the table had room for 1,536 shapes and a brick for 2,048. Beyond that the oldest were forgotten, each cell and each brick for itself. So one brick had a hole and the one beside it had the rock, and through the cut between
+  them one looked out of the world. Nobody gets there with "Everything", for there a later bite covers the earlier ones. But with "Soft ground only" in hard rock none ever covers another. Whoever holds the button there is at 1,536 after four
+  minutes, and whoever models one figure, heaping up and digging, after some ten. 4,000 such bites in a pit of 120 m: up to 2,400 pixels of bare rock in a picture. 8,000: up to 26,000, and 193 rays through rock.
+- **Correction.** Twice the room, 3,072 shapes in a cell, and all of them in a brick. And where the card says that a cell is nearly full, at some 2,700, the spade takes nothing more that leaves hard ground standing (`full.ts`). Heaping up and digging
+  everything go on, for they cover others, and the last places are kept for them. So nothing has to be forgotten any more.
+- **Room again.** Once something has come that covers others, the next soft bite that finds no room has the covered ones thrown out, and the one after it is taken. What covered them cannot be taken back from then on. That is the price, and only there.
+  A world from before this rule may come with more than a cell holds. In such a place whatever clears is always taken.
+- **Cost.** None for anybody else: the host counts only once a cell is that full. A soft bite of 3 m among 1,400 others takes 61 to 64 ms of the card over
+  four frames with the old code and with the new one.
+
+`npm run check -- "thousands have dug|place is full"` puts 4,000 soft bites into one pit, and then goes on digging where there is no more room, forty seconds. With the old code both fail: bricks are wrong by up to 17 cells, and 15,076 pixels are bare.
+
 ## 2027-01-01 · No cut in the flank of a heap
 
 - **How it was found.** A tool digs and heaps up by itself, as somebody would who wants to break it: held and clicked, along paths, with the eye flying, leaping and turning, taken back and done again, from 15 cm to thousands of kilometres, by all three settings, in the

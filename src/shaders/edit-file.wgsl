@@ -35,13 +35,14 @@ fn file(at: vec3i, level: u32, number: u32) {
         if (place != cell) {        // it is new
             atomicStore(&filed[cell + 4u], level | (part << 8u));
             if (part == THIN_FROM) { atomicAdd(&filed[TOLD_CROWD], 1u); }
+            atomicMax(&filed[TOLD_FULL], part + 1u);
             for (var k = 0u; k < 3u; k++) { atomicStore(&filed[cell + 5u + k], u32(at[k])); }
         }
         let i = atomicAdd(&filed[cell + 1u], 1u);
         if (i < IN_CELL) { atomicStore(&filed[cell + FROM + i], number); atomicStore(&filed[cell + UNTIL + i], NONE); atomicAdd(&filed[TOLD_HELD], 1u); return; }
         atomicStore(&filed[cell + 2u], 1u);
     }
-    // More than a thousand in one spot since the last one there was for good, or most of them would have been thrown out. The newest must never be the one that is missing: it goes over the
+    // No hand gets here (src/world/full.ts), only a list that was made in another way. The newest must never be the one that is missing: it goes over the
     // others, so it takes the place of an older one, and that of a still older one.
     let cell = find_cell(at, level, number % PARTS);
     if (cell == NONE) { return; }
