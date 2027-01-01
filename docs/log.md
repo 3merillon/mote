@@ -3,6 +3,23 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2027-01-01 · No slabs in the air over the crest of a heap
+
+Found in flight: on the crest of a heap of 13 km stood a slab with a straight side, some 100 m high, and further along the edge was torn. Both moved when the eye did.
+
+- **Cause.** They were no part of the heap. It lies in the crater of the entry below, and right over its crest one sees the far wall of that, 62 km off at the slab and 32 to 35 km off at the torn edge. Bricks were missing there, for the same
+  reason as in the crater itself, and they said that they are rock. So no sky showed, but the bare cubes of the hull. Where no splat lies on those the picture takes the colour and the depth of the first thing in front of them within a hundred
+  pixels: that was the crest. The heap and the crater alone are enough for it, out of 230 shapes.
+- **Correction.** The one of the entry below. In this scene 24,000 places on 622 sides of bricks were not what those beside them say, and now none is. No pixel out of 2.1 million is bare.
+- **What it was not.** How far a splat may slide to its parent's surface (`SLIDE`) has no part in it: without sliding the slab stands there just the same, and there is no splat in it at all. So that stays as it is.
+- **A second line of defence.** What fills a wide gap now comes first from ground that is about as far off as the hull there, by a factor of 1.5 at most, and only if there is none from what lies nearer (`settle`, `shade.wgsl`). With the old bricks and this
+  alone the slab is gone but for a strip of three pixels, and the tear as well. It runs only where the hull is bare, which is nowhere in a picture at rest: 0.55 ms for shading at the start with it and without, 0.97 near the ground.
+- **Why no check had seen it.** Rays through the picture were asked whether they go through rock, and they go by the depth that is shown. Here that was borrowed. The new check asks for the splats themselves (`check-bare.wgsl`): wherever the
+  hull shows some splat has to lie before it. 24 holes and 24 series of holes, heaps and strokes, three views of each, have no bare pixel but where the eye is buried in a heap. Nor
+  has any of 240 pictures with the eye moving along the heap, where with the old code each of them had some.
+
+`npm run check -- "shows bare"` takes eight pictures all round in both places, ten seconds. With the old code six of them have bare rock, 10,353 pixels at the heap and 24,690 in the crater, of 2 million.
+
 ## 2027-01-01 · No sky in the wall of a hole
 
 Found in flight: a triangle of sky in the wall of a crater of 99 km.

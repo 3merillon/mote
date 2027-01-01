@@ -35,6 +35,7 @@ struct Meter { gaps : atomic<u32>, open : atomic<u32> }
 
 // A gap shows the furthest of the nearby splats in front of it. Take the snow colour from that pixel too.
 var<private> hit_at : vec2i;
+const ALIKE = 1.5;      // so many times as far off, or as near
 fn settle(p: vec2i) -> vec2u {
     let row = u32(F.width);
     let i = u32(p.y) * row + u32(p.x);
@@ -78,16 +79,22 @@ fn settle(p: vec2i) -> vec2u {
         }
         if (nearness < 1e9) { return best; }
     }
-    // Rare: a crack beside ground that is still coarse. Look further, in sixteen directions.
+    // Rare: a crack beside ground that is still coarse. Look further, in sixteen directions. What lies about as far off as the hull goes before all that is nearer in the picture: a bare cube in the wall of a crater, seen just over
+    // the crest of a hill, took the colour and the depth of that hill, and was a slab of it that stood in the air.
     let ways = array<vec2i, 16>(
         vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1),
         vec2i(1, 1), vec2i(-1, 1), vec2i(1, -1), vec2i(-1, -1),
         vec2i(2, 1), vec2i(-2, 1), vec2i(2, -1), vec2i(-2, -1),
         vec2i(1, 2), vec2i(-1, 2), vec2i(1, -2), vec2i(-1, -2)
     );
+    var first = vec2u(0u);
+    var first_at = p;
     for (var step_ = 0u; step_ < 6u; step_++) {
         let reach = array<i32, 6>(4, 8, 16, 32, 64, 112)[step_];
         var nearness = 1e9;
+        var least = ALIKE;
+        var alike = vec2u(0u);
+        var alike_at = p;
         for (var k = 0u; k < 16u; k++) {
             let step_v = ways[k];
             let scale = select(reach, max(reach / 2, 1), abs(step_v.x) > 1 || abs(step_v.y) > 1);
@@ -96,12 +103,17 @@ fn settle(p: vec2i) -> vec2u {
             let other = seen[u32(q.y) * row + u32(q.x)];
             let n = bitcast<f32>(other.y);
             if (n > 0.0) {
+                let apart = max(n / floor_, floor_ / n);
+                if (apart < least) { least = apart; alike = other; alike_at = q; }
                 if (n > floor_ && n < nearness) { nearness = n; best = other; hit_at = q; }
                 else if (n > fb_near) { fb_near = n; fb_hit = other; fb_at = q; }
             }
         }
-        if (nearness < 1e9) { return best; }
+        if (least < ALIKE) { hit_at = alike_at; return vec2u(alike.x, bitcast<u32>(max(bitcast<f32>(alike.y), floor_))); }
+        if (nearness < 1e9 && first.y == 0u) { first = best; first_at = hit_at; }
     }
+    hit_at = first_at;
+    if (first.y != 0u) { return first; }
     if (hit.y == 0u && solid > 0.0 && fb_near > 0.0) {
         hit_at = fb_at;
         return vec2u(fb_hit.x, bitcast<u32>(max(fb_near, solid)));

@@ -1,15 +1,17 @@
 /**
  * WHY: a brick is made only where the one above it expects a surface. If a hole's face goes further from one level to the next than anybody reckoned with, it runs into bricks that were never made: nothing is drawn there, and in
  * the wall of a crater stands a piece of sky. No field and no exact picture tells, for such a brick has no field, and says that it is rock. So first the sum is asked that all of them go by (check-moves.wgsl): in shapes of every
- * size and hardness no level may find the face further off than the one before looks for it. Then the ground itself (check-faces.wgsl): whoever is left out has to be what the bricks beside it say that it is.
+ * size and hardness no level may find the face further off than the one before looks for it. Then the ground itself (check-faces.wgsl): whoever is left out has to be what the bricks beside it say that it is. And then the
+ * picture (check-bare.wgsl), for where a brick is missing and only says that it is rock the picture paints that over, with whatever colour lies near.
  */
 import type { Vec3 } from '../camera.ts';
 import { bind, computeProgram, withTimber } from '../gpu/programs.ts';
 import type { Gpu } from '../gpu/device.ts';
+import type { Renderer } from '../gpu/frame.ts';
 import { RADIUS, type Ground } from '../world/ground.ts';
 import { LEAST_RADIUS, MOST_RADIUS, SHAPE_BYTES, packed, read as readShape, type Edit } from '../world/shapes.ts';
 import { TAKES } from '../world/spade.ts';
-import { plus, times, unit } from '../vectors.ts';
+import { cross, plus, times, unit } from '../vectors.ts';
 import type { Tools } from './light.ts';
 import { openTwins } from './again.ts';
 import { count, dice, must, pause, read } from './tools.ts';
@@ -20,6 +22,12 @@ const CRATER: readonly Edit[] = [
     { at: [6378619.105, -87058.301, -126258.289], radius: 72698.01, rough: 0.2, hold: TAKES.soft, seed: 6394, deep: -8180 },
 ];
 const CRATER_EYE: Vec3 = [6315848.19, -47752.7, -186417.8], CRATER_AHEAD: Vec3 = [-0.16236, -0.545851, -0.822001];
+/** That eye lies in the rock now, for the wall has all of its lumps. This one is a third of the way to the middle, in the open. */
+const CRATER_OPEN: Vec3 = plus(times(CRATER_EYE, 0.7), 0.3, CRATER[0]!.at);
+
+/** And a heap in it, from above: just over its crest one sees the far wall of the crater, from 32 to 62 km off. Where bricks were missing there the cubes of the rock stood bare, in the colours of the crest: slabs of the heap in the air. */
+const HEAP: Edit = { at: [6311225.859, -28839.766, -141412.062], radius: 13143.013, rough: 0.2, ground: true, seed: 21241, deep: 59392 };
+const HEAP_EYE: Vec3 = [6325712.875, -32060.265, -134232.491], HEAP_AHEAD: Vec3 = [-0.247132, 0.054479, -0.967449];
 
 /**
  * And some that go wrong in other ways, by their number: of up to three bites of one hardness, some round the World Tree. One of 130 m and one of 490 m lost their lumps in the wall as that crater did, by sixty cells. In the one of
@@ -44,6 +52,8 @@ const bitten = (next: () => number): Edit[] => {
 };
 
 const SHAPES = 1536;
+/** Pictures all round. */
+const TURNS = 4;
 /** Metres round the foot of the World Tree where every level works in every shape: `grows_back`, edits.wgsl. */
 const TREE = 2e5;
 
@@ -74,6 +84,20 @@ export const facesText = ({ asked, wrong, bricks, worst, near, places }: Faces):
     return `${count(asked)} places beside bricks that draw nothing, ${count(wrong)} of them on ${bricks} sides know better, by ${worst.toFixed(2)} cells at most (${near.map(count).join(', ')} by quarters of a cell)`
         + (first ? `; first the one at ${first.at.join(' ')} of level ${first.level}, which says it is ${first.solid ? 'rock' : 'air'}, and ${first.beside.join(' ')} of level ${first.finer} beside it does not` : '');
 };
+
+/** Of the frame just drawn: pixels in which the hull shows and no splat (check-bare.wgsl). `at`: one of them. `far`: how far off the nearest is, metres. */
+export async function bareHull(gpu: Gpu, renderer: Renderer): Promise<{ asked: number; bare: number; at: [number, number]; far: number }> {
+    const program = await computeProgram(gpu, 'check-bare'), tally = gpu.device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    const encoder = gpu.device.createCommandEncoder(), pass = encoder.beginComputePass();
+    pass.setPipeline(program);
+    pass.setBindGroup(0, bind(gpu, program, renderer.uniform, renderer.seen, renderer['hullView'], tally));
+    pass.dispatchWorkgroups(Math.ceil(renderer.width / 8), Math.ceil(renderer.height / 8));
+    pass.end();
+    gpu.device.queue.submit([encoder.finish()]);
+    const back = await read(gpu, tally), [asked, bare, last] = new Uint32Array(back);
+    tally.destroy();
+    return { asked: asked!, bare: bare!, at: [last! & 0xffff, last! >> 16], far: bare ? 1 / new Float32Array(back)[3]! : 0 };
+}
 
 export async function faceChecks(t: Tools): Promise<void> {
     const { gpu, ground, renderer, camera, check, settle, idle } = t;
@@ -134,6 +158,28 @@ export async function faceChecks(t: Tools): Promise<void> {
             }
             must(wrong.length === 0, wrong.join('; '));
             return `${1 + HOLES.length} holes, ${count(asked)} places beside bricks that draw nothing: where others say anything else it is by ${worst.toFixed(2)} cells at most`;
+        });
+        await check('No rock shows bare in the wall of a hole, nor over the crest of a heap in it', async () => {
+            camera.flight = 'free';
+            renderer.resize(1920, 1080);
+            renderer.deep = 2620;
+            let asked = 0;
+            const wrong: string[] = [];
+            for (const [name, bites, eye, gaze] of [['the heap', [...CRATER, HEAP], HEAP_EYE, HEAP_AHEAD], ['the crater', CRATER, CRATER_OPEN, CRATER_AHEAD]] as const) {
+                ground.shaped(packed(bites));
+                for (let turn = 0; turn < TURNS; turn++) {
+                    const angle = 2 * Math.PI * turn / TURNS, aside = unit(cross(gaze, unit(eye)));
+                    camera.look(eye, plus(eye, 1000, plus(times(gaze, Math.cos(angle)), Math.sin(angle), aside)));
+                    await settle();
+                    const hull = await bareHull(gpu, renderer);
+                    asked += hull.asked;
+                    if (hull.bare > 0) wrong.push(`${name}, turn ${turn}: ${count(hull.bare)}, one at ${hull.at.join(' ')}, the nearest ${(hull.far / 1000).toFixed(1)} km off`);
+                }
+            }
+            const report = `${2 * TURNS} pictures, ${count(asked)} pixels with rock behind them, and in ${wrong.length ? `some no splat before it: ${wrong.join('; ')}` : 'all of them a splat before it'}`;
+            must(asked > 1e6 * TURNS, `${report}: it proves nothing`);
+            must(wrong.length === 0, report);
+            return report;
         });
     } finally {
         ground.shaped(new ArrayBuffer(0));
