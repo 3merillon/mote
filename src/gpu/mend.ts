@@ -1,6 +1,6 @@
 /**
- * WHY: cracks one pixel wide between bricks that are on their way from one level to the next: src/shaders/mend.wgsl. Only ground that somebody has dug in shows any that nothing else fills, so the programs are asked for once
- * somebody has, and until they are there the picture is as it would be without them.
+ * WHY: cracks one pixel wide between bricks that are on their way from one level to the next: src/shaders/mend.wgsl. No start waits for the programs: they are asked for with the first picture, and until they are there it is as it
+ * would be without them.
  */
 import type { Scene } from '../scene/scene.ts';
 import type { Gpu } from './device.ts';
@@ -21,7 +21,7 @@ export class Mend {
 
     /** After every splat is written, and before anybody asks who has a pixel. */
     draw(encoder: GPUCommandEncoder, says: (label: string) => GPUComputePassDescriptor, scene: Scene, uniform: GPUBuffer, seen: GPUBuffer, hull: GPUTextureView, width: number, height: number): void {
-        if (!scene.ground || !scene.dug) return;
+        if (!scene.ground) return;
         const { gpu } = this;
         if (!this.asked) {
             this.asked = true;

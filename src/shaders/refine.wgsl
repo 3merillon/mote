@@ -386,6 +386,9 @@ fn refine_brick(list: u32, part: u32, l: u32, halves: bool, kept: bool) {
         if (l == 0u && busy && (block_level(job.level) >= 0 || job.level >= CLAY_FROM)) { ways = ways_at_(Spot(middle_of(job), vec3f(0.0))); }
     }
     workgroupBarrier();
+//! tree-begin
+    if (WOODEN) { if (kept && l == 98u) { made[list].wood = atomicLoad(&limbs_here[16]); } }
+//! tree-end
     if (asks && job.level >= LAND_SMOOTH) {
         if (l < 8u) { facing[l] = faces_at(job, l); corner(list, job, l, kept); if (BREAKS) { leans[l] = leans_at(job, l); } }
         if (BREAKS) { if (block_level(job.level) >= 0) { look_for_stones(list, job.level, l); } }
@@ -485,6 +488,10 @@ fn rest_of(list: u32, job: Job, origin: vec3i, first: u32, row: u32, busy: bool,
 
 // The stones that have grown large enough become ground. Those that are broken at once must be there before that.
 fn joins_early(level: u32) -> bool { return level >= SMOOTH && RULE.rule.breaks > 0.0 && block_level(level) >= 0 && breaks_too(level - SWALLOWED, level, 0u); }
+//
+// Only as far from a stone as every brick that has the weight also has the stone on its list (gather.wgsl). High over the ground a stone once stood for the nearest ground in one brick and not in the one beside it. Nobody sees what
+// the weights say up there, but `faces_at` asks them, at a brick's corners, and by its answer the rock breaks all over the brick: two bricks that nobody had ever dug in did not fit, by up to half a cell.
+const STONE_TO = 4.0;
 fn join_stones(list: u32, first: u32, yz: vec2u) {
     let yz_f = vec2f(vec2i(yz) - 1);
     for (var word = 0u; word < 2u; word++) {
@@ -492,13 +499,13 @@ fn join_stones(list: u32, first: u32, yz: vec2u) {
             let s = lists[list].stones[32u * word + firstTrailingBit(bits)];
             let dyz = yz_f - s.at.yz;
             let d2_yz = dot(dyz, dyz);
-            let max_r = 1.14 * s.bound + 0.01 + 1.75 * 60.0;
+            let max_r = s.bound + STONE_TO;
             if (d2_yz >= max_r * max_r) { continue; }
             for (var x = 0u; x < SIDE; x++) {
                 let i = vec3f(f32(i32(x) - 1), yz_f);
                 let value = weight(first + x);
                 let off = i - s.at;
-                let most = stone_within(s.bound, value);
+                let most = min(stone_within(s.bound, value), max_r);
                 if (most > 0.0 && dot(off, off) < most * most) { line[first + x] = bitcast<u32>(min(value, stone_at(s, i).w)); }
             }
         }

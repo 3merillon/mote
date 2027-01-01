@@ -1,4 +1,4 @@
-//! uses field edits curve forest stones blocks bands rocks scree lichen pans gravel cover turf skin layers ruins wood firm strata rings cuts spares
+//! uses field edits curve forest stones blocks bands rocks scree lichen pans gravel cover turf skin layers ruins wood firm strata rings cuts spares prints
 // WHY: turns a brick's field into splats. Every cell the surface passes through gives one splat, pulled
 // onto the surface. Normal and colour are worked out here, once, and so is the look of the parent at the same
 // spot: a new splat starts out as a piece of its parent and slides from there to itself.
@@ -415,6 +415,7 @@ var<workgroup> total : u32;
 var<workgroup> chunks : array<u32, PER_PAGE>;
 var<workgroup> many : atomic<u32>;                 // cells that the surface crosses
 var<workgroup> octants : atomic<u32>;
+var<workgroup> prints : array<atomic<u32>, PRINTS>;  // what the children are made from
 var<workgroup> fine : array<f32, 88>;               // the waves of `FINE` at the brick's corners
 var<workgroup> hollow : array<atomic<u32>, 2>;      // a bit for each block of 4 x 4 x 4 cells that is not solid
 // For each such block a bit for each of the first 32 stones that the block can meet.
@@ -422,6 +423,20 @@ var<workgroup> meeting : array<u32, 64>;
 
 // Does rock come through the soil at any corner? One answer for all columns, for both the hull and the next level.
 var<workgroup> exposed : atomic<u32>;
+
+// Two weights share a word, and go in together: the same in both twins.
+fn take_prints(list: u32, base: u32, l: u32) {
+    var sums = array<u32, PRINTS>();
+    for (var i = l; i < WORDS; i += 256u) {
+        let value = hash2(field[base + i], i);
+        for (var for_ = children_of(2u * i) | children_of(2u * i + 1u); for_ != 0u; for_ &= for_ - 1u) { sums[firstTrailingBit(for_)] += value; }
+    }
+    for (var i = l; i < lists[list].near; i += 256u) {
+        let value = print_of(lists[list].stones[i]);
+        for (var for_ = children_by(lists[list].stones[i]); for_ != 0u; for_ &= for_ - 1u) { sums[firstTrailingBit(for_)] += value; }
+    }
+    for (var o = 0u; o < PRINTS; o++) { atomicAdd(&prints[o], sums[o]); }
+}
 
 @compute @workgroup_size(256)
 fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
@@ -439,7 +454,9 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
         let land = made[list].lands[l - 192u];
         if (soil_holds(R.rule.meadows * deep_soil(land.x, land.y), 0.0) < 1.0) { atomicStore(&exposed, 1u); }
     }
+    take_prints(list, job.target_ * WORDS, l);
     workgroupBarrier();
+    if (l < PRINTS) { table[prints_from(F) + PRINTS * job.node + l] = max(1u, atomicLoad(&prints[l])); }        // 0: nobody can tell
 
     // The field at the 17 x 17 x 17 corners of the cells. Each thread takes a column of them: going up, a corner shares two of
     // its three layers of weights with the one before. The last 33 columns are shared out, three corners a thread: with a
@@ -483,8 +500,12 @@ fn cells(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l
     // Where somebody has dug, the face of the hole still moves further in than all waves of the land do, and that of a heap further out (`still_moves`, edits.wgsl). Finer bricks have to be there before it comes,
     // and the hull must not stand in front of it.
     let moves = moves_of(lists[list].eighths);
-    let stands = select(STANDS, STANDS_BROKEN, broken) + moves.y;
-    let band = select(BAND, CUTS_IN, broken && banded) + moves.x;
+    var wood = vec2f(0.0);
+//! tree-begin
+    if (job.level <= WOOD_TO && made[list].wood != 0u) { wood = WOOD_MOVES[job.level]; }
+//! tree-end
+    let stands = max(select(STANDS, STANDS_BROKEN, broken), wood.y) + moves.y;
+    let band = max(select(BAND, CUTS_IN, broken && banded), wood.x) + moves.x;
     let sink = select(SINK, select(SINK_BROKEN, SINK_BANDED, banded), sunk) + moves.x;
     var air = 0u;
     var under = level_at(foot, 0u);

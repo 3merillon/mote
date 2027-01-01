@@ -30,7 +30,7 @@ export interface Picture {
     readonly hull: GPUTextureView;
     readonly drawing: GPUBuffer; readonly inPicture: GPUBuffer; readonly meter: GPUBuffer; readonly wide: GPUBuffer; readonly noneWide: GPUBuffer;
     readonly ties: GPUBuffer | null;
-    /** Fills cracks between bricks in ground that somebody has dug in: mend.ts. */
+    /** Fills cracks between bricks: mend.ts. */
     readonly mend: (says: (label: string) => GPUComputePassDescriptor) => void;
     /** Pieces that have come loose, and what shade binds then. */
     readonly loose: { readonly all: Loose; readonly shade: GPUBindGroup } | null;

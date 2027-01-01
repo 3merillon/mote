@@ -68,15 +68,15 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) le
     let one = vec3f(s.at - (home << vec3u(ROOT_BITS - level))) * STEP;
     let other = one + s.to;
     let more = 1.0 + rough_of(s) + LENDS;
-    let margin = (FIELD_HALF - 8.0) * cell_size(level);
+    let margin = (FIELD_HALF - 8.0 + TAKES_TO) * cell_size(level);
     let low = max(home + vec3i(floor((min(one - s.radius * more, other - s.end * more) - margin) / wide)), ROOT_LOW << vec3u(level));
     let high = min(home + vec3i(floor((max(one + s.radius * more, other + s.end * more) + margin) / wide)), ((ROOT_LOW + ROOTS) << vec3u(level)) - 1);
     // No shape that the host lets through is so long (`LONGEST`, shapes.ts). One that was kept the card busy until the system took it away.
     if (any(high - low > vec3i(MOST_ROUND))) { return; }
     for (var z = low.z; z <= high.z; z++) { for (var y = low.y; y <= high.y; y++) { for (var x = low.x; x <= high.x; x++) {
         let at = vec3i(x, y, z);
+        if (level == first_of(s)) { if (box_near(s, at, level, FIELD_HALF, TAKES_TO * cell_size(level))) { file(at, level, number); } continue; }
         if (!box_near(s, at, level, FIELD_HALF, 0.0)) { continue; }
-        if (level == first_of(s)) { file(at, level, number); continue; }
         var eighths = 0u;
         for (var o = 0u; o < 8u; o++) {
             if (box_near(s, at * 2 + vec3i(vec3u(o & 1u, (o >> 1u) & 1u, o >> 2u)), level + 1u, FIELD_HALF, 0.0)) { eighths |= 1u << o; }

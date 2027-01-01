@@ -127,11 +127,14 @@ const MARK   = 0x30000000u;
 // passes that read only that part read it as before.
 // The place store: where each splat lies (`pack_place`), from 0, then how its parent looked (`pack_elder`).
 fn elder_from(f: Frame) -> u32 { return f.chunks * CHUNK; }
-// The chunk table: the page of each chunk, from 0. The ground keeps two more parts after it: the chunks of each page,
-// `PER_PAGE` for each, and its solid blocks, a bit for each, two words a page.
+// The chunk table: the page of each chunk, from 0. The ground keeps three more parts after it: the chunks of each page,
+// `PER_PAGE` for each, its solid blocks, a bit for each, two words a page, and what its children were made from,
+// `PRINTS` words a page (prints.wgsl).
 const PER_PAGE = 16u;
+const PRINTS = 8u;
 fn chunks_from(f: Frame) -> u32 { return f.chunks; }
 fn hull_from(f: Frame) -> u32 { return f.chunks + PER_PAGE * f.pages; }
+fn prints_from(f: Frame) -> u32 { return f.chunks + (PER_PAGE + 2u) * f.pages; }
 
 // A page is a patch of up to 1024 splats in up to `PER_PAGE` chunks. The first part of any length covers it evenly.
 struct Page {

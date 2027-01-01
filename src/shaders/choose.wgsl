@@ -56,15 +56,18 @@ const SEEN_FIRST = 24u;         // buckets ground in view is served before groun
 
 // Is there a change on its way (edits.wgsl)? Bricks that it touches get a second family beside the one in the picture, and all below that is made as it will be.
 fn coming() -> bool { return E.shown != E.coming; }
-// Does the change touch a brick? With some cells of its first level to spare: a curve runs through more weights than those next to it.
+// Does the change touch a brick? It does where one of its weights may come out otherwise: `SPARE_CELLS` to each side of one that a shape has changed, and no shape changes any further out than `TAKES_TO`. All other bricks are
+// kept as they are, so this may not be a cell too little. It was four cells in all, as if the ground were nowhere steeper than one cell in each.
 fn reached(at: vec3i, level: u32) -> bool {
-    let margin = SPARE_CELLS * cell_size(E.first);
-    let half_ = 8.0 * cell_size(level);
+    let margin = TAKES_TO * cell_size(E.first);
+    let cells = FIELD_HALF + SPARE_CELLS * cell_size(E.first) / cell_size(level);
+    let half_ = cells * cell_size(level);
     if (E.reach < VAST) {       // most are nowhere near
         let gap = max(abs(vec3f(corner_of(at, level) + (1 << (ROOT_BITS - 1u - level)) - E.mid) * STEP) - half_, vec3f(0.0));
-        if (dot(gap, gap) > (E.reach + margin) * (E.reach + margin)) { return false; }
+        let far = (1.0 + LENDS) * E.reach + margin;
+        if (dot(gap, gap) > far * far) { return false; }
     }
-    for (var k = 0u; k < E.count; k++) { if (box_near(E.change[k], at, level, FIELD_HALF, margin)) { return true; } }
+    for (var k = 0u; k < E.count; k++) { if (box_near(E.change[k], at, level, cells, margin)) { return true; } }
     return false;
 }
 fn reached_eighths(at: vec3i, level: u32) -> u32 {
@@ -570,6 +573,16 @@ fn bare(e: u32, at: vec3i, level: u32, solid: vec2u) {
     pages[e] = Page(corner_of(at, level), 16.0 * h, vec3f(8.0 * h), 13.9 * h, vec3f(0.0, 1.0, 0.0), 2.0, h, 0u, 0u, 0.0);
     table[hull_from(F) + 2u * e] = solid.x;
     table[hull_from(F) + 2u * e + 1u] = solid.y;
+    for (var o = 0u; o < PRINTS; o++) { table[prints_from(F) + PRINTS * e + o] = 0u; }
+}
+// In which eighths are two bricks the same to the bit, as far as what is made from them goes? Not where nobody can tell: a brick that was never made into splats.
+fn same_eighths(a: u32, b: u32) -> u32 {
+    var r = 0u;
+    for (var o = 0u; o < PRINTS; o++) {
+        let one = table[prints_from(F) + PRINTS * a + o];
+        if (one != 0u && one == table[prints_from(F) + PRINTS * b + o]) { r |= 1u << o; }
+    }
+    return r;
 }
 
 @compute @workgroup_size(64)
@@ -598,6 +611,8 @@ fn accept(@builtin(global_invocation_id) id: vec3u) {
     }
     var changed = 255u;
     if (next || fresh) { changed = reached_eighths(n.at, n.level); }
+    // The brick above the change is the same one with either family. Any other may differ from its twin further out than the change goes: prints.wgsl.
+    if (fresh && old != NONE) { changed |= 255u & ~same_eighths(e, n.spare & INDEX); }
     let shared_ = select(0u, 255u & ~changed, old != NONE);
     if (n.kids == NONE && n.field != NONE) { if (!next) { field = n.field; } }        // a `LONE` one, until it has children
     else if (n.kids == NONE && (((plan & PLAN_FOOT) != 0u && !next) || shared_ != 0u)) {
@@ -748,6 +763,7 @@ fn take(@builtin(global_invocation_id) id: vec3u) {
         }
         table[hull_from(F) + 2u * e] = table[hull_from(F) + 2u * t];
         table[hull_from(F) + 2u * e + 1u] = table[hull_from(F) + 2u * t + 1u];
+        for (var o = 0u; o < PRINTS; o++) { table[prints_from(F) + PRINTS * e + o] = table[prints_from(F) + PRINTS * t + o]; }
         if (was.kids != NONE) {
             for (var o = 0u; o < 8u; o++) {
                 let kid = was.kids * 8u + o;

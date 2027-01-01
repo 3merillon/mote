@@ -54,7 +54,9 @@ fn round_stones(list: u32, at: vec3i, p: vec3f, level: u32, back: bool, was: f32
             let s = lists[list].shapes[k];
             // What was cut further up is cut in the parent's field.
             if (!stone_heeds(s, size, was, left) || (first_of(s) >= size && level > done_at(s) && !back)) { continue; }
-            left = stone_after(s, size, was, left, worked_from(s, from_end(s, at), level) / h);
+            let off = from_end(s, at);
+            if (is_clear(s, axis_from(s, off), h)) { continue; }
+            left = stone_after(s, size, was, left, worked_from(s, off, level) / h);
         }
         best = min(best, max(left, far));
     }
@@ -76,6 +78,7 @@ fn worked_on(list: u32, job: Job, origin: vec3i, i: u32, value: f32) -> f32 {
         let role = select(s.role, TRIMS, s.role == WORKED && job.level > done_at(s) && !back);
         if (role > TRIMS) { continue; }
         let off = from_end(s, at);
+        if (is_clear(s, axis_from(s, off), h)) { continue; }
         var d = 0.0;
         if (role == WORKED) { d = brought(s, job, w, at, off, r, &parent); } else { d = dug_from(s, at, off, job.level) / h; }
         r = with_shape(role, is_solid(s), d, r, value);

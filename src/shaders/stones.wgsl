@@ -72,6 +72,7 @@ struct Made {                   // what refine.wgsl and the steps of emit.wgsl l
     deep  : f32,                // how deep the ground in its middle lies in the beds, metres
     apart : f32,                // how many times further apart its splats lie than its cells, for want of room
     hollows : array<vec4f, 8>,  // `hollow_in`, scree.wgsl
+    wood  : u32,                // are limbs of the great tree near? `WOOD_MOVES`, wood.wgsl. Written and read down to `WOOD_TO` only
 }
 // What a brick keeps of its stones once it is split, so that nobody needs its field for them (field.wgsl).
 const ON_IT = 28u;              // room for those that stand on it. The most counted was 23

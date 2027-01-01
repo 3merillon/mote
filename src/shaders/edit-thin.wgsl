@@ -84,7 +84,7 @@ fn ask(s: Edit, at: vec3i, level: u32, l: u32) {
     let rounds = ENDS + select(0u, ENDS + u32(ceil(long / (0.15 * broad))), long > 0.0);
     let middle = corner_of(at, level) + (1 << (ROOT_BITS - 1u - level));
     // As far as a brick there hears of it, for its colour too: where none of its face was near, a cell let go of it at once.
-    let reach = FIELD_HALF * cell_size(level) + (T + LENDS) * broad;
+    let reach = (FIELD_HALF + TAKES_TO) * cell_size(level) + (T + LENDS) * broad;
     let along = s.to / max(long, 1e-6);
     let aside = normalize(cross(along, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(along.z) < 0.7)));
     for (var round = 0u; round < rounds; round++) {

@@ -31,7 +31,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     for (var n = E.settled_from; n < E.settled_to; n++) {
         let s = shapes[n];
-        if (!box_near(s, at, level, FIELD_HALF, 0.0)) { continue; }
+        if (!box_near(s, at, level, FIELD_HALF, TAKES_TO * cell_size(level))) { continue; }
         // One that begins further up is not in this cell itself, but goes over what is.
         let all_ = box_inside(s, at, level, FIELD_HALF, 0.0);
         for (var i = 0u; i < count; i++) {
@@ -74,7 +74,7 @@ fn cover(@builtin(global_invocation_id) id: vec3u) {
     for (var n = max(max(E.file_from, E.settled), max(E.coming, CHANGED) - CHANGED); n < E.coming; n++) {
         let s = shapes[n];
         // Whatever holds another is no smaller, and begins no later.
-        if (first_of(s) > level || !box_near(s, at, level, FIELD_HALF, 0.0)) { continue; }
+        if (first_of(s) > level || !box_near(s, at, level, FIELD_HALF, TAKES_TO * cell_size(level))) { continue; }
         for (var i = 0u; i < count; i++) {
             let older = word(cell + FROM + i);
             if (older < n && word(cell + UNTIL + i) > n + 1u && shape_inside(shapes[older], s) && outdoes(s, shapes[older])) { atomicStore(&filed[cell + UNTIL + i], n + 1u); }

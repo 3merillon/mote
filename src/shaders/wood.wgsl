@@ -10,6 +10,11 @@ struct Limb { a: vec4f, b: vec4f }
 struct Skeleton { limbs: array<Limb,512> }
 @group(0) @binding(17) var<uniform> fossil: Skeleton;
 
+// How far all finer levels together can still move the face of the wood, into it and out of it, in cells of each level (`cells`, emit.wgsl; check-wood.wgsl asks a million places whether that is so). Each level works out anew
+// where the wood is, and its ribs and ledges, up to 0.8 km high, come in while cells go from 600 to 60 m: far more than land ever moves. With what land is given bricks there were never made, and a rib ended straight
+// at the edge of one, with the sky behind it.
+const WOOD_MOVES = array<vec2f, 14>(vec2f(0.0), vec2f(0.0), vec2f(0.0), vec2f(0.0), vec2f(0.0), vec2f(0.0), vec2f(1.2, 1.2), vec2f(1.5, 1.7), vec2f(1.7, 1.9), vec2f(2.0, 3.1), vec2f(2.0, 3.74), vec2f(1.35, 1.75), vec2f(0.0), vec2f(0.0));
+
 // The flutes round the trunk, and what the finer grain between them goes by.
 struct Flutes { a : f32, off : f32, fine : f32, flute : f32, rib : f32 }
 fn flutes_at(p: vec3f, r: f32, turn: f32, cell: f32) -> Flutes {

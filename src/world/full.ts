@@ -8,8 +8,8 @@ import { shaderText } from '../gpu/programs.ts';
 import { ROUGHEST, firstOf, touching, type Edit } from './shapes.ts';
 
 const ROOT_CELL = constant(shaderText('field'), 'ROOT_CELL'), CELLS = 16;
-/** What `box_near` adds, edits.wgsl: two cells round the brick, and so much of its radius round a shape. */
-const ROUND = constant(shaderText('edits'), 'FIELD_HALF') - CELLS / 2, LENDS = 2 * constant(shaderText('edits'), 'RISEN');
+/** What `box_near` adds, edits.wgsl: two cells round the brick, two more that a shape has a say in, and so much of its radius round a shape. */
+const ROUND = constant(shaderText('edits'), 'FIELD_HALF') - CELLS / 2 + constant(shaderText('edits'), 'TAKES_TO'), LENDS = 2 * constant(shaderText('edits'), 'RISEN');
 
 /** The cells that a shape would lie in: so many of its own size lie in the fullest of them. Long ones count as the ball round them, so it is never too few. */
 export function mostBeside(all: ArrayBuffer, count: number, edit: Edit): number {

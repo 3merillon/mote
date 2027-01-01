@@ -123,6 +123,17 @@ warping and the per-sample margin. Update the bound alongside those terms.
 Run `node scripts/check.ts "World tree branch filtering"` to compare the
 stored field against a second run with every branch eligible.
 
+## Bricks ahead of the limbs
+
+A finer brick is made only where the one above it has the surface near enough. All finer
+levels together move land by less than a cell in and 1.75 out (`BAND`, `STANDS`, `emit.wgsl`).
+The wood is worked out anew at each level, and its ribs and ledges come in while cells shrink
+from 600 to 60 m, so it moves by up to 3.7.
+`WOOD_MOVES` in `wood.wgsl` holds that distance for each level, in and out. After a change to
+the shape of the wood run `npm run check -- "no limb of"`, which asks a million places near
+the limbs, and raise a level's pair if it says so. Where it is too small a rib ends straight
+at the edge of a brick.
+
 ## The crosscut and fallen limb
 
 `world/tree-fall.ts` generates 36 candidate rests relative to the cut and planting basis.

@@ -17,6 +17,7 @@ import { makeAgain, openTwins } from './again.ts';
 import { approachChecks } from './approach.ts';
 import { backwardsOverGround } from './backwards.ts';
 import { Behind } from './behind.ts';
+import { borderChecks } from './borders.ts';
 import { boulderChecks } from './boulders.ts';
 import { burrowChecks } from './burrow.ts';
 import { strokeChecks } from './strokes.ts';
@@ -34,6 +35,7 @@ import { flightChecks } from './flight.ts';
 import type { Check } from './hands.ts';
 import { hullHoldsTight } from './hull.ts';
 import { lightChecks } from './light.ts';
+import { limbChecks } from './limbs.ts';
 import { orbitChecks } from './orbit.ts';
 import { plainAsFull } from './plainly.ts';
 import { plainRocks, rockChecks } from './rocks.ts';
@@ -737,9 +739,11 @@ export async function groundChecks(gpu: Gpu, renderer: Renderer, check: Check, o
     await burrowChecks(tools);
     await strokeChecks(tools);
     await faceChecks(tools);
+    await borderChecks(tools);
     await crackChecks(tools);
     await crowdedChecks(tools);
     await timberChecks(tools);
+    await limbChecks(tools);
     await boulderChecks(tools);
     await impactChecks(tools);
 

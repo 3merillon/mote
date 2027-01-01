@@ -24,7 +24,7 @@ export const RADIUS = Number(/const RADIUS\s*=\s*([\d.]+)/.exec(shaderText('fiel
 const STEP = Number(/const STEP\s*=\s*([\d.]+)/.exec(shaderText('field'))![1]);
 /** A brick's weights: 16-bit floats, two to a word, on every card (field.wgsl). */
 export const FIELD_BYTES = Number(/const WORDS\s*=\s*(\d+)/.exec(shaderText('field'))![1]) * 4;
-const CHUNK = 64, PER_PAGE = constant(COMMON, 'PER_PAGE');
+const CHUNK = 64, PER_PAGE = constant(COMMON, 'PER_PAGE'), PRINTS = constant(COMMON, 'PRINTS');
 export const MOST_FAMILIES = 384;   // made in one frame, at most
 const ROOT_COUNT = 64;
 const CONTROL_BYTES = 48 + 64 * 4 + 28;  // Control before its stacks, forest.wgsl
@@ -238,8 +238,8 @@ export async function beginGround(card: Gpu, room: Room = roomOf(Math.min(ROOM_S
         // The counts, then the stacks of free families, fields and chunks.
         control: own('control', CONTROL_BYTES + (families + fields + chunks) * 4, COPY_SRC),
         pages: own('pages', nodeCount * size('common', 'Page'), COPY_DST | GPUBufferUsage.COPY_SRC),
-        // The page of each chunk, the chunks of each page (`PER_PAGE`), and its solid blocks (8 bytes a page): common.wgsl.
-        table: own('chunk table', (chunks + nodeCount * (PER_PAGE + 2)) * 4, COPY_SRC | COPY_DST),
+        // The page of each chunk, the chunks of each page (`PER_PAGE`), its solid blocks (8 bytes a page), and what its children were made from (`PRINTS`): common.wgsl.
+        table: own('chunk table', (chunks + nodeCount * (PER_PAGE + 2 + PRINTS)) * 4, COPY_SRC | COPY_DST),
         // Behind the skyline a bit for each family, 16 to a word: is its parent's field being made again in this frame?
         skyline: own('skyline', ASKED_AT + Math.ceil(families / 16) * 4, COPY_DST),
         // For each brick being made, then each being split, then each whose field is made again: its job, and the stones that

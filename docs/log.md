@@ -3,6 +3,25 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2027-01-01 · No slit in the bark beside a hole, and no brick kept that does not fit
+
+Found at the trunk of the World Tree: a hole of 14 m, and 19 m beside it, in bark that nobody had touched, a dark slit 2 m long.
+
+- **What it was.** A change makes those bricks anew that it reaches and keeps all others. Here it had moved the ground in some that it was not thought to reach. They were kept as they were, those beside them were made anew, and the bark ended at the edge of one and went on 1.3 m
+  lower in the other. Bricks that lie side by side share the corners of cells on the face between them, so that can be asked of every brick there is: after one hole 1,475 corners of 1.5 million were not the same on both sides, by up to 8.7 cells, and 3,920 close by, by up to 23.
+- **A hole went as deep as the brick did.** Every weight was brought up to what the hole said of it, sixteen cells into the rock. How deep a place lies says nothing there but how far off the surface is, and in a meadow nobody saw it. But the ribs of the tree
+  are steep, three to ten cells deeper from one cell to the next, and there it moved the bark. Now a shape changes weights up to two cells outside its face and none beyond (`TAKES_TO`, `edits.wgsl`).
+- **How the ground faces went further still.** It is asked at the eight corners of a brick and says how the rock breaks all over it. So a hole that takes one corner away turns bark and rock sixteen cells off. That is as it should be, but the bricks beside did not hear of it. Rather than reckon
+  how far each such thing may reach, a brick now keeps a number for each of its eighths, worked out of all the weights and stones that its child there is made from (`prints.wgsl`). The child is kept only if the number is the same with the change and without it.
+- **A boulder had no end either.** High over the ground a large stone stood for the nearest ground in one brick and not in the one beside it, which had it too far off for its list. By that the rock of both broke differently, in land that nobody had dug in, by up to half a cell. Now it reaches four cells, as far as
+  every brick knows of it (`STONE_TO`, `refine.wgsl`).
+- **Limbs that ended in the air** had another cause and nothing to do with digging. A finer brick is made where the coarser one has its face near enough, and how near was measured on land. The ribs of the tree move by up to 3.7 cells from one level to the finer ones, where land moves by 1.75, and a limb
+  ended straight at the edge of a brick. It now has distances of its own for each level (`WOOD_MOVES`, `wood.wgsl`).
+- **Cracks one pixel wide** are now closed in every world and not only in a dug one: a limb some fifty kilometres off is a few cells thick, and through a crack in it one sees the sky.
+- **Cost.** Closing the cracks: 0.08 to 0.13 ms at 1080 lines. A large dig shows after 0.25 to 0.32 s as before, a small one after 0.02 to 0.03.
+
+`npm run check -- "leaves no s"` digs in the bark and in hillsides and holds all bricks against those beside them, half a minute. With the old code it finds the figures above. `npm run check -- "no limb of"` asks a million places near the limbs.
+
 ## 2027-01-01 · A place that is dug in for an hour keeps all of its shapes
 
 Found while looking for the limits after digging at random (see the next entry).

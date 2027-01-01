@@ -38,7 +38,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let off = t * s.to + any_way() * mix(s.radius, s.end, t) * (1.4 * throw_()) + select(vec3f(0.0), any_way() * 60.0 * h * throw_(), k % 3u == 0u);
         let at = (s.at + vec3i(off / STEP)) >> vec3u(ROOT_BITS - level);
         let middle = from_end(s, corner_of(at, level) + (1 << (ROOT_BITS - 1u - level)));
-        let than = select(0.0, SPARE_CELLS * h, (k & 1u) != 0u);
+        let than = select(0.0, TAKES_TO * h, (k & 1u) != 0u);
         var least = 1e30;
         for (var i = 0u; i <= ALONG; i++) {
             let u = f32(i) / f32(ALONG);

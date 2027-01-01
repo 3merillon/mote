@@ -7,7 +7,7 @@ import { shaderText } from '../gpu/programs.ts';
 import { KIND, PASSING, SHAPE_BYTES, read } from './shapes.ts';
 
 const WORDS = SHAPE_BYTES / 4;
-const ROOT_CELL = constant(shaderText('field'), 'ROOT_CELL'), FIELD_HALF = constant(shaderText('edits'), 'FIELD_HALF');
+const ROOT_CELL = constant(shaderText('field'), 'ROOT_CELL'), FIELD_HALF = constant(shaderText('edits'), 'FIELD_HALF'), TAKES_TO = constant(shaderText('edits'), 'TAKES_TO');
 const LOOKS = 4e6;      // so many pairs are asked about at once, at most. Then all stay
 
 /** Is any of the first `count` a hand's own? */
@@ -48,7 +48,7 @@ export function lent(all: ArrayBuffer, shown: number, count: number, used: Uint3
     return (n) => {
         if (shows.length === 0 || (words[n * WORDS + KIND]! & PASSING) !== 0) return false;
         if (shows.length * idle > LOOKS) return true;
-        const s = read(all, n), reach = reachOf(s) + 2 * Math.sqrt(3) * FIELD_HALF * ROOT_CELL / 2 ** s.first;
+        const s = read(all, n), reach = reachOf(s) + 2 * (Math.sqrt(3) * FIELD_HALF + TAKES_TO) * ROOT_CELL / 2 ** s.first;
         return shows.some((o) => Math.hypot(o.at[0]! - s.at[0], o.at[1]! - s.at[1], o.at[2]! - s.at[2]) < reach + o.reach);
     };
 }

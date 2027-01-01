@@ -46,7 +46,7 @@ struct Edits {
 const CUT_WITH = CHANGED;                // the shape a piece was cut out with
 // A cell serves all bricks within its own, so it holds what touches the widest box any of them asks about: what the field of a brick reaches. In cells of its level.
 const FIELD_HALF = 10.0;        // from the middle of a brick to the outermost of its weights, and a little
-const SPARE_CELLS = 4.0;        // of a change's first level, round it: so far a curve through the weights carries it on
+const SPARE_CELLS = 2.0;        // of a change's first level, along each axis: so far a curve through the weights carries on what a shape did to them, all finer levels together
 
 const KEEPS_ROOM = 1u;      // Edits.flags: a part of the store is left free, so that a change finds room at once
 const PIECE      = 2u;      // this is no world, but what was cut out of one with `CUT_WITH` (src/world/pieces.ts)
@@ -89,7 +89,7 @@ fn hold_of(s: Edit) -> f32 { return f32(s.kind >> 24u) / 255.0; }
 // What it does to stones it meets (spares.wgsl). One that takes everything alike cuts them.
 fn cuts_stones(s: Edit) -> bool { return (s.kind & (SOLID | 0xff000000u)) == 0u; }
 // Any but the one that takes nothing but earth also takes stones out whole, or they would hang in the air: up to so many metres in radius, if their middle lies in it. In steps, so that of a hundred bites of about one
-// size each can stand for the others. No more than three quarters of its own radius: with it goes what stands out of the hole, and no brick further off than `SPARE_CELLS` would hear of that.
+// size each can stand for the others. No more than three quarters of its own radius: with it goes what stands out of the hole, and no brick further off than `SPARE_CELLS` and `TAKES_TO` would hear of that.
 const SPARES_ALL = 0.6;         // `hold_of`: from here on it takes nothing but earth
 fn takes_stones_to(s: Edit) -> f32 {
     if ((s.kind & (SOLID | KEEPS)) != 0u || hold_of(s) >= SPARES_ALL) { return 0.0; }
@@ -257,6 +257,14 @@ fn tapers(s: Edit) -> vec2f {
     let x = sqrt(1.0 + by * by);
     return vec2f(x, min(s.radius, s.end) * (x - 1.0));
 }
+// Further out than that, cells of a level, a shape changes nothing. Its own face wants the weights that lie so near, for a curve goes by two to either side, and no finer level brings it out of `box_near`.
+//
+// Once it went as far as the brick did. Deep rock lies further from the air than any hole, so there each weight was brought up to what the hole said, sixteen cells off. In a meadow nobody saw that: how deep a place lies says how
+// far off the surface is, and what lies further from it than from the hole has no part in it. But the ribs and joints of the great tree are steep, three to ten cells deeper from one cell to the next. There a hole of 14 m
+// moved the bark by a metre, 19 m from its edge. The bricks that were made anew had it so and the one beside them, which was kept, as it was before: a slit as long as the brick, and the sky in it. And two bricks made at
+// the same time parted where the list of one had the hole and that of the other had not.
+const TAKES_TO = 2.0;
+fn is_clear(s: Edit, axis: vec4f, h: f32) -> bool { return turned(s) > 0.0 && length(axis.xyz) > (1.0 + rough_of(s) + LENDS) * axis.w + TAKES_TO * h; }
 // Is all of such a box inside it, `under` metres deep? The shape has no hollows, but for that dent, so its eight corners say so.
 fn box_inside(s: Edit, at: vec3i, level: u32, cells: f32, under: f32) -> bool {
     let h = cell_size(level);

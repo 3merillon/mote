@@ -52,7 +52,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
                 if (n == NONE || n < cleared) { continue; }
                 let s = shapes[n];
                 if (n < covered && !cuts_stones(s) && !is_ruin(s)) { continue; }
-                if (!box_near(s, job.at, job.level, FIELD_HALF, 0.0)) { continue; }
+                if (!box_near(s, job.at, job.level, FIELD_HALF, TAKES_TO * h)) { continue; }
                 if (box_inside(s, job.at, job.level, FIELD_HALF, shows_to(s, h))) {
                     covered = max(covered, n);
                     if (cuts_stones(s)) { cleared = n; }

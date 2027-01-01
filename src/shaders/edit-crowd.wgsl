@@ -65,7 +65,7 @@ fn look(job: Job, l: u32, least: u32, keep: bool) {
 fn consider(job: Job, n: u32, least: u32, keep: bool) {
     if (n < least) { return; }
     let s = shapes[n];
-    if (!box_near(s, job.at, job.level, FIELD_HALF, 0.0)) { return; }
+    if (!box_near(s, job.at, job.level, FIELD_HALF, TAKES_TO * cell_size(job.level))) { return; }
     if (!keep) { if (cuts_stones(s) && box_inside(s, job.at, job.level, FIELD_HALF, shows_to(s, cell_size(job.level)))) { atomicMax(&cleared, n); } return; }
     let k = atomicAdd(&found, 1u);
     if (k < MOST) { numbers[k] = n; }
@@ -187,7 +187,9 @@ fn round_stones(list: u32, all_: Shapes, at: vec3i, p: vec3f, level: u32, back: 
                 if (k < oldest) { continue; }
                 let s = shape_of(all_, k);
                 if (!stone_heeds(s, size, was, left) || (first_of(s) >= size && level > done_at(s) && !back)) { continue; }
-                left = stone_after(s, size, was, left, worked_from(s, from_end(s, at), level) / h);
+                let off = from_end(s, at);
+                if (is_clear(s, axis_from(s, off), h)) { continue; }
+                left = stone_after(s, size, was, left, worked_from(s, off, level) / h);
             }
         }
         best = min(best, max(left, far));
@@ -223,6 +225,7 @@ fn make_weight(list: u32, all_: Shapes, job: Job, c: vec3u, place: vec3i) {
         let solid = is_solid(s);
         let off = from_end(s, place);
         let axis = axis_from(s, off);
+        if (is_clear(s, axis, h)) { continue; }
         // No nearer than that, whatever its lumps do.
         let nearest = (turned(s) * (length(axis.xyz) - axis.w) - rough_of(s) * axis.w) / h;
         if (select(-nearest <= max(least, -DEEP), nearest >= min(most, DEEP), solid)) { continue; }

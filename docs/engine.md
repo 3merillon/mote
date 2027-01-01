@@ -10,7 +10,7 @@
 2. The cut pass selects visible pages. `empty.wgsl` clears the pixel store. For terrain,
    `show.wgsl` also updates the skyline that guides selection on the next frame.
    `behind.wgsl` rejects pages hidden by the hull. Large splats have a separate wide pass.
-   In a world that somebody has dug in, `mend.wgsl` then closes cracks one pixel wide.
+   `mend.wgsl` then closes cracks one pixel wide.
 3. The snow mask, shading, gap closing and filtering resolve surface colour. The
    [lighting passes](#light-and-shadow) combine direct sunlight, sky visibility and reflected light.
    The atmosphere in `air.wgsl`, `sky.wgsl` and `src/gpu/air.ts` supplies the sky, sun and haze
@@ -126,6 +126,9 @@ span has more than one vertical crossing, so a fixed upward offset can place the
   `gather.wgsl` does. Below a brick marked `AWAITS` stands what the change takes away.
 - Work a shape into a field with `worked_from` only. A brick with few shapes goes through `refine.wgsl`,
   one with many through `edit-crowd.wgsl`, and both must give the same numbers at a shared border.
+- Whatever a change does to a brick it may do only within two cells of a shape's face. What goes into a brick
+  besides its weights and its stones has to go into its prints too (`prints.wgsl`), or bricks are kept that
+  no longer fit those beside them.
 - Take one whole-number place from another before you turn it into metres. From the middle of the world a float is
   half a metre off, and a brick that was counted that way was never told that it had been dug.
 - Never let one group of threads do all the work of a brick whose cost has no limit. The card

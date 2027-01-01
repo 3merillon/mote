@@ -3,7 +3,8 @@
 // whatever lies behind. `settle` (shade.wgsl) fills a lone pixel, for that is a gap whatever else there is. A line might as well be a slit between two rocks, and of those there are far more: by its neighbours alone nobody
 // can tell. The field can. So a pixel that lies between two nearer ones asks it, and if its ray goes into the ground there it gets the splat beside it.
 //
-// Some forty pixels of a picture ask at all. The rest is one look at how near each pixel is, and none of it is done until somebody has dug: ground that nobody has touched has a hull right behind it.
+// Some forty pixels of a picture ask at all. The rest is one look at how near each pixel is. Ground that nobody has touched has a hull right behind it, and once that was thought to be enough. But a limb of the World Tree some
+// fifty kilometres off is a few cells thick, with no whole block of rock in it: there too one saw through.
 
 @group(0) @binding(3) var<storage, read_write> seen : array<vec2u>;
 @group(0) @binding(4) var<storage, read_write> mends : Mends;
