@@ -26,7 +26,7 @@ async function ask(gpu: Gpu, renderer: Renderer, ground: Ground, entry: 'main' |
     const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass(), rays = entry === 'main';
     pass.setPipeline(program);
     pass.setBindGroup(0, bind(gpu, program, renderer.uniform, nodes, rays ? field : null, rays ? renderer.smoothed!.createView() : null, tally, rays ? null : stock, told));
-    if (rays) pass.dispatchWorkgroups(Math.ceil(renderer.width / 16), Math.ceil(renderer.height / 16));
+    if (rays) pass.dispatchWorkgroups(Math.ceil(renderer.width / 8), Math.ceil(renderer.height / 8));
     else pass.dispatchWorkgroups(Math.ceil(ground.pageCount / 64));
     pass.end();
     device.queue.submit([encoder.finish()]);

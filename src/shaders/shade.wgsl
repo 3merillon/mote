@@ -48,7 +48,7 @@ fn settle(p: vec2i) -> vec2u {
     if (mine >= solid) {
         if (p.x < 1 || p.y < 1 || p.x >= size.x - 1 || p.y >= size.y - 1) { return hit; }
         // Seven of eight neighbours must be closer. Usually the first two rule that out.
-        floor_ = mine * 1.02 + 1e-5;
+        floor_ = mine * 1.02;
         var before = u32(bitcast<f32>(seen[i - 1u].y) > floor_) + u32(bitcast<f32>(seen[i + 1u].y) > floor_);
         if (before == 0u) { return hit; }
         before += u32(bitcast<f32>(seen[i - row].y) > floor_) + u32(bitcast<f32>(seen[i + row].y) > floor_);

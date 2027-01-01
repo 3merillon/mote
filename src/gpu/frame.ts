@@ -18,6 +18,7 @@ import { SUN_WIDTH, SunMap, sunPrograms, type SunPrograms } from './sun-map.ts';
 import { BiteView } from './bite.ts';
 import { GlowView } from './glow.ts';
 import { Lines } from './lines.ts';
+import { Mend } from './mend.ts';
 import { Strikes } from './strikes.ts';
 import { PassTimer } from './timing.ts';
 import { Upscaler } from './upscaler.ts';
@@ -141,6 +142,7 @@ export class Renderer {
     /** The last frame shown was smoothed over time: if not, the next starts a new history. */
     private upscaling = false;
     readonly air: Air;
+    private readonly mend: Mend;
     /** What the spade would take. */
     readonly bite: BiteView;
     readonly glow: GlowView;
@@ -189,6 +191,7 @@ export class Renderer {
         this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
         this.nearest = device.createSampler();
         this.air = new Air(gpu);
+        this.mend = new Mend(gpu);
         this.bite = new BiteView(gpu, format);
         this.sunMap = new SunMap(gpu, false);
         this.glow = new GlowView(gpu, format);
@@ -551,6 +554,7 @@ export class Renderer {
         const draw = (timed: boolean): void => drawPicture(encoder, {
             programs: p, groups, spare: this.spares?.cut, scene, width, height, hull: this.hullView!, paint: paint || this.hasPaint,
             drawing: this.drawing!, inPicture: this.inPicture!, meter: this.meterBuffer, wide: this.wide, noneWide: this.noneWide, ties: this.ties,
+            mend: (says) => this.mend.draw(encoder, says, scene, this.uniform, this.seen!, this.hullView!, width, height),
             loose: loose() ? { all: this.loose_!, shade: this.looseShade! } : null,
             shadows: timed ? (says) => { sunMap?.draw(encoder, width, height, says); if (!meter) airs(says); } : null,
         }, timer, timed);

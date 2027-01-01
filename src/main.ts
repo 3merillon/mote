@@ -30,7 +30,7 @@ import { failed, keepFlight, kept, number, options, settings } from './visit.ts'
 document.documentElement.dataset.running = 'true';
 
 /** The passes of a frame in the order in which their times are shown. What is not among them comes last: the rows have to add up to the frame. */
-const PASSES: readonly string[] = ['choose', 'build', 'air', 'cut', 'hull', 'splat', 'wide', 'ties', 'sun tiles', 'sun view', 'snow', 'shade', 'filter', 'upscale', 'feet', 'pop meter', 'present'];
+const PASSES: readonly string[] = ['choose', 'build', 'air', 'cut', 'hull', 'splat', 'wide', 'ties', 'mend', 'sun tiles', 'sun view', 'snow', 'shade', 'filter', 'upscale', 'feet', 'pop meter', 'present'];
 /** The card gave up while the page started. */
 let gaveUp = false;
 

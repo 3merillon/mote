@@ -30,6 +30,8 @@ export interface Picture {
     readonly hull: GPUTextureView;
     readonly drawing: GPUBuffer; readonly inPicture: GPUBuffer; readonly meter: GPUBuffer; readonly wide: GPUBuffer; readonly noneWide: GPUBuffer;
     readonly ties: GPUBuffer | null;
+    /** Fills cracks between bricks in ground that somebody has dug in: mend.ts. */
+    readonly mend: (says: (label: string) => GPUComputePassDescriptor) => void;
     /** Pieces that have come loose, and what shade binds then. */
     readonly loose: { readonly all: Loose; readonly shade: GPUBindGroup } | null;
     /** Draws what the sun sees, as far as this picture needs it (sun-map.ts), and the air, which asks that. */
@@ -46,7 +48,7 @@ export function compute(encoder: GPUCommandEncoder, says: GPUComputePassDescript
 }
 
 /** Everything from the cut to the filter. `timed`: this one is shown, and its passes are timed; the other is what the pop meter compares it with. */
-export function drawPicture(encoder: GPUCommandEncoder, { programs: p, groups, spare, scene, paint, width, height, hull: solid, drawing, inPicture, meter, wide: widest, noneWide, ties, loose, shadows }: Picture,
+export function drawPicture(encoder: GPUCommandEncoder, { programs: p, groups, spare, scene, paint, width, height, hull: solid, drawing, inPicture, meter, wide: widest, noneWide, ties, mend, loose, shadows }: Picture,
     timer: PassTimer, timed: boolean): void {
     const named = (label: string): GPUComputePassDescriptor => ({ label, ...timer.pass(label) });
     const across = Math.ceil(width / 16), rows = Math.ceil(height / 8);
@@ -103,6 +105,7 @@ export function drawPicture(encoder: GPUCommandEncoder, { programs: p, groups, s
     loose?.all.splats(encoder, says, (label) => (timed ? timer.pass(label) : {}));
     // Once all splats are written, and before anything asks who has a pixel.
     if (p.ties && groups.ties) one('ties', p.ties, groups.ties, MOST_TIES / 64);
+    mend(says);
     shadows?.(says);
     if (paint) one('snow', p.snow, groups.snow, Math.ceil(width / 8), rows);
     loose?.all.paint(encoder, says, paint);

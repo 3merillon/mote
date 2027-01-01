@@ -3,6 +3,23 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2027-01-01 · No crack between two bricks
+
+Left open by the entry "No sky in the wall of a hole": at the edge of a ledge one could now and then see through a gap of one pixel.
+
+- **What they are.** In 36 pictures from inside holes, 1280 x 720, 82 pixels show what lies behind the wall that their ray goes through. 64 are single ones between the discs of one brick. The other 18 lie in lines, one pixel wide and some
+  pixels long, along the border of two bricks. None is two pixels wide. The ground is right on both sides, and the same: it is the discs that miss each other.
+- **Single ones.** They were meant to be filled already: a pixel with seven of its eight neighbours nearer takes their place (`settle`, `shade.wgsl`). But nearer by how much was said with a fixed part, 0.00001 of nearness, besides the 2 %.
+  At 14 km that asks for 15 % and further off for ever more, so from some kilometres on no such pixel was filled, in ground that nobody has dug in either. The fixed part is gone. That costs nothing, and closes all 64.
+- **Lines.** Two bricks side by side may be at different points of their slide, one at 1 % and one at 98 %, and then the nearest disc misses the pixel by 3 to 30 % of its width. Seven of eight can never fill a line. And its look does not tell:
+  among pixels between two nearer ones there are some 300 true slits for each crack. So such a pixel asks the field along its ray, ten places at most, and only if that goes a whole cell into the ground does it get the splat beside it (`mend.wgsl`).
+- **Cost at 1920 x 1080.** Nothing where nobody has dug: the pass is not there, and shading takes 0.438, 0.748 and 0.651 ms at the three heights against 0.436, 0.745 and 0.648 before. In a dug world 0.078 ms at 40 m, 0.089 at 4 km and 0.095 at
+  60 km, of which 0.035 is what any pass takes. Some hundred pixels of a picture are filled.
+- **Ground that nobody has dug in** has such lines too, 6 pixels in 48 pictures, always with the hull or more land right behind. They stay as they were.
+
+`npm run check -- "through a crack"` takes 36 pictures in twelve holes from 40 m to 300 km and asks all 33 million pixels, half a minute. None goes through rock. With the old code 34 do, in six pictures, and with the single ones corrected
+alone 16.
+
 ## 2027-01-01 · No slabs in the air over the crest of a heap
 
 Found in flight: on the crest of a heap of 13 km stood a slab with a straight side, some 100 m high, and further along the edge was torn. Both moved when the eye did.
@@ -44,7 +61,7 @@ Found in flight: a triangle of sky in the wall of a crater of 99 km.
 - **Cost.** Nothing for ground that nobody has touched: the guard runs for bricks with shapes alone, and the rest is a comparison a cell. Nine bites of soft ground each, four runs with either code: bites of 300 m take 273 ms of the card in place
   of 260, those of 1,200 m 250 in place of 245, over some 20 frames, and are in the picture after the same 260 ms. Single runs lie up to 30 ms apart.
 - **What looks different.** Deep ledges in hard ground have their lumps now, so a hole dug before has a somewhat different wall.
-- **Still open.** At the edge of a ledge one can now and then see through a gap of one pixel. The bricks on both sides agree there, so it is the drawing and not the ground, and it was so before.
+- **Not by this.** At the edge of a ledge one could now and then see through a gap of one pixel. The bricks on both sides agree there, so it was the drawing and not the ground, and it was so before. Closed by the entry "No crack between two bricks".
 
 Three checks are new: `npm run check -- "finds the face|left out|only being made"`, half a minute. With the old code all three fail. In the first, 306 places of 21 million lie beyond what the level before looked
 for, by up to 26 cells. In the last the crater is wrong at 27,821 places, by up to 55 cells, and so are four holes of the 24.

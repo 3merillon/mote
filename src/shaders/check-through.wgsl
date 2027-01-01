@@ -14,7 +14,6 @@ const PLACES = 8192u;
 struct Tally { asked : atomic<u32>, holes : atomic<u32>, worst : atomic<u32>, sky : atomic<u32>, marks : array<vec4f, PLACES> }     // `worst` in millimetres
 
 const SURE = 1.8;           // cells of the brick whose field is asked: the finer ones move the ground, and by less than that
-const EVERY = 2u;           // pixels between two rays
 const STEPS = 700u;
 
 struct Told { value : f32, cell : f32 }     // cells, below zero in the ground, and how large they are. No cell: nobody knows
@@ -40,9 +39,10 @@ fn told_at(rel: vec3f) -> Told {
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-    let p = id.xy * EVERY;
+    let p = id.xy;          // every pixel: a crack is one wide
     if (any(vec2f(p) >= vec2f(F.width, F.height))) { return; }
-    let ray = F.ahead + F.right * ((f32(p.x) + 0.5 - 0.5 * F.width) / F.focal) + F.up * ((0.5 * F.height - f32(p.y) - 0.5) / F.focal);
+    let at = (vec2f(p) + 0.5 - axis_of(F)) / F.focal;     // as the frame was drawn, a part of a pixel aside
+    let ray = F.ahead + F.right * at.x - F.up * at.y;
     let long = length(ray);
     let near = textureLoad(picture, p, 0).w;
     let met = select(1e9, Q.x / near, near > 0.0);

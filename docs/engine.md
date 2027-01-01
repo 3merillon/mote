@@ -10,6 +10,7 @@
 2. The cut pass selects visible pages. `empty.wgsl` clears the pixel store. For terrain,
    `show.wgsl` also updates the skyline that guides selection on the next frame.
    `behind.wgsl` rejects pages hidden by the hull. Large splats have a separate wide pass.
+   In a world that somebody has dug in, `mend.wgsl` then closes cracks one pixel wide.
 3. The snow mask, shading, gap closing and filtering resolve surface colour. The
    [lighting passes](#light-and-shadow) combine direct sunlight, sky visibility and reflected light.
    The atmosphere in `air.wgsl`, `sky.wgsl` and `src/gpu/air.ts` supplies the sky, sun and haze
